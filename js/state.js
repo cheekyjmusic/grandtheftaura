@@ -6,7 +6,7 @@
 // -----------------------------------------------------------------------------
 // COLLIDER QUERY NARROWING
 // -----------------------------------------------------------------------------
-// worldKit.js maintains a spatial hash of worldBoxes and publishes it through
+// worldkit.js maintains a spatial hash of worldBoxes and publishes it through
 // hooks.queryWorldBoxes. The three hot loops below (computeSupportFloor,
 // collidesHorizontally, hasDetectedMapRegionAt) ask for a CANDIDATE SET and then
 // apply their own exact tests — unchanged. Until the kit installs the hook we
@@ -54,7 +54,7 @@ export const hooks = {
   buildWorld: noop,
   worldRuntimeStats: () => null,
 
-  // --- late-bound by worldKit.js / worldStream.js ---------------------------
+  // --- late-bound by worldkit.js / worldStream.js ---------------------------
   queryWorldBoxes: null,
   worldStreamRegister: null,
 
@@ -261,6 +261,11 @@ export function onFreeway(x, z, pad = 0) {
 // =============================================================================
 const WORLD_BOUNDS_PAD = 24;
 const BASE_WORLD_BOUNDS = { minX: -260, maxX: 260, minZ: -260, maxZ: 260 };
+// The mountain heightfields end at x = -720 (NW range) and z = -600 (all ranges). The 24 m
+// padding used to push the playable bounds past that, leaving an invisible floor tens of
+// metres up with nothing rendered under it. Keep the playable edge inside the real mesh.
+const TERRAIN_EDGE_MIN_X = -718;
+const TERRAIN_EDGE_MIN_Z = -598;
 
 export const WORLD_BOUNDS = {
   minX: BASE_WORLD_BOUNDS.minX,
@@ -270,9 +275,9 @@ export const WORLD_BOUNDS = {
 };
 
 export function expandWorldBounds(minX, maxX, minZ, maxZ, pad = WORLD_BOUNDS_PAD) {
-  if (Number.isFinite(minX)) WORLD_BOUNDS.minX = Math.min(WORLD_BOUNDS.minX, minX - pad);
+  if (Number.isFinite(minX)) WORLD_BOUNDS.minX = Math.max(TERRAIN_EDGE_MIN_X, Math.min(WORLD_BOUNDS.minX, minX - pad));
   if (Number.isFinite(maxX)) WORLD_BOUNDS.maxX = Math.max(WORLD_BOUNDS.maxX, maxX + pad);
-  if (Number.isFinite(minZ)) WORLD_BOUNDS.minZ = Math.min(WORLD_BOUNDS.minZ, minZ - pad);
+  if (Number.isFinite(minZ)) WORLD_BOUNDS.minZ = Math.max(TERRAIN_EDGE_MIN_Z, Math.min(WORLD_BOUNDS.minZ, minZ - pad));
   if (Number.isFinite(maxZ)) WORLD_BOUNDS.maxZ = Math.max(WORLD_BOUNDS.maxZ, maxZ + pad);
 }
 
@@ -349,9 +354,9 @@ export function recomputeWorldBounds() {
   for (let i = 0; i < smashableCrates.length; i++) includePoint(smashableCrates[i].x, smashableCrates[i].z);
   for (let i = 0; i < hazardBarrels.length; i++) includePoint(hazardBarrels[i].x, hazardBarrels[i].z);
 
-  WORLD_BOUNDS.minX = minX;
+  WORLD_BOUNDS.minX = Math.max(TERRAIN_EDGE_MIN_X, minX);
   WORLD_BOUNDS.maxX = maxX;
-  WORLD_BOUNDS.minZ = minZ;
+  WORLD_BOUNDS.minZ = Math.max(TERRAIN_EDGE_MIN_Z, minZ);
   WORLD_BOUNDS.maxZ = maxZ;
   markBoundsClean();
   _lastBoundsSync = now();
@@ -422,6 +427,11 @@ function hasDetectedMapRegionAt(x, z, pad = 28) {
 // WORLD MUTATORS
 // =============================================================================
 export function addWorldBox(minX, maxX, minY, maxY, minZ, maxZ, tag = 'solid', climbable = true) {
+  // Builders that mirror a box with a sign (dir / side = -1) hand over swapped extents; an inverted
+  // box matches no collision query, i.e. a silently non-solid wall/counter. Normalise every axis.
+  if (minX > maxX) { const t = minX; minX = maxX; maxX = t; }
+  if (minY > maxY) { const t = minY; minY = maxY; maxY = t; }
+  if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
   const box = { minX, maxX, minY, maxY, minZ, maxZ, tag, climbable };
   worldBoxes.push(box);
   expandWorldBounds(minX, maxX, minZ, maxZ);
@@ -429,6 +439,8 @@ export function addWorldBox(minX, maxX, minY, maxY, minZ, maxZ, tag = 'solid', c
 }
 
 export function addDriveableRamp({ minX, maxX, minZ, maxZ, startY, endY, axis = 'z', dir = 1 }) {
+  if (minX > maxX) { const t = minX; minX = maxX; maxX = t; }
+  if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
   const ramp = { minX, maxX, minZ, maxZ, startY, endY, axis, dir };
   driveableRamps.push(ramp);
   expandWorldBounds(minX, maxX, minZ, maxZ);
