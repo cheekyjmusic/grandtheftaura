@@ -386,6 +386,7 @@ function registerEverything() {
     ...STREET_BUILDERS,
     ...CONCERT_BUILDERS,
     ...NUCLEAR_BUILDERS,
+    ...NUCLEAR_BUILDERS,
     sewer_network: buildSewer,
     vehicle: buildSportsCar,
     bus: systems.bus?.build || null,
