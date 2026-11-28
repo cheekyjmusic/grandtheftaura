@@ -689,13 +689,22 @@ function ensureMuzzleRig() {
     const side1 = new THREE.Mesh(boxGeo(0.30, 0.035, 0.035), basicMat('mzOuter', 0xffb020, { transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }));
     const side2 = new THREE.Mesh(boxGeo(0.035, 0.30, 0.035), basicMat('mzOuter', 0xffb020, { transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }));
     muzzleRig.add(petal, core, side1, side2);
-    muzzleRig.visible = false;
+    // The RIG stays visible forever (its PointLight must never leave the scene or
+    // the light count flips each shot); only the flash meshes are toggled.
+    muzzleRig.userData.flashMeshes = [petal, core, side1, side2];
+    for (const m of muzzleRig.userData.flashMeshes) m.visible = false;
     muzzleLight = new THREE.PointLight(0xffc46b, 0, 16, 2);
     muzzleRig.add(muzzleLight);
   }
   if (muzzleRig.parent !== worldRoot) worldRoot.add(muzzleRig);
   return muzzleRig;
 }
+function setMuzzleFlashVisible(on) {
+  if (!muzzleRig) return;
+  for (const m of muzzleRig.userData.flashMeshes) m.visible = on;
+}
+/** Boot-time: create the muzzle rig + light so the first shot never adds a light (shader recompile). */
+export function warmMuzzleRig() { ensureMuzzleRig(); }
 let muzzleTimer = 0;
 
 const brassPool = [];
@@ -845,7 +854,7 @@ function fireAK47Round() {
   });
 
   const rig = ensureMuzzleRig();
-  rig.visible = true;
+  setMuzzleFlashVisible(true);
   rig.position.copy(_akMuzzle);
   rig.lookAt(_akMuzzle.x + _akDir.x, _akMuzzle.y + _akDir.y, _akMuzzle.z + _akDir.z);
   const s = 0.75 + Math.random() * 0.55;
@@ -1091,7 +1100,7 @@ function stepWeaponSystems(dt) {
     muzzleTimer -= dt;
     if (muzzleLight) muzzleLight.intensity *= Math.max(0, 1 - dt * 22);
     if (muzzleTimer <= 0) {
-      if (muzzleRig) muzzleRig.visible = false;
+      setMuzzleFlashVisible(false);
       if (muzzleLight) muzzleLight.intensity = 0;
     }
   }

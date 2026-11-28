@@ -1,70 +1,60 @@
-
 import * as THREE from 'three';
-import { colorToHex, levelData } from './levelData.js';
 import {
   AO, SFY, WORLD_BOUNDS, climb, collidesHorizontally, computeSupportFloor, crime, flashEdge,
   gameState, hooks, keys, meteorDrop, npcs, player, projectileWieners, pushFeed, rnd,
   sewerOK, stars, terrainH, under, worldBoxes
 } from './state.js';
-import { camera, makeMat, makeSharedMat, scene, worldRoot } from './engine.js';
-import { applyModelPreset } from './assets.js';
+import { camera, worldRoot } from './engine.js';
 import { sfx } from './audio.js';
 import { RIGHT_WEAPONS, addLeftItemToBag, freeGeo, spawnParticles } from './items.js';
-import { buildSportsCar, enterVehicle, vehicles } from './vehicles.js';
+import { enterVehicle, vehicles } from './vehicles.js';
+import {
+  SKINS,
+  HAIRS,
+  buildNpcMeshLegacy,
+  buildSleepZzzGroup,
+  makeFace,
+  setFaceMood,
+  addHair,
+  buildNpcMeshRaw,
+  buildNpcMesh,
+  attachDriverToVehicle,
+  buildCopMesh,
+  buildCopCarMesh,
+  buildDrivableCruiser,
+  ratG,
+  ratTG,
+  ratM,
+  buildRatMesh,
+  buildBearMesh,
+  buildDeerMesh
+} from './npcmodels.js';
 
-const _boxGeoCache = new Map();
-function sharedBoxGeo(sx, sy, sz) {
-  const key = `${sx.toFixed(3)}|${sy.toFixed(3)}|${sz.toFixed(3)}`;
-  let g = _boxGeoCache.get(key);
-  if (!g) {
-    g = new THREE.BoxGeometry(sx, sy, sz);
-    g.userData.shared = true;
-    _boxGeoCache.set(key, g);
-  }
-  return g;
-}
-const _stdCache = new Map();
-function cachedStd(hex, opts) {
-  const key = `${hex}|${opts ? JSON.stringify(opts) : ''}`;
-  let m = _stdCache.get(key);
-  if (!m) {
-    m = new THREE.MeshStandardMaterial(Object.assign({ color: hex }, opts || {}));
-    m.userData.shared = true;
-    _stdCache.set(key, m);
-  }
-  return m;
-}
-const _basicCache = new Map();
-function cachedBasic(hex, opts) {
-  const key = `${hex}|${opts ? JSON.stringify(opts) : ''}`;
-  let m = _basicCache.get(key);
-  if (!m) {
-    m = new THREE.MeshBasicMaterial(Object.assign({ color: hex }, opts || {}));
-    m.userData.shared = true;
-    _basicCache.set(key, m);
-  }
-  return m;
-}
-const _makeMatCache = new Map();
-function cachedMakeMat(hex, opts) {
-  const key = `${hex}|${opts ? JSON.stringify(opts) : ''}`;
-  let m = _makeMatCache.get(key);
-  if (!m) {
-    m = makeMat(hex, opts);
-    m.userData.shared = true;
-    _makeMatCache.set(key, m);
-  }
-  return m;
-}
+export {
+  SKINS,
+  HAIRS,
+  buildNpcMeshLegacy,
+  buildSleepZzzGroup,
+  makeFace,
+  setFaceMood,
+  addHair,
+  buildNpcMeshRaw,
+  buildNpcMesh,
+  attachDriverToVehicle,
+  buildCopMesh,
+  buildCopCarMesh,
+  buildDrivableCruiser,
+  ratG,
+  ratTG,
+  ratM,
+  buildRatMesh,
+  buildBearMesh,
+  buildDeerMesh
+};
+
 function hash01(n) {
   const v = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return v - Math.floor(v);
-}
-function hashPick(arr, id, salt) {
-  return arr[Math.floor(hash01(id * 7.13 + salt * 31.7) * arr.length) % arr.length];
-}
-function boxMesh(sx, sy, sz, mat) {
-  return new THREE.Mesh(sharedBoxGeo(sx, sy, sz), mat);
 }
 
 export const CLAN_DEFS = {
@@ -131,39 +121,6 @@ export const NPC_ROSTER = [
   { name: 'JACKAL SENTRY FANG', role: 'clan', clanId: 'iron_jackals', x: 42.0, z: -38.0, yaw: -1.57, line: '"IRON JACKAL: Brickwood is Jackal territory! Take him out!"' }
 ];
 
-export function buildNpcMeshLegacy(shirtColor, pantsColor, bandanaColor = null) {
-  const root = new THREE.Group();
-  const hip = new THREE.Group();
-  hip.position.y = 0.90;
-  root.add(hip);
-  const torso = boxMesh(0.44, 0.54, 0.22, makeSharedMat(shirtColor));
-  torso.position.y = 0.27;
-  torso.castShadow = true;
-  const head = boxMesh(0.24, 0.26, 0.24, makeSharedMat(0xd99b72));
-  head.position.y = 0.68;
-  head.castShadow = true;
-  const hair = boxMesh(0.26, 0.09, 0.26, makeSharedMat(0x1c1917));
-  hair.position.y = 0.80;
-  if (bandanaColor !== null) {
-    const band = boxMesh(0.27, 0.06, 0.27, makeSharedMat(bandanaColor));
-    band.position.y = 0.75;
-    hip.add(band);
-  }
-  const armGeo = sharedBoxGeo(0.11, 0.50, 0.11);
-  const legGeo = sharedBoxGeo(0.14, 0.72, 0.14);
-  const armL = new THREE.Mesh(armGeo, makeSharedMat(shirtColor));
-  armL.position.set(-0.29, 0.26, 0);
-  const armR = new THREE.Mesh(armGeo, makeSharedMat(shirtColor));
-  armR.position.set(0.29, 0.26, 0);
-  const legL = new THREE.Mesh(legGeo, makeSharedMat(pantsColor));
-  legL.position.set(-0.12, -0.36, 0);
-  const legR = new THREE.Mesh(legGeo, makeSharedMat(pantsColor));
-  legR.position.set(0.12, -0.36, 0);
-  hip.add(torso, head, hair, armL, armR, legL, legR);
-  root.userData = { hip, torso, head, armL, armR, legL, legR };
-  return root;
-}
-
 NPC_ROSTER.push(...makeExtraRoster());
 NPC_ROSTER.push(...makeNorthernRoster());
 NPC_ROSTER.push(...makeSewerRoster());
@@ -215,19 +172,6 @@ NPC_ROSTER.forEach((def, idx) => {
     isKnockedElder: false
   });
 });
-
-export function buildSleepZzzGroup() {
-  const g = new THREE.Group();
-  const zMat = cachedBasic(0x38bdf8);
-  const z1 = boxMesh(0.18, 0.05, 0.05, zMat);
-  z1.position.set(-0.14, 0, 0);
-  const z2 = boxMesh(0.24, 0.06, 0.05, zMat);
-  z2.position.set(0.02, 0.22, 0);
-  const z3 = boxMesh(0.30, 0.07, 0.05, zMat);
-  z3.position.set(0.18, 0.48, 0);
-  g.add(z1, z2, z3);
-  return g;
-}
 
 export function damageNpcBase(npc, amount, knockYaw) {
   if (!npc || npc.asleep) return;
@@ -723,6 +667,8 @@ export function updateNPCs(dt, elapsed) {
     }
   }
   activeClanAlertText = currentClanAlert;
+
+  updateWildlife(dt, elapsed);
 }
 
 function despawnNpc(npc) {
@@ -746,13 +692,6 @@ function npcMoveBlocked(npc, nx, nz, selfIdx) {
   if (npc.sewer) return !sewerOK(nx, nz, 0.32);
   return npcBlocked(nx, nz, selfIdx);
 }
-
-export const SKINS = [0xf1c8a5, 0xe2a87e, 0xd99b72, 0xb97a57, 0x8d5a3c, 0x6b4129];
-export const HAIRS = [0x1c1917, 0x3b2a1a, 0x6b3f1d, 0xb8860b, 0xc2410c, 0x0f172a];
-const IRIS_COLORS = [0x3b2a1a, 0x1e40af, 0x166534, 0x44403c];
-const PACK_COLORS = [0x16a34a, 0xf59e0b, 0x2563eb, 0xdb2777];
-const TEEN_STYLES = ['cap', 'mohawk', 'long', 'short'];
-const ADULT_STYLES = ['short', 'short', 'long', 'bald'];
 
 export function npcHpFor(def, clan) {
   if (def.aggro === 'crackhead') return 55;
@@ -784,7 +723,7 @@ export function npcBlocked(nx, nz, selfIdx = -1) {
   const walls = npcWallBoxes();
   for (let b = 0; b < walls.length; b++) {
     const wb = walls[b];
-    if (wb.maxY <= 0.45 || wb.minY >= 1.8) continue;      
+    if (wb.maxY <= 0.45 || wb.minY >= 1.8) continue;
     if (nx + 0.4 > wb.minX && nx - 0.4 < wb.maxX && nz + 0.4 > wb.minZ && nz - 0.4 < wb.maxZ) return true;
   }
   for (let j = 0; j < npcs.length; j++) {
@@ -795,245 +734,6 @@ export function npcBlocked(nx, nz, selfIdx = -1) {
     if (dx * dx + dz * dz < 0.5184) return true;
   }
   return false;
-}
-
-export function attachDriverToVehicle(carGroup, shirtColor = 0x2563eb, pantsColor = 0x0f172a) {
-  const driver = buildNpcMeshRaw(shirtColor, pantsColor, null, { age: 'adult' });
-  driver.scale.setScalar(0.72);
-  driver.position.set(-0.4, 0.42, -0.15);
-  if (driver.userData) {
-    const u = driver.userData;
-    u.legL.rotation.x = -Math.PI / 2.2;
-    u.legR.rotation.x = -Math.PI / 2.2;
-    u.armL.rotation.x = -Math.PI / 3;
-    u.armR.rotation.x = -Math.PI / 3;
-  }
-  carGroup.add(driver);
-  return driver;
-}
-
-const faceBasicCache = new Map();
-function faceBasic(hex, transparent = false, opacity = 1) {
-  const key = hex + '|' + transparent + '|' + opacity;
-  let m = faceBasicCache.get(key);
-  if (!m) {
-    m = new THREE.MeshBasicMaterial({ color: hex, transparent, opacity });
-    m.userData.shared = true;
-    faceBasicCache.set(key, m);
-  }
-  return m;
-}
-export function makeFace(w, h, d, dir, o = {}) {
-  const C = makeFace.c || (makeFace.c = (() => {
-    const cache = {
-      white: new THREE.MeshBasicMaterial({ color: 0xffffff }),
-      mouth: new THREE.MeshBasicMaterial({ color: 0x7f1d1d }),
-      lens: new THREE.MeshBasicMaterial({ color: 0x1e293b, transparent: true, opacity: 0.45 }),
-      rim: new THREE.MeshBasicMaterial({ color: 0x111827 })
-    };
-    Object.values(cache).forEach((m) => { m.userData.shared = true; });
-    return cache;
-  })());
-  const g = new THREE.Group();
-  g.position.z = dir * (d / 2 + 0.004);
-  const B = (sx, sy, sz, m, x, y, z = 0) => {
-    const b = boxMesh(sx, sy, sz, m);
-    b.position.set(x, y, z * dir);
-    g.add(b);
-    return b;
-  };
-  const ex = w * 0.22, ey = h * 0.06, es = w * 0.2, by = ey + h * 0.17, my = -h * 0.27;
-  const irisM = faceBasic(o.iris || 0x3b2a1a);
-  const browM = faceBasic(o.brow || 0x1c1917);
-  const eyeL = B(es, es * 0.8, 0.008, C.white, -ex, ey);
-  const eyeR = B(es, es * 0.8, 0.008, C.white, ex, ey);
-  const pupL = B(es * 0.5, es * 0.62, 0.01, irisM, -ex, ey, 0.004);
-  const pupR = B(es * 0.5, es * 0.62, 0.01, irisM, ex, ey, 0.004);
-  const browL = B(w * 0.27, h * 0.055, 0.01, browM, -ex, by);
-  const browR = B(w * 0.27, h * 0.055, 0.01, browM, ex, by);
-  const skinHex = new THREE.Color(o.skin || 0xd99b72).multiplyScalar(0.82).getHex();
-  B(w * 0.1, h * 0.17, 0.035, makeSharedMat(skinHex), 0, -h * 0.05, 0.012);
-  const mouth = B(w * 0.3, h * 0.055, 0.01, C.mouth, 0, my);
-  const smileL = B(w * 0.06, h * 0.05, 0.01, C.mouth, -w * 0.17, my + h * 0.04);
-  const smileR = B(w * 0.06, h * 0.05, 0.01, C.mouth, w * 0.17, my + h * 0.04);
-  smileL.visible = smileR.visible = false;
-  if (o.age === 'elder') {
-    B(w * 0.5, h * 0.025, 0.006, faceBasic(skinHex), 0, h * 0.34, 0);
-    B(w * 0.4, h * 0.025, 0.006, faceBasic(skinHex), 0, h * 0.30, 0);
-  }
-  if (o.glasses) {
-    B(es * 1.5, es * 1.25, 0.006, C.lens, -ex, ey, 0.008);
-    B(es * 1.5, es * 1.25, 0.006, C.lens, ex, ey, 0.008);
-    B(w * 0.1, h * 0.03, 0.006, C.rim, 0, ey + 0.004, 0.008);
-  }
-  g.userData = { eyeL, eyeR, pupL, pupR, browL, browR, mouth, smileL, smileR, by, my, h, mood: '', blink: null };
-  return g;
-}
-export function setFaceMood(f, mood, blink) {
-  const u = f.userData;
-  if (u.mood === mood && u.blink === blink) return;
-  u.mood = mood; u.blink = blink;
-  const a = mood === 'angry', s = mood === 'scared';
-  u.browL.rotation.z = a ? -0.42 : s ? 0.2 : 0;
-  u.browR.rotation.z = a ? 0.42 : s ? -0.2 : 0;
-  u.browL.position.y = u.browR.position.y = u.by + (s ? u.h * 0.05 : a ? -u.h * 0.03 : 0);
-  const ey = blink ? 0.12 : (s ? 1.35 : a ? 0.8 : 1);
-  u.eyeL.scale.y = u.eyeR.scale.y = ey;
-  u.pupL.scale.y = u.pupR.scale.y = blink ? 0.1 : 1;
-  u.mouth.scale.set(a ? 0.9 : s ? 0.5 : 1, a ? 1.8 : s ? 3.4 : 1, 1);
-  u.mouth.position.y = u.my - (a ? u.h * 0.015 : 0);
-  u.smileL.visible = u.smileR.visible = (mood === 'happy');
-}
-export function addHair(head, w, h, d, dir, style, hex) {
-  const m = makeSharedMat(hex);
-  const put = (sx, sy, sz, x, y, z) => {
-    const b = boxMesh(sx, sy, sz, m);
-    b.position.set(x, y, z);
-    head.add(b);
-  };
-  if (style === 'bald') {
-    put(w * 1.04, h * 0.12, d * 0.3, 0, h * 0.18, -dir * d * 0.42);
-    return;
-  }
-  put(w * 1.08, h * 0.3, d * 1.08, 0, h * 0.42, 0);
-  if (style === 'long' || style === 'pigtails') {
-    put(w * 1.08, h * 0.95, d * 0.28, 0, -h * 0.02, -dir * d * 0.46);
-    put(w * 0.14, h * 0.8, d * 0.9, -w * 0.52, 0, 0);
-    put(w * 0.14, h * 0.8, d * 0.9, w * 0.52, 0, 0);
-  }
-  if (style === 'pigtails') {
-    put(w * 0.2, h * 0.5, w * 0.2, -w * 0.62, -h * 0.3, 0);
-    put(w * 0.2, h * 0.5, w * 0.2, w * 0.62, -h * 0.3, 0);
-  }
-  if (style === 'mohawk') put(w * 0.18, h * 0.3, d * 1.1, 0, h * 0.68, 0);
-  if (style === 'cap') {
-    const cap = boxMesh(w * 1.12, h * 0.22, d * 1.12, makeSharedMat(0xdc2626));
-    cap.position.y = h * 0.5;
-    head.add(cap);
-    const brim = boxMesh(w * 1.0, h * 0.06, d * 0.5, makeSharedMat(0xb91c1c));
-    brim.position.set(0, h * 0.42, dir * d * 0.62);
-    head.add(brim);
-  }
-}
-
-export function buildNpcMeshRaw(shirtC, pantsC, bandC, o = {}) {
-  const age = o.age || 'adult';
-  const S = { child: 0.62, teen: 0.88, adult: 1, elder: 0.95 }[age] || 1;
-  const bigHead = age === 'child' ? 1.42 : age === 'teen' ? 1.1 : 1;
-  const id = o.id || 0;
-  const skin = o.skin || SKINS[id % SKINS.length];
-  const hairHex = age === 'elder' ? 0xd1d5db : (o.hair || HAIRS[(id * 3 + 1) % HAIRS.length]);
-  const root = new THREE.Group();
-  const hip = new THREE.Group();
-  hip.position.y = 0.90;
-  root.add(hip);
-  const skinM = makeSharedMat(skin);
-  const shirtM = makeSharedMat(shirtC);
-  const pantsM = makeSharedMat(pantsC);
-  const shoeM = makeSharedMat(0x111827);
-  const bx = (sx, sy, sz, m) => boxMesh(sx, sy, sz, m);
-  const torso = bx(0.44, 0.54, 0.22, shirtM);
-  torso.position.y = 0.27;
-  torso.castShadow = true;
-  const belt = bx(0.46, 0.06, 0.24, makeSharedMat(0x1c1917));
-  belt.position.y = -0.22;
-  torso.add(belt);
-  const collar = bx(0.2, 0.05, 0.24, skinM);
-  collar.position.y = 0.28;
-  torso.add(collar);
-  const hw = 0.24, hh = 0.26, hd = 0.24;
-  const head = bx(hw, hh, hd, skinM);
-  head.castShadow = true;
-  head.scale.setScalar(bigHead);
-  head.position.y = 0.55 + (hh / 2) * bigHead;
-  const style = age === 'child' ? (id % 2 ? 'pigtails' : 'short')
-    : age === 'elder' ? (id % 3 === 0 ? 'bald' : 'short')
-    : age === 'teen' ? hashPick(TEEN_STYLES, id, 1)
-    : hashPick(ADULT_STYLES, id, 2);
-  addHair(head, hw, hh, hd, 1, style, hairHex);
-  const hasBeard = age !== 'child' && (o.beard || (id % 3 === 1 || id % 7 === 0));
-  if (hasBeard) {
-    const beardM = makeSharedMat(hairHex);
-    const chinBeard = bx(hw * 1.04, hh * 0.35, hd * 0.65, beardM);
-    chinBeard.position.set(0, -hh * 0.3, hd * 0.22);
-    head.add(chinBeard);
-    const mustache = bx(hw * 0.65, hh * 0.12, hd * 0.35, beardM);
-    mustache.position.set(0, -hh * 0.14, hd * 0.42);
-    head.add(mustache);
-  }
-  const face = makeFace(hw, hh, hd, 1, {
-    age, skin, brow: hairHex,
-    glasses: age === 'elder' && id % 2 === 0,
-    iris: hashPick(IRIS_COLORS, id, 3)
-  });
-  head.add(face);
-  if (bandC !== null && bandC !== undefined) {
-    const band = bx(hw * 1.1, hh * 0.2, hd * 1.1, makeSharedMat(bandC));
-    band.position.y = hh * 0.22;
-    head.add(band);
-  }
-  const armGeo = sharedBoxGeo(0.11, 0.50, 0.11);
-  const legGeo = sharedBoxGeo(0.14, 0.72, 0.14);
-  const mkArm = (x) => {
-    const a = new THREE.Mesh(armGeo, shirtM);
-    a.position.set(x, 0.26, 0);
-    a.castShadow = true;
-    const hand = bx(0.1, 0.1, 0.1, skinM);
-    hand.position.y = -0.28;
-    a.add(hand);
-    return a;
-  };
-  const mkLeg = (x) => {
-    const l = new THREE.Mesh(legGeo, pantsM);
-    l.position.set(x, -0.36, 0);
-    l.castShadow = true;
-    const shoe = bx(0.16, 0.08, 0.26, shoeM);
-    shoe.position.set(0, -0.34, 0.05);
-    l.add(shoe);
-    return l;
-  };
-  const armL = mkArm(-0.29), armR = mkArm(0.29), legL = mkLeg(-0.12), legR = mkLeg(0.12);
-  if (age === 'elder') {
-    hip.rotation.x = 0.16;
-    const cane = bx(0.035, 0.85, 0.035, makeSharedMat(0x78350f));
-    cane.position.set(0, -0.42, 0.12);
-    armR.add(cane);
-  }
-  if (age === 'child' || age === 'teen') {
-    const pack = bx(0.3, 0.34, 0.12, makeSharedMat(hashPick(PACK_COLORS, id, 4)));
-    pack.position.set(0, 0.3, -0.17);
-    hip.add(pack);
-  }
-  if (o.crackhead) {
-    const bag = bx(0.18, 0.24, 0.14, makeSharedMat(0xa8813f));
-    bag.position.set(0, -0.36, 0.05);
-    armL.add(bag);
-    const pipe = bx(0.03, 0.03, 0.20, makeSharedMat(0xcbd5e1));
-    pipe.position.set(0, -0.32, 0.10);
-    pipe.rotation.x = 0.5;
-    armR.add(pipe);
-    const bowl = bx(0.06, 0.06, 0.06, makeSharedMat(0x1c1917));
-    bowl.position.set(0, -0.30, 0.19);
-    armR.add(bowl);
-    const hood = bx(hw * 1.16, hh * 0.5, hd * 1.16, makeSharedMat(0x3f3f46));
-    hood.position.y = hh * 0.34;
-    head.add(hood);
-  }
-  hip.add(torso, head, armL, armR, legL, legR);
-  root.scale.setScalar(S * (o.scale || 1));
-  root.userData = { hip, torso, head, armL, armR, legL, legR, face };
-  if (o.gtFestival) hooks.decorateNpc(root, o);
-  return root;
-}
-export function buildNpcMesh(config = {}) {
-  const toHex = (c, d) => (c === undefined || c === null || c === '') ? d : (typeof c === 'number' ? c : new THREE.Color(c).getHex());
-  const band = config.bandColor ? toHex(config.bandColor, null) : null;
-  return buildNpcMeshRaw(toHex(config.shirtColor, 0x1d4ed8), toHex(config.pantsColor, 0x0b1220), band, {
-    age: config.age || 'adult',
-    id: config.id === undefined ? 1 : config.id,
-    skin: config.skin === undefined ? undefined : toHex(config.skin, undefined),
-    hair: config.hair === undefined ? undefined : toHex(config.hair, undefined)
-  });
 }
 
 export function makeExtraRoster() {
@@ -1248,9 +948,9 @@ export function updatePickpocket(dt) {
       }
       pp.prog = 0; pp.aware = 0;
     } else if (pp.prog >= 1) {
-      const mode = hooks.mpNpcLoot(n);       
+      const mode = hooks.mpNpcLoot(n);
       if (mode === 'pending') {
-        pp.prog = 0; pp.aware = 0;          
+        pp.prog = 0; pp.aware = 0;
       } else {
         const cash = lootFor(n);
         gameState.cash += cash;
@@ -1279,7 +979,7 @@ export function damageNpc(n, a, y) {
   if (!n) return;
   if (hooks.mpIsGuest()) {
     hooks.mpWorldEvent({ t: 'npc_hit', id: n.id, a, y });
-    n.stunTimer = 0.45;       
+    n.stunTimer = 0.45;
     const kf = Math.min(16, 5 + a * 0.09);
     n.kvx = (n.kvx || 0) + Math.sin(y) * kf * 0.5;
     n.kvz = (n.kvz || 0) + Math.cos(y) * kf * 0.5;
@@ -1293,83 +993,16 @@ export function damageNpc(n, a, y) {
 export const tmpV = new THREE.Vector3();
 let netCopSeq = 0, netPcarSeq = 0;
 
-export function buildCopMesh() {
-  const gp_ = levelData.params.models.npc_guard;
-  const m = buildNpcMeshRaw(colorToHex(gp_.shirtColor, 0x1d4ed8), colorToHex(gp_.pantsColor, 0x0b1220), null, { id: 900 + (netCopSeq % 50) });
-  applyModelPreset('npc_guard', m);
-  const cap = boxMesh(0.34, 0.1, 0.4, cachedStd(0x0b1220));
-  cap.position.set(0, 1.78, 0.04);
-  m.add(cap);
-  const bd = boxMesh(0.08, 0.1, 0.02, cachedBasic(0xfacc15));
-  bd.position.set(0.12, 1.3, 0.2);
-  m.add(bd);
-  if (m.userData && m.userData.armR) {
-    const gunGroup = new THREE.Group();
-    gunGroup.name = 'copPistol';
-    const barrel = boxMesh(0.06, 0.08, 0.24, makeSharedMat(0x1e293b));
-    barrel.position.set(0, -0.26, 0.10);
-    const grip = boxMesh(0.05, 0.12, 0.06, makeSharedMat(0x0f172a));
-    grip.position.set(0, -0.30, 0.03);
-    gunGroup.add(barrel, grip);
-    m.userData.armR.add(gunGroup);
-  }
-  return m;
-}
 export function makeCop(x, z) {
-  const m = buildCopMesh();
+  const m = buildCopMesh(netCopSeq);
   worldRoot.add(m);
   const c = { mesh: m, x, z, hp: 60, atk: 0, shoot: Math.random(), netId: 'cop' + (netCopSeq++) };
   m.position.set(x, computeSupportFloor(x, z, 2, 0.4), z);
   AO.cops.push(c);
   return c;
 }
-export function buildCopCarMesh() {
-  const g = new THREE.Group();
-  const dark = cachedStd(0x0b1220, { metalness: 0.7, roughness: 0.3 });
-  const wh = cachedStd(0xf1f5f9, { roughness: 0.4 });
-  const cabM = cachedStd(0x111827, { metalness: 0.9, roughness: 0.1 });
-  const tireM = cachedStd(0x111111);
-  const b = boxMesh(2, 0.75, 4.5, dark); b.position.y = 0.65; g.add(b);
-  const d = boxMesh(2.04, 0.4, 2.2, wh); d.position.set(0, 0.6, 0); g.add(d);
-  const cab = boxMesh(1.7, 0.6, 2.1, cabM); cab.position.set(0, 1.2, -0.2); g.add(cab);
-  const lr = boxMesh(0.8, 0.18, 0.35, cachedBasic(0xff1f2f));
-  const lb = boxMesh(0.8, 0.18, 0.35, cachedBasic(0x2f6bff));
-  lr.position.set(0.45, 1.58, -0.2);
-  lb.position.set(-0.45, 1.58, -0.2);
-  g.add(lr, lb);
-  const wheelGeo = sharedCylGeo(0.38, 0.38, 0.28, 14);
-  for (const sx of [-1, 1]) for (const sz of [-1.4, 1.4]) {
-    const w = new THREE.Mesh(wheelGeo, tireM);
-    w.rotation.z = Math.PI / 2;
-    w.position.set(sx * 1.02, 0.38, sz);
-    g.add(w);
-  }
-  const driver = buildCopMesh();
-  driver.scale.setScalar(0.72);
-  driver.position.set(-0.4, 0.42, -0.15);
-  if (driver.userData) {
-    driver.userData.legL.rotation.x = -Math.PI / 2.2;
-    driver.userData.legR.rotation.x = -Math.PI / 2.2;
-    driver.userData.armL.rotation.x = -Math.PI / 3;
-    driver.userData.armR.rotation.x = -Math.PI / 3;
-  }
-  g.add(driver);
-  g.rotation.order = 'YXZ';
-  return { group: g, lr, lb };
-}
-const _cylCache = new Map();
-function sharedCylGeo(rt, rb, h, seg) {
-  const key = `${rt}|${rb}|${h}|${seg}`;
-  let g = _cylCache.get(key);
-  if (!g) {
-    g = new THREE.CylinderGeometry(rt, rb, h, seg);
-    g.userData.shared = true;
-    _cylCache.set(key, g);
-  }
-  return g;
-}
 export function makeCar(x, z) {
-  const { group: g, lr, lb } = buildCopCarMesh();
+  const { group: g, lr, lb } = buildCopCarMesh(netPcarSeq);
   worldRoot.add(g);
   const car = { mesh: g, x, z, yaw: 0, sp: 0, hp: 220, lr, lb, stuck: 0, netId: 'pcar' + (netPcarSeq++) };
   AO.cars.push(car);
@@ -1388,7 +1021,7 @@ function removeCopCar(car) {
   if (i !== -1) AO.cars.splice(i, 1);
 }
 export function clearWantedLevel() {
-  if (hooks.mpIsGuest()) return;          
+  if (hooks.mpIsGuest()) return;
   AO.heat = 0;
   AO.calm = 0;
   AO.spawnT = 4;
@@ -1491,198 +1124,6 @@ function nearestJackableCar(maxDist) {
     if (d2 < bd2 && Math.abs(player.y - c.mesh.position.y) < 2.4) { bd2 = d2; best = c; }
   }
   return best;
-}
-
-function buildDrivableCruiser(x, z, yaw, y) {
-  const v = buildSportsCar({
-    name: 'POLICE CRUISER', bodyHex: 0x0b1220, accentHex: 0xf1f5f9,
-    x, y, z, yaw, isCoupe: false, isSupercar: false
-  });
-  if (v.chassis) { v.root.remove(v.chassis); freeGeo(v.chassis); }
-  for (const wp of v.wheelPivots) { v.root.remove(wp); freeGeo(wp); }
-  v.wheelPivots.length = 0;
-  v.wheelSpinners.length = 0;
-
-  const bodyM = cachedMakeMat(0x0b1220, { isCarMetal: true, metalness: 0.66, roughness: 0.34, clearcoat: 0.7, flatShading: false });
-  const panelM = cachedMakeMat(0xf1f5f9, { isCarMetal: true, metalness: 0.55, roughness: 0.36, clearcoat: 0.6, flatShading: false });
-  const carbonM = cachedMakeMat(0x0f172a, { roughness: 0.5, metalness: 0.3 });
-  const chromeM = cachedMakeMat(0xf8fafc, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.3, flatShading: false });
-  const glassM = cachedMakeMat(0x38bdf8, {
-    metalness: 0.25, roughness: 0.16, transparent: true, opacity: 0.24,
-    depthWrite: false, side: THREE.DoubleSide, flatShading: false
-  });
-  const tireM = cachedMakeMat(0x111827, { roughness: 0.85, flatShading: false });
-  const lampM = cachedMakeMat(0xfef9c3, { emissive: 0xfef08a, emissiveIntensity: 0.9 });
-  const tailM = cachedMakeMat(0xef4444, { emissive: 0xdc2626, emissiveIntensity: 0.65 });
-
-  const chassis = new THREE.Group();
-  chassis.userData.studioName = 'Cruiser chassis';
-  v.root.add(chassis);
-  const add = (sx, sy, sz, m, px, py, pz, cast = true) => {
-    const b = boxMesh(sx, sy, sz, m);
-    b.position.set(px, py, pz);
-    b.castShadow = cast;
-    b.receiveShadow = true;
-    chassis.add(b);
-    return b;
-  };
-
-  const lowerY = 0.62, lowerH = 0.54;
-  const doorFrontZ = 0.72, doorLen = 1.32;
-  add(2.04, lowerH, 1.51, bodyM, 0, lowerY, 1.475);
-  add(2.04, lowerH, 1.63, bodyM, 0, lowerY, -1.415);
-  add(1.86, 0.14, 1.32, carbonM, 0, 0.42, 0.06, false);
-  add(0.28, 0.42, 1.32, carbonM, 0, 0.56, 0.06, false);
-  add(0.12, 0.14, 2.7, carbonM, -1.04, 0.34, 0, false);
-  add(0.12, 0.14, 2.7, carbonM, 1.04, 0.34, 0, false);
-  add(0.03, 0.20, 2.9, panelM, -1.03, 0.60, -0.1, false);
-  add(0.03, 0.20, 2.9, panelM, 1.03, 0.60, -0.1, false);
-
-  const cabinH = 0.86, cabinLen = 2.5, cabinZ = -0.05;
-  const cabin = new THREE.Group();
-  cabin.userData.studioName = 'Cruiser cabin';
-  cabin.position.set(0, lowerY + lowerH / 2 + cabinH / 2 - 0.02, cabinZ);
-  const roof = boxMesh(1.74, 0.09, cabinLen, bodyM);
-  roof.position.y = cabinH / 2 - 0.045;
-  roof.castShadow = true;
-  cabin.add(roof);
-  const pillarGeo = sharedBoxGeo(0.11, cabinH - 0.08, 0.11);
-  for (const side of [-1, 1]) for (const end of [-1, 1]) {
-    const p = new THREE.Mesh(pillarGeo, bodyM);
-    p.position.set(side * 0.82, -0.02, end * (cabinLen / 2 - 0.06));
-    p.castShadow = true;
-    cabin.add(p);
-  }
-  const glassFront = new THREE.Mesh(new THREE.PlaneGeometry(1.48, cabinH * 0.74), glassM);
-  glassFront.position.set(0, -0.015, cabinLen / 2 - 0.035);
-  glassFront.rotation.x = -0.16;
-  const glassRear = new THREE.Mesh(new THREE.PlaneGeometry(1.48, cabinH * 0.68), glassM);
-  glassRear.position.set(0, -0.015, -cabinLen / 2 + 0.035);
-  glassRear.rotation.y = Math.PI;
-  cabin.add(glassFront, glassRear);
-  chassis.add(cabin);
-
-  function buildDoor(side) {
-    const pivot = new THREE.Group();
-    pivot.userData.studioName = side < 0 ? 'Left Door' : 'Right Door';
-    pivot.position.set(side * 0.96, lowerY, doorFrontZ);
-    const panel = boxMesh(0.12, lowerH, doorLen, panelM);
-    panel.position.set(0, 0, -doorLen * 0.5);
-    panel.castShadow = true;
-    const trim = boxMesh(0.125, 0.045, doorLen, carbonM);
-    trim.position.set(0, lowerH * 0.5 - 0.01, -doorLen * 0.5);
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(doorLen - 0.12, cabinH * 0.62), glassM);
-    glass.position.set(side * 0.01, lowerH * 0.5 + cabinH * 0.31, -doorLen * 0.5);
-    glass.rotation.y = side * (Math.PI / 2);
-    const handle = boxMesh(0.04, 0.045, 0.18, chromeM);
-    handle.position.set(side * 0.065, lowerH * 0.5 - 0.09, -doorLen + 0.24);
-    const badge = boxMesh(0.02, 0.16, 0.16, cachedMakeMat(0xfacc15, { metalness: 0.9, roughness: 0.25 }));
-    badge.position.set(side * 0.07, 0.02, -doorLen * 0.5);
-    const mirror = boxMesh(0.11, 0.075, 0.09, bodyM);
-    mirror.position.set(side * 0.15, lowerH * 0.5 + 0.07, -0.14);
-    pivot.add(panel, trim, glass, handle, badge, mirror);
-    chassis.add(pivot);
-    return pivot;
-  }
-  const doorL = buildDoor(-1), doorR = buildDoor(1);
-  for (const side of [-1, 1]) {
-    add(0.12, lowerH, 1.30, panelM, side * 0.96, lowerY, -1.25);
-    const rg = new THREE.Mesh(new THREE.PlaneGeometry(1.18, cabinH * 0.6), glassM);
-    rg.position.set(side * 0.97, lowerY + lowerH * 0.5 + cabinH * 0.31, -1.25);
-    rg.rotation.y = side * (Math.PI / 2);
-    chassis.add(rg);
-  }
-
-  add(1.34, 0.10, 0.36, carbonM, 0, 1.76, -0.2, false);
-  const lr = boxMesh(0.58, 0.17, 0.32, cachedBasic(0xff1f2f));
-  lr.position.set(0.33, 1.87, -0.2);
-  const lb = boxMesh(0.58, 0.17, 0.32, cachedBasic(0x2f6bff));
-  lb.position.set(-0.33, 1.87, -0.2);
-  chassis.add(lr, lb);
-  add(1.9, 0.12, 0.10, chromeM, 0, 0.58, 2.30);
-  add(0.10, 0.50, 0.10, chromeM, -0.6, 0.48, 2.30);
-  add(0.10, 0.50, 0.10, chromeM, 0.6, 0.48, 2.30);
-  add(1.42, 0.24, 0.08, carbonM, 0, 0.52, 2.24, false);
-  add(0.44, 0.14, 0.08, lampM, -0.68, 0.66, 2.24, false);
-  add(0.44, 0.14, 0.08, lampM, 0.68, 0.66, 2.24, false);
-  add(0.56, 0.14, 0.08, tailM, -0.64, 0.68, -2.24, false);
-  add(0.56, 0.14, 0.08, tailM, 0.64, 0.68, -2.24, false);
-  add(1.88, 0.22, 0.14, carbonM, 0, 0.36, -2.23, false);
-  const spot = new THREE.Mesh(sharedCylGeo(0.07, 0.09, 0.12, 10), chromeM);
-  spot.rotation.z = Math.PI / 2;
-  spot.position.set(-0.92, 1.32, 0.86);
-  chassis.add(spot);
-
-  add(1.62, 0.15, 0.42, carbonM, 0, 0.97, 0.76, false);
-  const laptop = boxMesh(0.30, 0.20, 0.04, cachedMakeMat(0x22d3ee, { emissive: 0x0891b2, emissiveIntensity: 0.8 }));
-  laptop.position.set(0.24, 1.10, 0.62);
-  laptop.rotation.x = -0.35;
-  chassis.add(laptop);
-  for (const side of [-1, 1]) {
-    const cushion = boxMesh(0.48, 0.12, 0.52, carbonM);
-    cushion.position.set(side * 0.4, 0.83, -0.26);
-    const back = boxMesh(0.48, 0.38, 0.12, carbonM);
-    back.position.set(side * 0.4, 1.07, -0.50);
-    chassis.add(cushion, back);
-  }
-  const benchC = boxMesh(1.32, 0.12, 0.5, carbonM);
-  benchC.position.set(0, 0.83, -0.86);
-  const benchB = boxMesh(1.32, 0.38, 0.12, carbonM);
-  benchB.position.set(0, 1.07, -1.08);
-  chassis.add(benchC, benchB);
-
-  const steer = new THREE.Group();
-  steer.userData.studioName = 'Steering assembly';
-  steer.position.set(-0.42, 1.14, 0.54);
-  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.035, 8, 20), carbonM);
-  steer.add(wheelRim);
-  const hub = new THREE.Mesh(sharedCylGeo(0.055, 0.055, 0.09, 8), chromeM);
-  hub.rotation.x = Math.PI / 2;
-  steer.add(hub);
-  for (let s = 0; s < 3; s++) {
-    const bar = boxMesh(0.035, 0.22, 0.035, chromeM);
-    bar.rotation.z = s * Math.PI * 2 / 3;
-    steer.add(bar);
-  }
-  chassis.add(steer);
-
-  const tireGeo = sharedCylGeo(0.38, 0.38, 0.28, 18);
-  const rimGeo = sharedCylGeo(0.24, 0.24, 0.295, 14);
-  [[-0.98, 0.38, 1.38], [0.98, 0.38, 1.38], [-0.98, 0.38, -1.38], [0.98, 0.38, -1.38]]
-    .forEach(([wx, wy, wz], idx) => {
-      const steerPivot = new THREE.Group();
-      steerPivot.userData.studioName = `${idx < 2 ? 'Front' : 'Rear'} ${idx % 2 === 0 ? 'left' : 'right'} wheel`;
-      steerPivot.position.set(wx, wy, wz);
-      const spin = new THREE.Group();
-      const tire = new THREE.Mesh(tireGeo, tireM);
-      tire.rotation.z = Math.PI / 2;
-      tire.castShadow = true;
-      const rim = new THREE.Mesh(rimGeo, chromeM);
-      rim.rotation.z = Math.PI / 2;
-      spin.add(tire, rim);
-      steerPivot.add(spin);
-      v.root.add(steerPivot);
-      v.wheelPivots.push(steerPivot);
-      v.wheelSpinners.push(spin);
-    });
-
-  const flameL = new THREE.Group(); flameL.visible = false; flameL.position.set(-0.52, 0.34, -2.35);
-  const flameR = new THREE.Group(); flameR.visible = false; flameR.position.set(0.52, 0.34, -2.35);
-  chassis.add(flameL, flameR);
-
-  v.chassis = chassis;
-  v.doorLeftPivot = doorL;
-  v.doorRightPivot = doorR;
-  v.steeringPivot = steer;
-  v.flameL = flameL;
-  v.flameR = flameR;
-  v.windowMaterial = glassM;
-  v.lr = lr;
-  v.lb = lb;
-  v.isPolice = true;
-  v.name = 'POLICE CRUISER';
-  v.root.userData.studioName = 'POLICE CRUISER';
-  return v;
 }
 
 function carjackCopCar(car) {
@@ -1938,19 +1379,13 @@ export function copFrame(dt, t) {
 }
 
 export const rats = [];
-export const ratG = sharedBoxGeo(0.22, 0.16, 0.5);
-export const ratTG = sharedBoxGeo(0.03, 0.03, 0.35);
-export const ratM = cachedStd(0x3b332c, { roughness: 1 });
 export let ratHit = 0;
 
 export function buildSewerRats() {
   [[-110, -30], [-70, -30], [-20, -30], [34, -30], [100, -30], [20, -50], [20, -10], [20, 50], [20, 85], [0, 24]]
     .forEach((q, i) => {
       if (!sewerOK(q[0], q[1], 0.3)) return;
-      const m = new THREE.Mesh(ratG, ratM);
-      const tl = new THREE.Mesh(ratTG, ratM);
-      tl.position.z = -0.38;
-      m.add(tl);
+      const m = buildRatMesh();
       m.position.set(q[0], SFY + 0.1, q[1]);
       worldRoot.add(m);
       rats.push({ mesh: m, x: q[0], z: q[1], hx: q[0], hz: q[1], bite: 0, ph: i * 1.7, dead: false });
@@ -2023,6 +1458,920 @@ export function ratFrame(dt, t) {
       killRat(r, hitW ? hitW.by : undefined);
       hooks.mpWorldEvent({ t: 'rat_dead', i: ri });
     }
+  }
+}
+
+// ============================================================================
+// FROSTPINE WILDLIFE (BEARS & DEER HERDS)
+// ============================================================================
+
+export const bears = [];
+export const deer = [];
+export const deerHerds = [];
+
+const FROSTPINE_BOUNDS = { minX: -700, maxX: -50, minZ: 109, maxZ: 319 };
+const BEAR_ZONE = { minX: -580, maxX: -120, minZ: 135, maxZ: 300, minH: 6.0, maxH: 28.0 };
+const DEER_ZONE = { minX: -480, maxX: -75, minZ: 118, maxZ: 260, minH: 1.2, maxH: 16.0 };
+
+function distToSegment2D(px, pz, ax, az, bx, bz) {
+  const vx = bx - ax, vz = bz - az;
+  const wx = px - ax, wz = pz - az;
+  const len2 = vx * vx + vz * vz;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, (wx * vx + wz * vz) / len2)) : 0;
+  const cx = ax + t * vx, cz = az + t * vz;
+  return Math.hypot(px - cx, pz - cz);
+}
+
+function terrainSlopeGradient(x, z, step = 1.2) {
+  const hL = terrainH(x - step, z);
+  const hR = terrainH(x + step, z);
+  const hD = terrainH(x, z - step);
+  const hU = terrainH(x, z + step);
+  if (!Number.isFinite(hL) || !Number.isFinite(hR) || !Number.isFinite(hD) || !Number.isFinite(hU)) {
+    return 99;
+  }
+  const gx = (hR - hL) / (2 * step);
+  const gz = (hU - hD) / (2 * step);
+  return Math.hypot(gx, gz);
+}
+
+function isFrostpineExcluded(x, z, h = terrainH(x, z)) {
+  if (!Number.isFinite(h)) return true;
+
+  // Sunset Cove / ocean water exclusion
+  if (h <= 0.3 || (x < -375 && h <= 0.85)) return true;
+
+  // Alpine tree line exclusion
+  if (h >= 28.0) return true;
+
+  // Mountain peak / summit crater around [-390, 250] (~55 unit radius)
+  const pdx = x - (-390), pdz = z - 250;
+  if (pdx * pdx + pdz * pdz < 55 * 55) return true;
+
+  // Frostpine Lodge [-70, 139] & Trailhead / Parking [-66, 136]
+  const ldx = x - (-70), ldz = z - 139;
+  if (ldx * ldx + ldz * ldz < 16 * 16) return true;
+  const tdx = x - (-66), tdz = z - 136;
+  if (tdx * tdx + tdz * tdz < 15 * 15) return true;
+
+  // Frostpine Park Spur road ([-26, 198] to [-66, 136])
+  if (distToSegment2D(x, z, -26, 198, -66, 136) < 7.5) return true;
+
+  // Frostpine Trail ([-66, 136] to [-340, 212])
+  if (distToSegment2D(x, z, -66, 136, -340, 212) < 5.5) return true;
+
+  return false;
+}
+
+function wildlifeBlocked(x, z, radius = 0.55) {
+  if (x < FROSTPINE_BOUNDS.minX + 4 || x > FROSTPINE_BOUNDS.maxX - 4 ||
+      z < FROSTPINE_BOUNDS.minZ + 4 || z > FROSTPINE_BOUNDS.maxZ - 4) {
+    return true;
+  }
+  const h = terrainH(x, z);
+  if (isFrostpineExcluded(x, z, h)) return true;
+
+  const walls = npcWallBoxes();
+  for (let i = 0; i < walls.length; i++) {
+    const wb = walls[i];
+    if (x + radius > wb.minX && x - radius < wb.maxX && z + radius > wb.minZ && z - radius < wb.maxZ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function alignAnimalToTerrain(animal, dt) {
+  const h = terrainH(animal.x, animal.z);
+  if (Number.isFinite(h)) animal.y = h;
+
+  const fx = Math.sin(animal.yaw), fz = Math.cos(animal.yaw);
+  const rx = Math.cos(animal.yaw), rz = -Math.sin(animal.yaw);
+  const probe = animal.kind === 'bear' ? 0.85 : 0.72;
+  const sideProbe = animal.kind === 'bear' ? 0.50 : 0.36;
+
+  const hF = terrainH(animal.x + fx * probe, animal.z + fz * probe);
+  const hB = terrainH(animal.x - fx * probe, animal.z - fz * probe);
+  const hL = terrainH(animal.x + rx * sideProbe, animal.z + rz * sideProbe);
+  const hR = terrainH(animal.x - rx * sideProbe, animal.z - rz * sideProbe);
+
+  const targetPitch = Number.isFinite(hF) && Number.isFinite(hB)
+    ? Math.max(-0.62, Math.min(0.62, -Math.atan2(hF - hB, probe * 2)))
+    : 0;
+  const targetRoll = Number.isFinite(hL) && Number.isFinite(hR)
+    ? Math.max(-0.42, Math.min(0.42, Math.atan2(hL - hR, sideProbe * 2)))
+    : 0;
+
+  const blend = Math.min(1, dt * 8.5);
+  animal.pitch += (targetPitch - animal.pitch) * blend;
+  animal.roll += (targetRoll - animal.roll) * blend;
+
+  if (animal.mesh) {
+    animal.mesh.position.set(animal.x, animal.y + (animal.bounceY || 0), animal.z);
+    animal.mesh.rotation.order = 'YXZ';
+    animal.mesh.rotation.y = animal.yaw;
+    animal.mesh.rotation.x = animal.pitch + (animal.extraPitch || 0);
+    animal.mesh.rotation.z = animal.roll + (animal.extraRoll || 0);
+  }
+}
+
+function animateQuadruped(animal, moveSpeed, dt, elapsed) {
+  const u = animal.mesh && animal.mesh.userData;
+  if (!u || !u.legFL) return;
+
+  const isBear = animal.kind === 'bear';
+  const sprintThresh = isBear ? 4.4 : 4.8;
+  const bounding = moveSpeed >= sprintThresh;
+
+  if (moveSpeed > 0.05) {
+    const rate = bounding ? (isBear ? 11.5 : 14.5) : (isBear ? 5.6 : 7.4);
+    animal.walkCycle += dt * rate;
+    const amp = bounding ? (isBear ? 0.72 : 0.88) : (isBear ? 0.44 : 0.52);
+
+    if (bounding) {
+      // Gallop / bound gait
+      const fSw = Math.sin(animal.walkCycle) * amp;
+      const bSw = Math.sin(animal.walkCycle - 0.85) * amp * 1.05;
+      u.legFL.rotation.x = fSw;
+      u.legFR.rotation.x = fSw * 0.92;
+      u.legBL.rotation.x = bSw;
+      u.legBR.rotation.x = bSw * 0.92;
+      animal.bounceY = Math.max(0, Math.sin(animal.walkCycle * 2)) * (isBear ? 0.07 : 0.14);
+      if (u.hip) u.hip.rotation.z = Math.sin(animal.walkCycle) * 0.04;
+    } else {
+      // Diagonal quadruped walk
+      const sw = Math.sin(animal.walkCycle) * amp;
+      u.legFL.rotation.x = sw;
+      u.legBR.rotation.x = sw;
+      u.legFR.rotation.x = -sw;
+      u.legBL.rotation.x = -sw;
+      animal.bounceY = Math.abs(Math.sin(animal.walkCycle)) * (isBear ? 0.025 : 0.03);
+      if (u.hip) u.hip.rotation.z = Math.sin(animal.walkCycle) * (isBear ? 0.045 : 0.02);
+    }
+  } else {
+    animal.bounceY = 0;
+    const relax = Math.min(1, dt * 10);
+    u.legFL.rotation.x += (0 - u.legFL.rotation.x) * relax;
+    u.legFR.rotation.x += (0 - u.legFR.rotation.x) * relax;
+    u.legBL.rotation.x += (0 - u.legBL.rotation.x) * relax;
+    u.legBR.rotation.x += (0 - u.legBR.rotation.x) * relax;
+    if (u.hip) u.hip.rotation.z += (0 - u.hip.rotation.z) * relax;
+  }
+
+  // Neck, head & tail secondary animation
+  let targetNeckX = 0;
+  let targetHeadX = 0;
+  let targetHeadY = 0;
+  let targetTailX = 0;
+
+  if (animal.kind === 'bear') {
+    if (animal.state === 'eat_deer') {
+      targetNeckX = 0.56;
+      targetHeadX = 0.34 + Math.sin(elapsed * 9.0 + animal.id) * 0.14;
+      targetHeadY = Math.sin(elapsed * 4.5 + animal.id) * 0.16;
+    } else if (animal.state === 'warn') {
+      targetNeckX = 0.24;
+      targetHeadY = Math.sin(elapsed * 3.8 + animal.id) * 0.28;
+    } else if (animal.state === 'chase' || animal.state === 'hunt_deer') {
+      targetNeckX = 0.30;
+      targetHeadX = -0.12;
+    } else {
+      targetNeckX = 0.08 + Math.sin(elapsed * 1.4 + animal.id) * 0.05;
+      targetHeadY = Math.sin(elapsed * 0.9 + animal.id * 1.7) * 0.18;
+    }
+  } else {
+    // Deer
+    if (animal.state === 'flee') {
+      targetNeckX = -0.14;
+      targetTailX = 1.15; // Raised white flag tail when spooked
+    } else if (animal.state === 'graze') {
+      targetNeckX = 0.92;
+      targetHeadX = 0.32 + Math.sin(elapsed * 6.5 + animal.id) * 0.08;
+      targetHeadY = Math.sin(elapsed * 1.8 + animal.id) * 0.14;
+      targetTailX = Math.sin(elapsed * 3.0 + animal.id) * 0.12;
+    } else {
+      targetNeckX = 0.05;
+      targetHeadY = Math.sin(elapsed * 1.5 + animal.id * 2.1) * 0.25;
+      targetTailX = Math.sin(elapsed * 2.2 + animal.id) * 0.10;
+    }
+  }
+
+  const nBlend = Math.min(1, dt * 6.5);
+  if (u.neck) u.neck.rotation.x += (targetNeckX - u.neck.rotation.x) * nBlend;
+  if (u.head) {
+    u.head.rotation.x += (targetHeadX - u.head.rotation.x) * nBlend;
+    u.head.rotation.y += (targetHeadY - u.head.rotation.y) * nBlend;
+  }
+  if (u.tail) u.tail.rotation.x += (targetTailX - u.tail.rotation.x) * nBlend;
+}
+
+let _wildlifeInitialized = false;
+function ensureWildlifeInit() {
+  if (_wildlifeInitialized) return;
+  _wildlifeInitialized = true;
+
+  // 1. Spawn 6 solitary / widely spaced bears on steeper mid-to-upper pine slopes
+  const bearVariants = ['grizzly', 'black', 'grizzly', 'kermode', 'grizzly', 'black'];
+  const TARGET_BEARS = 6;
+  let attempts = 0;
+  while (bears.length < TARGET_BEARS && attempts < 1400) {
+    attempts++;
+    const rx = BEAR_ZONE.minX + hash01(attempts * 13.7 + 1.1) * (BEAR_ZONE.maxX - BEAR_ZONE.minX);
+    const rz = BEAR_ZONE.minZ + hash01(attempts * 29.3 + 4.7) * (BEAR_ZONE.maxZ - BEAR_ZONE.minZ);
+    const h = terrainH(rx, rz);
+    if (!Number.isFinite(h) || h < BEAR_ZONE.minH || h > BEAR_ZONE.maxH) continue;
+    if (wildlifeBlocked(rx, rz, 0.9)) continue;
+
+    // Enforce wide territorial spacing (>= 58 units between bears)
+    let tooClose = false;
+    for (let i = 0; i < bears.length; i++) {
+      const dx = bears[i].homeX - rx, dz = bears[i].homeZ - rz;
+      if (dx * dx + dz * dz < 58 * 58) { tooClose = true; break; }
+    }
+    if (tooClose) continue;
+
+    const idx = bears.length;
+    const variant = bearVariants[idx % bearVariants.length];
+    bears.push({
+      id: idx,
+      kind: 'bear',
+      name: variant === 'black' ? 'BLACK BEAR' : variant === 'kermode' ? 'SPIRIT BEAR' : 'GRIZZLY BEAR',
+      variant,
+      scale: 0.96 + hash01(idx * 9.2 + 3.1) * 0.16,
+      homeX: rx,
+      homeZ: rz,
+      x: rx,
+      y: h,
+      z: rz,
+      yaw: hash01(idx * 5.4) * Math.PI * 2,
+      pitch: 0,
+      roll: 0,
+      extraPitch: 0,
+      extraRoll: 0,
+      bounceY: 0,
+      state: 'roam',
+      hp: 260,
+      maxHp: 260,
+      agitation: 0,
+      ignoreCool: 0,
+      warnFeedCool: 0,
+      attackCooldown: 0,
+      huntCooldown: 20 + idx * 9,
+      eatTimer: 0,
+      targetDeer: null,
+      wanderX: rx,
+      wanderZ: rz,
+      turnTimer: 2 + hash01(idx * 3.1) * 4,
+      walkCycle: hash01(idx * 7.7) * 6,
+      stunTimer: 0,
+      deadTimer: 0,
+      mesh: null,
+      spawned: false
+    });
+  }
+
+  // 2. Spawn 5 deer herds (each 2–4 deer) in lower forested clearings, meadows & gentle slopes
+  const TARGET_HERDS = 5;
+  let herdAttempts = 0;
+  while (deerHerds.length < TARGET_HERDS && herdAttempts < 1600) {
+    herdAttempts++;
+    const hx = DEER_ZONE.minX + hash01(herdAttempts * 17.3 + 8.2) * (DEER_ZONE.maxX - DEER_ZONE.minX);
+    const hz = DEER_ZONE.minZ + hash01(herdAttempts * 31.9 + 2.6) * (DEER_ZONE.maxZ - DEER_ZONE.minZ);
+    const h = terrainH(hx, hz);
+    if (!Number.isFinite(h) || h < DEER_ZONE.minH || h > DEER_ZONE.maxH) continue;
+    if (wildlifeBlocked(hx, hz, 0.65)) continue;
+
+    // Avoid steep cliffs via nearby terrainH slope gradient check
+    if (terrainSlopeGradient(hx, hz, 1.5) > 0.44) continue;
+
+    // Space herds out across the meadows (>= 50 units apart)
+    let herdTooClose = false;
+    for (let i = 0; i < deerHerds.length; i++) {
+      const dx = deerHerds[i].homeX - hx, dz = deerHerds[i].homeZ - hz;
+      if (dx * dx + dz * dz < 50 * 50) { herdTooClose = true; break; }
+    }
+    if (herdTooClose) continue;
+
+    const herdIdx = deerHerds.length;
+    const herdSize = 2 + Math.floor(hash01(herdIdx * 11.3 + 5.9) * 3); // 2 to 4 deer
+    const herd = {
+      id: herdIdx,
+      homeX: hx,
+      homeZ: hz,
+      anchorX: hx,
+      anchorZ: hz,
+      wanderTimer: 4 + hash01(herdIdx * 4.1) * 5,
+      spookTimer: 0,
+      threatX: hx,
+      threatZ: hz,
+      members: []
+    };
+    deerHerds.push(herd);
+
+    const species = herdIdx % 3 === 1 ? 'mule' : 'whitetail';
+    for (let m = 0; m < herdSize; m++) {
+      const variant = m === 0 ? 'buck' : (m === 3 ? 'fawn' : 'doe');
+      const ang = (m / herdSize) * Math.PI * 2 + hash01(herdIdx * 10 + m) * 0.8;
+      const rad = 2.0 + hash01(herdIdx * 20 + m) * 4.5;
+      let dx = hx + Math.cos(ang) * rad;
+      let dz = hz + Math.sin(ang) * rad;
+      let dh = terrainH(dx, dz);
+      if (!Number.isFinite(dh) || dh < DEER_ZONE.minH || dh > DEER_ZONE.maxH || wildlifeBlocked(dx, dz, 0.5)) {
+        dx = hx;
+        dz = hz;
+        dh = h;
+      }
+
+      const dObj = {
+        id: deer.length,
+        kind: 'deer',
+        name: variant === 'buck' ? 'WHITETAIL BUCK' : variant === 'fawn' ? 'DEER FAWN' : 'WHITETAIL DOE',
+        variant,
+        species,
+        herd,
+        homeX: dx,
+        homeZ: dz,
+        x: dx,
+        y: dh,
+        z: dz,
+        yaw: hash01(deer.length * 6.3) * Math.PI * 2,
+        pitch: 0,
+        roll: 0,
+        extraPitch: 0,
+        extraRoll: 0,
+        bounceY: 0,
+        state: m % 2 === 0 ? 'graze' : 'move',
+        stateTimer: 2 + hash01(deer.length * 3.7) * 5,
+        goalX: dx,
+        goalZ: dz,
+        hp: variant === 'fawn' ? 35 : 65,
+        maxHp: variant === 'fawn' ? 35 : 65,
+        walkCycle: hash01(deer.length * 8.1) * 6,
+        deadTimer: 0,
+        mesh: null,
+        spawned: false
+      };
+      deer.push(dObj);
+      herd.members.push(dObj);
+    }
+  }
+}
+
+function despawnAnimal(animal) {
+  if (animal.mesh) {
+    worldRoot.remove(animal.mesh);
+    freeGeo(animal.mesh);
+    animal.mesh = null;
+  }
+  animal.spawned = false;
+}
+
+function steerAnimalStep(animal, targetYaw, speed, dt, minH, maxH, maxSlope = 0.95) {
+  if (speed <= 0) return false;
+  // Smooth turn toward targetYaw
+  let dy = targetYaw - animal.yaw;
+  dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  const turnRate = speed > 4.5 ? 5.2 : 3.0;
+  animal.yaw += Math.max(-turnRate * dt, Math.min(turnRate * dt, dy));
+
+  const tryAngles = [0, 0.45, -0.45, 0.95, -0.95, 1.55, -1.55, Math.PI];
+  for (let a = 0; a < tryAngles.length; a++) {
+    const yawTest = animal.yaw + tryAngles[a];
+    const nx = animal.x + Math.sin(yawTest) * speed * dt;
+    const nz = animal.z + Math.cos(yawTest) * speed * dt;
+    const nh = terrainH(nx, nz);
+    if (!Number.isFinite(nh) || nh < minH || nh > maxH) continue;
+    if (wildlifeBlocked(nx, nz, animal.kind === 'bear' ? 0.7 : 0.45)) continue;
+    if (maxSlope < 0.9 && terrainSlopeGradient(nx, nz, 1.2) > maxSlope) continue;
+
+    animal.yaw = yawTest;
+    animal.x = nx;
+    animal.z = nz;
+    return true;
+  }
+  // Boxed in: turn around gradually
+  animal.yaw += Math.PI * 0.5 * dt;
+  return false;
+}
+
+function damageWildlife(animal, amount, knockYaw) {
+  if (!animal || animal.state === 'dead') return;
+  sfx.hit();
+  spawnParticles(animal.x, animal.y + 0.85, animal.z, 0xdc2626, 7, 4.5);
+  animal.hp = Math.max(0, animal.hp - amount);
+
+  if (animal.kind === 'bear') {
+    animal.agitation = 1.0;
+    animal.ignoreCool = 0;
+    if (animal.hp <= 0) {
+      animal.state = 'dead';
+      animal.deadTimer = 45;
+      animal.extraRoll = Math.PI / 2;
+      pushFeed(`${animal.name} WAS TAKEN DOWN!`, 'border-l-amber-400');
+    } else {
+      animal.state = 'chase';
+      animal.stunTimer = 0.25;
+      pushFeed(`YOU PROVOKED THE ${animal.name}! IT'S CHARGING!`, 'border-l-rose-500');
+    }
+  } else if (animal.kind === 'deer') {
+    if (animal.hp <= 0) {
+      animal.state = 'dead';
+      animal.deadTimer = 40;
+      animal.extraRoll = Math.PI / 2;
+      pushFeed(`${animal.name} COLLAPSED!`, 'border-l-amber-400');
+    }
+    if (animal.herd) {
+      animal.herd.spookTimer = 6.5;
+      animal.herd.threatX = animal.x - Math.sin(knockYaw) * 4;
+      animal.herd.threatZ = animal.z - Math.cos(knockYaw) * 4;
+    }
+  }
+}
+
+let _lastTrackPlayerX = null;
+let _lastTrackPlayerZ = null;
+let _trackedPlayerSpeed = 0;
+
+export function updateWildlife(dt, elapsed) {
+  ensureWildlifeInit();
+
+  const SPAWN_DIST = 120;
+  const DESPAWN_DIST = 165;
+  const targets = fillTargets('all');
+  const localTgt = targets[0];
+
+  // Track local player movement speed accurately for bear stealth/agitation checks
+  if (localTgt) {
+    if (_lastTrackPlayerX !== null && dt > 0.0001) {
+      const moved = Math.hypot(localTgt.x - _lastTrackPlayerX, localTgt.z - _lastTrackPlayerZ);
+      const instSpeed = moved / dt;
+      _trackedPlayerSpeed += (instSpeed - _trackedPlayerSpeed) * Math.min(1, dt * 10);
+    }
+    _lastTrackPlayerX = localTgt.x;
+    _lastTrackPlayerZ = localTgt.z;
+  }
+
+  // Handle player melee & hotdog projectile hits against wildlife
+  const meleeActive = player.attackTimer > 0 && !player._wildlifeHit
+    && (1 - player.attackTimer / player.attackDuration) >= 0.35;
+  const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
+  const wDef = RIGHT_WEAPONS[gameState.activeRightWeapon] || { damage: 18 };
+
+  if (player.attackTimer <= 0) player._wildlifeHit = false;
+
+  // --- 1. UPDATE DEER HERDS ---
+  for (let hi = 0; hi < deerHerds.length; hi++) {
+    const herd = deerHerds[hi];
+    if (herd.spookTimer > 0) herd.spookTimer -= dt;
+
+    // Periodically pick a new meadow grazing spot near herd home
+    herd.wanderTimer -= dt;
+    if (herd.wanderTimer <= 0 && herd.spookTimer <= 0) {
+      herd.wanderTimer = 7 + Math.random() * 7;
+      for (let tries = 0; tries < 8; tries++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 6 + Math.random() * 18;
+        const cx = herd.homeX + Math.cos(a) * r;
+        const cz = herd.homeZ + Math.sin(a) * r;
+        const ch = terrainH(cx, cz);
+        if (Number.isFinite(ch) && ch >= DEER_ZONE.minH && ch <= DEER_ZONE.maxH &&
+            !wildlifeBlocked(cx, cz, 0.8) && terrainSlopeGradient(cx, cz, 1.4) <= 0.45) {
+          herd.anchorX = cx;
+          herd.anchorZ = cz;
+          break;
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < deer.length; i++) {
+    const d = deer[i];
+    const { tgt, dist: distToPlayer } = nearestTo(d.x, d.z);
+
+    // Streaming spawn / despawn
+    if (!d.spawned && distToPlayer < SPAWN_DIST) {
+      d.y = terrainH(d.x, d.z);
+      if (!Number.isFinite(d.y)) d.y = 2.0;
+      d.mesh = buildDeerMesh({ id: d.id, variant: d.variant, species: d.species });
+      worldRoot.add(d.mesh);
+      d.spawned = true;
+      alignAnimalToTerrain(d, 1);
+    } else if (d.spawned && distToPlayer > DESPAWN_DIST) {
+      despawnAnimal(d);
+      continue;
+    }
+
+    if (d.state === 'dead') {
+      d.deadTimer -= dt;
+      if (d.spawned) alignAnimalToTerrain(d, dt);
+      if (d.deadTimer <= 0) {
+        // Respawn deer cleanly at herd meadow
+        d.state = 'graze';
+        d.hp = d.maxHp;
+        d.extraPitch = 0;
+        d.extraRoll = 0;
+        d.x = d.herd.anchorX + (Math.random() - 0.5) * 5;
+        d.z = d.herd.anchorZ + (Math.random() - 0.5) * 5;
+        d.y = terrainH(d.x, d.z);
+      }
+      continue;
+    }
+
+    // Check melee/projectile hits on spawned deer
+    if (d.spawned) {
+      if (meleeActive && distToPlayer < 2.6 && Math.abs(player.y - d.y) < 2.2) {
+        const dx = d.x - player.x, dz = d.z - player.z;
+        if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
+          player._wildlifeHit = true;
+          damageWildlife(d, wDef.damage, player.yaw);
+        }
+      }
+      for (let wi = 0; wi < projectileWieners.length; wi++) {
+        const w = projectileWieners[wi];
+        if (w.deerHit) continue;
+        const wdx = w.x - d.x, wdz = w.z - d.z;
+        if (wdx * wdx + wdz * wdz < 0.85 && Math.abs(w.y - (d.y + 0.8)) < 1.2) {
+          w.deerHit = 1;
+          damageWildlife(d, RIGHT_WEAPONS.hotdog_shooter.damage, Math.atan2(w.vx || 0, w.vz || 1));
+          break;
+        }
+      }
+    }
+
+    if (!d.spawned) continue;
+
+    // Threat detection: Player or Bear within 22 units
+    let threatDist = Infinity;
+    let threatX = 0, threatZ = 0;
+
+    if (distToPlayer < 22.0 && Math.abs(tgt.y - d.y) < 6.0) {
+      threatDist = distToPlayer;
+      threatX = tgt.x;
+      threatZ = tgt.z;
+    }
+    for (let bi = 0; bi < bears.length; bi++) {
+      const b = bears[bi];
+      if (b.state === 'dead') continue;
+      const bd = Math.hypot(b.x - d.x, b.z - d.z);
+      if (bd < 22.0 && bd < threatDist) {
+        threatDist = bd;
+        threatX = b.x;
+        threatZ = b.z;
+      }
+    }
+
+    const herd = d.herd;
+    if (threatDist < 22.0) {
+      d.state = 'flee';
+      d.stateTimer = 4.5;
+      herd.spookTimer = 4.5;
+      herd.threatX = threatX;
+      herd.threatZ = threatZ;
+    } else if (herd.spookTimer > 0 && d.state !== 'flee') {
+      d.state = 'flee';
+      d.stateTimer = herd.spookTimer;
+      threatX = herd.threatX;
+      threatZ = herd.threatZ;
+    }
+
+    let moveSpeed = 0;
+
+    if (d.state === 'flee') {
+      d.stateTimer -= dt;
+      const awayX = d.x - (threatDist < 22.0 ? threatX : herd.threatX);
+      const awayZ = d.z - (threatDist < 22.0 ? threatZ : herd.threatZ);
+      let fleeYaw = Math.atan2(awayX, awayZ);
+
+      // Keep fleeing herd loosely aligned and pulled gently back if straying too far from meadow
+      const hdx = herd.homeX - d.x, hdz = herd.homeZ - d.z;
+      const homeDist = Math.hypot(hdx, hdz);
+      if (homeDist > 55) {
+        const toHomeYaw = Math.atan2(hdx, hdz);
+        fleeYaw = Math.atan2(
+          Math.sin(fleeYaw) * 0.45 + Math.sin(toHomeYaw) * 0.55,
+          Math.cos(fleeYaw) * 0.45 + Math.cos(toHomeYaw) * 0.55
+        );
+      }
+
+      moveSpeed = d.variant === 'fawn' ? 6.8 : 7.5;
+      steerAnimalStep(d, fleeYaw, moveSpeed, dt, DEER_ZONE.minH, DEER_ZONE.maxH + 3.0, 0.62);
+
+      if (d.stateTimer <= 0 && threatDist >= 24.0) {
+        d.state = 'graze';
+        d.stateTimer = 3.0 + Math.random() * 4.0;
+        herd.anchorX = d.x;
+        herd.anchorZ = d.z;
+      }
+    } else {
+      // Loose herd cohesion + grazing behavior
+      const toAnchorX = herd.anchorX - d.x;
+      const toAnchorZ = herd.anchorZ - d.z;
+      const distAnchor = Math.hypot(toAnchorX, toAnchorZ);
+
+      // Soft separation from nearby herd members so they don't overlap
+      let sepX = 0, sepZ = 0;
+      for (let m = 0; m < herd.members.length; m++) {
+        const mate = herd.members[m];
+        if (mate === d || mate.state === 'dead') continue;
+        const sx = d.x - mate.x, sz = d.z - mate.z;
+        const sd = Math.hypot(sx, sz);
+        if (sd > 0.01 && sd < 2.2) {
+          sepX += (sx / sd) * (2.2 - sd);
+          sepZ += (sz / sd) * (2.2 - sd);
+        }
+      }
+
+      d.stateTimer -= dt;
+      if (distAnchor > 9.5) {
+        d.state = 'move';
+        d.goalX = herd.anchorX + (Math.random() - 0.5) * 5;
+        d.goalZ = herd.anchorZ + (Math.random() - 0.5) * 5;
+        d.stateTimer = 3.5;
+      } else if (d.stateTimer <= 0) {
+        if (d.state === 'graze') {
+          d.state = 'move';
+          d.stateTimer = 2.2 + Math.random() * 3.0;
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 1.5 + Math.random() * 5.5;
+          d.goalX = herd.anchorX + Math.cos(ang) * rad;
+          d.goalZ = herd.anchorZ + Math.sin(ang) * rad;
+        } else {
+          d.state = 'graze';
+          d.stateTimer = 3.5 + Math.random() * 5.0;
+        }
+      }
+
+      if (d.state === 'move' || Math.hypot(sepX, sepZ) > 0.35) {
+        const gx = (d.goalX - d.x) + sepX * 2.2;
+        const gz = (d.goalZ - d.z) + sepZ * 2.2;
+        if (Math.hypot(gx, gz) > 0.55) {
+          moveSpeed = 1.65;
+          steerAnimalStep(d, Math.atan2(gx, gz), moveSpeed, dt, DEER_ZONE.minH, DEER_ZONE.maxH, 0.48);
+        } else {
+          d.state = 'graze';
+          d.stateTimer = 3.0 + Math.random() * 4.0;
+        }
+      }
+    }
+
+    animateQuadruped(d, moveSpeed, dt, elapsed);
+    alignAnimalToTerrain(d, dt);
+  }
+
+  // --- 2. UPDATE BEARS ---
+  for (let i = 0; i < bears.length; i++) {
+    const b = bears[i];
+    const { tgt, dist: distToPlayer } = nearestTo(b.x, b.z);
+
+    // Streaming spawn / despawn
+    if (!b.spawned && distToPlayer < SPAWN_DIST) {
+      b.y = terrainH(b.x, b.z);
+      if (!Number.isFinite(b.y)) b.y = 8.0;
+      b.mesh = buildBearMesh({ id: b.id, variant: b.variant, scale: b.scale });
+      worldRoot.add(b.mesh);
+      b.spawned = true;
+      alignAnimalToTerrain(b, 1);
+    } else if (b.spawned && distToPlayer > DESPAWN_DIST) {
+      despawnAnimal(b);
+      continue;
+    }
+
+    if (b.state === 'dead') {
+      b.deadTimer -= dt;
+      if (b.spawned) alignAnimalToTerrain(b, dt);
+      if (b.deadTimer <= 0) {
+        b.state = 'roam';
+        b.hp = b.maxHp;
+        b.agitation = 0;
+        b.extraPitch = 0;
+        b.extraRoll = 0;
+        b.x = b.homeX;
+        b.z = b.homeZ;
+        b.y = terrainH(b.x, b.z);
+      }
+      continue;
+    }
+
+    // Check melee/projectile hits on spawned bear (always provokes bear)
+    if (b.spawned) {
+      if (meleeActive && distToPlayer < 2.8 && Math.abs(player.y - b.y) < 2.4) {
+        const dx = b.x - player.x, dz = b.z - player.z;
+        if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
+          player._wildlifeHit = true;
+          damageWildlife(b, wDef.damage, player.yaw);
+        }
+      }
+      for (let wi = 0; wi < projectileWieners.length; wi++) {
+        const w = projectileWieners[wi];
+        if (w.bearHit) continue;
+        const wdx = w.x - b.x, wdz = w.z - b.z;
+        if (wdx * wdx + wdz * wdz < 1.1 && Math.abs(w.y - (b.y + 0.9)) < 1.4) {
+          w.bearHit = 1;
+          damageWildlife(b, RIGHT_WEAPONS.hotdog_shooter.damage, Math.atan2(w.vx || 0, w.vz || 1));
+          break;
+        }
+      }
+    }
+
+    if (!b.spawned) continue;
+
+    if (b.attackCooldown > 0) b.attackCooldown -= dt;
+    if (b.ignoreCool > 0) b.ignoreCool -= dt;
+    if (b.warnFeedCool > 0) b.warnFeedCool -= dt;
+    if (b.huntCooldown > 0) b.huntCooldown -= dt;
+    if (b.stunTimer > 0) {
+      b.stunTimer -= dt;
+      alignAnimalToTerrain(b, dt);
+      continue;
+    }
+
+    const homeDist = Math.hypot(b.x - b.homeX, b.z - b.homeZ);
+
+    // Leash back to home territory if pulled too far (> 66 units)
+    if (homeDist > 66 && b.state !== 'leash') {
+      b.state = 'leash';
+      b.agitation = 0;
+      b.targetDeer = null;
+      if (tgt.local && distToPlayer < 35) {
+        pushFeed(`${b.name} BROKE OFF AND RETURNED TO ITS TERRITORY.`, 'border-l-slate-400');
+      }
+    }
+
+    // Player encounter & stealth/agitation evaluation (within 18 units)
+    const playerInRange = !meteorDrop.active && distToPlayer < 18.0 && Math.abs(tgt.y - b.y) < 5.5;
+    if (playerInRange && b.state !== 'leash') {
+      const crouched = !!tgt.crouching;
+      const pSpeed = tgt.local ? _trackedPlayerSpeed : 1.5;
+      const airPunching = tgt.local && player.attackTimer > 0;
+
+      if (airPunching) {
+        // Swinging punches in the air rapidly agitates the bear
+        b.agitation = Math.min(1.0, b.agitation + dt * 1.45);
+        b.ignoreCool = 0;
+      } else if (crouched && pSpeed < 0.45) {
+        // Crouched & staying still: bear calms down and ignores you
+        b.agitation = Math.max(0, b.agitation - dt * 0.45);
+        if (b.state === 'warn' && b.agitation <= 0.08) {
+          b.state = 'roam';
+          b.ignoreCool = 8.0;
+          if (tgt.local) {
+            pushFeed(`${b.name} LOST INTEREST AND IGNORED YOU.`, 'border-l-emerald-400');
+          }
+        }
+      } else if (crouched) {
+        // Crouched but moving around a lot
+        const moveAg = Math.max(0, (pSpeed - 0.5) * 0.22) + (distToPlayer < 6.5 ? 0.18 : 0);
+        b.agitation = Math.min(1.0, b.agitation + moveAg * dt);
+      } else {
+        // Standing upright / walking / sprinting inside 18 units
+        const closeFactor = distToPlayer < 8.5 ? 0.45 : 0.22;
+        const motionFactor = pSpeed * 0.16;
+        b.agitation = Math.min(1.0, b.agitation + (closeFactor + motionFactor) * dt);
+      }
+
+      if (b.agitation >= 1.0 && b.state !== 'chase') {
+        b.state = 'chase';
+        b.targetDeer = null;
+        if (tgt.local) {
+          pushFeed(`${b.name} BECAME AGITATED AND ATTACKED!`, 'border-l-rose-500');
+        }
+      } else if (b.state !== 'chase' && b.ignoreCool <= 0 && b.agitation > 0.14) {
+        b.state = 'warn';
+        b.targetDeer = null;
+        if (tgt.local && b.warnFeedCool <= 0) {
+          b.warnFeedCool = 9.0;
+          pushFeed(`${b.name} SPOTTED YOU! CROUCH [C] AND STAY STILL SO IT IGNORES YOU.`, 'border-l-amber-400');
+        }
+      }
+    } else if (b.state === 'warn' && !playerInRange) {
+      b.agitation = Math.max(0, b.agitation - dt * 0.35);
+      if (b.agitation <= 0.05) b.state = 'roam';
+    } else if (b.state === 'chase' && (distToPlayer > 28.0 || Math.abs(tgt.y - b.y) > 7.5)) {
+      b.state = 'roam';
+      b.agitation = 0.2;
+    }
+
+    let moveSpeed = 0;
+
+    if (b.state === 'leash') {
+      const toHomeYaw = Math.atan2(b.homeX - b.x, b.homeZ - b.z);
+      moveSpeed = 4.6;
+      steerAnimalStep(b, toHomeYaw, moveSpeed, dt, BEAR_ZONE.minH - 1.5, BEAR_ZONE.maxH);
+      if (homeDist < 16.0) b.state = 'roam';
+
+    } else if (b.state === 'chase') {
+      const dx = tgt.x - b.x, dz = tgt.z - b.z;
+      const d = Math.hypot(dx, dz);
+      const chaseYaw = Math.atan2(dx, dz);
+      if (d > 2.05) {
+        moveSpeed = 6.3;
+        steerAnimalStep(b, chaseYaw, moveSpeed, dt, BEAR_ZONE.minH - 2.0, BEAR_ZONE.maxH);
+      } else {
+        b.yaw = chaseYaw;
+        if (b.attackCooldown <= 0 && !tgt.inCar) {
+          b.attackCooldown = 1.25;
+          sfx.swing();
+          if (tgt.local) hooks.applyPlayerDamage(18, b.name);
+          else hooks.mpHitPlayer(tgt.id, 18, b.name);
+        }
+      }
+
+    } else if (b.state === 'warn') {
+      // Stand ground, face player, growl/huff
+      const dx = tgt.x - b.x, dz = tgt.z - b.z;
+      const wantYaw = Math.atan2(dx, dz);
+      let dy = wantYaw - b.yaw;
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      b.yaw += Math.max(-2.5 * dt, Math.min(2.5 * dt, dy));
+
+    } else if (b.state === 'hunt_deer') {
+      const target = b.targetDeer;
+      if (!target || target.state === 'dead' || homeDist > 60) {
+        b.state = 'roam';
+        b.targetDeer = null;
+        b.huntCooldown = 25;
+      } else {
+        const dx = target.x - b.x, dz = target.z - b.z;
+        const d = Math.hypot(dx, dz);
+        const huntYaw = Math.atan2(dx, dz);
+        if (d > 1.85) {
+          moveSpeed = 6.1;
+          steerAnimalStep(b, huntYaw, moveSpeed, dt, 1.0, BEAR_ZONE.maxH);
+        } else {
+          // Caught the deer — take it down and eat
+          target.state = 'dead';
+          target.deadTimer = 45 + Math.random() * 25;
+          target.extraRoll = Math.PI / 2;
+          spawnParticles(target.x, target.y + 0.6, target.z, 0xb91c1c, 9, 4.5);
+          b.state = 'eat_deer';
+          b.eatTimer = 6.5;
+          b.huntCooldown = 55 + Math.random() * 35;
+          if (tgt.local && distToPlayer < 45) {
+            pushFeed(`${b.name} CAUGHT A DEER AND IS FEEDING!`, 'border-l-amber-500');
+          }
+        }
+      }
+
+    } else if (b.state === 'eat_deer') {
+      b.eatTimer -= dt;
+      if (Math.random() < dt * 2.2) {
+        spawnParticles(b.x + Math.sin(b.yaw) * 0.9, b.y + 0.35, b.z + Math.cos(b.yaw) * 0.9, 0x991b1b, 2, 1.8);
+      }
+      if (b.eatTimer <= 0) {
+        b.state = 'roam';
+        b.targetDeer = null;
+      }
+
+    } else {
+      // Slow solitary territory patrol roaming
+      b.agitation = Math.max(0, b.agitation - dt * 0.25);
+
+      // Occasionally decide to hunt a nearby deer
+      if (b.huntCooldown <= 0 && (!playerInRange || b.ignoreCool > 0)) {
+        let bestDeer = null, bestD = 36.0;
+        for (let di = 0; di < deer.length; di++) {
+          const cand = deer[di];
+          if (cand.state === 'dead') continue;
+          const dd = Math.hypot(cand.x - b.x, cand.z - b.z);
+          if (dd < bestD && Math.hypot(cand.x - b.homeX, cand.z - b.homeZ) < 55) {
+            bestD = dd;
+            bestDeer = cand;
+          }
+        }
+        if (bestDeer) {
+          b.state = 'hunt_deer';
+          b.targetDeer = bestDeer;
+        } else {
+          b.huntCooldown = 14 + Math.random() * 12;
+        }
+      }
+
+      if (b.state === 'roam') {
+        b.turnTimer -= dt;
+        const distToGoal = Math.hypot(b.wanderX - b.x, b.wanderZ - b.z);
+        if (b.turnTimer <= 0 || distToGoal < 2.2) {
+          b.turnTimer = 4.5 + Math.random() * 5.5;
+          for (let tries = 0; tries < 8; tries++) {
+            const a = Math.random() * Math.PI * 2;
+            const r = 6 + Math.random() * 24;
+            const wx = b.homeX + Math.cos(a) * r;
+            const wz = b.homeZ + Math.sin(a) * r;
+            const wh = terrainH(wx, wz);
+            if (Number.isFinite(wh) && wh >= BEAR_ZONE.minH && wh <= BEAR_ZONE.maxH && !wildlifeBlocked(wx, wz, 0.8)) {
+              b.wanderX = wx;
+              b.wanderZ = wz;
+              break;
+            }
+          }
+        }
+        moveSpeed = 1.55;
+        const roamYaw = Math.atan2(b.wanderX - b.x, b.wanderZ - b.z);
+        steerAnimalStep(b, roamYaw, moveSpeed, dt, BEAR_ZONE.minH - 1.0, BEAR_ZONE.maxH);
+      }
+    }
+
+    animateQuadruped(b, moveSpeed, dt, elapsed);
+    alignAnimalToTerrain(b, dt);
   }
 }
 
