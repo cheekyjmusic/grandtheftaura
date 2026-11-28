@@ -638,6 +638,58 @@ export const ahRz = x => 45 * Math.sin(Math.min(-196 - x, 236) * .02);
 export const ahRzD = x => (-196 - x) < 236 ? .9 * Math.cos((-196 - x) * .02) : 0;
 export const ahRy = x => 38 * sstep(0, 230, -196 - x);
 
+// ============================================================
+// JAPANESE EXPANSION ROAD PATHS
+// ============================================================
+// (a) Rocky Harbor — switchback climbing cliff face
+export function japanHarborPath(z) {
+  // Zigzag switchback: x oscillates as z increases, y follows terrain
+  const segment = Math.floor((z + 250) / 50); // 50m per switchback leg
+  const localZ = (z + 250) % 50;
+  const direction = segment % 2 === 0 ? 1 : -1;
+  const x = 800 + direction * (10 + localZ * 0.8); // 10-50m from cliff base
+  return { x, y: terrainH(x, z) };
+}
+
+// (b) Bamboo Forest — winding mountain road
+export function japanBambooPath(z) {
+  // Gentle S-curve through forest
+  const x = 920 + 40 * Math.sin(z * 0.012 + 0.5) + 15 * Math.sin(z * 0.03 + 1.2);
+  return { x, y: terrainH(x, z) };
+}
+
+// (b2) Bamboo Shrine Approach — straight approach to shrine
+export function japanBambooShrinePath(z) {
+  const x = 950 + 30 * Math.sin(z * 0.02);
+  return { x, y: terrainH(x, z) };
+}
+
+// (c) Hill City — terraced boulevard following contours
+export function japanHillCityPath(z) {
+  // Follows hill contours with wider curves
+  const x = 1080 + 80 * Math.sin(z * 0.01 + 1) + 20 * Math.sin(z * 0.025 + 0.7);
+  return { x, y: terrainH(x, z) };
+}
+
+// (d) Tokyo Metropolis Expressway N-S — elevated loop
+export function japanExpresswayNSPath(z) {
+  // Shuto-style C1 loop: offset from main avenues
+  const x = 1380 + 50 * Math.sin(z * 0.01);
+  return { x, y: 18 }; // Fixed elevation for elevated expressway
+}
+
+// (d) Tokyo Metropolis Expressway E-W — bayshore route
+export function japanExpresswayEWPath(x) {
+  // East-west bayshore route at fixed elevation
+  return { x, y: 18 };
+}
+
+// (d) Tokyo Metropolis Main Avenue N-S — Chuo-dori
+export function japanMetroNSPath(z) {
+  const x = 1300 + 120 * Math.sin(z * 0.008 + 1.5);
+  return { x, y: 55 }; // Metro plateau elevation
+}
+
 export const AIRFIELD = Object.freeze({
   y: 38,
   rx0: -355, rx1: -208, rz: -106, rh: 13,
