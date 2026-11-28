@@ -1462,16 +1462,17 @@ export function ratFrame(dt, t) {
 }
 
 // ============================================================================
-// FROSTPINE WILDLIFE (BEARS & DEER HERDS)
+// SOUTHERN FOREST WILDLIFE (BEARS & DEER HERDS)
 // ============================================================================
 
 export const bears = [];
 export const deer = [];
 export const deerHerds = [];
 
-const FROSTPINE_BOUNDS = { minX: -700, maxX: -50, minZ: 109, maxZ: 319 };
-const BEAR_ZONE = { minX: -580, maxX: -120, minZ: 135, maxZ: 300, minH: 6.0, maxH: 28.0 };
-const DEER_ZONE = { minX: -480, maxX: -75, minZ: 118, maxZ: 260, minH: 1.2, maxH: 16.0 };
+// Southern forest area with elevation changes (south of the main map)
+const SOUTHERN_FOREST_BOUNDS = { minX: -200, maxX: 200, minZ: -400, maxZ: -150 };
+const BEAR_ZONE = { minX: -150, maxX: 150, minZ: -380, maxZ: -200, minH: 2.0, maxH: 18.0 };
+const DEER_ZONE = { minX: -180, maxX: 180, minZ: -390, maxZ: -180, minH: 0.5, maxH: 12.0 };
 
 function distToSegment2D(px, pz, ax, az, bx, bz) {
   const vx = bx - ax, vz = bz - az;
@@ -1495,41 +1496,33 @@ function terrainSlopeGradient(x, z, step = 1.2) {
   return Math.hypot(gx, gz);
 }
 
-function isFrostpineExcluded(x, z, h = terrainH(x, z)) {
+function isSouthernForestExcluded(x, z, h = terrainH(x, z)) {
   if (!Number.isFinite(h)) return true;
 
-  // Sunset Cove / ocean water exclusion
-  if (h <= 0.3 || (x < -375 && h <= 0.85)) return true;
+  // Ocean water exclusion (southern coast)
+  if (h <= 0.3) return true;
 
-  // Alpine tree line exclusion
-  if (h >= 28.0) return true;
+  // Steep cliff exclusion (too steep for animals)
+  if (terrainSlopeGradient(x, z, 1.5) > 0.65) return true;
 
-  // Mountain peak / summit crater around [-390, 250] (~55 unit radius)
-  const pdx = x - (-390), pdz = z - 250;
-  if (pdx * pdx + pdz * pdz < 55 * 55) return true;
+  // Main roads / paths through southern forest
+  // Southern highway (roughly x: -200 to 200, z: -280)
+  if (Math.abs(z + 280) < 8 && x > -200 && x < 200) return true;
 
-  // Frostpine Lodge [-70, 139] & Trailhead / Parking [-66, 136]
-  const ldx = x - (-70), ldz = z - 139;
-  if (ldx * ldx + ldz * ldz < 16 * 16) return true;
-  const tdx = x - (-66), tdz = z - 136;
-  if (tdx * tdx + tdz * tdz < 15 * 15) return true;
-
-  // Frostpine Park Spur road ([-26, 198] to [-66, 136])
-  if (distToSegment2D(x, z, -26, 198, -66, 136) < 7.5) return true;
-
-  // Frostpine Trail ([-66, 136] to [-340, 212])
-  if (distToSegment2D(x, z, -66, 136, -340, 212) < 5.5) return true;
+  // Ranger station area (if any structures exist)
+  const rsx = x - 0, rsz = z + 220;
+  if (rsx * rsx + rsz * rsz < 20 * 20) return true;
 
   return false;
 }
 
 function wildlifeBlocked(x, z, radius = 0.55) {
-  if (x < FROSTPINE_BOUNDS.minX + 4 || x > FROSTPINE_BOUNDS.maxX - 4 ||
-      z < FROSTPINE_BOUNDS.minZ + 4 || z > FROSTPINE_BOUNDS.maxZ - 4) {
+  if (x < SOUTHERN_FOREST_BOUNDS.minX + 4 || x > SOUTHERN_FOREST_BOUNDS.maxX - 4 ||
+      z < SOUTHERN_FOREST_BOUNDS.minZ + 4 || z > SOUTHERN_FOREST_BOUNDS.maxZ - 4) {
     return true;
   }
   const h = terrainH(x, z);
-  if (isFrostpineExcluded(x, z, h)) return true;
+  if (isSouthernForestExcluded(x, z, h)) return true;
 
   const walls = npcWallBoxes();
   for (let i = 0; i < walls.length; i++) {
@@ -1670,9 +1663,9 @@ function ensureWildlifeInit() {
   if (_wildlifeInitialized) return;
   _wildlifeInitialized = true;
 
-  // 1. Spawn 6 solitary / widely spaced bears on steeper mid-to-upper pine slopes
-  const bearVariants = ['grizzly', 'black', 'grizzly', 'kermode', 'grizzly', 'black'];
-  const TARGET_BEARS = 6;
+  // 1. Spawn 5 solitary / widely spaced bears in southern forest hills
+  const bearVariants = ['grizzly', 'black', 'grizzly', 'black', 'grizzly'];
+  const TARGET_BEARS = 5;
   let attempts = 0;
   while (bears.length < TARGET_BEARS && attempts < 1400) {
     attempts++;
@@ -1682,11 +1675,11 @@ function ensureWildlifeInit() {
     if (!Number.isFinite(h) || h < BEAR_ZONE.minH || h > BEAR_ZONE.maxH) continue;
     if (wildlifeBlocked(rx, rz, 0.9)) continue;
 
-    // Enforce wide territorial spacing (>= 58 units between bears)
+    // Enforce wide territorial spacing (>= 60 units between bears)
     let tooClose = false;
     for (let i = 0; i < bears.length; i++) {
       const dx = bears[i].homeX - rx, dz = bears[i].homeZ - rz;
-      if (dx * dx + dz * dz < 58 * 58) { tooClose = true; break; }
+      if (dx * dx + dz * dz < 60 * 60) { tooClose = true; break; }
     }
     if (tooClose) continue;
 
@@ -1695,7 +1688,7 @@ function ensureWildlifeInit() {
     bears.push({
       id: idx,
       kind: 'bear',
-      name: variant === 'black' ? 'BLACK BEAR' : variant === 'kermode' ? 'SPIRIT BEAR' : 'GRIZZLY BEAR',
+      name: variant === 'black' ? 'BLACK BEAR' : 'GRIZZLY BEAR',
       variant,
       scale: 0.96 + hash01(idx * 9.2 + 3.1) * 0.16,
       homeX: rx,
@@ -1726,12 +1719,13 @@ function ensureWildlifeInit() {
       stunTimer: 0,
       deadTimer: 0,
       mesh: null,
-      spawned: false
+      spawned: false,
+      carcass: null
     });
   }
 
-  // 2. Spawn 5 deer herds (each 2–4 deer) in lower forested clearings, meadows & gentle slopes
-  const TARGET_HERDS = 5;
+  // 2. Spawn 6 deer herds (each 2–4 deer) in southern forest clearings & gentle slopes
+  const TARGET_HERDS = 6;
   let herdAttempts = 0;
   while (deerHerds.length < TARGET_HERDS && herdAttempts < 1600) {
     herdAttempts++;
@@ -1742,13 +1736,13 @@ function ensureWildlifeInit() {
     if (wildlifeBlocked(hx, hz, 0.65)) continue;
 
     // Avoid steep cliffs via nearby terrainH slope gradient check
-    if (terrainSlopeGradient(hx, hz, 1.5) > 0.44) continue;
+    if (terrainSlopeGradient(hx, hz, 1.5) > 0.5) continue;
 
-    // Space herds out across the meadows (>= 50 units apart)
+    // Space herds out across the meadows (>= 45 units apart)
     let herdTooClose = false;
     for (let i = 0; i < deerHerds.length; i++) {
       const dx = deerHerds[i].homeX - hx, dz = deerHerds[i].homeZ - hz;
-      if (dx * dx + dz * dz < 50 * 50) { herdTooClose = true; break; }
+      if (dx * dx + dz * dz < 45 * 45) { herdTooClose = true; break; }
     }
     if (herdTooClose) continue;
 
@@ -1809,7 +1803,8 @@ function ensureWildlifeInit() {
         walkCycle: hash01(deer.length * 8.1) * 6,
         deadTimer: 0,
         mesh: null,
-        spawned: false
+        spawned: false,
+        carcass: null
       };
       deer.push(dObj);
       herd.members.push(dObj);
@@ -1817,11 +1812,58 @@ function ensureWildlifeInit() {
   }
 }
 
+// Carcass collection system
+export const carcasses = [];
+
+function createCarcass(animal) {
+  // Create a ragdoll-like carcass mesh (simplified - just the body lying down)
+  const carcassGroup = new THREE.Group();
+  
+  // Use the animal's existing mesh geometry but positioned as a carcass
+  if (animal.mesh) {
+    // Clone the mesh for the carcass
+    const carcassMesh = animal.mesh.clone();
+    carcassGroup.add(carcassMesh);
+    
+    // Position lying on side
+    carcassGroup.rotation.x = -Math.PI / 2;
+    carcassGroup.rotation.z = (Math.random() - 0.5) * 0.5;
+  }
+  
+  carcassGroup.position.set(animal.x, animal.y + 0.1, animal.z);
+  worldRoot.add(carcassGroup);
+  
+  const carcass = {
+    id: animal.id,
+    kind: animal.kind,
+    variant: animal.variant,
+    x: animal.x,
+    y: animal.y,
+    z: animal.z,
+    mesh: carcassGroup,
+    collected: false,
+    despawnTimer: 300 // 5 minutes before despawn
+  };
+  
+  carcasses.push(carcass);
+  return carcass;
+}
+
 function despawnAnimal(animal) {
   if (animal.mesh) {
     worldRoot.remove(animal.mesh);
     freeGeo(animal.mesh);
     animal.mesh = null;
+  }
+  if (animal.carcass) {
+    // Remove carcass if it exists
+    const idx = carcasses.indexOf(animal.carcass);
+    if (idx !== -1) {
+      worldRoot.remove(animal.carcass.mesh);
+      freeGeo(animal.carcass.mesh);
+      carcasses.splice(idx, 1);
+    }
+    animal.carcass = null;
   }
   animal.spawned = false;
 }
@@ -1865,7 +1907,7 @@ function damageWildlife(animal, amount, knockYaw) {
     animal.ignoreCool = 0;
     if (animal.hp <= 0) {
       animal.state = 'dead';
-      animal.deadTimer = 45;
+      animal.deadTimer = 2.0; // Brief moment before carcass creation
       animal.extraRoll = Math.PI / 2;
       pushFeed(`${animal.name} WAS TAKEN DOWN!`, 'border-l-amber-400');
     } else {
@@ -1876,7 +1918,7 @@ function damageWildlife(animal, amount, knockYaw) {
   } else if (animal.kind === 'deer') {
     if (animal.hp <= 0) {
       animal.state = 'dead';
-      animal.deadTimer = 40;
+      animal.deadTimer = 2.0; // Brief moment before carcass creation
       animal.extraRoll = Math.PI / 2;
       pushFeed(`${animal.name} COLLAPSED!`, 'border-l-amber-400');
     }
@@ -1909,6 +1951,17 @@ export function updateWildlife(dt, elapsed) {
     }
     _lastTrackPlayerX = localTgt.x;
     _lastTrackPlayerZ = localTgt.z;
+  }
+
+  // Update carcass despawn timers
+  for (let i = carcasses.length - 1; i >= 0; i--) {
+    const c = carcasses[i];
+    c.despawnTimer -= dt;
+    if (c.despawnTimer <= 0) {
+      worldRoot.remove(c.mesh);
+      freeGeo(c.mesh);
+      carcasses.splice(i, 1);
+    }
   }
 
   // Handle player melee & hotdog projectile hits against wildlife
@@ -1964,7 +2017,22 @@ export function updateWildlife(dt, elapsed) {
     if (d.state === 'dead') {
       d.deadTimer -= dt;
       if (d.spawned) alignAnimalToTerrain(d, dt);
-      if (d.deadTimer <= 0) {
+      
+      // Create carcass when deadTimer reaches 0
+      if (d.deadTimer <= 0 && !d.carcass) {
+        // Remove the living mesh
+        if (d.mesh) {
+          worldRoot.remove(d.mesh);
+          freeGeo(d.mesh);
+          d.mesh = null;
+        }
+        // Create carcass
+        d.carcass = createCarcass(d);
+        d.spawned = false;
+      }
+      
+      // Respawn logic after carcass is collected or despawned
+      if (d.carcass && (d.carcass.collected || d.carcass.despawnTimer <= 0)) {
         // Respawn deer cleanly at herd meadow
         d.state = 'graze';
         d.hp = d.maxHp;
@@ -1973,6 +2041,7 @@ export function updateWildlife(dt, elapsed) {
         d.x = d.herd.anchorX + (Math.random() - 0.5) * 5;
         d.z = d.herd.anchorZ + (Math.random() - 0.5) * 5;
         d.y = terrainH(d.x, d.z);
+        d.carcass = null;
       }
       continue;
     }
@@ -2139,7 +2208,22 @@ export function updateWildlife(dt, elapsed) {
     if (b.state === 'dead') {
       b.deadTimer -= dt;
       if (b.spawned) alignAnimalToTerrain(b, dt);
-      if (b.deadTimer <= 0) {
+      
+      // Create carcass when deadTimer reaches 0 (transition from death animation to carcass)
+      if (b.deadTimer <= 0 && !b.carcass) {
+        // Remove the living mesh
+        if (b.mesh) {
+          worldRoot.remove(b.mesh);
+          freeGeo(b.mesh);
+          b.mesh = null;
+        }
+        // Create carcass
+        b.carcass = createCarcass(b);
+        b.spawned = false; // Mark as not spawned (carcass is separate)
+      }
+      
+      // Respawn logic after carcass is collected or despawned
+      if (b.carcass && (b.carcass.collected || b.carcass.despawnTimer <= 0)) {
         b.state = 'roam';
         b.hp = b.maxHp;
         b.agitation = 0;
@@ -2148,6 +2232,7 @@ export function updateWildlife(dt, elapsed) {
         b.x = b.homeX;
         b.z = b.homeZ;
         b.y = terrainH(b.x, b.z);
+        b.carcass = null;
       }
       continue;
     }
@@ -2375,4 +2460,66 @@ export function updateWildlife(dt, elapsed) {
   }
 }
 
-Object.assign(hooks, { damageNpc });
+// Carcass collection interaction
+let _carcassPromptBound = false;
+function bindCarcassPrompt() {
+  if (_carcassPromptBound) return;
+  _carcassPromptBound = true;
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyF' || e.repeat) return;
+    const tag = e.target && e.target.tagName;
+    if (tag && /INPUT|TEXTAREA|SELECT/.test(tag)) return;
+    if (gameState.screen !== 'playing') return;
+    if (gameState.inCar || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
+    
+    // Find nearest carcass within interaction range
+    let best = null, bestDist = 2.5 * 2.5;
+    for (const c of carcasses) {
+      if (c.collected) continue;
+      const dx = c.x - player.x, dz = c.z - player.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDist && Math.abs(player.y - c.y) < 2) {
+        bestDist = d2;
+        best = c;
+      }
+    }
+    
+    if (best) {
+      e.preventDefault();
+      collectCarcass(best);
+    }
+  }, true);
+}
+bindCarcassPrompt();
+
+function collectCarcass(carcass) {
+  if (carcass.collected) return;
+  carcass.collected = true;
+  
+  // Give loot based on animal type
+  if (carcass.kind === 'bear') {
+    // 4x meat + bear hide
+    addLeftItemToBag('bear_meat', 4);
+    addLeftItemToBag('bear_hide', 1);
+    pushFeed('COLLECTED: 4x BEAR MEAT, 1x BEAR HIDE', 'border-l-emerald-400');
+  } else if (carcass.kind === 'deer') {
+    // 2x meat + deer hide
+    addLeftItemToBag('deer_meat', 2);
+    addLeftItemToBag('deer_hide', 1);
+    pushFeed('COLLECTED: 2x DEER MEAT, 1x DEER HIDE', 'border-l-emerald-400');
+  }
+  
+  sfx.pickup();
+  flashEdge('rgba(16, 185, 129, 0.35)');
+  hooks.updateHUD();
+  
+  // Remove carcass mesh
+  worldRoot.remove(carcass.mesh);
+  freeGeo(carcass.mesh);
+  const idx = carcasses.indexOf(carcass);
+  if (idx !== -1) carcasses.splice(idx, 1);
+  
+  hooks.mpWorldEvent({ t: 'carcass_collected', kind: carcass.kind });
+}
+
+Object.assign(hooks, { damageNpc, collectCarcass });

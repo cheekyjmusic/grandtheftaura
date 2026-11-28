@@ -121,6 +121,38 @@ export const LEFT_ITEMS = {
     desc: 'Strapped $100 bills. Press [U] to deposit into your cash wallet.',
     color: '#10b981',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M3 6h18v12H3V6zm9 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>`
+  },
+  bear_meat: {
+    id: 'bear_meat',
+    name: 'Bear Meat',
+    stat: '+35 HP & +15 STAM',
+    desc: 'Rich, dark meat from a bear. Press [U] to consume.',
+    color: '#8b4513',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>`
+  },
+  bear_hide: {
+    id: 'bear_hide',
+    name: 'Bear Hide',
+    stat: 'CRAFTING MATERIAL',
+    desc: 'Thick fur hide from a bear. Used for crafting armor and bags.',
+    color: '#5d4037',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 16H6V6h12v13z"/></svg>`
+  },
+  deer_meat: {
+    id: 'deer_meat',
+    name: 'Venison',
+    stat: '+25 HP & +10 STAM',
+    desc: 'Lean, tender deer meat. Press [U] to consume.',
+    color: '#a0522d',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>`
+  },
+  deer_hide: {
+    id: 'deer_hide',
+    name: 'Deer Hide',
+    stat: 'CRAFTING MATERIAL',
+    desc: 'Soft hide from a deer. Used for crafting clothing and bags.',
+    color: '#8d6e63',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 16H6V6h12v13z"/></svg>`
   }
 };
 
@@ -1357,6 +1389,21 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
     sfx.pickup();
     flashEdge('rgba(16, 185, 129, 0.32)');
     pushFeed('DEPOSITED +$100 CASH', 'border-l-emerald-400');
+  } else if (item.id === 'bear_meat') {
+    gameState.hp = Math.min(gameState.maxHp, gameState.hp + 35);
+    gameState.stamina = Math.min(100, gameState.stamina + 15);
+    sfx.heal();
+    flashEdge('rgba(139, 69, 19, 0.35)');
+    pushFeed('ATE BEAR MEAT (+35 HP / +15 STAM)', 'border-l-amber-400');
+  } else if (item.id === 'deer_meat') {
+    gameState.hp = Math.min(gameState.maxHp, gameState.hp + 25);
+    gameState.stamina = Math.min(100, gameState.stamina + 10);
+    sfx.heal();
+    flashEdge('rgba(160, 82, 45, 0.35)');
+    pushFeed('ATE VENISON (+25 HP / +10 STAM)', 'border-l-amber-400');
+  } else if (item.id === 'bear_hide' || item.id === 'deer_hide') {
+    pushFeed(`${item.name.toUpperCase()} IS A CRAFTING MATERIAL`, 'border-l-slate-400');
+    return; // Don't consume crafting materials on use
   }
   slot.count -= 1;
   if (slot.count <= 0) {
