@@ -59,7 +59,8 @@ export const BOOT = [
   'recomputeBounds',
   'edgeBarrier',
   'registerStudio',
-  'recomputeBounds'
+  'recomputeBounds',
+  'district:tokyo_metro'
 ];
 
 // =============================================================================
@@ -150,8 +151,14 @@ export const WATER = [
     y: 0.20, bed: 'ocean', wave: 1.0, current: [0.2, 0.3], ocean: true, seg: 4 },
   { id: 'wat/north_ocean_e', prefab: 'water_surface', bounds: [164, 368, 220, 320],
     y: 0.20, bed: 'ocean', wave: 1.0, current: [0.25, 0.2], ocean: true, seg: 4 },
-  { id: 'wat/ocean_strait', prefab: 'water_surface', bounds: [-260, 500, 320, 380],
+  { id: 'wat/ocean_strait', prefab: 'water_surface', bounds: [-260, 800, 320, 380],
     y: 0.20, bed: 'ocean', wave: 0.9, current: [0.55, 0], ocean: true, seg: 4 },
+  { id: 'wat/north_ocean_e2', prefab: 'water_surface', bounds: [368, 800, 220, 320],
+    y: 0.20, bed: 'ocean', wave: 1.0, current: [0.3, 0.2], ocean: true, seg: 4,
+    shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
+  { id: 'wat/north_ocean_n', prefab: 'water_surface', bounds: [-260, 800, 380, 440],
+    y: 0.20, bed: 'ocean', wave: 0.8, current: [0.2, 0.4], ocean: true, seg: 4,
+    shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
   { id: 'wat/aura_river', prefab: 'river_system', center: 'riverX',
     z: [-584, -176], halfW: 5, lift: 0.24, wave: 0.14, current: [0, 0.9], flow: 0.5,
     shallow: 0x67e8f9, deep: 0x0c4a6e, foam: 0xe0f2fe, mapStep: 60, keepoutStep: 12 },
@@ -309,7 +316,21 @@ export const DISTRICTS = [
     detail: { lamps: { dx: 1.2, dz: 16.8 } } },
 
   { id: 'boardwalk',
-    detail: { trees: { rule: 'along', from: -205, to: 125, step: 30, z: 421.5, s: 1.05, skip: [-54, -30] } } }
+    detail: { trees: { rule: 'along', from: -205, to: 125, step: 30, z: 421.5, s: 1.05, skip: [-54, -30] } } },
+
+  { id: 'tokyo_metro',
+    blocks: {
+      xs: [520, 580, 640, 700, 760], zs: [420, 480, 540, 600, 660],
+      layers: [
+        { w: 48, h: 0.12, d: 48, y: 0.25, surface: 'asphalt', color: 0x2a2a2a, repeat: [16, 16] },
+        { w: 44, h: 0.14, d: 44, y: 0.27, surface: 'sidewalk', color: 0xcccccc, repeat: [12, 12] },
+        { w: 36, h: 0.16, d: 36, y: 0.29, surface: 'concrete', color: 0x94a3b8, repeat: [10, 10] }
+      ]
+    },
+    detail: {
+      lamps: { dx: 1.5, dz: 20 },
+      trees: { rule: 'along', from: 500, to: 800, step: 40, z: 400, s: 1.0, variant: 'gingko' }
+    } }
 ];
 
 // =============================================================================
@@ -663,6 +684,36 @@ export const PLACEMENTS = [
     light: { color: 0xffd9a0, intensity: 2.2, range: 16 } },
   { id: 'la/armory_sign', prefab: 'prop_sign', at: [104, 482.85], y: 2.6,
     text: 'STAFF ONLY', bg: '#1c1917', fg: '#f87171', w: 2.4, h: 0.45 },
+
+  // ---- Tokyo Metropolis placements --------------------------------------------------
+  { id: 'tk/tower', prefab: 'tokyo_tower', at: [640, 540], s: 0.1, name: 'TOKYO TOWER' },
+  { id: 'tk/tower_block', prefab: 'tokyo_tower_block', at: [680, 500], w: 60, d: 60, h: 80, name: 'TOKYO TOWER BLOCK' },
+  { id: 'tk/scramble', prefab: 'scramble_crossing', at: [580, 480], w: 40, d: 40, name: 'SHIBUYA SCRAMBLE' },
+  { id: 'tk/neon_forest', prefab: 'neon_billboard_forest', at: [540, 460], w: 80, d: 60, density: 1.5, name: 'NEON CANYON' },
+  { id: 'tk/dept_store', prefab: 'department_store', at: [600, 520], w: 50, d: 70, h: 100, floors: 12, name: 'SHINJUKU DEPT STORE' },
+  { id: 'tk/station', prefab: 'train_station', at: [560, 600], w: 100, d: 140, h: 30, platforms: 10, name: 'TOKYO STATION' },
+  { id: 'tk/airstrip', prefab: 'airstrip_terminal', at: [720, 420], w: 80, d: 50, h: 15, name: 'COASTAL AIRSTRIP' },
+  { id: 'tk/helipad', prefab: 'helipad', at: [700, 480], s: 1, name: 'HELIPAD' },
+  { id: 'tk/hangar_1', prefab: 'hangar', at: [740, 440], w: 50, d: 60, h: 18, doors: 3, name: 'HANGAR 1' },
+  { id: 'tk/hangar_2', prefab: 'hangar', at: [740, 520], w: 50, d: 60, h: 18, doors: 3, name: 'HANGAR 2' },
+  { id: 'tk/konbini_1', prefab: 'konbini', at: [550, 450], w: 14, d: 20, h: 7, brand: '7', name: 'KONBINI 7-ELEVEN' },
+  { id: 'tk/konbini_2', prefab: 'konbini', at: [620, 500], w: 14, d: 20, h: 7, brand: 'F', name: 'KONBINI FAMILYMART' },
+  { id: 'tk/konbini_3', prefab: 'konbini', at: [680, 560], w: 14, d: 20, h: 7, brand: 'L', name: 'KONBINI LAWSON' },
+  { id: 'tk/vending_1', prefab: 'vending_row', at: [540, 440], count: 6, spacing: 1.5, name: 'VENDING ROW' },
+  { id: 'tk/vending_2', prefab: 'vending_row', at: [620, 490], count: 4, spacing: 1.5, name: 'VENDING ROW' },
+  { id: 'tk/ped_bridge', prefab: 'pedestrian_bridge', at: [580, 540], w: 8, d: 30, h: 8, enclosed: true, name: 'PEDESTRIAN BRIDGE' },
+  { id: 'tk/elev_walk', prefab: 'elevated_walkway', at: [640, 500], w: 5, d: 40, h: 12, name: 'ELEVATED WALKWAY' },
+  { id: 'tk/power_sub', prefab: 'power_substation', at: [760, 460], w: 25, d: 35, name: 'POWER SUBSTATION' },
+  { id: 'tk/neon_sign_1', prefab: 'prop_neon_sign', at: [560, 470], w: 6, h: 3, color: 'neonPink', text: 'TOKYO', name: 'NEON SIGN' },
+  { id: 'tk/neon_sign_2', prefab: 'prop_neon_sign', at: [620, 530], w: 5, h: 2.5, color: 'neonBlue', text: 'SHINJUKU', name: 'NEON SIGN' },
+  { id: 'tk/neon_sign_3', prefab: 'prop_neon_sign', at: [680, 590], w: 5, h: 2.5, color: 'neonGreen', text: 'HARAJUKU', name: 'NEON SIGN' },
+  { id: 'tk/traffic_1', prefab: 'prop_traffic_light', at: [560, 460], name: 'TRAFFIC LIGHT' },
+  { id: 'tk/traffic_2', prefab: 'prop_traffic_light', at: [600, 500], name: 'TRAFFIC LIGHT' },
+  { id: 'tk/traffic_3', prefab: 'prop_traffic_light', at: [640, 540], name: 'TRAFFIC LIGHT' },
+  { id: 'tk/street_light_1', prefab: 'prop_street_light', at: [550, 450], h: 12, style: 'modern', name: 'STREET LIGHT' },
+  { id: 'tk/street_light_2', prefab: 'prop_street_light', at: [610, 510], h: 12, style: 'modern', name: 'STREET LIGHT' },
+  { id: 'tk/street_light_3', prefab: 'prop_street_light', at: [670, 570], h: 12, style: 'modern', name: 'STREET LIGHT' },
+  { id: 'tk/street_light_4', prefab: 'prop_street_light', at: [730, 430], h: 12, style: 'modern', name: 'STREET LIGHT' },
 
   // ---- towers (36 — exact original TOWER_PLACEMENTS heights) ------------------------
   tw('sv/tw_01', [-48, -96], 14.5, 14.5, 48, 'glass', 0x0284c7, 0x0f172a, 'AURA CORP HQ', { heli: true }),
