@@ -26,6 +26,7 @@ import { towerMetrics, towerFloorY } from './towers.js';
 import { registerFoliage } from './foliage.js';
 import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
 import { JP_BAMBOO_BUILDERS } from './jpBambooShrine.js';
+import { JP_HILLTOWN_BUILDERS } from './jpHillTown.js';
 registerFoliage();
 
 // =============================================================================
@@ -771,7 +772,10 @@ export const LEGACY_SLOTS = [
   'prop_bamboo', 'bamboo_walk', 'stone_stepping_path', 'prop_waterfall',
   'shrine', 'tea_house', 'prop_torii', 'prop_stone_lantern',
   'bamboo_fence', 'prop_tsukubai', 'prop_shishi_odoshi',
-  'bamboo_forest', 'bamboo_cluster'
+  'bamboo_forest', 'bamboo_cluster',
+  // Japanese hill town prefabs
+  'machiya', 'kominka', 'shop_cafe', 'shop_kimono', 'shop_pottery', 'shop_izakaya',
+  'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond'
 ];
 
 /** worldTerrain.registerTerrainPrefabs() owns these. Never overwrite them. */
@@ -793,7 +797,10 @@ const ADAPTED = new Set([
   'prop_bamboo', 'bamboo_walk', 'stone_stepping_path', 'prop_waterfall',
   'shrine', 'tea_house', 'prop_torii', 'prop_stone_lantern',
   'bamboo_fence', 'prop_tsukubai', 'prop_shishi_odoshi',
-  'bamboo_forest', 'bamboo_cluster'
+  'bamboo_forest', 'bamboo_cluster',
+  // Japanese hill town
+  'machiya', 'kominka', 'shop_cafe', 'shop_kimono', 'shop_pottery', 'shop_izakaya',
+  'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond'
 ]);
 
 export function registerLegacyBuilders(B = {}) {
@@ -863,6 +870,11 @@ export function registerLegacyBuilders(B = {}) {
   // --- Japanese bamboo / shrine builders -----------------------------------
   for (const [id, fn] of Object.entries(JP_BAMBOO_BUILDERS)) {
     if (fn) registerBuilder(id, fn, { params: ['at'] });
+  }
+
+  // --- Japanese hill town builders -----------------------------------------
+  for (const [id, fn] of Object.entries(JP_HILLTOWN_BUILDERS)) {
+    if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'variant', 'name'] });
   }
 
   // --- everything else: pass the row straight through ----------------------
@@ -1161,5 +1173,6 @@ export default {
   LEGACY_SLOTS, registerLegacyBuilders,
   addKeepout, addKeepoutPath, clearKeepouts, keepoutClear, allKeepouts,
   expandScatters, expandDistricts, expandTowerFloors,
-  JP_BAMBOO_BUILDERS
+  JP_BAMBOO_BUILDERS,
+  JP_HILLTOWN_BUILDERS
 };
