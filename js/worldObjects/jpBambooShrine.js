@@ -12,11 +12,53 @@
 //   k.THREE, k.parent, k.rng
 // =============================================================================
 import {
-  makeMat, makeBox, makeMesh, makeBoxBatcher, flushInstances,
+  makeMat, makeBox, makeMesh,
   addSolidBox, resolveMat, groundMat
 } from '../worldkit.js';
 
 const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
+
+// Local batching helpers (worldkit.js doesn't export these)
+function makeBoxBatcher(material) {
+  const matrices = [];
+  return {
+    add(x, y, z, w, h, d, ry = 0) {
+      const m = new THREE.Matrix4();
+      m.compose(
+        new THREE.Vector3(x, y, z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)),
+        new THREE.Vector3(w, h, d)
+      );
+      matrices.push(m);
+    },
+    flush(parent, opts = {}) {
+      if (!matrices.length) return null;
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      const mesh = new THREE.InstancedMesh(geo, material, matrices.length);
+      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.castShadow = !!opts.cast;
+      mesh.receiveShadow = !!opts.recv;
+      if (opts.name) mesh.userData.studioName = opts.name;
+      parent.add(mesh);
+      matrices.length = 0;
+      return mesh;
+    }
+  };
+}
+
+function flushInstances(parent, geometry, material, transforms, opts = {}) {
+  if (!transforms.length) return null;
+  const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
+  transforms.forEach((m, i) => mesh.setMatrixAt(i, m));
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = !!opts.cast;
+  mesh.receiveShadow = !!opts.recv;
+  if (opts.name) mesh.userData.studioName = opts.name;
+  parent.add(mesh);
+  return mesh;
+}
+
 import { terrainH } from '../state.js';
 
 // --- Material palette (cached by worldKit via resolveMat) --------------------
