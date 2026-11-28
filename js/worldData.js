@@ -141,7 +141,7 @@ export const WATER = [
   { id: 'wat/sunset_cove', prefab: 'water_surface', bounds: [28, 138, 168, 208],
     y: 0.20, bed: 'ocean', wave: 0.75, current: [0.15, 0], ocean: true, seg: 3,
     shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
-  { id: 'wat/verdant_river', prefab: 'water_surface', bounds: [412, 424, -180, 200],
+  { id: 'wat/verdant_river', prefab: 'water_surface', bounds: [412, 424, -180, 240],
     y: 1.53, bed: 'jungle', wave: 0.2, current: [0, 1.1], seg: 4,
     shallow: 0x2dd4bf, deep: 0x0f766e, foam: 0xccfbf1 },
   // Original built these inside the jungle pass; 'wat/' fallback routes them to
@@ -779,7 +779,23 @@ export const SYSTEMS = {
     ],
     backstops: [
       { bounds: [-760, 580, -640, -168], name: 'Northern backstop' },
-      { bounds: [-760, -196, -168, 108], name: 'Western backstop' }
+      { bounds: [-760, -196, -168, 108], name: 'Western backstop' },
+
+      // Edge aprons (visual-only, NO colliders so WORLD_BOUNDS cannot creep). Fill the
+      // 24 m bounds padding and the unbuilt corners that used to be walkable invisible
+      // floor over the void. y sits 6 cm below the floor contract so overlaps with real
+      // ground are hidden (no z-fighting); none touch the ocean strait (z 320-382).
+      { bounds: [-730, -260, 320, 382], y: 0.12, color: 0x4a5d3a, name: 'NW apron (strait side)' },
+      { bounds: [-730, -262, 382, 958], y: 0.12, color: 0x4a5d3a, name: 'NW apron' },
+      { bounds: [-730, -700, 108, 320], y: 0.12, color: 0x4a5d3a, name: 'West alpine apron' },
+      { bounds: [-730, -556, -172, 110], y: 0.12, color: 0x4a5d3a, name: 'West hills apron' },
+      { bounds: [-262, -248, 382, 958], y: 0.12, color: 0x4a5d3a, name: 'Northland west apron' },
+      { bounds: [-250, 490, 928, 958], y: 0.12, color: 0x4a5d3a, name: 'Northland far apron' },
+      { bounds: [-250, -226, 382, 408], y: 0.12, color: 0x4a5d3a, name: 'Strait west-end apron' },
+      { bounds: [136, 502, 382, 408], y: 0.12, color: 0xb89f6a, name: 'Strait-to-northland apron' },
+      { bounds: [490, 534, 406, 958], y: -0.04, color: 0xb89f6a, name: 'Northland east apron' },
+      { bounds: [500, 534, 320, 408], y: -0.04, color: 0xb89f6a, name: 'East strait apron' },
+      { bounds: [532, 562, -166, 958], y: -0.04, color: 0xb89f6a, name: 'East edge apron' }
     ]
   },
 

@@ -9,7 +9,7 @@
 //   worldObjects/*      prefab vocabulary      (what a thing is)
 //   worldTerrain.js     heightfields + water
 //   worldRoads.js       carriageways
-//   worldKit.js         rows -> geometry       (the compiler)
+//   worldkit.js         rows -> geometry       (the compiler)
 //   worldStream.js       distance/height LOD
 //   worldSystems/*      behaviour
 //   worldRuntime.js     <-- THIS FILE
@@ -76,7 +76,7 @@ import {
   place, placeAll, queryBoxes, reindexAll, removeRamp, removeSolidBox,
   removeSolidBoxes, reserveFootprint, resetKitSession, resolveMat, rngFor,
   signBoxMaterials, signMaterials, xform
-} from './worldKit.js';
+} from './worldkit.js';
 
 import {
   adoptAuraCulls, adoptBuildingLods, adoptKitCells, adoptSkyscraperInteriors,
