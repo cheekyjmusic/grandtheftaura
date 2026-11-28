@@ -753,7 +753,7 @@ export const LEGACY_SLOTS = [
   'bridge_river', 'bridge_deck', 'ramp_driveable', 'pullout',
   'tower', 'house_walkin', 'house_suburban', 'shop_hotdog', 'shop_bank', 'shop_dealer',
   'shop_armory', 'shop_diner', 'apartment_block', 'container_stack', 'hospital',
-  'concert_hall', 'arena', 'hangar', 'terminal_lax', 'theme_building', 'atc_tower',
+  'concert_hall', 'nuclear_facility', 'nuclear', 'arena', 'hangar', 'terminal_lax', 'theme_building', 'atc_tower',
   'temple', 'hideout', 'estate_house', 'estate_wall', 'estate_gate', 'mesa',
   'westside_tower', 'westside_low', 'runway', 'speedway_track', 'speedway_pit',
   'prop_lamppost', 'prop_hydrant', 'prop_shelter', 'prop_cart', 'prop_fountain',
