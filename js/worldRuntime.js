@@ -282,7 +282,12 @@ const PLACEMENT_STEP = {
   'lax/': 'district:boardwalk+lax+nuclear',
   'sp/': 'district:boardwalk+lax+nuclear',
   'bus/': 'district:boardwalk+lax+nuclear',
-  'nf/': 'district:boardwalk+lax+nuclear'
+  'nf/': 'district:boardwalk+lax+nuclear',
+  // Japanese district prefixes
+  'tk/': 'district:tokyo_metro',
+  'jp/': 'district:tokyo_metro',
+  'jh/': 'district:tokyo_metro',
+  'jb/': 'district:tokyo_metro'
 };
 
 const ROAD_STEP = {
@@ -303,7 +308,9 @@ const ROAD_STEP = {
   'rd/wb_': 'district:boardwalk+lax+nuclear',
   'rd/boardwalk': 'district:boardwalk+lax+nuclear',
   'rd/lax_': 'district:boardwalk+lax+nuclear',
-  'rd/speed_': 'district:boardwalk+lax+nuclear'
+  'rd/speed_': 'district:boardwalk+lax+nuclear',
+  'rd/tk_': 'district:tokyo_metro',
+  'rd/jp_': 'district:tokyo_metro'
 };
 
 const TERRAIN_STEP = {
@@ -314,6 +321,8 @@ const TERRAIN_STEP = {
   'gnd/frostpine': 'biome:frostpine+woods+cove',
   'gnd/woods': 'biome:frostpine+woods+cove',
   'gnd/cove': 'biome:frostpine+woods+cove',
+  'gnd/tk_': 'district:tokyo_metro',
+  'gnd/jp_': 'district:tokyo_metro',
   'gnd/': 'terrain'
 };
 
@@ -324,6 +333,8 @@ const WATER_STEP = {
   'wat/emerald': 'biome:frostpine+woods+cove',
   'wat/sunset_cove': 'biome:frostpine+woods+cove',
   'wat/verdant_river': 'biome:jungle',
+  'wat/tk_': 'district:tokyo_metro',
+  'wat/jp_': 'district:tokyo_metro',
   'wat/': 'district:boardwalk+lax+nuclear'
 };
 
@@ -333,7 +344,8 @@ const DISTRICT_STEP = {
   westbank: 'district:boardwalk+lax+nuclear',
   boardwalk: 'district:boardwalk+lax+nuclear',
   lax: 'district:boardwalk+lax+nuclear',
-  nuclear: 'district:boardwalk+lax+nuclear'
+  nuclear: 'district:boardwalk+lax+nuclear',
+  tokyo_metro: 'district:tokyo_metro'
 };
 
 const SCATTER_STEP = {
@@ -342,7 +354,9 @@ const SCATTER_STEP = {
   'sc/cove_': 'biome:frostpine+woods+cove',
   'sc/jungle_': 'biome:jungle',
   'sc/mtn_': 'terrain:mountains',
-  'sc/hills_': 'district:westside'
+  'sc/hills_': 'district:westside',
+  'sc/tk_': 'district:tokyo_metro',
+  'sc/jp_': 'district:tokyo_metro'
 };
 
 /** Rows whose order inside a step is load-bearing (keep-outs, height refs). */
@@ -351,7 +365,8 @@ const STEP_FIRST = {
     'rd/frost_loop', 'rd/frost_spur', 'fp/lodge', 'rd/lodge_drive', 'rd/lodge_ramp', 'br/frost'
   ],
   'terrain:mountains': ['gnd/north_range', 'wat/aura_river', 'br/aura_1', 'br/aura_2'],
-  'district:boardwalk+lax+nuclear': ['gnd/northland', 'rd/lax_curb', 'lax/terminal']
+  'district:boardwalk+lax+nuclear': ['gnd/northland', 'rd/lax_curb', 'lax/terminal'],
+  'district:tokyo_metro': ['gnd/tk_', 'rd/tk_', 'tk/tower', 'tk/station', 'tk/airstrip']
 };
 
 const longestPrefix = (table, id) => {
@@ -516,6 +531,19 @@ function runStep(step, ctx) {
       mapShapes.unshift({ x: 120, z: 655, w: 740, d: 550, color: '#4d7c0f', border: '#365314', enterable: false });
       mapShapes.push({ x: 120, z: 299, w: 760, d: 162, color: '#0284c7', border: '#38bdf8', enterable: false });
       mapShapes.push({ x: 50, z: 780, w: 120, d: 100, color: '#dc2626', border: '#fbbf24', enterable: false });
+      camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
+      camera.updateProjectionMatrix();
+      break;
+
+    case 'district:tokyo_metro':
+      placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
+      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      placeRows(expandScatters(scatterSpecsForStep(step)));
+      mapShapes.unshift({ x: 580, z: 480, w: 300, d: 300, color: '#7c3aed', border: '#a855f7', enterable: false });
+      mapShapes.push({ x: 720, z: 420, w: 120, d: 80, color: '#0ea5e9', border: '#38bdf8', enterable: false });
       camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
       camera.updateProjectionMatrix();
       break;
