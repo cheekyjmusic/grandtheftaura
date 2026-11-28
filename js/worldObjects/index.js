@@ -18,7 +18,7 @@ import {
   definePalette, definePrefab, definePrefabs, registerBuilder, getPrefab,
   makeBox, resolveMat, groundMat, signBoxMaterials,
   addSolidBox, reserveFootprint, rngFor, pickFrom, rangeFrom
-} from '../worldKit.js';
+} from '../worldkit.js';
 import {
   AHC, ahRz, ahRzD, fbm, hillsH, hooks, iceZones, riverX, roadC, terrainH
 } from '../state.js';
@@ -513,7 +513,11 @@ prop_kapok: {
           g: 'cyl', m: 'bark', p: [0, 0.32, 0], s: [r * 2, 4, r * 2],
           r: [0, 0, Math.PI / 2], cast: true
         });
-        solids.push({ b: [-2, 2, 0, 0.73, -0.6, 0.6], tag: 'log', climb: true });
+        // Three near-square segments instead of one 4 x 1.2 slab: the placement yaw is
+        // arbitrary, and a rotated long solid inflates to a huge axis-aligned box.
+        for (const [x0, x1] of [[-2, -0.67], [-0.67, 0.67], [0.67, 2]]) {
+          solids.push({ b: [x0, x1, 0, 0.73, -0.6, 0.6], tag: 'log', climb: true });
+        }
       } else if (ctx.scatterAlong) {
         const { from, to, count = 6, r: rr = [0.22, 0.37] } = ctx.scatterAlong;
         for (let i = 0; i < count; i++) {
