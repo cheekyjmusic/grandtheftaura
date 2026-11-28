@@ -27,7 +27,10 @@ import {
   ratM,
   buildRatMesh,
   buildBearMesh,
-  buildDeerMesh
+  buildDeerMesh,
+  cachedStd,
+  sharedSphereGeo,
+  sharedCylGeo
 } from './npcmodels.js';
 
 export {
@@ -49,7 +52,10 @@ export {
   ratM,
   buildRatMesh,
   buildBearMesh,
-  buildDeerMesh
+  buildDeerMesh,
+  cachedStd,
+  sharedSphereGeo,
+  sharedCylGeo
 };
 
 function hash01(n) {
@@ -1376,6 +1382,7 @@ export function copFrame(dt, t) {
   jackPrompt(Boolean(jack), 'PULL OFFICER OUT & TAKE CRUISER');
 
   updateWantedHud(t);
+  updateCarcassPrompt();
 }
 
 export const rats = [];
@@ -1964,6 +1971,11 @@ export function updateWildlife(dt, elapsed) {
     }
   }
 
+  // ============================================================================
+  // PIGEONS - City ambient birds
+  // ============================================================================
+  updatePigeons(dt, elapsed);
+
   // Handle player melee & hotdog projectile hits against wildlife
   const meleeActive = player.attackTimer > 0 && !player._wildlifeHit
     && (1 - player.attackTimer / player.attackDuration) >= 0.35;
@@ -2043,6 +2055,7 @@ export function updateWildlife(dt, elapsed) {
         d.y = terrainH(d.x, d.z);
         d.carcass = null;
       }
+      // Dead animals do nothing else - no movement, no fleeing
       continue;
     }
 
@@ -2187,6 +2200,8 @@ export function updateWildlife(dt, elapsed) {
     alignAnimalToTerrain(d, dt);
   }
 
+  updateCarcassPrompt();
+
   // --- 2. UPDATE BEARS ---
   for (let i = 0; i < bears.length; i++) {
     const b = bears[i];
@@ -2234,6 +2249,7 @@ export function updateWildlife(dt, elapsed) {
         b.y = terrainH(b.x, b.z);
         b.carcass = null;
       }
+      // Dead animals do nothing else - no movement, no attacks
       continue;
     }
 
@@ -2462,6 +2478,7 @@ export function updateWildlife(dt, elapsed) {
 
 // Carcass collection interaction
 let _carcassPromptBound = false;
+let _carcassPromptEl = null;
 function bindCarcassPrompt() {
   if (_carcassPromptBound) return;
   _carcassPromptBound = true;
@@ -2486,11 +2503,43 @@ function bindCarcassPrompt() {
     
     if (best) {
       e.preventDefault();
+      e.stopPropagation();
       collectCarcass(best);
     }
   }, true);
 }
 bindCarcassPrompt();
+
+function updateCarcassPrompt() {
+  if (gameState.screen !== 'playing' || gameState.inCar || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) {
+    if (_carcassPromptEl) _carcassPromptEl.style.display = 'none';
+    return;
+  }
+  
+  let best = null, bestDist = 3.5 * 3.5;
+  for (const c of carcasses) {
+    if (c.collected) continue;
+    const dx = c.x - player.x, dz = c.z - player.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestDist && Math.abs(player.y - c.y) < 2) {
+      bestDist = d2;
+      best = c;
+    }
+  }
+  
+  if (best) {
+    if (!_carcassPromptEl) {
+      _carcassPromptEl = document.createElement('div');
+      _carcassPromptEl.style.cssText = 'position:fixed;left:50%;bottom:140px;transform:translateX(-50%);z-index:25;pointer-events:none;padding:8px 16px;border-radius:8px;background:rgba(10,13,18,.9);border:1px solid rgba(16,185,129,.6);color:#10b981;font:700 12px Rajdhani,Inter,sans-serif;letter-spacing:.08em;text-transform:uppercase';
+      document.body.appendChild(_carcassPromptEl);
+    }
+    const animalName = best.kind === 'bear' ? (best.variant === 'black' ? 'BLACK BEAR' : 'GRIZZLY BEAR') : (best.variant === 'buck' ? 'WHITETAIL BUCK' : best.variant === 'fawn' ? 'DEER FAWN' : 'WHITETAIL DOE');
+    _carcassPromptEl.textContent = `[F] COLLECT ${animalName.toUpperCase()}`;
+    _carcassPromptEl.style.display = 'block';
+  } else if (_carcassPromptEl) {
+    _carcassPromptEl.style.display = 'none';
+  }
+}
 
 function collectCarcass(carcass) {
   if (carcass.collected) return;
@@ -2523,3 +2572,267 @@ function collectCarcass(carcass) {
 }
 
 Object.assign(hooks, { damageNpc, collectCarcass });
+
+// Export pigeons for potential external access
+hooks.pigeons = pigeons;
+
+// ============================================================================
+// PIGEON SYSTEM - Ambient city birds
+// ============================================================================
+
+export const pigeons = [];
+const PIGEON_SPAWN_ZONES = [
+  // Downtown / Plaza area
+  { minX: -100, maxX: 100, minZ: -100, maxZ: 50, count: 8 },
+  // Harbor / Boardwalk
+  { minX: -150, maxX: 150, minZ: 350, maxZ: 500, count: 6 },
+  // West Bank / Financial district
+  { minX: -220, maxX: -100, minZ: 450, maxZ: 680, count: 5 },
+  // Airport perimeter
+  { minX: 180, maxX: 450, minZ: 480, maxZ: 700, count: 4 },
+  // Industrial / Docks
+  { minX: -250, maxX: -130, minZ: 450, maxZ: 680, count: 4 },
+  // Race track / Stadium
+  { minX: -120, maxX: 50, minZ: 720, maxZ: 850, count: 3 }
+];
+
+let _pigeonsInitialized = false;
+function ensurePigeonsInit() {
+  if (_pigeonsInitialized) return;
+  _pigeonsInitialized = true;
+
+  for (const zone of PIGEON_SPAWN_ZONES) {
+    for (let i = 0; i < zone.count; i++) {
+      const x = zone.minX + Math.random() * (zone.maxX - zone.minX);
+      const z = zone.minZ + Math.random() * (zone.maxZ - zone.minZ);
+      const y = terrainH(x, z) + 8 + Math.random() * 12; // Flying height
+      
+      if (!Number.isFinite(y)) continue;
+      
+      pigeons.push({
+        id: pigeons.length,
+        x, y, z,
+        homeX: x,
+        homeZ: z,
+        homeY: y,
+        yaw: Math.random() * Math.PI * 2,
+        pitch: (Math.random() - 0.5) * 0.3,
+        state: 'circle', // 'circle', 'land', 'peck', 'takeoff'
+        stateTimer: Math.random() * 10,
+        circleRadius: 15 + Math.random() * 25,
+        circleCenterX: x,
+        circleCenterZ: z,
+        circleAngle: Math.random() * Math.PI * 2,
+        wingPhase: Math.random() * Math.PI * 2,
+        mesh: null,
+        spawned: false,
+        landTargetX: 0,
+        landTargetZ: 0,
+        landTargetY: 0
+      });
+    }
+  }
+}
+
+function buildPigeonMesh() {
+  const group = new THREE.Group();
+  
+  // Body
+  const bodyMat = cachedStd(0x888888, { roughness: 0.7, metalness: 0.05 });
+  const body = new THREE.Mesh(sharedSphereGeo(0.12, 6, 5), bodyMat);
+  body.scale.set(1.2, 0.8, 1.5);
+  body.position.y = 0.05;
+  body.castShadow = true;
+  group.add(body);
+  
+  // Head
+  const head = new THREE.Mesh(sharedSphereGeo(0.06, 5, 4), bodyMat);
+  head.position.set(0, 0.08, 0.14);
+  group.add(head);
+  
+  // Beak
+  const beakMat = cachedStd(0xccaa66, { roughness: 0.6 });
+  const beak = new THREE.Mesh(sharedCylGeo(0.015, 0.005, 0.05, 5), beakMat);
+  beak.rotation.x = -Math.PI / 2;
+  beak.position.set(0, 0.06, 0.19);
+  group.add(beak);
+  
+  // Eyes
+  const eyeMat = cachedStd(0x111111, { roughness: 0.2 });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(sharedSphereGeo(0.012, 4, 3), eyeMat);
+    eye.position.set(side * 0.025, 0.095, 0.16);
+    group.add(eye);
+  }
+  
+  // Wings (animated)
+  const wingMat = cachedStd(0x666666, { roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide });
+  const wingGeo = new THREE.PlaneGeometry(0.35, 0.12);
+  wingGeo.translate(0.2, 0, 0); // Pivot at body
+  
+  const wingL = new THREE.Mesh(wingGeo, wingMat);
+  wingL.position.set(-0.1, 0.05, 0);
+  wingL.rotation.y = Math.PI / 2;
+  group.add(wingL);
+  
+  const wingR = new THREE.Mesh(wingGeo, wingMat);
+  wingR.position.set(0.1, 0.05, 0);
+  wingR.rotation.y = -Math.PI / 2;
+  group.add(wingR);
+  
+  // Tail
+  const tail = new THREE.Mesh(sharedCylGeo(0.05, 0.01, 0.08, 5), bodyMat);
+  tail.rotation.x = Math.PI / 2;
+  tail.position.set(0, 0.02, -0.14);
+  group.add(tail);
+  
+  group.userData = { wingL, wingR, body, head, tail };
+  return group;
+}
+
+function updatePigeons(dt, elapsed) {
+  ensurePigeonsInit();
+  
+  const targets = fillTargets('all');
+  const localTgt = targets[0];
+  
+  for (let i = 0; i < pigeons.length; i++) {
+    const p = pigeons[i];
+    const distToPlayer = localTgt ? Math.hypot(p.x - localTgt.x, p.z - localTgt.z) : Infinity;
+    
+    // Streaming spawn/despawn
+    if (!p.spawned && distToPlayer < 140) {
+      p.mesh = buildPigeonMesh();
+      p.mesh.position.set(p.x, p.y, p.z);
+      worldRoot.add(p.mesh);
+      p.spawned = true;
+    } else if (p.spawned && distToPlayer > 180) {
+      if (p.mesh) {
+        worldRoot.remove(p.mesh);
+        freeGeo(p.mesh);
+        p.mesh = null;
+      }
+      p.spawned = false;
+      continue;
+    }
+    
+    if (!p.spawned) continue;
+    
+    // Animate wings
+    p.wingPhase += dt * 18;
+    const wingFlap = Math.sin(p.wingPhase) * 0.8;
+    if (p.mesh && p.mesh.userData.wingL) {
+      p.mesh.userData.wingL.rotation.x = wingFlap;
+      p.mesh.userData.wingR.rotation.x = -wingFlap;
+    }
+    
+    // State machine
+    p.stateTimer -= dt;
+    
+    if (p.state === 'circle') {
+      // Circle around home position
+      p.circleAngle += dt * (0.4 + Math.random() * 0.2);
+      const targetX = p.circleCenterX + Math.cos(p.circleAngle) * p.circleRadius;
+      const targetZ = p.circleCenterZ + Math.sin(p.circleAngle) * p.circleRadius;
+      const targetY = p.homeY + Math.sin(elapsed * 0.7 + p.id) * 2;
+      
+      // Smooth movement toward circle point
+      const dx = targetX - p.x;
+      const dz = targetZ - p.z;
+      const dy = targetY - p.y;
+      const dist = Math.hypot(dx, dz);
+      
+      if (dist > 0.5) {
+        p.yaw = Math.atan2(dx, dz);
+        p.pitch = Math.atan2(-dy, dist) * 0.5;
+        const speed = 6 + Math.random() * 3;
+        p.x += Math.sin(p.yaw) * speed * dt;
+        p.z += Math.cos(p.yaw) * speed * dt;
+        p.y += dy * dt * 2;
+      }
+      
+      // Occasionally decide to land
+      if (p.stateTimer <= 0 && Math.random() < 0.02) {
+        // Find a flat spot nearby to land
+        for (let tries = 0; tries < 5; tries++) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 5 + Math.random() * 15;
+          const lx = p.circleCenterX + Math.cos(ang) * rad;
+          const lz = p.circleCenterZ + Math.sin(ang) * rad;
+          const ly = terrainH(lx, lz);
+          if (Number.isFinite(ly) && ly > 0.5 && terrainSlopeGradient(lx, lz, 1.5) < 0.3) {
+            p.state = 'land';
+            p.landTargetX = lx;
+            p.landTargetZ = lz;
+            p.landTargetY = ly + 0.05;
+            p.stateTimer = 3 + Math.random() * 5;
+            break;
+          }
+        }
+        if (p.state === 'circle') p.stateTimer = 5 + Math.random() * 10; // Couldn't find spot, keep circling
+      }
+      
+    } else if (p.state === 'land') {
+      // Descend to landing spot
+      const dx = p.landTargetX - p.x;
+      const dz = p.landTargetZ - p.z;
+      const dy = p.landTargetY - p.y;
+      const dist = Math.hypot(dx, dz);
+      
+      if (dist > 0.3 || Math.abs(dy) > 0.2) {
+        p.yaw = Math.atan2(dx, dz);
+        p.pitch = Math.atan2(-dy, Math.max(0.1, dist));
+        const speed = 4;
+        p.x += Math.sin(p.yaw) * speed * dt;
+        p.z += Math.cos(p.yaw) * speed * dt;
+        p.y += dy * dt * 3;
+      } else {
+        // Landed
+        p.state = 'peck';
+        p.stateTimer = 4 + Math.random() * 6;
+        p.pitch = 0;
+        p.y = p.landTargetY;
+      }
+      
+    } else if (p.state === 'peck') {
+      // Peck at ground, look around
+      p.y = p.landTargetY;
+      p.yaw += (Math.random() - 0.5) * dt * 2;
+      p.mesh.userData.head.rotation.y = Math.sin(elapsed * 3 + p.id) * 0.5;
+      
+      // Spook if player gets too close
+      if (distToPlayer < 4 && localTgt && !localTgt.crouching) {
+        p.state = 'takeoff';
+        p.stateTimer = 2;
+      } else if (p.stateTimer <= 0) {
+        p.state = 'takeoff';
+        p.stateTimer = 2;
+      }
+      
+    } else if (p.state === 'takeoff') {
+      // Fly up and away
+      p.y += dt * 8;
+      p.pitch = -0.5;
+      const speed = 10;
+      p.x += Math.sin(p.yaw) * speed * dt;
+      p.z += Math.cos(p.yaw) * speed * dt;
+      
+      if (p.y > p.homeY + 5 || p.stateTimer <= 0) {
+        p.state = 'circle';
+        p.circleCenterX = p.x;
+        p.circleCenterZ = p.z;
+        p.homeY = p.y;
+        p.stateTimer = 8 + Math.random() * 12;
+      }
+    }
+    
+    // Update mesh position/rotation
+    if (p.mesh) {
+      p.mesh.position.set(p.x, p.y, p.z);
+      p.mesh.rotation.order = 'YXZ';
+      p.mesh.rotation.y = p.yaw;
+      p.mesh.rotation.x = p.pitch;
+      p.mesh.rotation.z = Math.sin(elapsed * 2 + p.id) * 0.1; // Slight bank
+    }
+  }
+}
