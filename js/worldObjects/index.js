@@ -27,6 +27,7 @@ import { registerFoliage } from './foliage.js';
 import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
 import { JP_BAMBOO_BUILDERS } from './jpBambooShrine.js';
 import { JP_HILLTOWN_BUILDERS } from './jpHillTown.js';
+import { TOKYO_BUILDERS } from './tokyoMetropolis.js';
 registerFoliage();
 
 // =============================================================================
@@ -775,7 +776,12 @@ export const LEGACY_SLOTS = [
   'bamboo_forest', 'bamboo_cluster',
   // Japanese hill town prefabs
   'machiya', 'kominka', 'shop_cafe', 'shop_kimono', 'shop_pottery', 'shop_izakaya',
-  'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond'
+  'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond',
+  // Tokyo Metropolis & coastal airstrip prefabs
+  'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing', 'neon_billboard_forest',
+  'department_store', 'train_station', 'airstrip_terminal', 'helipad', 'hangar',
+  'konbini', 'prop_neon_sign', 'prop_traffic_light', 'prop_street_light',
+  'vending_row', 'pedestrian_bridge', 'elevated_walkway', 'power_substation'
 ];
 
 /** worldTerrain.registerTerrainPrefabs() owns these. Never overwrite them. */
@@ -800,7 +806,12 @@ const ADAPTED = new Set([
   'bamboo_forest', 'bamboo_cluster',
   // Japanese hill town
   'machiya', 'kominka', 'shop_cafe', 'shop_kimono', 'shop_pottery', 'shop_izakaya',
-  'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond'
+  'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond',
+  // Tokyo Metropolis & coastal airstrip
+  'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing', 'neon_billboard_forest',
+  'department_store', 'train_station', 'airstrip_terminal', 'helipad', 'hangar',
+  'konbini', 'prop_neon_sign', 'prop_traffic_light', 'prop_street_light',
+  'vending_row', 'pedestrian_bridge', 'elevated_walkway', 'power_substation'
 ]);
 
 export function registerLegacyBuilders(B = {}) {
@@ -875,6 +886,11 @@ export function registerLegacyBuilders(B = {}) {
   // --- Japanese hill town builders -----------------------------------------
   for (const [id, fn] of Object.entries(JP_HILLTOWN_BUILDERS)) {
     if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'variant', 'name'] });
+  }
+
+  // --- Tokyo Metropolis & coastal airstrip builders ------------------------
+  for (const [id, fn] of Object.entries(TOKYO_BUILDERS)) {
+    if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'color', 'text', 'style', 'count', 'spacing', 'enclosed', 'doors', 'lit', 'brand', 'name'] });
   }
 
   // --- everything else: pass the row straight through ----------------------
@@ -1174,5 +1190,6 @@ export default {
   addKeepout, addKeepoutPath, clearKeepouts, keepoutClear, allKeepouts,
   expandScatters, expandDistricts, expandTowerFloors,
   JP_BAMBOO_BUILDERS,
-  JP_HILLTOWN_BUILDERS
+  JP_HILLTOWN_BUILDERS,
+  TOKYO_BUILDERS
 };
