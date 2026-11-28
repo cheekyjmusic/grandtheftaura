@@ -24,6 +24,7 @@ import {
 } from '../state.js';
 import { towerMetrics, towerFloorY } from './towers.js';
 import { registerFoliage } from './foliage.js';
+import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
 registerFoliage();
 
 // =============================================================================
@@ -760,7 +761,11 @@ export const LEGACY_SLOTS = [
   'prop_pier', 'prop_lifeguard', 'prop_campfire', 'prop_tent', 'prop_buoy',
   'prop_rowboat', 'prop_sailboat', 'prop_ferris_wheel', 'prop_jet', 'prop_service',
   'prop_cliff', 'prop_sign_arch', 'prop_gantry', 'prop_dumpster', 'prop_fire_escape',
-  'ice_zones', 'sewer_network', 'vehicle'
+  'ice_zones', 'sewer_network', 'vehicle',
+  // Japanese harbor / coastal prefabs
+  'seawall', 'retaining_wall', 'boat_slips', 'shop_marina',
+  'prop_harbor_crane', 'prop_lighthouse', 'prop_tidepool', 'prop_seaweed',
+  'prop_harbor_warehouse', 'prop_fish_market', 'prop_breakwater'
 ];
 
 /** worldTerrain.registerTerrainPrefabs() owns these. Never overwrite them. */
@@ -773,7 +778,11 @@ const TERRAIN_OWNED = new Set([
 const ADAPTED = new Set([
   'house_walkin', 'house_suburban', 'shop_hotdog', 'shop_bank', 'shop_dealer',
   'shop_armory', 'tower', 'prop_lamppost', 'prop_hydrant', 'prop_shelter',
-  'prop_cart', 'prop_fountain', 'vehicle'
+  'prop_cart', 'prop_fountain', 'vehicle',
+  // Japanese harbor / coastal
+  'seawall', 'retaining_wall', 'boat_slips', 'shop_marina',
+  'prop_harbor_crane', 'prop_lighthouse', 'prop_tidepool', 'prop_seaweed',
+  'prop_harbor_warehouse', 'prop_fish_market', 'prop_breakwater'
 ]);
 
 export function registerLegacyBuilders(B = {}) {
@@ -834,6 +843,11 @@ export function registerLegacyBuilders(B = {}) {
     if (v && r.tank) v.isTank = true;
     return { object: v?.root || null };
   }, { params: ['at', 'y', 'ry', 'name', 'body', 'accent', 'coupe', 'super', 'tank', 'bus'] });
+
+  // --- Japanese harbor / coastal builders ----------------------------------
+  for (const [id, fn] of Object.entries(JP_HARBOR_BUILDERS)) {
+    if (fn) registerBuilder(id, fn, { params: ['at'] });
+  }
 
   // --- everything else: pass the row straight through ----------------------
   for (const id of LEGACY_SLOTS) {
