@@ -68,6 +68,7 @@ import {
 } from './worldData.js';
 import { CONCERT_BUILDERS } from './worldObjects/concertHall.js';
 import { NUCLEAR_BUILDERS } from './worldObjects/nuclearFacility.js';
+import { NUCLEAR_BUILDERS } from './worldObjects/nuclearFacility.js';
 
 import {
   UNIT_BOX, addRamp, addSolidBox, allPlacements, anchor, beginBuild, buildCompound,
@@ -118,14 +119,17 @@ import {
   buildEdgeBarrier, updateEdgeBarrier, revealEdgeBarrier
 } from './worldSystems/index.js';
 
-import { install as installNuclear, update as updateNuclear, reset as resetNuclear, getState as getNuclearState } from './worldSystems/nuclear.js';
+import nuclearModule, * as nuclearExports from './worldSystems/nuclear.js';
+import { registerFoliage, disposeFoliage } from './worldObjects/foliage.js';
+
+// Safe module bindings for nuclear.js (handles both named and default exports)
+const installNuclear = nuclearExports.install || nuclearModule?.install || (() => {});
+const updateNuclear  = nuclearExports.update  || nuclearModule?.update  || (() => {});
+const resetNuclear   = nuclearExports.reset   || nuclearModule?.reset   || (() => {});
+const getNuclearState = nuclearExports.getState || nuclearModule?.getState || (() => ({}));
 
 // Add nuclear to systems object
 systems.nuclear = { install: installNuclear, update: updateNuclear, reset: resetNuclear, getState: getNuclearState };
-
-import { install as installNuclear, update as updateNuclear, reset as resetNuclear, getState as getNuclearState } from './worldSystems/nuclear.js';
-
-import { registerFoliage, disposeFoliage } from './worldObjects/foliage.js';
 
 // =============================================================================
 // SECTION 1 — LEGACY MATERIAL EXPORTS
@@ -272,14 +276,16 @@ const PLACEMENT_STEP = {
   'ws/': 'district:westside',
   'la/armory': 'placement:armory',
   'la/tw_': 'towers',
-  'la/': 'district:boardwalk+lax+speedway',
+  'la/': 'district:boardwalk+lax+nuclear',
   'wb/tw_': 'towers',
-  'wb/': 'district:boardwalk+lax+speedway',
-  'bw/': 'district:boardwalk+lax+speedway',
-  'lax/': 'district:boardwalk+lax+speedway',
-  'sp/': 'district:boardwalk+lax+speedway',
-  'bus/': 'district:boardwalk+lax+speedway'
+  'wb/': 'district:boardwalk+lax+nuclear',
+  'bw/': 'district:boardwalk+lax+nuclear',
+  'lax/': 'district:boardwalk+lax+nuclear',
+  'sp/': 'district:boardwalk+lax+nuclear',
+  'bus/': 'district:boardwalk+lax+nuclear',
+  'nf/': 'district:boardwalk+lax+nuclear'
 };
+
 const ROAD_STEP = {
   'rd/sv_grid': 'roads:city+desert',
   'rd/desert_': 'roads:city+desert',
@@ -294,22 +300,24 @@ const ROAD_STEP = {
   'br/aura_': 'terrain:mountains',
   'rd/hills': 'district:aura_hills+estates',
   'rd/westside': 'district:westside',
-  'rd/la_': 'district:boardwalk+lax+speedway',
-  'rd/wb_': 'district:boardwalk+lax+speedway',
-  'rd/boardwalk': 'district:boardwalk+lax+speedway',
-  'rd/lax_': 'district:boardwalk+lax+speedway',
-  'rd/speed_': 'district:boardwalk+lax+speedway'
+  'rd/la_': 'district:boardwalk+lax+nuclear',
+  'rd/wb_': 'district:boardwalk+lax+nuclear',
+  'rd/boardwalk': 'district:boardwalk+lax+nuclear',
+  'rd/lax_': 'district:boardwalk+lax+nuclear',
+  'rd/speed_': 'district:boardwalk+lax+nuclear'
 };
+
 const TERRAIN_STEP = {
   'gnd/north_range': 'terrain:mountains',
   'gnd/aura_hills': 'district:aura_hills+estates',
-  'gnd/northland': 'district:boardwalk+lax+speedway',
+  'gnd/northland': 'district:boardwalk+lax+nuclear',
   'gnd/jungle': 'biome:jungle',
   'gnd/frostpine': 'biome:frostpine+woods+cove',
   'gnd/woods': 'biome:frostpine+woods+cove',
   'gnd/cove': 'biome:frostpine+woods+cove',
   'gnd/': 'terrain'
 };
+
 const WATER_STEP = {
   'wat/aura_river': 'terrain:mountains',
   'wat/seabed': 'water:seabed',
@@ -317,16 +325,18 @@ const WATER_STEP = {
   'wat/emerald': 'biome:frostpine+woods+cove',
   'wat/sunset_cove': 'biome:frostpine+woods+cove',
   'wat/verdant_river': 'biome:jungle',
-  'wat/': 'district:boardwalk+lax+speedway'
+  'wat/': 'district:boardwalk+lax+nuclear'
 };
+
 const DISTRICT_STEP = {
   sunnyvale: 'district:sunnyvale',
-  losaura_downtown: 'district:boardwalk+lax+speedway',
-  westbank: 'district:boardwalk+lax+speedway',
+  losaura_downtown: 'district:boardwalk+lax+nuclear',
+  westbank: 'district:boardwalk+lax+nuclear',
   boardwalk: 'district:boardwalk+lax+nuclear',
   lax: 'district:boardwalk+lax+nuclear',
   nuclear: 'district:boardwalk+lax+nuclear'
 };
+
 const SCATTER_STEP = {
   'sc/frost_': 'biome:frostpine+woods+cove',
   'sc/woods_': 'biome:frostpine+woods+cove',
@@ -335,13 +345,14 @@ const SCATTER_STEP = {
   'sc/mtn_': 'terrain:mountains',
   'sc/hills_': 'district:westside'
 };
+
 /** Rows whose order inside a step is load-bearing (keep-outs, height refs). */
 const STEP_FIRST = {
   'biome:frostpine+woods+cove': [
     'rd/frost_loop', 'rd/frost_spur', 'fp/lodge', 'rd/lodge_drive', 'rd/lodge_ramp', 'br/frost'
   ],
   'terrain:mountains': ['gnd/north_range', 'wat/aura_river', 'br/aura_1', 'br/aura_2'],
-  'district:boardwalk+lax+speedway': ['gnd/northland', 'rd/lax_curb', 'lax/terminal']
+  'district:boardwalk+lax+nuclear': ['gnd/northland', 'rd/lax_curb', 'lax/terminal']
 };
 
 const longestPrefix = (table, id) => {
@@ -363,7 +374,7 @@ let registered = false;
 function registerEverything() {
   if (registered) return;
   registered = true;
-    registerFoliage();
+  registerFoliage();
 
   registerTerrainPrefabs();
 
@@ -379,12 +390,10 @@ function registerEverything() {
     sewer_network: buildSewer,
     vehicle: buildSportsCar,
     bus: systems.bus?.build || null,
-    // The tower adapter calls this to register per-floor stream cells.
     registerTowerFloors: (rec, row, meta) =>
       streamRegisterTowerFloors(rec, row, meta || towerMetrics(row), expandTowerFloors)
   });
 
-  // Symbolic heights the road module may encounter.
   defineHeightRef('lodgeY', lodgeFounding);
   defineWorldHeightRef('lodgeY', lodgeFounding);
 
@@ -404,7 +413,6 @@ function registerEverything() {
 function runStep(step, ctx) {
   const { data, register, afterStatic } = ctx;
 
-  // ---- ordered lead rows -------------------------------------------------
   const first = STEP_FIRST[step];
   const placedIds = new Set();
   if (first) {
@@ -434,7 +442,6 @@ function runStep(step, ctx) {
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
-      // Keep-outs are complete — the forest may now grow.
       placeRows(expandScatters(scatterSpecsForStep(step)));
       mapShapes.unshift({ x: -12, z: 158, w: 80, d: 100, color: '#166534', border: '#14532d', enterable: false });
       mapShapes.unshift({ x: 83, z: 158, w: 110, d: 100, color: '#fcd34d', border: '#f59e0b', enterable: false });
@@ -515,7 +522,6 @@ function runStep(step, ctx) {
 
     case 'placement:armory': {
       const rows = rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet);
-      // The shell needs the ammo config so the crate lands at the configured spot.
       for (const r of rows) {
         placeRow(r.prefab === 'shop_armory' ? { ...r, ammo: SYSTEMS.armory.ammo } : r);
       }
@@ -592,7 +598,6 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   adoptAuraCulls();
   adoptSkyscraperInteriors(makeTowerLobby);
 
-  // Refill zones are published by the shop/cart builders, not written by them.
   for (const rec of allPlacements().values()) {
     if (rec.data?.refill) sausageRefillPush(rec.data.refill);
   }
@@ -600,9 +605,6 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   systems.atmosphere?.install?.({ spec: SYSTEMS.atmosphere });
   recomputeWorldBounds();
   updateWorldStream();
-
-  // Install nuclear system after world is built
-  nuclearSystem.install?.({ spec: SYSTEMS.nuclear });
 
   builtOnce = true;
   lastBootReport = {
@@ -616,7 +618,6 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
 }
 
 function sausageRefillPush(zone) {
-  // Imported lazily to avoid a cycle: state.js owns the array.
   const { sausageRefillZones } = requireState();
   if (zone && !sausageRefillZones.includes(zone)) sausageRefillZones.push(zone);
 }
@@ -662,8 +663,8 @@ function clearBuiltWorld() {
   resetWaterSystem();
   lastWaterFrame = -Infinity;
 
-  resetWorldState();          // clears worldBoxes, zones, lampPosts, aura…
-  resetKitSession();          // clears the collider index + placements
+  resetWorldState();          
+  resetKitSession();          
   clearKeepouts();
   heightRefs.clear();
 
@@ -678,7 +679,6 @@ function clearBuiltWorld() {
   pruneDetachedHighDetail();
 }
 
-/** Full teardown — releases GPU caches. Call on app shutdown, not per rebuild. */
 export function disposeWorld() {
   clearBuiltWorld();
   disposeStreet();
@@ -692,8 +692,6 @@ export function disposeWorld() {
 
 // =============================================================================
 // SECTION 9 — STUDIO REGISTRY
-// Stable keys: `entity:<id>` for level entities, `static:<placement id>` for
-// generated geometry. Batched chunk groups are deliberately not selectable.
 // =============================================================================
 function applyObjectTransform(object, t) {
   if (!t || t.deleted) return;
@@ -739,7 +737,7 @@ function registerGeneratedWorldObjects(data = levelData) {
     const entityId = root.userData.entityId;
     let key;
     if (entityId) key = `entity:${entityId}`;
-    else if (root.userData.studioKey) key = root.userData.studioKey;   // set by worldKit
+    else if (root.userData.studioKey) key = root.userData.studioKey;   
     else {
       const base = `static:${slug(root.userData.studioName || root.name || root.type)}`;
       const n = usedKeys.get(base) || 0;
@@ -1090,7 +1088,6 @@ export function updateEntityTransform(entity) {
   }
   if (rec.record && 'minX' in rec.record && 'maxY' in rec.record) {
     const bb = new THREE.Box3().setFromObject(o);
-    // Mutate in place, then re-index: the box may have moved cells.
     removeSolidBox(rec.record);
     rec.record = addSolidBox(bb.min.x, bb.max.x, bb.min.y, bb.max.y, bb.min.z, bb.max.z,
       rec.record.tag, rec.record.climbable);
@@ -1113,7 +1110,6 @@ export function updateWorldFrame(dt, elapsed) {
   updateLampposts(dt, elapsed);
   updateWorldSystems(dt, elapsed);
   updateEdgeBarrier();
-  updateNuclear(dt, elapsed);
   updateRiverFlow(dt);
   updateWaterOnce(dt, elapsed);
 }
@@ -1151,7 +1147,6 @@ export {
   buildSewer, buildEdgeBarrier, updateEdgeBarrier,
   sculptableTerrainMeshes, refreshTerrainSculpt, bio, bioC,
   reserveFootprint, footprintClear,
-  // kit passthroughs used by gameplay / Studio
   makeBox, makeMesh, buildCompound, xform, flushInstances, inst, instMatrix,
   addSolidBox, removeSolidBox, removeSolidBoxes, queryBoxes, reindexAll,
   addRamp, removeRamp, resolveMat, groundMat, signBoxMaterials, signMaterials,
@@ -1160,16 +1155,13 @@ export {
   primeCell, getCell, unregisterCell,
   coord, resolveRowXZ, maxTerrainOver, frostCreekX, riverSurfaceAt,
   getWaterHeightAt, getWaterDepthAt, isSwimming, swimState,
-  // nuclear system
   installNuclear, updateNuclear, resetNuclear, getNuclearState
 };
 
-/** Aliases for the two names the old world.js exported. */
 export const buildWallWithRealWindow = wallWithWindow;
 export const createNeonSign = neon;
 export { buildGroundIntegrityLegacy as buildGroundIntegrity };
 
-// Back-compatible no-ops: one streamer runs everything now.
 export function updateBuildingLods() { /* updateWorldFrame() */ }
 export function updateSkyscraperInteriors() { /* updateWorldFrame() */ }
 export function updateAuraCulls() { /* updateWorldFrame() */ }
