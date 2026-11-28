@@ -12,9 +12,11 @@
 //   k.THREE, k.parent, k.rng
 // =============================================================================
 import {
-  makeMat, colorToHex, makeBox, makeMesh, makeBoxBatcher, flushInstances,
+  makeMat, makeBox, makeMesh, makeBoxBatcher, flushInstances,
   addSolidBox, resolveMat, groundMat
 } from '../worldkit.js';
+
+const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
 import { terrainH } from '../state.js';
 
 // --- Material palette (cached by worldKit via resolveMat) --------------------
