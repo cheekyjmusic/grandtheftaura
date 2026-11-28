@@ -67,6 +67,7 @@ import {
   WORLD, TERRAIN, WATER, ROADS, DISTRICTS, SCATTERS, PLACEMENTS, SYSTEMS, BOOT
 } from './worldData.js';
 import { CONCERT_BUILDERS } from './worldObjects/concertHall.js';
+import { NUCLEAR_BUILDERS } from './worldObjects/nuclearFacility.js';
 
 import {
   UNIT_BOX, addRamp, addSolidBox, allPlacements, anchor, beginBuild, buildCompound,
@@ -116,6 +117,13 @@ import {
   systems, updateWorldSystems, resetWorldSystems, buildSewer, bio, bioC,
   buildEdgeBarrier, updateEdgeBarrier, revealEdgeBarrier
 } from './worldSystems/index.js';
+
+import { install as installNuclear, update as updateNuclear, reset as resetNuclear, getState as getNuclearState } from './worldSystems/nuclear.js';
+
+// Add nuclear to systems object
+systems.nuclear = { install: installNuclear, update: updateNuclear, reset: resetNuclear, getState: getNuclearState };
+
+import { install as installNuclear, update as updateNuclear, reset as resetNuclear, getState as getNuclearState } from './worldSystems/nuclear.js';
 
 import { registerFoliage, disposeFoliage } from './worldObjects/foliage.js';
 
@@ -315,9 +323,9 @@ const DISTRICT_STEP = {
   sunnyvale: 'district:sunnyvale',
   losaura_downtown: 'district:boardwalk+lax+speedway',
   westbank: 'district:boardwalk+lax+speedway',
-  boardwalk: 'district:boardwalk+lax+speedway',
-  lax: 'district:boardwalk+lax+speedway',
-  speedway: 'district:boardwalk+lax+speedway'
+  boardwalk: 'district:boardwalk+lax+nuclear',
+  lax: 'district:boardwalk+lax+nuclear',
+  nuclear: 'district:boardwalk+lax+nuclear'
 };
 const SCATTER_STEP = {
   'sc/frost_': 'biome:frostpine+woods+cove',
@@ -366,7 +374,8 @@ function registerEverything() {
     ...TOWER_BUILDERS,
     ...ROAD_BUILDERS,
     ...STREET_BUILDERS,
-      ...CONCERT_BUILDERS,
+    ...CONCERT_BUILDERS,
+    ...NUCLEAR_BUILDERS,
     sewer_network: buildSewer,
     vehicle: buildSportsCar,
     bus: systems.bus?.build || null,
@@ -488,17 +497,18 @@ function runStep(step, ctx) {
       systems.hideout?.install?.({ spec: SYSTEMS.hideout });
       break;
 
-    case 'district:boardwalk+lax+speedway':
+    case 'district:boardwalk+lax+nuclear':
       placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       systems.airport?.install?.({ spec: SYSTEMS.airport });
-              systems.concertHall?.install?.();
-      systems.speedway?.install?.({ spec: SYSTEMS.speedway });
+      systems.concertHall?.install?.();
+      systems.nuclear?.install?.({ spec: SYSTEMS.nuclear });
       mapShapes.unshift({ x: 120, z: 655, w: 740, d: 550, color: '#4d7c0f', border: '#365314', enterable: false });
       mapShapes.push({ x: 120, z: 299, w: 760, d: 162, color: '#0284c7', border: '#38bdf8', enterable: false });
+      mapShapes.push({ x: 50, z: 780, w: 120, d: 100, color: '#dc2626', border: '#fbbf24', enterable: false });
       camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
       camera.updateProjectionMatrix();
       break;
@@ -591,6 +601,9 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   recomputeWorldBounds();
   updateWorldStream();
 
+  // Install nuclear system after world is built
+  nuclearSystem.install?.({ spec: SYSTEMS.nuclear });
+
   builtOnce = true;
   lastBootReport = {
     ...kitStats(), ...flushed, stream: streamStats(),
@@ -645,6 +658,7 @@ function clearBuiltWorld() {
   resetAirport();
   resetStreet();
   resetWorldSystems();
+  resetNuclear();
   resetWaterSystem();
   lastWaterFrame = -Infinity;
 
@@ -670,7 +684,7 @@ export function disposeWorld() {
   disposeStreet();
   disposeRoads();
   disposeTerrain();
-    disposeFoliage();
+  disposeFoliage();
   disposeKit();
   registered = false;
   builtOnce = false;
@@ -1099,6 +1113,7 @@ export function updateWorldFrame(dt, elapsed) {
   updateLampposts(dt, elapsed);
   updateWorldSystems(dt, elapsed);
   updateEdgeBarrier();
+  updateNuclear(dt, elapsed);
   updateRiverFlow(dt);
   updateWaterOnce(dt, elapsed);
 }
@@ -1123,7 +1138,7 @@ export const buildCityLandmarks        = () => runLegacyStep('district:sunnyvale
 export const buildMountains            = () => runLegacyStep('terrain:mountains');
 export const buildAuraEstates          = () => runLegacyStep('district:aura_hills+estates');
 export const buildAuraSkylineAndHighway= () => runLegacyStep('district:westside');
-export const buildLosAuraNorthExpansion= () => runLegacyStep('district:boardwalk+lax+speedway');
+export const buildLosAuraNorthExpansion= () => runLegacyStep('district:boardwalk+lax+nuclear');
 export const buildTowerDistricts       = () => runLegacyStep('towers');
 export const buildGroundIntegrityLegacy= () => buildGroundIntegrity(SYSTEMS.groundIntegrity, worldRoot);
 
@@ -1144,7 +1159,9 @@ export {
   place, placeAll, getPlacement, anchor, kitStats, streamStats,
   primeCell, getCell, unregisterCell,
   coord, resolveRowXZ, maxTerrainOver, frostCreekX, riverSurfaceAt,
-  getWaterHeightAt, getWaterDepthAt, isSwimming, swimState
+  getWaterHeightAt, getWaterDepthAt, isSwimming, swimState,
+  // nuclear system
+  installNuclear, updateNuclear, resetNuclear, getNuclearState
 };
 
 /** Aliases for the two names the old world.js exported. */

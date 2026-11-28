@@ -51,7 +51,7 @@ export const BOOT = [
   'district:aura_hills+estates',
   'district:westside',
   'placement:hideout',
-  'district:boardwalk+lax+speedway',
+  'district:boardwalk+lax+nuclear',
   'placement:armory',
   'towers',
   'groundIntegrity',
@@ -265,7 +265,7 @@ export const ROADS = [
   { id: 'rd/wb_x600', prefab: 'road_run', at: [-126, 600], w: 26, d: 12, top: 0.24, thick: 0.08, tag: 'westbank_road', map: false },
   { id: 'rd/wb_x660', prefab: 'road_run', at: [-126, 660], w: 26, d: 12, top: 0.24, thick: 0.08, tag: 'westbank_road', map: false },
 
-  // --- Boardwalk / LAX / speedway ----------------------------------------------
+  // --- Boardwalk / LAX ---------------------------------------------------------
   { id: 'rd/boardwalk', prefab: 'road_run', at: [-39, 428], w: 362, d: 12, top: 0.24, thick: 0.08,
     tag: 'boardwalk_ave', map: ['#334155', '#facc15'] },
   { id: 'rd/lax_curb', prefab: 'road_run', at: [216, 565], w: 12, d: 178, top: 0.26, thick: 0.08,
@@ -273,20 +273,10 @@ export const ROADS = [
     dash: { from: 482, to: 648, step: 8, y: 0.27 } },
   { id: 'rd/lax_access', prefab: 'road_run', at: [194, 564], w: 64, d: 14, top: 0.26, thick: 0.08,
     tag: 'lax_access', map: false },
-  { id: 'rd/speed_access_e', prefab: 'road_run', at: [91, 738], w: 102, d: 16, top: 0.26, thick: 0.08, tag: 'speedway_access', map: false },
-  { id: 'rd/speed_access_n', prefab: 'road_run', at: [-12, 699], w: 14, d: 66, top: 0.26, thick: 0.08, tag: 'speedway_access', map: false },
 
-  { id: 'sp/track', prefab: 'speedway_track', at: [0, 0], centerZ: 807, radius: 69, trackW: 18,
-    straightLen: 180, straightMidX: -50, turnSteps: 32,
-    turns: [{ cx: 40, start: -PI / 2, end: PI / 2 }, { cx: -140, start: PI / 2, end: 3 * PI / 2 }],
-    startLine: { at: [-50, 738], gantry: true } },
-  { id: 'sp/pit', prefab: 'speedway_pit', at: [-50, 752], w: 120, d: 8,
-    garages: { at: [-50, 761], w: 96, d: 10, bays: 7 },
-    grandstand: { at: [-50, 719], w: 130, tiers: 5 } },
-  { id: 'sp/ramp_up', prefab: 'ramp_driveable', bounds: [-29, -11, 807, 817],
-    axis: 'x', dir: 1, startY: 0.26, endY: 3.24, visual: { w: 18, d: 10, at: [-20, 812] } },
-  { id: 'sp/ramp_down', prefab: 'ramp_driveable', bounds: [-1, 17, 807, 817],
-    axis: 'x', dir: 1, startY: 3.24, endY: 0.26, visual: { w: 18, d: 10, at: [8, 812] } },
+  // Nuclear Facility access road
+  { id: 'rd/nuclear_access', prefab: 'road_run', at: [91, 738], w: 102, d: 16, top: 0.26, thick: 0.08, tag: 'nuclear_access', map: ['#334155', '#facc15'],
+    dash: { from: 91, to: 193, step: 8, y: 0.27 } },
 
   { id: 'lax/rwy_1', prefab: 'runway', at: [336, 565], w: 22, d: 240, y: 0.29 },
   { id: 'lax/rwy_2', prefab: 'runway', at: [394, 565], w: 22, d: 240, y: 0.29 }
@@ -653,11 +643,11 @@ export const PLACEMENTS = [
   { id: 'lax/cones_1', prefab: 'prop_service', kind: 'cones', at: [302, 502] },
   { id: 'lax/cones_2', prefab: 'prop_service', kind: 'cones', at: [302, 622] },
 
-  { id: 'sp/dealer', prefab: 'shop_dealer', at: [-85, 812] },
-  { id: 'sp/car_1', prefab: 'vehicle', at: [-58, 734.5], y: 0.27, ry: PI / 2, super: true,
-    name: 'LOS AURA GT-R #1', body: 0xdc2626, accent: 0xfacc15 },
-  { id: 'sp/car_2', prefab: 'vehicle', at: [-66, 741.5], y: 0.27, ry: PI / 2, super: true,
-    name: 'PACIFIC APEX #7', body: 0x0284c7, accent: 0xf8fafc },
+  // Nuclear Reactor Facility (replaces speedway)
+  { id: 'nf/reactor', prefab: 'nuclear_facility', at: [50, 780],
+    w: 120, d: 100, h: 55, baseY: 0.26, cullR: 180,
+    name: 'AURA COUNTY NUCLEAR GENERATING STATION',
+    marquee: '⚠ RESTRICTED AREA — AUTHORIZED PERSONNEL ONLY ⚠' },
 
   // West bank kerb strips (tower plinths are built by the tower rows themselves).
   { id: 'wb/pad_480', prefab: 'slab', at: [-195, 480], w: 60, d: 44, y: 0.26, h: 0.10, surface: 'sidewalk', repeat: [8, 8] },
@@ -800,7 +790,13 @@ export const SYSTEMS = {
   },
 
   hideout: { tankHull: true },   // systems/hideout must port the armor/turret hull
-  speedway: {}
+  nuclear: {
+    fenceHealth: 100,
+    lightsOn: true,
+    alarmActive: false,
+    meltdownTriggered: false,
+    wreckage: false
+  }
 };
 
 export default { WORLD, BOOT, TERRAIN, WATER, ROADS, DISTRICTS, SCATTERS, PLACEMENTS, SYSTEMS };
