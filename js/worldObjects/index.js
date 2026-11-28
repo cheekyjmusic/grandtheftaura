@@ -25,6 +25,7 @@ import {
 import { towerMetrics, towerFloorY } from './towers.js';
 import { registerFoliage } from './foliage.js';
 import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
+import { JP_BAMBOO_BUILDERS } from './jpBambooShrine.js';
 registerFoliage();
 
 // =============================================================================
@@ -765,7 +766,12 @@ export const LEGACY_SLOTS = [
   // Japanese harbor / coastal prefabs
   'seawall', 'retaining_wall', 'boat_slips', 'shop_marina',
   'prop_harbor_crane', 'prop_lighthouse', 'prop_tidepool', 'prop_seaweed',
-  'prop_harbor_warehouse', 'prop_fish_market', 'prop_breakwater'
+  'prop_harbor_warehouse', 'prop_fish_market', 'prop_breakwater',
+  // Japanese bamboo / shrine prefabs
+  'prop_bamboo', 'bamboo_walk', 'stone_stepping_path', 'prop_waterfall',
+  'shrine', 'tea_house', 'prop_torii', 'prop_stone_lantern',
+  'bamboo_fence', 'prop_tsukubai', 'prop_shishi_odoshi',
+  'bamboo_forest', 'bamboo_cluster'
 ];
 
 /** worldTerrain.registerTerrainPrefabs() owns these. Never overwrite them. */
@@ -782,7 +788,12 @@ const ADAPTED = new Set([
   // Japanese harbor / coastal
   'seawall', 'retaining_wall', 'boat_slips', 'shop_marina',
   'prop_harbor_crane', 'prop_lighthouse', 'prop_tidepool', 'prop_seaweed',
-  'prop_harbor_warehouse', 'prop_fish_market', 'prop_breakwater'
+  'prop_harbor_warehouse', 'prop_fish_market', 'prop_breakwater',
+  // Japanese bamboo / shrine
+  'prop_bamboo', 'bamboo_walk', 'stone_stepping_path', 'prop_waterfall',
+  'shrine', 'tea_house', 'prop_torii', 'prop_stone_lantern',
+  'bamboo_fence', 'prop_tsukubai', 'prop_shishi_odoshi',
+  'bamboo_forest', 'bamboo_cluster'
 ]);
 
 export function registerLegacyBuilders(B = {}) {
@@ -846,6 +857,11 @@ export function registerLegacyBuilders(B = {}) {
 
   // --- Japanese harbor / coastal builders ----------------------------------
   for (const [id, fn] of Object.entries(JP_HARBOR_BUILDERS)) {
+    if (fn) registerBuilder(id, fn, { params: ['at'] });
+  }
+
+  // --- Japanese bamboo / shrine builders -----------------------------------
+  for (const [id, fn] of Object.entries(JP_BAMBOO_BUILDERS)) {
     if (fn) registerBuilder(id, fn, { params: ['at'] });
   }
 
@@ -1144,5 +1160,6 @@ export const CATALOG_NOTE =
 export default {
   LEGACY_SLOTS, registerLegacyBuilders,
   addKeepout, addKeepoutPath, clearKeepouts, keepoutClear, allKeepouts,
-  expandScatters, expandDistricts, expandTowerFloors
+  expandScatters, expandDistricts, expandTowerFloors,
+  JP_BAMBOO_BUILDERS
 };
