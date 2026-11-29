@@ -140,7 +140,7 @@ export const WATER = [
     y: 0.19, bed: 'woods', wave: 0.12, current: [0.7, 0], seg: 3,
     shallow: 0x67e8f9, deep: 0x0e7490, foam: 0xe0f2fe },
   { id: 'wat/sunset_cove', prefab: 'water_surface', bounds: [28, 138, 168, 208],
-    y: 0.20, bed: 'ocean', wave: 0.75, current: [0.15, 0], ocean: true, seg: 3,
+    y: 0.15, bed: 'ocean', wave: 0.5, current: [0.15, 0], ocean: true, seg: 3,
     shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
   { id: 'wat/verdant_river', prefab: 'water_surface', bounds: [412, 424, -180, 240],
     y: 1.53, bed: 'jungle', wave: 0.2, current: [0, 1.1], seg: 4,
@@ -148,16 +148,16 @@ export const WATER = [
   // Original built these inside the jungle pass; 'wat/' fallback routes them to
   // the boardwalk step — nothing in the jungle pass depends on them.
   { id: 'wat/north_ocean_w', prefab: 'water_surface', bounds: [-50, 164, 208, 320],
-    y: 0.20, bed: 'ocean', wave: 1.0, current: [0.2, 0.3], ocean: true, seg: 4 },
+    y: 0.10, bed: 'ocean', wave: 0.5, current: [0.2, 0.3], ocean: true, seg: 4 },
   { id: 'wat/north_ocean_e', prefab: 'water_surface', bounds: [164, 368, 220, 320],
-    y: 0.20, bed: 'ocean', wave: 1.0, current: [0.25, 0.2], ocean: true, seg: 4 },
+    y: 0.10, bed: 'ocean', wave: 0.5, current: [0.25, 0.2], ocean: true, seg: 4 },
   { id: 'wat/ocean_strait', prefab: 'water_surface', bounds: [-260, 800, 320, 380],
-    y: 0.20, bed: 'ocean', wave: 0.9, current: [0.55, 0], ocean: true, seg: 4 },
+    y: 0.10, bed: 'ocean', wave: 0.4, current: [0.55, 0], ocean: true, seg: 4 },
   { id: 'wat/north_ocean_e2', prefab: 'water_surface', bounds: [368, 800, 220, 320],
-    y: 0.20, bed: 'ocean', wave: 1.0, current: [0.3, 0.2], ocean: true, seg: 4,
+    y: 0.10, bed: 'ocean', wave: 0.5, current: [0.3, 0.2], ocean: true, seg: 4,
     shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
-  { id: 'wat/north_ocean_n', prefab: 'water_surface', bounds: [-260, 800, 380, 440],
-    y: 0.20, bed: 'ocean', wave: 0.8, current: [0.2, 0.4], ocean: true, seg: 4,
+  { id: 'wat/north_ocean_n', prefab: 'water_surface', bounds: [-260, 800, 380, 430],
+    y: 0.05, bed: 'ocean', wave: 0.3, current: [0.2, 0.4], ocean: true, seg: 4,
     shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
   { id: 'wat/aura_river', prefab: 'river_system', center: 'riverX',
     z: [-584, -176], halfW: 5, lift: 0.24, wave: 0.14, current: [0, 0.9], flow: 0.5,
@@ -320,7 +320,7 @@ export const DISTRICTS = [
 
   { id: 'tokyo_metro',
     blocks: {
-      xs: [520, 580, 640, 700, 760], zs: [420, 480, 540, 600, 660],
+      xs: [520, 580, 640, 700, 760], zs: [520, 580, 640, 700, 760],
       layers: [
         { w: 48, h: 0.12, d: 48, y: 0.25, surface: 'asphalt', color: 0x2a2a2a, repeat: [16, 16] },
         { w: 44, h: 0.14, d: 44, y: 0.27, surface: 'sidewalk', color: 0xcccccc, repeat: [12, 12] },
@@ -329,7 +329,7 @@ export const DISTRICTS = [
     },
     detail: {
       lamps: { dx: 1.5, dz: 20 },
-      trees: { rule: 'along', from: 500, to: 800, step: 40, z: 400, s: 1.0, variant: 'gingko' }
+      trees: { rule: 'along', from: 500, to: 800, step: 40, z: 500, s: 1.0, variant: 'gingko' }
     } }
 ];
 

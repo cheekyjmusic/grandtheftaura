@@ -575,6 +575,8 @@ export function biomeAt(x, z) {
 }
 
 export function isInWater(x, z) {
+  // Tokyo Metropolis district (dry land)
+  if (x >= 500 && x <= 800 && z >= 500 && z <= 800) return false;
   for (const w of waterZones) if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) return true;
   return false;
 }

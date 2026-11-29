@@ -291,9 +291,9 @@ function konbiniSign(k, x, y, z, brand = '7', ry = 0) {
 
 // Tokyo Tower
 export function tokyo_tower(row, k) {
-  const { at, s = 1, ry = 0, name } = row;
+  const { at, s = 1, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -372,16 +372,16 @@ export function tokyo_tower(row, k) {
   k.makeBox(g, 12 * scale, 8 * scale, 4 * scale, 0, 4 * scale, 22 * scale, mGlass, { cast: true });
 
   const boxes = [
-    k.addSolidBox(x - 20 * scale, x + 20 * scale, baseY, baseY + h + 10 * scale, z - 20 * scale, z + 20 * scale, 'tokyo_tower', false),
+    k.addSolidBox(x - 20 * scale, x + 20 * scale, groundY, groundY + h + 10 * scale, z - 20 * scale, z + 20 * scale, 'tokyo_tower', false),
   ];
   return { object: g, boxes };
 }
 
 // Tokyo Tower Block (surrounding buildings)
 export function tokyo_tower_block(row, k) {
-  const { at, w = 40, d = 40, h = 60, ry = 0, name } = row;
+  const { at, w = 40, d = 40, h = 60, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -416,16 +416,16 @@ export function tokyo_tower_block(row, k) {
   }
 
   const boxes = [
-    k.addSolidBox(x - w/2 - 5, x + w/2 + 5, baseY, baseY + h + 5, z - d/2 - 5, z + d/2 + 5, 'tokyo_tower_block', true),
+    k.addSolidBox(x - w/2 - 5, x + w/2 + 5, groundY, groundY + h + 5, z - d/2 - 5, z + d/2 + 5, 'tokyo_tower_block', true),
   ];
   return { object: g, boxes };
 }
 
 // Scramble Crossing (Shibuya-style)
 export function scramble_crossing(row, k) {
-  const { at, w = 30, d = 30, ry = 0, name } = row;
+  const { at, w = 30, d = 30, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -483,8 +483,9 @@ export function scramble_crossing(row, k) {
       buildingWindowGrid(k, g, bx, bh/2, bz - bw/2, bw - 2, bh - 4, 0.1, Math.floor(bw/2), Math.floor(bh/3), true, sz * Math.PI/2);
       buildingWindowGrid(k, g, bx + bw/2, bh/2, bz, 0.1, bh - 4, bw - 2, 1, Math.floor(bh/3), true, sx * Math.PI/2);
       buildingWindowGrid(k, g, bx - bw/2, bh/2, bz, 0.1, bh - 4, bw - 2, 1, Math.floor(bh/3), true, sx * Math.PI/2);
-      // Neon signs on buildings
-      billboard(k, bx, bh + 5, bz + bw/2 + 1, 8, 4, k.rng() > 0.5 ? 'neonPink' : 'neonBlue', sz * Math.PI/2);
+      // Building signage (subtle)
+      k.makeBox(g, 3, 1.5, 0.2, bx, bh + 3, bz + bw/2 + 1, k.resolveMat('signFrame'), { cast: true });
+      k.makeBox(g, 2.5, 1, 0.1, bx, bh + 3, bz + bw/2 + 1.1, k.resolveMat('neonBlue'), { cast: false });
     }
   }
 
@@ -507,16 +508,16 @@ export function scramble_crossing(row, k) {
   k.makeMesh(g, new k.THREE.BoxGeometry(1.5, 2, 1), k.resolveMat('bronze'), 0, 4, 0, { cast: true });
 
   const boxes = [
-    k.addSolidBox(x - w/2 - sw, x + w/2 + sw, baseY, baseY + 0.5, z - d/2 - sw, z + d/2 + sw, 'scramble_crossing', true),
+    k.addSolidBox(x - w/2 - sw, x + w/2 + sw, groundY, groundY + 0.5, z - d/2 - sw, z + d/2 + sw, 'scramble_crossing', true),
   ];
   return { object: g, boxes };
 }
 
 // Department Store (Japanese style - multi-floor, connected to station)
 export function department_store(row, k) {
-  const { at, w = 40, d = 60, h = 80, floors = 10, ry = 0, name } = row;
+  const { at, w = 40, d = 60, h = 80, floors = 10, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -559,11 +560,13 @@ export function department_store(row, k) {
 
   // Roof
   k.makeBox(g, w * 0.7, 3, d * 0.7, 0, h + 1.5, 0, k.resolveMat('roofMembrane'), { cast: true });
-  // Roof sign
-  billboard(k, 0, h + 10, d * 0.35, 15, 5, 'neonRed', 0);
-  billboard(k, 0, h + 10, -d * 0.35, 15, 5, 'neonBlue', Math.PI);
+  // Roof sign (subtle)
+  k.makeBox(g, 8, 3, 0.2, 0, h + 5, d * 0.35, k.resolveMat('signFrame'), { cast: true });
+  k.makeBox(g, 7, 2, 0.1, 0, h + 5, d * 0.35 + 0.15, k.resolveMat('neonRed'), { cast: false });
+  k.makeBox(g, 8, 3, 0.2, 0, h + 5, -d * 0.35, k.resolveMat('signFrame'), { cast: true });
+  k.makeBox(g, 7, 2, 0.1, 0, h + 5, -d * 0.35 - 0.15, k.resolveMat('neonBlue'), { cast: false });
 
-  // Neon bands on podium corners
+  // Accent bands on podium corners
   for (let i = 0; i < 4; i++) {
     const angle = i * Math.PI / 2;
     const cx = Math.cos(angle) * (w/2 + 3);
@@ -578,16 +581,16 @@ export function department_store(row, k) {
   }
 
   const boxes = [
-    k.addSolidBox(x - w/2 - 2, x + w/2 + 2, baseY, baseY + h + 5, z - d/2 - 2, z + d/2 + 2, 'department_store', true),
+    k.addSolidBox(x - w/2 - 2, x + w/2 + 2, groundY, groundY + h + 5, z - d/2 - 2, z + d/2 + 2, 'department_store', true),
   ];
   return { object: g, boxes };
 }
 
 // Train Station (Major hub like Tokyo/Shinjuku/Shibuya)
 export function train_station(row, k) {
-  const { at, w = 80, d = 120, h = 25, platforms = 8, ry = 0, name } = row;
+  const { at, w = 80, d = 120, h = 25, platforms = 8, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -644,9 +647,11 @@ export function train_station(row, k) {
 
   // Roof
   k.makeBox(g, w, 2, d, 0, 3 + buildingH + 1, 0, k.resolveMat('roofMembrane'), { cast: true });
-  // Station name sign
-  billboard(k, 0, 3 + buildingH + 10, -d/2 - 5, 20, 4, 'neonBlue', 0);
-  billboard(k, 0, 3 + buildingH + 10, d/2 + 5, 20, 4, 'neonBlue', Math.PI);
+  // Station name sign (subtle)
+  k.makeBox(g, 12, 3, 0.2, 0, 3 + buildingH + 5, -d/2 - 5, k.resolveMat('signFrame'), { cast: true });
+  k.makeBox(g, 10, 2, 0.1, 0, 3 + buildingH + 5, -d/2 - 5.1, k.resolveMat('neonBlue'), { cast: false });
+  k.makeBox(g, 12, 3, 0.2, 0, 3 + buildingH + 5, d/2 + 5, k.resolveMat('signFrame'), { cast: true });
+  k.makeBox(g, 10, 2, 0.1, 0, 3 + buildingH + 5, d/2 + 5.1, k.resolveMat('neonBlue'), { cast: false });
 
   // Department store connection (bridge)
   k.makeBox(g, 10, 4, 15, w/2 + 5, 5, -d/4, mGlass, { cast: true });
@@ -665,16 +670,16 @@ export function train_station(row, k) {
   }
 
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + h + 5, z - d/2, z + d/2, 'train_station', true),
+    k.addSolidBox(x - w/2, x + w/2, groundY, groundY + h + 5, z - d/2, z + d/2, 'train_station', true),
   ];
   return { object: g, boxes };
 }
 
 // Airstrip Terminal (Coastal/small airport)
 export function airstrip_terminal(row, k) {
-  const { at, w = 60, d = 40, h = 12, ry = 0, name } = row;
+  const { at, w = 60, d = 40, h = 12, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -742,16 +747,16 @@ export function airstrip_terminal(row, k) {
   k.makeMesh(g, new k.THREE.ConeGeometry(0.8, 3, 8), mYellow, w/2 + 20, 6, d/2 + 15, { cast: true, r: [-Math.PI/2, 0, 0] });
 
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2 + 20, baseY, baseY + h + 5, z - d/2, z + d/2 + 20, 'airstrip_terminal', true),
+    k.addSolidBox(x - w/2, x + w/2 + 20, groundY, groundY + h + 5, z - d/2, z + d/2 + 20, 'airstrip_terminal', true),
   ];
   return { object: g, boxes };
 }
 
 // Helipad
 export function helipad(row, k) {
-  const { at, s = 1, ry = 0, name, lit = true } = row;
+  const { at, s = 1, ry = 0, name, lit = true, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -800,16 +805,16 @@ export function helipad(row, k) {
   k.makeBox(g, 0.5, 1.5, 0.5, size/2 + 4, 1.75, size/2 + 3.5, mMark, { cast: true });
 
   const boxes = [
-    k.addSolidBox(x - size/2 - 2, x + size/2 + 2, baseY, baseY + 1, z - size/2 - 2, z + size/2 + 2, 'helipad', true),
+    k.addSolidBox(x - size/2 - 2, x + size/2 + 2, groundY, groundY + 1, z - size/2 - 2, z + size/2 + 2, 'helipad', true),
   ];
   return { object: g, boxes };
 }
 
 // Hangar
 export function hangar(row, k) {
-  const { at, w = 40, d = 50, h = 15, ry = 0, name, doors = 2 } = row;
+  const { at, w = 40, d = 50, h = 15, ry = 0, name, doors = 2, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -889,16 +894,16 @@ export function hangar(row, k) {
   }
 
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + h + 1, z - d/2, z + d/2 + 10, 'hangar', true),
+    k.addSolidBox(x - w/2, x + w/2, groundY, groundY + h + 1, z - d/2, z + d/2 + 10, 'hangar', true),
   ];
   return { object: g, boxes };
 }
 
 // Konbini (Japanese Convenience Store)
 export function konbini(row, k) {
-  const { at, w = 12, d = 18, h = 6, ry = 0, name, brand = '7' } = row;
+  const { at, w = 12, d = 18, h = 6, ry = 0, name, brand = '7', baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -966,16 +971,16 @@ export function konbini(row, k) {
   k.makeBox(g, 1, 1.2, 0.1, w/2 - 0.75, 1.6, d/2 - 1.05, k.resolveMat('neonBlue'), { cast: false });
 
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + h + 1, z - d/2, z + d/2 + 6, 'konbini', true),
+    k.addSolidBox(x - w/2, x + w/2, groundY, groundY + h + 1, z - d/2, z + d/2 + 6, 'konbini', true),
   ];
   return { object: g, boxes };
 }
 
 // Neon Sign Prop
 export function prop_neon_sign(row, k) {
-  const { at, w = 4, h = 2, ry = 0, color = 'neonPink', text = '', name, y = 3 } = row;
+  const { at, w = 4, h = 2, ry = 0, color = 'neonPink', text = '', name, y = 3, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z) + (y || 0);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1001,16 +1006,16 @@ export function prop_neon_sign(row, k) {
   k.makeBox(g, 0.3, 0.3, 1.5, 0, h + 3.5, -0.25, mFrame, { cast: true });
 
   const boxes = [
-    k.addSolidBox(x - w/2 - 0.5, x + w/2 + 0.5, baseY, baseY + h + 3.5, z - 1.5, z + 0.5, 'neon_sign', false),
+    k.addSolidBox(x - w/2 - 0.5, x + w/2 + 0.5, groundY + (y || 0), groundY + (y || 0) + h + 3.5, z - 1.5, z + 0.5, 'neon_sign', false),
   ];
   return { object: g, boxes };
 }
 
 // Traffic Light Prop
 export function prop_traffic_light(row, k) {
-  const { at, ry = 0, style = 'standard', name } = row;
+  const { at, ry = 0, style = 'standard', name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1020,16 +1025,16 @@ export function prop_traffic_light(row, k) {
   trafficLight(k, 0, 0, 0, 0);
 
   const boxes = [
-    k.addSolidBox(x - 0.5, x + 0.5, baseY, baseY + 5, z - 0.5, z + 0.5, 'traffic_light', false),
+    k.addSolidBox(x - 0.5, x + 0.5, groundY, groundY + 5, z - 0.5, z + 0.5, 'traffic_light', false),
   ];
   return { object: g, boxes };
 }
 
 // Street Light Prop
 export function prop_street_light(row, k) {
-  const { at, h = 10, ry = 0, style = 'modern', name } = row;
+  const { at, h = 10, ry = 0, style = 'modern', name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1039,16 +1044,16 @@ export function prop_street_light(row, k) {
   streetLight(k, 0, 0, 0, h, 0, style);
 
   const boxes = [
-    k.addSolidBox(x - 0.3, x + 0.3, baseY, baseY + h, z - 0.3, z + 0.3, 'street_light', false),
+    k.addSolidBox(x - 0.3, x + 0.3, groundY, groundY + h, z - 0.3, z + 0.3, 'street_light', false),
   ];
   return { object: g, boxes };
 }
 
 // Vending Machine Row
 export function vending_row(row, k) {
-  const { at, count = 5, spacing = 1.2, ry = 0, name } = row;
+  const { at, count = 5, spacing = 1.2, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1073,16 +1078,16 @@ export function vending_row(row, k) {
   }
 
   const boxes = [
-    k.addSolidBox(x - count * spacing / 2 - 1, x + count * spacing / 2 + 1, baseY, baseY + 2.5, z - 1.5, z + 1.5, 'vending_row', true),
+    k.addSolidBox(x - count * spacing / 2 - 1, x + count * spacing / 2 + 1, groundY, groundY + 2.5, z - 1.5, z + 1.5, 'vending_row', true),
   ];
   return { object: g, boxes };
 }
 
 // Pedestrian Bridge
 export function pedestrian_bridge(row, k) {
-  const { at, w = 6, d = 20, h = 6, ry = 0, name, enclosed = true } = row;
+  const { at, w = 6, d = 20, h = 6, ry = 0, name, enclosed = true, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1146,16 +1151,16 @@ export function pedestrian_bridge(row, k) {
   }
 
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY + h, baseY + h + 0.5, z - d/2, z + d/2, 'pedestrian_bridge', true),
+    k.addSolidBox(x - w/2, x + w/2, groundY + h, groundY + h + 0.5, z - d/2, z + d/2, 'pedestrian_bridge', true),
   ];
   return { object: g, boxes };
 }
 
 // Elevated Walkway (connecting buildings)
 export function elevated_walkway(row, k) {
-  const { at, w = 4, d = 30, h = 10, ry = 0, name } = row;
+  const { at, w = 4, d = 30, h = 10, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1196,16 +1201,16 @@ export function elevated_walkway(row, k) {
   }
 
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY + h, baseY + h + 3, z - d/2, z + d/2, 'elevated_walkway', true),
+    k.addSolidBox(x - w/2, x + w/2, groundY + h, groundY + h + 3, z - d/2, z + d/2, 'elevated_walkway', true),
   ];
   return { object: g, boxes };
 }
 
 // Power Substation (urban infrastructure)
 export function power_substation(row, k) {
-  const { at, w = 20, d = 30, ry = 0, name } = row;
+  const { at, w = 20, d = 30, ry = 0, name, baseY } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1269,7 +1274,7 @@ export function power_substation(row, k) {
   k.makeBox(g, w - 2, 0.2, d - 2, 0, 0.1, 0, k.resolveMat('gravel'), { recv: true });
 
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + 15, z - d/2, z + d/2, 'power_substation', false),
+    k.addSolidBox(x - w/2, x + w/2, groundY, groundY + 15, z - d/2, z + d/2, 'power_substation', false),
   ];
   return { object: g, boxes };
 }
