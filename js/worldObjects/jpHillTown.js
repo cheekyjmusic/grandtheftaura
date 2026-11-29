@@ -13,7 +13,7 @@
 // =============================================================================
 import {
   makeMat, makeBox, makeMesh,
-  addSolidBox, resolveMat, groundMat
+  addSolidBox, definePalette, groundMat
 } from '../worldkit.js';
 
 const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
@@ -61,7 +61,7 @@ function flushInstances(THREE, parent, geometry, material, transforms, opts = {}
 
 import { terrainH } from '../state.js';
 
-// --- Material palette (cached by worldKit via resolveMat) --------------------
+// --- Material palette (registered with worldKit via definePalette) --------------------
 const MATS = {
   // Woods
   hinoki:      { hex: 0xc9b896, texType: 'wood', repeatX: 2, repeatY: 4, roughness: 0.7 },
@@ -117,10 +117,8 @@ const MATS = {
   lanternFire: { hex: 0xffaa00, emissive: 0xff6600, emissiveIntensity: 1.2 },
 };
 
-// Register materials
-for (const [name, spec] of Object.entries(MATS)) {
-  resolveMat(name, spec);
-}
+// Register materials with worldKit palette
+definePalette(MATS);
 
 // --- Helper functions --------------------------------------------------------
 function torii(k, x, y, z, scale = 1, color = 'vermillion') {

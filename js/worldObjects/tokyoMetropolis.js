@@ -14,7 +14,7 @@
 // =============================================================================
 import {
   makeMat, makeBox, makeMesh,
-  addSolidBox, resolveMat, groundMat
+  addSolidBox, definePalette, groundMat
 } from '../worldkit.js';
 
 const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
@@ -62,7 +62,7 @@ function flushInstances(parent, geometry, material, transforms, opts = {}) {
 
 import { terrainH } from '../state.js';
 
-// --- Material palette (cached by worldKit via resolveMat) --------------------
+// --- Material palette (registered with worldKit via definePalette) --------------------
 const MATS = {
   // Neon & signage
   neonPink:     { hex: 0xff00ff, emissive: 0xff00ff, emissiveIntensity: 2.0, transparent: true, opacity: 0.9 },
@@ -128,10 +128,8 @@ const MATS = {
   cherryBlossom:{ hex: 0xffb7c5, roughness: 0.9, flatShading: true, transparent: true, opacity: 0.85 },
 };
 
-// Register materials
-for (const [name, spec] of Object.entries(MATS)) {
-  resolveMat(name, spec);
-}
+// Register materials with worldKit palette
+definePalette(MATS);
 
 // --- Helper functions --------------------------------------------------------
 

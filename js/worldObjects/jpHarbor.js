@@ -13,7 +13,7 @@
 // =============================================================================
 import {
   makeMat, makeBox, makeMesh,
-  addSolidBox, resolveMat, groundMat
+  addSolidBox, definePalette, groundMat
 } from '../worldkit.js';
 
 const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
@@ -61,7 +61,7 @@ function flushInstances(parent, geometry, material, transforms, opts = {}) {
 
 import { terrainH } from '../state.js';
 
-// --- Material palette (cached by worldKit via resolveMat) --------------------
+// --- Material palette (registered with worldKit via definePalette) --------------------
 const MATS = {
   // Concrete & stone
   concreteDark: { hex: 0x3d3d3d, texType: 'concrete', repeatX: 8, repeatY: 8, roughness: 0.85 },
@@ -133,10 +133,8 @@ const MATS = {
   boatGreen:    { hex: 0x166534, roughness: 0.3, metalness: 0.2 },
 };
 
-// Register materials
-for (const [name, spec] of Object.entries(MATS)) {
-  resolveMat(name, spec);
-}
+// Register materials with worldKit palette
+definePalette(MATS);
 
 // --- Helper functions --------------------------------------------------------
 
