@@ -44,9 +44,9 @@
 import * as THREE from 'three';
 import { colorToHex, levelData } from './levelData.js';
 import {
-  WORLD_BOUNDS, addDriveableRamp, aura, buildingLods, driveableRamps, gameState,
+  WORLD_BOUNDS, addDriveableRamp, addWorldBox, aura, buildingLods, driveableRamps, gameState,
   hazardBarrels, hooks, lampPosts, manholes, mapShapes, player, recomputeWorldBounds,
-  resetWorldState, smashableCrates, terrainH, waterZones, worldBoxes, worldPickups
+  resetWorldState, setWorldLimits, smashableCrates, terrainH, waterZones, worldBoxes, worldPickups
 } from './state.js';
 import {
   camera, highDetailObjects, makeMat, scene, worldRoot
@@ -542,8 +542,13 @@ function runStep(step, ctx) {
       placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       placeRows(expandScatters(scatterSpecsForStep(step)));
-      mapShapes.unshift({ x: 580, z: 480, w: 300, d: 300, color: '#7c3aed', border: '#a855f7', enterable: false });
-      mapShapes.push({ x: 720, z: 420, w: 120, d: 80, color: '#0ea5e9', border: '#38bdf8', enterable: false });
+      // Eastern ocean + Japan island on the minimap (island drawn after the sea so it sits on top).
+      mapShapes.push({ x: 1060, z: 640, w: 996, d: 840, color: '#0369a1', border: '#38bdf8', enterable: false });
+      mapShapes.push({ x: 1240, z: 650, w: 360, d: 380, color: '#7c3aed', border: '#a855f7', enterable: false });
+      // Perimeter of the open ocean. The sea is the last thing on the map, so everything past it is
+      // void: keep the player inside it with invisible walls and clamp WORLD_BOUNDS to them (the
+      // generic 24 m bounds padding would otherwise leave a strip of invisible floor).
+      sealEasternOcean();
       camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
       camera.updateProjectionMatrix();
       break;
@@ -588,6 +593,23 @@ function runStep(step, ctx) {
     default:
       console.warn('[worldRuntime] unknown BOOT step:', step);
   }
+}
+
+// =============================================================================
+// EASTERN OCEAN PERIMETER
+// =============================================================================
+const OCEAN_LIMITS = { minX: 562, maxX: 1560, minZ: 220, maxZ: 1060 };
+
+function sealEasternOcean() {
+  const { minX, maxX, minZ, maxZ } = OCEAN_LIMITS;
+  const T = 2, H = 90;
+  // north wall (the void north of the sea), east wall, south wall
+  addWorldBox(minX, maxX + T, -6, H, minZ - T, minZ, 'ocean_wall', false);
+  addWorldBox(maxX, maxX + T, -6, H, minZ - T, maxZ + T, 'ocean_wall', false);
+  addWorldBox(minX, maxX + T, -6, H, maxZ, maxZ + T, 'ocean_wall', false);
+  // the mainland's NE edge: nothing exists east of x = 562 north of the sea
+  addWorldBox(minX, minX + T, -6, H, -600, minZ, 'ocean_wall', false);
+  setWorldLimits({ maxX: maxX - 1, maxZ: maxZ - 1 });
 }
 
 // =============================================================================
