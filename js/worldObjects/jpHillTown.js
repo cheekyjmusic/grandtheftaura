@@ -19,7 +19,7 @@ import {
 const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
 
 // Local batching helpers (worldkit.js doesn't export these)
-function makeBoxBatcher(material) {
+function makeBoxBatcher(THREE, material) {
   const matrices = [];
   return {
     add(x, y, z, w, h, d, ry = 0) {
@@ -47,7 +47,7 @@ function makeBoxBatcher(material) {
   };
 }
 
-function flushInstances(parent, geometry, material, transforms, opts = {}) {
+function flushInstances(THREE, parent, geometry, material, transforms, opts = {}) {
   if (!transforms.length) return null;
   const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
   transforms.forEach((m, i) => mesh.setMatrixAt(i, m));
