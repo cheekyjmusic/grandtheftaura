@@ -187,46 +187,175 @@ export function buildPlayerRigMesh(params = {}) {
   const shoeSoleMat = makeMat(0xf8fafc);
   const shoeUpperMat = makeClothMat(0x0f172a);
   const shoeLaceMat = makeMat(0xe2e8f0);
+  const skinMatLocal = skinMat;
+  const hairMat = makeMat(accentColor);
+
+  // Helper: create tapered cylinder (wider at top)
+  function taperedCylinder(radiusTop, radiusBottom, height, radialSegments = 8) {
+    const geo = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, radialSegments);
+    geo.translate(0, height / 2, 0);
+    return geo;
+  }
+
+  // Helper: create sphere for joints
+  function jointSphere(radius, segments = 8) {
+    return new THREE.SphereGeometry(radius, segments, segments);
+  }
+
+  // Helper: create box with UVs for cloth
+  function clothBox(w, h, d) {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    return geo;
+  }
 
   const tpRig = new THREE.Group();
   const tpHip = new THREE.Group();
   tpHip.position.y = 0.90;
   tpRig.add(tpHip);
 
-  const tpTorso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.24), shirtClothMat);
-  tpTorso.position.y = 0.28;
-  tpTorso.castShadow = true;
+  // ===== TORSO =====
+  const torsoGroup = new THREE.Group();
+  torsoGroup.position.y = 0.28;
 
-  const beltStrap = new THREE.Mesh(new THREE.BoxGeometry(0.475, 0.07, 0.255), beltMat);
-  beltStrap.position.set(0, -0.25, 0);
-  const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.08, 0.03), buckleMat);
-  beltBuckle.position.set(0, -0.25, 0.13);
-  tpTorso.add(beltStrap, beltBuckle);
+  // Lower torso / hips (wider)
+  const lowerTorso = new THREE.Mesh(taperedCylinder(0.24, 0.20, 0.22, 8), shirtClothMat);
+  lowerTorso.position.y = -0.11;
+  lowerTorso.castShadow = true;
+  torsoGroup.add(lowerTorso);
 
-  const tpHead = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.28, 0.26), skinMat);
-  tpHead.position.y = 0.72;
+  // Upper torso / chest (tapered)
+  const upperTorso = new THREE.Mesh(taperedCylinder(0.20, 0.16, 0.30, 8), shirtClothMat);
+  upperTorso.position.y = 0.16;
+  upperTorso.castShadow = true;
+  torsoGroup.add(upperTorso);
+
+  // Collar
+  const collarGeo = new THREE.CylinderGeometry(0.17, 0.13, 0.06, 8, 1, true);
+  collarGeo.translate(0, 0.33, 0);
+  const collar = new THREE.Mesh(collarGeo, shirtClothMat);
+  collar.castShadow = true;
+  torsoGroup.add(collar);
+
+  // Belt
+  const beltStrap = new THREE.Mesh(clothBox(0.475, 0.05, 0.255), beltMat);
+  beltStrap.position.set(0, -0.22, 0);
+  beltStrap.castShadow = true;
+  torsoGroup.add(beltStrap);
+  const beltBuckle = new THREE.Mesh(clothBox(0.10, 0.06, 0.03), buckleMat);
+  beltBuckle.position.set(0, -0.22, 0.14);
+  torsoGroup.add(beltBuckle);
+
+  // Back pocket detail
+  const pocketGeo = clothBox(0.12, 0.10, 0.02);
+  const leftPocket = new THREE.Mesh(pocketGeo, pantsClothMat);
+  leftPocket.position.set(-0.18, -0.18, -0.13);
+  torsoGroup.add(leftPocket);
+  const rightPocket = new THREE.Mesh(pocketGeo, pantsClothMat);
+  rightPocket.position.set(0.18, -0.18, -0.13);
+  torsoGroup.add(rightPocket);
+
+  const tpTorso = torsoGroup;
+
+  // ===== NECK =====
+  const neckGeo = taperedCylinder(0.075, 0.085, 0.10, 8);
+  neckGeo.translate(0, 0.05, 0);
+  const tpNeck = new THREE.Mesh(neckGeo, skinMatLocal);
+  tpNeck.position.y = 0.43;
+  tpNeck.castShadow = true;
+  torsoGroup.add(tpNeck);
+
+  // ===== HEAD =====
+  const headGroup = new THREE.Group();
+  headGroup.position.y = 0.58;
+
+  // Head main shape - slightly oval with chin taper
+  const headGeo = new THREE.CylinderGeometry(0.12, 0.095, 0.24, 8);
+  headGeo.translate(0, 0.12, 0);
+  const tpHead = new THREE.Mesh(headGeo, skinMatLocal);
   tpHead.castShadow = true;
-  const tpHair = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.10, 0.28), makeMat(accentColor));
-  tpHair.position.y = 0.85;
-  tpHead.add(makeFace(0.26, 0.28, 0.26, -1, { age: 'adult', skin: 0xe2a87e, brow: 0x0f172a, iris: 0x1e40af }));
+  headGroup.add(tpHead);
 
+  // Hair
+  const hairGeo = new THREE.CylinderGeometry(0.135, 0.11, 0.10, 8);
+  hairGeo.translate(0, 0.22, 0);
+  const tpHair = new THREE.Mesh(hairGeo, hairMat);
+  headGroup.add(tpHair);
+
+  // Face (uses existing makeFace)
+  tpHead.add(makeFace(0.24, 0.24, 0.24, -1, { age: 'adult', skin: 0xe2a87e, brow: 0x0f172a, iris: 0x1e40af }));
+
+  // Ears
+  const earGeo = new THREE.BoxGeometry(0.025, 0.05, 0.035);
+  const leftEar = new THREE.Mesh(earGeo, skinMatLocal);
+  leftEar.position.set(-0.125, 0.10, 0);
+  headGroup.add(leftEar);
+  const rightEar = new THREE.Mesh(earGeo, skinMatLocal);
+  rightEar.position.set(0.125, 0.10, 0);
+  headGroup.add(rightEar);
+
+  torsoGroup.add(headGroup);
+
+  // ===== ARMS =====
   function createTpArticulatedArm(side) {
     const shoulderPivot = new THREE.Group();
-    shoulderPivot.position.set(side * 0.31, 0.50, 0);
-    const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.27, 0.12), shirtClothMat);
+    shoulderPivot.position.set(side * 0.20, 0.42, 0);
+
+    // Shoulder joint sphere
+    const shoulderJoint = new THREE.Mesh(jointSphere(0.065, 8), shirtClothMat);
+    shoulderJoint.position.set(side * 0.11, 0, 0);
+    shoulderPivot.add(shoulderJoint);
+
+    // Upper arm - tapered
+    const upperArmGeo = taperedCylinder(0.065, 0.05, 0.27, 8);
+    const upperArm = new THREE.Mesh(upperArmGeo, shirtClothMat);
     upperArm.position.y = -0.135;
     upperArm.castShadow = true;
 
-    const sleeveCuff = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.05, 0.13), cuffMat);
-    sleeveCuff.position.y = -0.11;
+    // Sleeve cuff
+    const cuffGeo = taperedCylinder(0.055, 0.05, 0.045, 8);
+    cuffGeo.translate(0, -0.255, 0);
+    const sleeveCuff = new THREE.Mesh(cuffGeo, cuffMat);
     upperArm.add(sleeveCuff);
 
+    // Elbow joint
     const elbowPivot = new THREE.Group();
-    elbowPivot.position.set(0, -0.26, 0);
-    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.26, 0.105), skinMat);
-    forearm.position.y = -0.13;
+    elbowPivot.position.set(0, -0.27, 0);
+    const elbowJoint = new THREE.Mesh(jointSphere(0.045, 8), skinMatLocal);
+    elbowPivot.add(elbowJoint);
+
+    // Forearm - tapered
+    const forearmGeo = taperedCylinder(0.05, 0.038, 0.24, 8);
+    const forearm = new THREE.Mesh(forearmGeo, skinMatLocal);
+    forearm.position.y = -0.12;
     forearm.castShadow = true;
-    elbowPivot.add(forearm);
+
+    // Wrist joint
+    const wristJoint = new THREE.Mesh(jointSphere(0.038, 8), skinMatLocal);
+    wristJoint.position.set(0, -0.24, 0);
+    forearm.add(wristJoint);
+
+    // Hand (mitten style)
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -0.26, 0);
+    const handPalm = new THREE.Mesh(clothBox(0.075, 0.035, 0.065), skinMatLocal);
+    handPalm.position.set(0, -0.01, 0.015);
+    handGroup.add(handPalm);
+    // Thumb
+    const thumbGeo = taperedCylinder(0.018, 0.012, 0.045, 6);
+    thumbGeo.translate(0, 0.0225, 0);
+    const thumb = new THREE.Mesh(thumbGeo, skinMatLocal);
+    thumb.position.set(side * 0.045, -0.01, 0.01);
+    thumb.rotation.z = side * -0.5;
+    handGroup.add(thumb);
+    // Fingers (as single block)
+    const fingersGeo = taperedCylinder(0.035, 0.025, 0.07, 6);
+    fingersGeo.translate(0, 0.035, 0);
+    const fingers = new THREE.Mesh(fingersGeo, skinMatLocal);
+    fingers.position.set(0, 0.01, 0.035);
+    fingers.rotation.x = -0.2;
+    handGroup.add(fingers);
+
+    elbowPivot.add(forearm, handGroup);
     shoulderPivot.add(upperArm, elbowPivot);
     return { shoulderPivot, elbowPivot };
   }
@@ -238,29 +367,73 @@ export function buildPlayerRigMesh(params = {}) {
   const tpElbowL = tpArmLeftRig.elbowPivot;
   const tpElbowR = tpArmRightRig.elbowPivot;
 
+  // ===== LEGS =====
   function createTpArticulatedLeg(side) {
     const hipJoint = new THREE.Group();
-    hipJoint.position.set(side * 0.13, 0.0, 0);
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.38, 0.15), pantsClothMat);
+    hipJoint.position.set(side * 0.11, 0.0, 0);
+
+    // Hip ball joint
+    const hipBall = new THREE.Mesh(jointSphere(0.06, 8), pantsClothMat);
+    hipJoint.add(hipBall);
+
+    // Thigh - tapered
+    const thighGeo = taperedCylinder(0.095, 0.07, 0.38, 8);
+    const thigh = new THREE.Mesh(thighGeo, pantsClothMat);
     thigh.position.y = -0.19;
     thigh.castShadow = true;
+
+    // Knee joint
     const kneeJoint = new THREE.Group();
     kneeJoint.position.set(0, -0.37, 0);
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.34, 0.135), pantsClothMat);
+    const kneeCap = new THREE.Mesh(jointSphere(0.055, 8), skinMatLocal);
+    kneeJoint.add(kneeCap);
+
+    // Shin - tapered
+    const shinGeo = taperedCylinder(0.07, 0.05, 0.34, 8);
+    const shin = new THREE.Mesh(shinGeo, pantsClothMat);
     shin.position.y = -0.17;
     shin.castShadow = true;
 
+    // Ankle joint
+    const ankleJoint = new THREE.Mesh(jointSphere(0.045, 8), skinMatLocal);
+    ankleJoint.position.set(0, -0.34, 0);
+    shin.add(ankleJoint);
+
+    // Foot / Shoe
     const sneakerGroup = new THREE.Group();
-    sneakerGroup.position.set(0, -0.34, 0);
-    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.06, 0.24), shoeSoleMat);
-    sole.position.set(0, -0.03, -0.03);
+    sneakerGroup.position.set(0, -0.34, 0.02);
+
+    // Sole
+    const soleGeo = new THREE.BoxGeometry(0.14, 0.045, 0.25);
+    soleGeo.translate(0, -0.0225, -0.02);
+    const sole = new THREE.Mesh(soleGeo, shoeSoleMat);
     sole.castShadow = true;
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.142, 0.09, 0.21), shoeUpperMat);
-    upper.position.set(0, 0.045, -0.02);
+    sneakerGroup.add(sole);
+
+    // Shoe upper - main body
+    const upperGeo = new THREE.BoxGeometry(0.13, 0.08, 0.18);
+    upperGeo.translate(0, 0.04, -0.01);
+    const upper = new THREE.Mesh(upperGeo, shoeUpperMat);
     upper.castShadow = true;
-    const laces = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.02, 0.08), shoeLaceMat);
-    laces.position.set(0, 0.09, -0.03);
-    sneakerGroup.add(sole, upper, laces);
+    sneakerGroup.add(upper);
+
+    // Shoe toe cap
+    const toeGeo = new THREE.BoxGeometry(0.12, 0.05, 0.07);
+    toeGeo.translate(0, 0.025, 0.09);
+    const toe = new THREE.Mesh(toeGeo, shoeUpperMat);
+    sneakerGroup.add(toe);
+
+    // Laces
+    const lacesGeo = new THREE.BoxGeometry(0.09, 0.015, 0.06);
+    lacesGeo.translate(0, 0.085, 0.01);
+    const laces = new THREE.Mesh(lacesGeo, shoeLaceMat);
+    sneakerGroup.add(laces);
+
+    // Heel counter
+    const heelGeo = new THREE.BoxGeometry(0.11, 0.06, 0.03);
+    heelGeo.translate(0, 0.03, -0.11);
+    const heel = new THREE.Mesh(heelGeo, shoeUpperMat);
+    sneakerGroup.add(heel);
 
     kneeJoint.add(shin, sneakerGroup);
     hipJoint.add(thigh, kneeJoint);
@@ -274,7 +447,7 @@ export function buildPlayerRigMesh(params = {}) {
   const tpKneeL = tpLegLeftRig.kneeJoint;
   const tpKneeR = tpLegRightRig.kneeJoint;
 
-  tpHip.add(tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpLegL, tpLegR);
+  tpHip.add(tpTorso, tpArmL, tpArmR, tpLegL, tpLegR);
   tpRig.visible = false;
   return { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR };
 }
