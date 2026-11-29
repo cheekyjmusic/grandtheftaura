@@ -413,8 +413,8 @@ function registerEverything() {
   defineWorldHeightRef('lodgeY', lodgeFounding);
 
   initWorldStream({
-    defaultOn: WORLD.stream?.lodOn ?? 54,
-    defaultOff: WORLD.stream?.lodOff ?? 66,
+    defaultOn: WORLD.stream?.lodOn ?? 300,
+    defaultOff: WORLD.stream?.lodOff ?? 400,
     loadPerFrame: WORLD.stream?.loadPerFrame ?? 3,
     unloadPerFrame: WORLD.stream?.unloadPerFrame ?? 6,
     urgentRadius: WORLD.stream?.urgentRadius ?? 14,
