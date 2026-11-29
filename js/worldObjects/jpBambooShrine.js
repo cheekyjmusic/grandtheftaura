@@ -19,7 +19,7 @@ import {
 const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
 
 // Local batching helpers (worldkit.js doesn't export these)
-function makeBoxBatcher(material) {
+function makeBoxBatcher(THREE, material) {
   const matrices = [];
   return {
     add(x, y, z, w, h, d, ry = 0) {
@@ -47,7 +47,7 @@ function makeBoxBatcher(material) {
   };
 }
 
-function flushInstances(parent, geometry, material, transforms, opts = {}) {
+function flushInstances(THREE, parent, geometry, material, transforms, opts = {}) {
   if (!transforms.length) return null;
   const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
   transforms.forEach((m, i) => mesh.setMatrixAt(i, m));
@@ -78,6 +78,7 @@ const MATS = {
   // Roof
   kawara:       { hex: 0x8b3a2a, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.6, bumpScale: 0.03 },
   kawaraDark:   { hex: 0x5c2a1a, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.65, bumpScale: 0.03 },
+  kawaraGlazed: { hex: 0x2d5a27, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.4, metalness: 0.2, bumpScale: 0.03 },
   hiwada:       { hex: 0x6b4423, texType: 'hiwada', repeatX: 3, repeatY: 1, roughness: 0.8 },
   kaya:         { hex: 0x8a7d4a, texType: 'thatch', repeatX: 4, repeatY: 2, roughness: 0.9 },
 
@@ -1093,11 +1094,11 @@ export function bamboo_forest(row, k) {
 
   // Bamboo clusters using batching for performance
   const clusterCount = Math.round(20 * density);
-  const batcher = k.makeBoxBatcher(mBamboo);
-  const batcherDark = k.makeBoxBatcher(mBambooDark);
-  const batcherYoung = k.makeBoxBatcher(mBambooYoung);
-  const leafBatcher = k.makeBoxBatcher(mLeaf);
-  const leafDarkBatcher = k.makeBoxBatcher(mLeafDark);
+  const batcher = makeBoxBatcher(k.THREE, mBamboo);
+  const batcherDark = makeBoxBatcher(k.THREE, mBambooDark);
+  const batcherYoung = makeBoxBatcher(k.THREE, mBambooYoung);
+  const leafBatcher = makeBoxBatcher(k.THREE, mLeaf);
+  const leafDarkBatcher = makeBoxBatcher(k.THREE, mLeafDark);
 
   for (let c = 0; c < clusterCount; c++) {
     const cx = (k.rng() - 0.5) * w * 0.9;
