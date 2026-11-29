@@ -1068,7 +1068,7 @@ export const LEGACY_SLOTS = [
   'machiya', 'kominka', 'shop_cafe', 'shop_kimono', 'shop_pottery', 'shop_izakaya',
   'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond',
   // Tokyo Metropolis & coastal airstrip prefabs
-  'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing', 'neon_billboard_forest',
+  'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing',
   'department_store', 'train_station', 'airstrip_terminal', 'helipad',
   'konbini', 'prop_neon_sign', 'prop_traffic_light', 'prop_street_light',
   'vending_row', 'pedestrian_bridge', 'elevated_walkway', 'power_substation'
@@ -1098,7 +1098,7 @@ const ADAPTED = new Set([
   'machiya', 'kominka', 'shop_cafe', 'shop_kimono', 'shop_pottery', 'shop_izakaya',
   'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond',
   // Tokyo Metropolis & coastal airstrip
-  'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing', 'neon_billboard_forest',
+  'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing',
   'department_store', 'train_station', 'airstrip_terminal', 'helipad', 'hangar',
   'konbini', 'prop_neon_sign', 'prop_traffic_light', 'prop_street_light',
   'vending_row', 'pedestrian_bridge', 'elevated_walkway', 'power_substation'
