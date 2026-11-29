@@ -795,8 +795,8 @@ export function prop_tidepool(row, k) {
         // Anemone
         k.makeMesh(g, new THREE.ConeGeometry(0.15, 0.3, 8), mAnemone, lx, ph + 0.15, lz, { cast: true, r: [-Math.PI/2, 0, 0] });
       } else if (type < 0.5) {
-        // Starfish
-        k.makeMesh(g, new THREE.StarGeometry(0.2, 0.08, 5), mStarfish, lx, ph + 0.05, lz, { cast: true, r: [-Math.PI/2, 0, k.rng() * Math.PI * 2] });
+        // Starfish - using CircleGeometry with 5 sides for star shape
+        k.makeMesh(g, new THREE.CircleGeometry(0.2, 5), mStarfish, lx, ph + 0.05, lz, { cast: true, r: [-Math.PI/2, 0, k.rng() * Math.PI * 2] });
       } else if (type < 0.7) {
         // Crab
         k.makeBox(g, 0.3, 0.15, 0.2, lx, ph + 0.075, lz, mCrab, { cast: true });
