@@ -512,51 +512,6 @@ export function scramble_crossing(row, k) {
   return { object: g, boxes };
 }
 
-// Neon Billboard Forest
-export function neon_billboard_forest(row, k) {
-  const { at, w = 50, d = 50, density = 1, ry = 0, name } = row;
-  const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
-  const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
-  g.rotation.y = ry;
-  g.userData.studioName = name || 'Neon Billboard Forest';
-  k.parent.add(g);
-
-  const colors = ['neonPink', 'neonBlue', 'neonGreen', 'neonRed', 'neonYellow', 'neonPurple', 'neonOrange'];
-  const count = Math.round(30 * density);
-
-  for (let i = 0; i < count; i++) {
-    // Local coordinates relative to group center
-    const bx = (k.rng() - 0.5) * w;
-    const bz = (k.rng() - 0.5) * d;
-    const bw = 4 + k.rng() * 8;
-    const bh = 6 + k.rng() * 12;
-    const by = 10 + k.rng() * 20;
-    const color = colors[Math.floor(k.rng() * colors.length)];
-    const rot = k.rng() * Math.PI * 2;
-
-    billboard(k, bx, by, bz, bw, bh, color, rot, true);
-
-    // Support structure (local coordinates)
-    k.makeBox(g, 0.4, by + bh/2, 0.4, bx - bw/2 - 0.5, (by + bh/2)/2, bz, k.resolveMat('steelBeam'), { cast: true });
-    k.makeBox(g, 0.4, by + bh/2, 0.4, bx + bw/2 + 0.5, (by + bh/2)/2, bz, k.resolveMat('steelBeam'), { cast: true });
-  }
-
-  // Ground level neon signs (storefronts) - local coordinates
-  for (let i = 0; i < 20 * density; i++) {
-    const bx = (k.rng() - 0.5) * w * 0.8;
-    const bz = (k.rng() - 0.5) * d * 0.8;
-    const color = colors[Math.floor(k.rng() * colors.length)];
-    neonTube(k, bx, 3 + k.rng() * 4, bz, 2 + k.rng() * 3, 0.5 + k.rng() * 1, color, k.rng() * Math.PI * 2);
-  }
-
-  const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + 50, z - d/2, z + d/2, 'neon_billboard_forest', false),
-  ];
-  return { object: g, boxes };
-}
-
 // Department Store (Japanese style - multi-floor, connected to station)
 export function department_store(row, k) {
   const { at, w = 40, d = 60, h = 80, floors = 10, ry = 0, name } = row;
@@ -1324,7 +1279,6 @@ export const TOKYO_BUILDERS = {
   tokyo_tower,
   tokyo_tower_block,
   scramble_crossing,
-  neon_billboard_forest,
   department_store,
   train_station,
   airstrip_terminal,

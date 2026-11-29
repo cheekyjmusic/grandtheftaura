@@ -689,7 +689,6 @@ export const PLACEMENTS = [
   { id: 'tk/tower', prefab: 'tokyo_tower', at: [640, 540], s: 0.1, name: 'TOKYO TOWER' },
   { id: 'tk/tower_block', prefab: 'tokyo_tower_block', at: [680, 500], w: 60, d: 60, h: 80, name: 'TOKYO TOWER BLOCK' },
   { id: 'tk/scramble', prefab: 'scramble_crossing', at: [580, 480], w: 40, d: 40, name: 'SHIBUYA SCRAMBLE' },
-  { id: 'tk/neon_forest', prefab: 'neon_billboard_forest', at: [540, 460], w: 80, d: 60, density: 1.5, name: 'NEON CANYON' },
   { id: 'tk/dept_store', prefab: 'department_store', at: [600, 520], w: 50, d: 70, h: 100, floors: 12, name: 'SHINJUKU DEPT STORE' },
   { id: 'tk/station', prefab: 'train_station', at: [560, 600], w: 100, d: 140, h: 30, platforms: 10, name: 'TOKYO STATION' },
   { id: 'tk/airstrip', prefab: 'airstrip_terminal', at: [720, 420], w: 80, d: 50, h: 15, name: 'COASTAL AIRSTRIP' },
