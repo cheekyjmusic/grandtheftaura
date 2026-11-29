@@ -415,6 +415,11 @@ export function buildTerrainPlane(row) {
   mesh.userData.studioName = row.name || row.id || 'Ground';
   (row.parent || worldRoot).add(mesh);
 
+  // Add collision box so vehicles/player don't fall through flat terrain
+  const thick = row.colliderThick ?? 1.0;
+  addSolidBox(x - w / 2, x + w / 2, y - thick, y, z - d / 2, z + d / 2,
+    row.colliderTag || 'terrain_plane', true);
+
   registerSculptableTerrain(mesh);
   if (row.splat) paintMeshTerrainSplat(mesh, row.splat);
   return mesh;
