@@ -139,7 +139,7 @@ function neonTube(k, x, y, z, w, h, color, ry = 0) {
   g.position.set(x, y, z);
   g.rotation.y = ry;
   k.parent.add(g);
-  // Glowing tube
+  // Glowing tube (local coordinates)
   k.makeBox(g, w, h, 0.08, 0, 0, 0, m, { cast: false });
   // Backing
   k.makeBox(g, w + 0.1, h + 0.1, 0.04, 0, 0, -0.06, k.resolveMat('signBack'));
@@ -157,7 +157,7 @@ function neonText(k, x, y, z, text, color, scale = 1, ry = 0) {
   const spacing = 0.7 * scale;
   for (let i = 0; i < text.length; i++) {
     const cx = (i - (text.length - 1) / 2) * spacing;
-    // Simplified character as glowing box
+    // Simplified character as glowing box (local coordinates)
     k.makeBox(g, charW * 0.8, charH, 0.08, cx, 0, 0, m, { cast: false });
   }
   return g;
@@ -258,15 +258,16 @@ function billboard(k, x, y, z, w, h, color, ry = 0, animated = false) {
   g.position.set(x, y, z);
   g.rotation.y = ry;
   k.parent.add(g);
-  // Frame
+  // Frame (local coordinates)
   k.makeBox(g, w + 0.4, h + 0.4, 0.3, 0, 0, 0, k.resolveMat('signFrame'), { cast: true });
   // Back
   k.makeBox(g, w, h, 0.2, 0, 0, -0.05, k.resolveMat('signBack'), { cast: true });
   // Face - neon
   k.makeBox(g, w - 0.2, h - 0.2, 0.08, 0, 0, 0.11, k.resolveMat(color), { cast: false });
-  // Support structure
-  k.makeBox(g, 0.5, y + h/2, 0.5, -w/2 - 0.5, (y + h/2)/2, -1.5, k.resolveMat('steelBeam'), { cast: true });
-  k.makeBox(g, 0.5, y + h/2, 0.5, w/2 + 0.5, (y + h/2)/2, -1.5, k.resolveMat('steelBeam'), { cast: true });
+  // Support structure (local coordinates, relative to billboard center)
+  const supportH = y + h/2;
+  k.makeBox(g, 0.5, supportH, 0.5, -w/2 - 0.5, supportH/2, -1.5, k.resolveMat('steelBeam'), { cast: true });
+  k.makeBox(g, 0.5, supportH, 0.5, w/2 + 0.5, supportH/2, -1.5, k.resolveMat('steelBeam'), { cast: true });
   return g;
 }
 
@@ -275,13 +276,13 @@ function konbiniSign(k, x, y, z, brand = '7', ry = 0) {
   g.position.set(x, y, z);
   g.rotation.y = ry;
   k.parent.add(g);
-  // Main sign box
+  // Main sign box (local coordinates)
   k.makeBox(g, 3.0, 1.5, 0.3, 0, 0, 0, k.resolveMat('signFrame'), { cast: true });
   k.makeBox(g, 2.8, 1.3, 0.2, 0, 0, -0.05, k.resolveMat('signBack'));
   // Brand color
   const brandColors = { '7': 'neonGreen', 'F': 'neonBlue', 'L': 'neonRed', 'S': 'neonOrange' };
   k.makeBox(g, 2.6, 1.1, 0.08, 0, 0, 0.11, k.resolveMat(brandColors[brand] || 'neonGreen'), { cast: false });
-  // "OPEN 24H" neon
+  // "OPEN 24H" neon (local coordinates)
   k.makeBox(g, 2.0, 0.3, 0.06, 0, -0.7, 0.12, k.resolveMat('neonRed'), { cast: false });
   return g;
 }
@@ -526,6 +527,7 @@ export function neon_billboard_forest(row, k) {
   const count = Math.round(30 * density);
 
   for (let i = 0; i < count; i++) {
+    // Local coordinates relative to group center
     const bx = (k.rng() - 0.5) * w;
     const bz = (k.rng() - 0.5) * d;
     const bw = 4 + k.rng() * 8;
@@ -536,12 +538,12 @@ export function neon_billboard_forest(row, k) {
 
     billboard(k, bx, by, bz, bw, bh, color, rot, true);
 
-    // Support structure
+    // Support structure (local coordinates)
     k.makeBox(g, 0.4, by + bh/2, 0.4, bx - bw/2 - 0.5, (by + bh/2)/2, bz, k.resolveMat('steelBeam'), { cast: true });
     k.makeBox(g, 0.4, by + bh/2, 0.4, bx + bw/2 + 0.5, (by + bh/2)/2, bz, k.resolveMat('steelBeam'), { cast: true });
   }
 
-  // Ground level neon signs (storefronts)
+  // Ground level neon signs (storefronts) - local coordinates
   for (let i = 0; i < 20 * density; i++) {
     const bx = (k.rng() - 0.5) * w * 0.8;
     const bz = (k.rng() - 0.5) * d * 0.8;
@@ -1016,9 +1018,9 @@ export function konbini(row, k) {
 
 // Neon Sign Prop
 export function prop_neon_sign(row, k) {
-  const { at, w = 4, h = 2, ry = 0, color = 'neonPink', text = '', name } = row;
+  const { at, w = 4, h = 2, ry = 0, color = 'neonPink', text = '', name, y = 3 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = terrainH(x, z) + (y || 0);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1029,22 +1031,22 @@ export function prop_neon_sign(row, k) {
   const mFrame = k.resolveMat('signFrame');
   const mBack = k.resolveMat('signBack');
 
-  // Sign box
-  k.makeBox(g, w, h, 0.3, 0, h/2 + 3, 0, mFrame, { cast: true });
-  k.makeBox(g, w - 0.2, h - 0.2, 0.2, 0, h/2 + 3, -0.05, mBack, { cast: true });
-  k.makeBox(g, w - 0.4, h - 0.4, 0.08, 0, h/2 + 3, 0.11, mNeon, { cast: false });
+  // Sign box (local coordinates relative to group)
+  k.makeBox(g, w, h, 0.3, 0, h/2, 0, mFrame, { cast: true });
+  k.makeBox(g, w - 0.2, h - 0.2, 0.2, 0, h/2, -0.05, mBack, { cast: true });
+  k.makeBox(g, w - 0.4, h - 0.4, 0.08, 0, h/2, 0.11, mNeon, { cast: false });
 
-  // Text (simplified)
+  // Text (simplified) - local coordinates
   if (text) {
-    neonText(k, 0, h/2 + 3, 0.15, text, color, 0.5, 0);
+    neonText(k, 0, h/2, 0.15, text, color, 0.5, 0);
   }
 
-  // Mounting bracket
+  // Mounting bracket - local coordinates
   k.makeBox(g, 0.3, 3.5, 0.3, 0, 1.75 + h/2, -1, mFrame, { cast: true });
   k.makeBox(g, 0.3, 0.3, 1.5, 0, h + 3.5, -0.25, mFrame, { cast: true });
 
   const boxes = [
-    k.addSolidBox(x - w/2 - 0.5, x + w/2 + 0.5, baseY + 3, baseY + h + 6, z - 1.5, z + 0.5, 'neon_sign', false),
+    k.addSolidBox(x - w/2 - 0.5, x + w/2 + 0.5, baseY, baseY + h + 3.5, z - 1.5, z + 0.5, 'neon_sign', false),
   ];
   return { object: g, boxes };
 }

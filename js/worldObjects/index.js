@@ -1069,7 +1069,7 @@ export const LEGACY_SLOTS = [
   'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond',
   // Tokyo Metropolis & coastal airstrip prefabs
   'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing', 'neon_billboard_forest',
-  'department_store', 'train_station', 'airstrip_terminal', 'helipad', 'hangar',
+  'department_store', 'train_station', 'airstrip_terminal', 'helipad',
   'konbini', 'prop_neon_sign', 'prop_traffic_light', 'prop_street_light',
   'vending_row', 'pedestrian_bridge', 'elevated_walkway', 'power_substation'
 ];
@@ -1165,22 +1165,22 @@ export function registerLegacyBuilders(B = {}) {
 
   // --- Japanese harbor / coastal builders ----------------------------------
   for (const [id, fn] of Object.entries(JP_HARBOR_BUILDERS)) {
-    if (fn) registerBuilder(id, fn, { params: ['at'] });
+    if (fn) registerBuilder(id, fn, { params: ['at', 'y', 'baseY'] });
   }
 
   // --- Japanese bamboo / shrine builders -----------------------------------
   for (const [id, fn] of Object.entries(JP_BAMBOO_BUILDERS)) {
-    if (fn) registerBuilder(id, fn, { params: ['at'] });
+    if (fn) registerBuilder(id, fn, { params: ['at', 'y', 'baseY'] });
   }
 
   // --- Japanese hill town builders -----------------------------------------
   for (const [id, fn] of Object.entries(JP_HILLTOWN_BUILDERS)) {
-    if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'variant', 'name'] });
+    if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'variant', 'name', 'y', 'baseY'] });
   }
 
   // --- Tokyo Metropolis & coastal airstrip builders ------------------------
   for (const [id, fn] of Object.entries(TOKYO_BUILDERS)) {
-    if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'color', 'text', 'style', 'count', 'spacing', 'enclosed', 'doors', 'lit', 'brand', 'name'] });
+    if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'color', 'text', 'style', 'count', 'spacing', 'enclosed', 'doors', 'lit', 'brand', 'name', 'y', 'baseY'] });
   }
 
   // --- everything else: pass the row straight through ----------------------
@@ -1481,5 +1481,6 @@ export default {
   expandScatters, expandDistricts, expandTowerFloors,
   JP_BAMBOO_BUILDERS,
   JP_HILLTOWN_BUILDERS,
-  TOKYO_BUILDERS
+  TOKYO_BUILDERS,
+  JP_HARBOR_BUILDERS
 };
