@@ -33,7 +33,7 @@ function makeSfxPool(src, size = 3, volume = 0.8) {
       a.currentTime = 0;
       const p = a.play();
       if (p && p.catch) p.catch(() => {});
-    } catch (e) {            }
+    } catch (e) {}
   };
 }
 
@@ -157,12 +157,23 @@ export function createFirstPersonArm(side) {
 export const fpRight = createFirstPersonArm(1);
 export const fpLeft = createFirstPersonArm(-1);
 
-export const spotLight = new THREE.SpotLight(0xfef9c3, 3.6, 36, Math.PI / 5.5, 0.42, 1.1);
-spotLight.position.set(0, 0, -0.1);
-spotLight.target.position.set(0, 0, -10);
+const FLASHLIGHT_INTENSITY = 3.6;
+export const spotLight = new THREE.SpotLight(0xfef9c3, 0, 36, Math.PI / 5.5, 0.42, 1.1);
+spotLight.position.set(-0.32, -0.24, -0.64);
+spotLight.target.position.set(-0.32, -0.24, -10.64);
 spotLight.visible = false;
-fpLeft.itemMount.add(spotLight);
-fpLeft.itemMount.add(spotLight.target);
+camera.add(spotLight);
+camera.add(spotLight.target);
+
+function refreshFlashlightBeam() {
+  const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
+  const on = Boolean(gameState.flashlightOn && lSlot && lSlot.id === 'flashlight' && fpRoot.visible && fpLeft.pivot.visible);
+  const target = on ? FLASHLIGHT_INTENSITY : 0;
+  if (spotLight.intensity !== target) {
+    spotLight.intensity = target;
+    spotLight.visible = on;
+  }
+}
 
 export function buildPlayerRigMesh(params = {}) {
   const toHex = (c, d) => (c === undefined || c === null || c === '') ? d : (typeof c === 'number' ? c : new THREE.Color(c).getHex());
@@ -170,25 +181,46 @@ export function buildPlayerRigMesh(params = {}) {
   const accentColor = toHex(params.accentColor, 0x0f172a);
   const shirtClothMat = makeClothMat(bodyColor);
   const pantsClothMat = makeClothMat(accentColor);
+  const cuffMat = makeClothMat(toHex(params.cuffColor, 0x334155));
+  const beltMat = makeMat(0x18181b);
+  const buckleMat = makeMat(0xcbd5e1);
+  const shoeSoleMat = makeMat(0xf8fafc);
+  const shoeUpperMat = makeClothMat(0x0f172a);
+  const shoeLaceMat = makeMat(0xe2e8f0);
+
   const tpRig = new THREE.Group();
   const tpHip = new THREE.Group();
   tpHip.position.y = 0.90;
   tpRig.add(tpHip);
+
   const tpTorso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.24), shirtClothMat);
   tpTorso.position.y = 0.28;
   tpTorso.castShadow = true;
+
+  const beltStrap = new THREE.Mesh(new THREE.BoxGeometry(0.475, 0.07, 0.255), beltMat);
+  beltStrap.position.set(0, -0.25, 0);
+  const beltBuckle = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.08, 0.03), buckleMat);
+  beltBuckle.position.set(0, -0.25, 0.13);
+  tpTorso.add(beltStrap, beltBuckle);
+
   const tpHead = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.28, 0.26), skinMat);
   tpHead.position.y = 0.72;
   tpHead.castShadow = true;
   const tpHair = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.10, 0.28), makeMat(accentColor));
   tpHair.position.y = 0.85;
   tpHead.add(makeFace(0.26, 0.28, 0.26, -1, { age: 'adult', skin: 0xe2a87e, brow: 0x0f172a, iris: 0x1e40af }));
+
   function createTpArticulatedArm(side) {
     const shoulderPivot = new THREE.Group();
     shoulderPivot.position.set(side * 0.31, 0.50, 0);
     const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.27, 0.12), shirtClothMat);
     upperArm.position.y = -0.135;
     upperArm.castShadow = true;
+
+    const sleeveCuff = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.05, 0.13), cuffMat);
+    sleeveCuff.position.y = -0.11;
+    upperArm.add(sleeveCuff);
+
     const elbowPivot = new THREE.Group();
     elbowPivot.position.set(0, -0.26, 0);
     const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.26, 0.105), skinMat);
@@ -198,12 +230,14 @@ export function buildPlayerRigMesh(params = {}) {
     shoulderPivot.add(upperArm, elbowPivot);
     return { shoulderPivot, elbowPivot };
   }
+
   const tpArmLeftRig = createTpArticulatedArm(-1);
   const tpArmRightRig = createTpArticulatedArm(1);
   const tpArmL = tpArmLeftRig.shoulderPivot;
   const tpArmR = tpArmRightRig.shoulderPivot;
   const tpElbowL = tpArmLeftRig.elbowPivot;
   const tpElbowR = tpArmRightRig.elbowPivot;
+
   function createTpArticulatedLeg(side) {
     const hipJoint = new THREE.Group();
     hipJoint.position.set(side * 0.13, 0.0, 0);
@@ -212,19 +246,34 @@ export function buildPlayerRigMesh(params = {}) {
     thigh.castShadow = true;
     const kneeJoint = new THREE.Group();
     kneeJoint.position.set(0, -0.37, 0);
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.37, 0.135), pantsClothMat);
-    shin.position.y = -0.185;
+    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.34, 0.135), pantsClothMat);
+    shin.position.y = -0.17;
     shin.castShadow = true;
-    kneeJoint.add(shin);
+
+    const sneakerGroup = new THREE.Group();
+    sneakerGroup.position.set(0, -0.34, 0);
+    const sole = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.06, 0.24), shoeSoleMat);
+    sole.position.set(0, -0.03, -0.03);
+    sole.castShadow = true;
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.142, 0.09, 0.21), shoeUpperMat);
+    upper.position.set(0, 0.045, -0.02);
+    upper.castShadow = true;
+    const laces = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.02, 0.08), shoeLaceMat);
+    laces.position.set(0, 0.09, -0.03);
+    sneakerGroup.add(sole, upper, laces);
+
+    kneeJoint.add(shin, sneakerGroup);
     hipJoint.add(thigh, kneeJoint);
     return { hipJoint, kneeJoint };
   }
+
   const tpLegLeftRig = createTpArticulatedLeg(-1);
   const tpLegRightRig = createTpArticulatedLeg(1);
   const tpLegL = tpLegLeftRig.hipJoint;
   const tpLegR = tpLegRightRig.hipJoint;
   const tpKneeL = tpLegLeftRig.kneeJoint;
   const tpKneeR = tpLegRightRig.kneeJoint;
+
   tpHip.add(tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpLegL, tpLegR);
   tpRig.visible = false;
   return { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR };
@@ -241,17 +290,21 @@ export function syncEquippedMeshes() {
   if (rId !== 'fists') {
     { const wm = buildRightWeaponMesh(rId); applyModelPreset(rId, wm); fpRight.itemMount.add(wm); }
   }
-  const keptLight = spotLight;
-  const keptTarget = spotLight.target;
   while (fpLeft.itemMount.children.length > 0) {
     fpLeft.itemMount.remove(fpLeft.itemMount.children[0]);
   }
-  fpLeft.itemMount.add(keptLight, keptTarget);
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
   if (lSlot && LEFT_ITEMS[lSlot.id]) {
     fpLeft.itemMount.add(buildLeftItemMesh(lSlot.id));
   }
-  spotLight.visible = Boolean(gameState.flashlightOn && lSlot && lSlot.id === 'flashlight');
+  refreshFlashlightBeam();
+}
+
+function disposeMeteorMesh(m) {
+  if (!m) return;
+  worldRoot.remove(m);
+  if (m.geometry) m.geometry.dispose();
+  if (m.material) m.material.dispose();
 }
 
 const LEG_BREAK_FALL = 7.6;
@@ -336,7 +389,6 @@ function animateSwimRig(dt, elapsed) {
   const amp = moving ? (sprinting ? 1.3 : 1.0) : 0.55;
   const blend = Math.min(1, dt * 11);
 
-  // Position hip near the water surface when floating, or centered in the swim column underwater
   tpRig.position.set(
     player.x,
     player.y - 0.14 + wave * 0.45 + Math.sin(ph * 2) * 0.03 * amp,
@@ -344,7 +396,6 @@ function animateSwimRig(dt, elapsed) {
   );
   tpRig.rotation.y = swimState.yaw;
 
-  // Lay the character horizontally (prone, -PI/2 tilts head forward toward -Z) and pitch with look angle
   let targetPitch;
   if (diving) {
     targetPitch = THREE.MathUtils.clamp(-1.54 + Math.min(-0.25, lookPitch * 0.8), -2.25, -1.65);
@@ -355,7 +406,6 @@ function animateSwimRig(dt, elapsed) {
   } else if (moving) {
     targetPitch = -1.52;
   } else {
-    // Gently angled prone float while treading water at the surface
     targetPitch = -1.22;
   }
 
@@ -365,7 +415,6 @@ function animateSwimRig(dt, elapsed) {
   tpHip.scale.y = 1;
   tpTorso.rotation.y = Math.sin(ph) * 0.14 * amp;
 
-  // Tilt head up slightly while prone so the player looks forward in their swim direction
   tpHead.rotation.y = (!swimState.submerged && moving) ? Math.sin(ph) * 0.34 : 0;
   tpHead.rotation.x = 0.55;
 
@@ -424,6 +473,7 @@ function animateSwimFirstPerson() {
 
 function updateSwimFeedback(dt) {
   if (swimState.submerged) {
+    swimState.oxygen = Math.max(0, swimState.oxygen - 15 * dt);
     if (swimState.oxygen <= 0) {
       swimDrownT += dt;
       if (swimDrownT >= 0.6) {
@@ -436,6 +486,7 @@ function updateSwimFeedback(dt) {
       pushFeed('OXYGEN LOW — HOLD [SPACE] OR LOOK UP TO SURFACE', 'border-l-cyan-400');
     }
   } else {
+    swimState.oxygen = Math.min(swimState.maxOxygen, swimState.oxygen + 30 * dt);
     swimDrownT = 0;
     if (swimState.oxygen > 60) swimO2Warned = false;
   }
@@ -524,6 +575,7 @@ export function evaluateMeleeHit() {
   const fwdZ = -Math.cos(player.yaw);
   const reach = w.reach;
   const guest = hooks.mpIsGuest();
+
   for (let i = smashableCrates.length - 1; i >= 0; i--) {
     const c = smashableCrates[i];
     const dx = c.x - player.x;
@@ -549,6 +601,37 @@ export function evaluateMeleeHit() {
             pushFeed('CRATE SMASHED!', 'border-l-amber-400');
           }
         }
+        return;
+      }
+    }
+  }
+
+  for (let i = hazardBarrels.length - 1; i >= 0; i--) {
+    const b = hazardBarrels[i];
+    const dx = b.x - player.x;
+    const dz = b.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= reach && Math.abs(b.y - player.y) < 1.6) {
+      const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
+      if (dot > 0.45) {
+        sfx.hit();
+        destroyBarrel(b);
+        return;
+      }
+    }
+  }
+
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
+    if (!n.spawned || n.asleep) continue;
+    const dx = n.x - player.x;
+    const dz = n.z - player.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= reach && Math.abs(n.y - player.y) < 1.8) {
+      const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
+      if (dot > 0.45) {
+        sfx.hit();
+        damageNpc(n, w.damage);
         return;
       }
     }
@@ -609,14 +692,8 @@ export function triggerMeteorLanding() {
   meteorDrop.vy = -34;
   meteorDrop.vz = 0;
   meteorDrop.cameraShake = 0;
-  if (meteorDrop.craterMesh) {
-    worldRoot.remove(meteorDrop.craterMesh);
-    meteorDrop.craterMesh = null;
-  }
-  if (meteorDrop.shockwaveMesh) {
-    worldRoot.remove(meteorDrop.shockwaveMesh);
-    meteorDrop.shockwaveMesh = null;
-  }
+  if (meteorDrop.craterMesh) { disposeMeteorMesh(meteorDrop.craterMesh); meteorDrop.craterMesh = null; }
+  if (meteorDrop.shockwaveMesh) { disposeMeteorMesh(meteorDrop.shockwaveMesh); meteorDrop.shockwaveMesh = null; }
   clearLegBreak();
   player.x = meteorDrop.x;
   player.y = meteorDrop.y;
@@ -838,6 +915,7 @@ export function stepSimulation(dt, elapsed) {
         spawnParticles(player.x, impactSurf + 0.1, player.z, 0x38bdf8, 22, 9.0);
         pushFeed('METEOR SPLASHDOWN — THE OCEAN SWALLOWS THE IMPACT', 'border-l-cyan-400');
       } else {
+        if (meteorDrop.craterMesh) { disposeMeteorMesh(meteorDrop.craterMesh); meteorDrop.craterMesh = null; }
         const crater = new THREE.Mesh(
           new THREE.CircleGeometry(3.4, 24),
           new THREE.MeshBasicMaterial({ color: 0x1c1917 })
@@ -848,6 +926,7 @@ export function stepSimulation(dt, elapsed) {
         meteorDrop.craterMesh = crater;
         pushFeed('METEOR TOUCHDOWN — LANDED AT YOUR TARGET!', 'border-l-amber-400');
       }
+      if (meteorDrop.shockwaveMesh) { disposeMeteorMesh(meteorDrop.shockwaveMesh); meteorDrop.shockwaveMesh = null; }
       const shock = new THREE.Mesh(
         new THREE.RingGeometry(0.8, 1.4, 28),
         new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
@@ -875,7 +954,7 @@ export function stepSimulation(dt, elapsed) {
     meteorDrop.shockwaveMesh.scale.set(sc, sc, 1);
     meteorDrop.shockwaveMesh.material.opacity = Math.max(0, meteorDrop.shockwaveLife / 0.65);
     if (meteorDrop.shockwaveLife <= 0) {
-      worldRoot.remove(meteorDrop.shockwaveMesh);
+      disposeMeteorMesh(meteorDrop.shockwaveMesh);
       meteorDrop.shockwaveMesh = null;
     }
   }
@@ -949,11 +1028,12 @@ export function stepSimulation(dt, elapsed) {
     wasSwimming = swimState.active;
     if (player.mantle.active) {
       player.mantle.timer += dt;
-      const t = Math.min(1, player.mantle.timer / player.mantle.duration);
-      const ease = 1 - Math.pow(1 - t, 3);
+      const duration = player.mantle.duration || 0.45;
+      const t = Math.min(1, player.mantle.timer / duration);
+      const ease = t * t * (3 - 2 * t);
       player.x = player.mantle.startX + (player.mantle.endX - player.mantle.startX) * ease;
       player.z = player.mantle.startZ + (player.mantle.endZ - player.mantle.startZ) * ease;
-      player.y = player.mantle.startY + (player.mantle.endY - player.mantle.startY) * ease + Math.sin(t * Math.PI) * 0.34;
+      player.y = player.mantle.startY + (player.mantle.endY - player.mantle.startY) * ease + Math.sin(t * Math.PI) * 0.42;
       if (t >= 1) {
         player.mantle.active = false;
         player.y = player.mantle.endY;
@@ -1077,7 +1157,6 @@ export function stepSimulation(dt, elapsed) {
       }
       const previousY = player.y;
       const bedHere = wbHere ? getWaterBedAt(player.x, player.z) : null;
-      // Treat any water body deeper than ankle depth as a water column so you cannot land or jump on the surface
       const inWaterColumn = wbHere !== null && waterSurf !== null && bedHere !== null
         && (waterSurf - bedHere) > 0.22
         && player.y <= waterSurf + 0.15;
@@ -1097,8 +1176,9 @@ export function stepSimulation(dt, elapsed) {
           const fallDist = player.peakAirY - supportY;
           if (fallDist > 3.6 && !inWaterColumn) {
             const fallDmg = Math.min(65, (fallDist - 3.6) * 8.5);
+            const survived = gameState.hp > fallDmg;
             applyPlayerDamage(fallDmg, 'FALL IMPACT');
-            if (fallDist > LEG_BREAK_FALL && gameState.hp > 0) {
+            if (survived && gameState.hp > 0 && fallDist > LEG_BREAK_FALL) {
               triggerLegBreak(fallDist);
             }
           }
@@ -1167,6 +1247,15 @@ export function stepSimulation(dt, elapsed) {
       fpRight.pivot.rotation.set(0.55 * hurt, 0, -0.25 * hurt);
       fpLeft.pivot.position.set(-0.20 + rise * 0.04, -0.10 + rise * 0.06, -0.24);
       fpLeft.pivot.rotation.set(1.85 * rise + 0.4 * hurt, 0.35 * rise, 0.55 * rise);
+    } else if (player.mantle.active) {
+      fpRight.pivot.visible = true;
+      fpLeft.pivot.visible = true;
+      const mProgress = Math.min(1, player.mantle.timer / (player.mantle.duration || 0.45));
+      const mArc = Math.sin(mProgress * Math.PI);
+      fpRight.pivot.position.set(0.28, -0.15 + mArc * 0.12, -0.28 - mArc * 0.15);
+      fpRight.pivot.rotation.set(0.85 * mArc, 0, -0.20 * mArc);
+      fpLeft.pivot.position.set(-0.28, -0.15 + mArc * 0.12, -0.28 - mArc * 0.15);
+      fpLeft.pivot.rotation.set(0.85 * mArc, 0, 0.20 * mArc);
     } else if (swimState.active) {
       animateSwimFirstPerson();
     } else if (gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter') {
@@ -1198,11 +1287,22 @@ export function stepSimulation(dt, elapsed) {
         isLeftHook ? -punchRoll : 0
       );
     }
+
     if (gameState.thirdPerson) {
       fpRoot.visible = false;
       tpRig.visible = true;
       tpRig.position.set(player.x, player.y + bobY - player.landingDip, player.z);
-      tpRig.rotation.y = player.yaw;
+
+      if (typeof player.bodyYaw !== 'number') player.bodyYaw = player.yaw;
+      const isMoving = movingSpeed || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || player.mantle.active || player.slideTimer > 0;
+      if (isMoving || !gameState.thirdPerson) {
+        let diff = player.yaw - player.bodyYaw;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        player.bodyYaw += diff * Math.min(1, dt * 18);
+      }
+      tpRig.rotation.y = player.bodyYaw;
+
       tpHip.rotation.x = 0;
       tpHip.rotation.z = 0;
       tpTorso.rotation.y = 0;
@@ -1217,6 +1317,12 @@ export function stepSimulation(dt, elapsed) {
       tpLegR.rotation.set(0, 0, 0);
       tpKneeL.rotation.x = 0;
       tpKneeR.rotation.x = 0;
+
+      let headLookOffset = player.yaw - player.bodyYaw;
+      while (headLookOffset < -Math.PI) headLookOffset += Math.PI * 2;
+      while (headLookOffset > Math.PI) headLookOffset -= Math.PI * 2;
+      tpHead.rotation.y = THREE.MathUtils.clamp(headLookOffset, -0.85, 0.85);
+
       if (legBreak.active) {
         const { k, riseK } = lbPose;
         const sev = legBreak.severity;
@@ -1236,6 +1342,20 @@ export function stepSimulation(dt, elapsed) {
         tpHead.rotation.x = 0.4 * k + 0.3 * riseK;
         tpHead.rotation.z = Math.sin(elapsed * 16) * 0.30 * riseK;
         tpHip.scale.y = 1;
+      } else if (player.mantle.active) {
+        const mProgress = Math.min(1, player.mantle.timer / (player.mantle.duration || 0.45));
+        const pullPhase = Math.sin(mProgress * Math.PI);
+        const armReach = mProgress < 0.5 ? (mProgress * 2) : (1 - (mProgress - 0.5) * 2);
+        tpHip.position.y = 0.90 + pullPhase * 0.15;
+        tpHip.rotation.x = -0.35 * pullPhase;
+        tpArmL.rotation.set(1.8 * armReach + 0.3, 0, -0.15);
+        tpElbowL.rotation.x = 1.1 * armReach + 0.2;
+        tpArmR.rotation.set(1.8 * armReach + 0.3, 0, 0.15);
+        tpElbowR.rotation.x = 1.1 * armReach + 0.2;
+        tpLegL.rotation.x = 0.9 * pullPhase;
+        tpKneeL.rotation.x = 1.1 * pullPhase;
+        tpLegR.rotation.x = -0.3 * pullPhase;
+        tpKneeR.rotation.x = 0.4 * pullPhase;
       } else if (swimState.active) {
         animateSwimRig(dt, elapsed);
       } else if (player.slideTimer > 0) {
@@ -1306,7 +1426,7 @@ export function stepSimulation(dt, elapsed) {
         tpArmR.rotation.z = wade ? 0.22 : 0;
         tpElbowR.rotation.x = movingSpeed ? 0.22 : 0.08;
       }
-      if (!swimState.active && !legBreak.active) {
+      if (!swimState.active && !legBreak.active && !player.mantle.active) {
         if (gameState.activeRightWeapon === 'hotdog_shooter') {
           tpArmR.rotation.set(1.48 + swingPitch, 0, 0);
           tpElbowR.rotation.x = 0.18;
@@ -1329,17 +1449,20 @@ export function stepSimulation(dt, elapsed) {
           }
         }
       }
-      if (!legBreak.active) {
+      if (!legBreak.active && !player.mantle.active) {
         tpHip.scale.y = player.crouching ? 0.72 : 1.0;
         tpHip.position.y = player.crouching ? 0.65 : 0.90;
       }
+
+      const isFrontCam = gameState.thirdPerson === 2 || gameState.thirdPersonFront === true;
+      const camSign = isFrontCam ? -1 : 1;
       const pivotY = legBreak.active
         ? player.y + 0.55 + (1 - lbPose.k) * 0.9
         : swimState.active ? player.y + 0.90 : player.y + (player.crouching ? 1.15 : 1.56);
       const camDist = 3.65;
-      const idealX = player.x + Math.sin(player.yaw) * Math.cos(player.pitch) * camDist;
-      const idealY = pivotY - Math.sin(player.pitch) * camDist + 0.35;
-      const idealZ = player.z + Math.cos(player.yaw) * Math.cos(player.pitch) * camDist;
+      const idealX = player.x + camSign * Math.sin(player.yaw) * Math.cos(player.pitch) * camDist;
+      const idealY = pivotY - camSign * Math.sin(player.pitch) * camDist + 0.35;
+      const idealZ = player.z + camSign * Math.cos(player.yaw) * Math.cos(player.pitch) * camDist;
       let safeDist = camDist;
       for (let s = 0.25; s <= 1.0; s += 0.25) {
         const tx = player.x + (idealX - player.x) * s;
@@ -1351,9 +1474,11 @@ export function stepSimulation(dt, elapsed) {
         }
       }
       const ratio = safeDist / camDist;
-      const camX = player.x + (idealX - player.x) * ratio;
+      const shakeX = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
+      const shakeY = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
+      const camX = player.x + (idealX - player.x) * ratio + shakeX;
       const camZ = player.z + (idealZ - player.z) * ratio;
-      let camY = pivotY + (idealY - pivotY) * ratio;
+      let camY = pivotY + (idealY - pivotY) * ratio + shakeY;
       if (swimState.active) {
         const bed = getWaterBedAt(camX, camZ);
         camY = Math.max(bed !== null ? bed + 0.3 : 0.3, camY);
@@ -1362,7 +1487,11 @@ export function stepSimulation(dt, elapsed) {
       }
       camera.position.set(camX, camY, camZ);
       camera.rotation.z = legBreak.active ? Math.sin(elapsed * 2.3) * 0.035 * lbPose.k : 0;
-      camera.lookAt(player.x - Math.sin(player.yaw) * 4, pivotY + Math.sin(player.pitch) * 4, player.z - Math.cos(player.yaw) * 4);
+      if (isFrontCam) {
+        camera.lookAt(player.x + Math.sin(player.yaw) * 4, pivotY - Math.sin(player.pitch) * 4, player.z + Math.cos(player.yaw) * 4);
+      } else {
+        camera.lookAt(player.x - Math.sin(player.yaw) * 4, pivotY + Math.sin(player.pitch) * 4, player.z - Math.cos(player.yaw) * 4);
+      }
     } else {
       fpRoot.visible = true;
       tpRig.visible = false;
@@ -1421,18 +1550,30 @@ export function stepSimulation(dt, elapsed) {
   updateBuildingLods();
   updateSkyscraperInteriors();
   updateNPCs(dt, elapsed);
+  // Shadow map refresh. The map is re-rendered by hand (autoUpdate=false) because a shadow pass
+  // re-submits every caster in the frustum. Two changes vs. the old logic:
+  //   1. The sun target is snapped to a 6 m grid, so the map is bit-identical until the player
+  //      crosses a cell (the old un-snapped target made every refresh shimmer).
+  //   2. The refresh happens on a cell change, or every 0.45 s for moving casters (the old code
+  //      re-rendered the whole shadow map 5x per second even when standing still).
+  const SH_CELL = 6;
   const sunY = Math.max(0, player.y);
-  const shadowMoved = !aura._shadowAt
-    || Math.hypot(player.x - aura._shadowAt.x, player.z - aura._shadowAt.z) > 8
-    || Math.abs(sunY - aura._shadowAt.y) > 6;
-  const shadowStale = performance.now() - (aura._shadowT || 0) > 200;
-  if (shadowMoved || shadowStale) {
-    sunLight.position.set(player.x + 78, sunY + 130, player.z + 52);
-    sunLight.target.position.set(player.x, sunY, player.z);
-    sunLight.target.updateMatrixWorld();
+  const sqx = Math.round(player.x / SH_CELL) * SH_CELL;
+  const sqz = Math.round(player.z / SH_CELL) * SH_CELL;
+  const sqy = Math.round(sunY / SH_CELL) * SH_CELL;
+  const sh = aura._shadowAt || (aura._shadowAt = { x: NaN, y: NaN, z: NaN });
+  const now = performance.now();
+  const cellChanged = sh.x !== sqx || sh.z !== sqz || sh.y !== sqy;
+  const shadowStale = now - (aura._shadowT || 0) > (gameState.inCar ? 350 : 450);
+  if (cellChanged || shadowStale) {
+    if (cellChanged) {
+      sunLight.position.set(sqx + 78, sqy + 130, sqz + 52);
+      sunLight.target.position.set(sqx, sqy, sqz);
+      sunLight.target.updateMatrixWorld();
+      sh.x = sqx; sh.y = sqy; sh.z = sqz;
+    }
     renderer.shadowMap.needsUpdate = true;
-    aura._shadowAt = { x: player.x, y: sunY, z: player.z };
-    aura._shadowT = performance.now();
+    aura._shadowT = now;
   }
   updateZoneAndPrompts();
   hooks.updateHUD();
@@ -1446,6 +1587,7 @@ export function enhancePerFrame(dt, elapsed) {
     }
   }
   updatePickpocket(dt);
+  refreshFlashlightBeam();
   swimState.pitch = player.pitch;
   updateBiomeAtmosphere(dt, elapsed);
   if (typeof hooks.updateWater === 'function') hooks.updateWater(dt, elapsed);
@@ -1485,6 +1627,14 @@ export function climbFrame(dt) {
 
 export const hazeC = new THREE.Color(0xb8d4ea);
 
+let _aoCompass = null;
+let _aoTip = null;
+function setTextCached(el, text) {
+  if (el._txt === text) return;
+  el._txt = text;
+  el.textContent = text;
+}
+
 export function auraFrame(dt, t) {
   climbFrame(dt); ratFrame(dt, t); if (aura.ahCull) aura.ahCull(dt);
   const u = under();
@@ -1517,20 +1667,34 @@ export function auraFrame(dt, t) {
   }
   else if (player.z < -175) { scene.fog.color.lerp(hazeC, .02); }
   copFrame(dt, t); suspFrame(dt, t);
-  const cp = document.getElementById('ao-compass');
+  // Underground network: only submit it when it can actually be seen.
+  {
+    let wantDeep = u || climb.on;
+    if (!wantDeep && !gameState.inCar) {
+      for (let i = 0; i < manholes.length; i++) {
+        if (!manholeOpen[i]) continue;
+        const dx = player.x - manholes[i][0], dz = player.z - manholes[i][1];
+        if (dx * dx + dz * dz < 1600) { wantDeep = true; break; }
+      }
+    }
+    if (hooks.setSewerDeepVisible) hooks.setSewerDeepVisible(wantDeep);
+  }
+  // HUD text: cache the element lookups and only touch the DOM when the string changes
+  // (textContent / style writes every frame force style recalculation).
+  const cp = _aoCompass || (_aoCompass = document.getElementById('ao-compass'));
   if (cp) {
     if (swimState.active) {
       const surf = getWaterHeightAt(player.x, player.z, t);
       const depth = Math.max(0, (surf !== null ? surf : 0.2) - player.y);
-      cp.textContent = swimState.submerged
+      setTextCached(cp, swimState.submerged
         ? `O₂ ${Math.round(swimState.oxygen)}% · DEPTH ${depth.toFixed(1)}M`
-        : `SWIMMING · O₂ ${Math.round(swimState.oxygen)}%`;
+        : `SWIMMING · O₂ ${Math.round(swimState.oxygen)}%`);
     } else {
       const d = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][((Math.round(((-player.yaw % 6.283) + 6.283) % 6.283 / .7854)) + 4) % 8];
-      cp.textContent = u ? `SEWERS · DEPTH ${Math.round(-player.y)}m` : `${d} · ALT ${Math.max(0, Math.round(player.y))}m`;
+      setTextCached(cp, u ? `SEWERS · DEPTH ${Math.round(-player.y)}m` : `${d} · ALT ${Math.max(0, Math.round(player.y))}m`);
     }
   }
-  const tp = document.getElementById('ao-tip'); let msg = '';
+  const tp = _aoTip || (_aoTip = document.getElementById('ao-tip')); let msg = '';
   if (legBreak.active) {
     msg = legBreakPose().phase === 'rise' ? 'GETTING BACK UP…' : 'LEGS BUCKLED — CATCH YOUR BREATH';
   } else if (swimState.active) {
@@ -1541,7 +1705,11 @@ export function auraFrame(dt, t) {
     if (u) { for (let i = 0; i < manholes.length; i++) { const dx = player.x - manholes[i][0], dz = player.z - manholes[i][1]; if (dx * dx + dz * dz < 10.24) msg = '[F] CLIMB LADDER TO SURFACE'; } }
     else { const i = nearestManhole(2.4); if (i >= 0) msg = manholeOpen[i] ? '[F] CLIMB DOWN' : '[F] OPEN MANHOLE'; else if (aura.ahHint) { const h2 = aura.ahHint(); if (h2) msg = h2; } }
   }
-  if (tp) { tp.style.display = msg ? 'block' : 'none'; tp.textContent = msg; }
+  if (tp) {
+    const disp = msg ? 'block' : 'none';
+    if (tp._disp !== disp) { tp._disp = disp; tp.style.display = disp; }
+    setTextCached(tp, msg);
+  }
 }
 
 hooks.getRightMountWorldPosition = (out) => fpRight.itemMount.getWorldPosition(out);
