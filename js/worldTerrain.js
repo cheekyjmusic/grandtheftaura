@@ -11,7 +11,7 @@
 //   • ground integrity: range panels, shore patches, lips, backstops
 //
 // DOES NOT OWN: road grids / I-88 / loops (worldRoads.js), buildings and props
-// (worldObjects/), the compiler (worldKit.js), streaming (worldStream.js).
+// (worldObjects/), the compiler (worldkit.js), streaming (worldStream.js).
 //
 // GEOMETRY CONVENTION
 //   Heightfields use CENTRED geometry + mesh.position, so `at:[x,y,z]` in the
@@ -30,7 +30,7 @@ import * as THREE from 'three';
 import { terrainHeightOffset } from './levelData.js';
 import {
   AHC, I88, ahRz, fbm, hooks, mapShapes, riverX, roadC, sstep,
-  terrainBaseH, terrainH, waterZones
+  hillsH, terrainBaseH, terrainH, waterZones
 } from './state.js';
 import { makeMat, worldRoot } from './engine.js';
 import {
@@ -39,7 +39,7 @@ import {
 import {
   addSolidBox, addRamp, groundMat, groundTexture, makeBox, registerBuilder,
   resolveMat, rngFor
-} from './worldKit.js';
+} from './worldkit.js';
 
 import { barkMaterial } from './worldObjects/foliage.js';
 
@@ -437,7 +437,11 @@ export function buildHeightfield(row) {
   const H = new Float32Array(count);
   for (let i = 0; i < count; i++) {
     const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
-    const h = mode.sample ? terrainBaseH(x, z) : 0;
+    let h = mode.sample ? terrainBaseH(x, z) : 0;
+    // SEAM FIX: terrainBaseH's hills test is exclusive (x < -196), so the hills mesh's own
+    // east-edge vertex column (x === -196) fell through to the -99 "no terrain" sentinel,
+    // cutting a ~99 m-deep V crack along the whole city/hills border. Use the hills height.
+    if (row.mode === 'hills' && h < -90 && Math.abs(x + 196) < 0.01 && z > -172 && z < 108) h = hillsH(x, z);
     H[i] = h;
     pos.setY(i, h - (mode.sink || 0));
   }
