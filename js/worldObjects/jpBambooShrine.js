@@ -13,10 +13,8 @@
 // =============================================================================
 import {
   makeMat, makeBox, makeMesh,
-  addSolidBox, definePalette, groundMat
+  addSolidBox, groundMat
 } from '../worldkit.js';
-
-const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
 
 // Local batching helpers (worldkit.js doesn't export these)
 function makeBoxBatcher(THREE, material) {
@@ -60,76 +58,6 @@ function flushInstances(THREE, parent, geometry, material, transforms, opts = {}
 }
 
 import { terrainH } from '../state.js';
-
-// --- Material palette (registered with worldKit via definePalette) --------------------
-const MATS = {
-  // Bamboo
-  bamboo:       { hex: 0x8fbc8f, texType: 'bamboo', repeatX: 1, repeatY: 6, roughness: 0.6 },
-  bambooDark:   { hex: 0x5a7d5a, texType: 'bamboo', repeatX: 1, repeatY: 6, roughness: 0.65 },
-  bambooYoung:  { hex: 0xa8d5a8, texType: 'bamboo', repeatX: 1, repeatY: 8, roughness: 0.55 },
-  bambooDead:   { hex: 0x8a7d5a, texType: 'bamboo', repeatX: 1, repeatY: 4, roughness: 0.7 },
-
-  // Wood
-  hinoki:       { hex: 0xc9b896, texType: 'wood', repeatX: 2, repeatY: 4, roughness: 0.7 },
-  sugi:         { hex: 0xb8956a, texType: 'wood', repeatX: 2, repeatY: 3, roughness: 0.75 },
-  kiri:         { hex: 0xd4c4a8, texType: 'wood', repeatX: 3, repeatY: 2, roughness: 0.8 },
-  cedar:        { hex: 0x8b6b4a, texType: 'wood', repeatX: 2, repeatY: 3, roughness: 0.7 },
-
-  // Roof
-  kawara:       { hex: 0x8b3a2a, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.6, bumpScale: 0.03 },
-  kawaraDark:   { hex: 0x5c2a1a, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.65, bumpScale: 0.03 },
-  kawaraGlazed: { hex: 0x2d5a27, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.4, metalness: 0.2, bumpScale: 0.03 },
-  hiwada:       { hex: 0x6b4423, texType: 'hiwada', repeatX: 3, repeatY: 1, roughness: 0.8 },
-  kaya:         { hex: 0x8a7d4a, texType: 'thatch', repeatX: 4, repeatY: 2, roughness: 0.9 },
-
-  // Stone
-  ishi:         { hex: 0x6b6b6b, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.9 },
-  ishiMoss:     { hex: 0x5a6b4a, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.95 },
-  ishiWeathered:{ hex: 0x7a7a7a, texType: 'stone', repeatX: 2, repeatY: 2, roughness: 0.9 },
-  steppingStone:{ hex: 0x7a7a7a, texType: 'stone', repeatX: 2, repeatY: 2, roughness: 0.9 },
-  lanternStone: { hex: 0x5a5a5a, texType: 'stone', repeatX: 1, repeatY: 2, roughness: 0.9 },
-
-  // Walls & plaster
-  shikkui:      { hex: 0xf0ebe0, texType: 'plaster', repeatX: 6, repeatY: 4, roughness: 0.9 },
-  shikkuiDark:  { hex: 0xd8d0c0, texType: 'plaster', repeatX: 6, repeatY: 4, roughness: 0.85 },
-  tsuchikabe:   { hex: 0xb8956a, texType: 'earth', repeatX: 4, repeatY: 3, roughness: 0.95 },
-  namako:       { hex: 0x3d4a3d, texType: 'namako', repeatX: 8, repeatY: 2, roughness: 0.7 },
-
-  // Accents
-  vermillion:   { hex: 0xe6392e, roughness: 0.5 },
-  vermillionDark:{ hex: 0xb82a1e, roughness: 0.55 },
-  goldLeaf:     { hex: 0xffd700, metalness: 0.8, roughness: 0.2 },
-  copper:       { hex: 0xb87333, metalness: 0.7, roughness: 0.35 },
-  copperPatina: { hex: 0x5a8a7a, metalness: 0.4, roughness: 0.5 },
-
-  // Nature
-  moss:         { hex: 0x4a6b3a, roughness: 0.98, flatShading: true },
-  fern:         { hex: 0x2d6b2d, roughness: 0.9, flatShading: true },
-  bambooLeaf:   { hex: 0x6ab04c, roughness: 0.85, flatShading: true },
-  bambooLeafDark:{ hex: 0x4a7d4a, roughness: 0.85, flatShading: true },
-
-  // Water
-  waterClear:   { hex: 0x2aa8d8, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.6 },
-  waterDeep:    { hex: 0x1a3a5a, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.8 },
-  waterfall:    { hex: 0xe0f0ff, metalness: 0.1, roughness: 0.8, transparent: true, opacity: 0.7, emissive: 0x88ccff, emissiveIntensity: 0.3 },
-
-  // Ground
-  gravel:       { hex: 0xb8a898, texType: 'gravel', repeatX: 8, repeatY: 8, roughness: 0.95 },
-  sand:         { hex: 0xe8d3a2, texType: 'sand', repeatX: 6, repeatY: 6, roughness: 0.96 },
-  dirt:         { hex: 0x8a7a58, texType: 'dirt', repeatX: 4, repeatY: 4, roughness: 0.95 },
-
-  // Paper & fabric
-  shojiPaper:   { hex: 0xf5f0e1, texType: 'shoji', repeatX: 1, repeatY: 1, roughness: 0.95, transparent: true, opacity: 0.85 },
-  shojiFrame:   { hex: 0x8b7355, texType: 'wood', repeatX: 1, repeatY: 8, roughness: 0.7 },
-  norenWhite:   { hex: 0xf5f0e1, texType: 'fabric', roughness: 0.9 },
-  norenIndigo:  { hex: 0x1a2a5a, texType: 'fabric', roughness: 0.92 },
-
-  // Lantern fire
-  lanternFire:  { hex: 0xffaa00, emissive: 0xff6600, emissiveIntensity: 1.2 },
-};
-
-// Register materials with worldKit palette
-definePalette(MATS);
 
 // --- Helper functions --------------------------------------------------------
 
@@ -175,7 +103,7 @@ function stoneLantern(k, x, y, z, scale = 1, lit = true, style = 'kasuga') {
     // Post (sao) - hexagonal
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      k.makeBox(g, 0.08 * s, 1.3 * s, 0.08 * s, Math.cos(a) * 0.15 * s, 0.9 * s, Math.sin(a) * 0.15 * s, mStone, { cast: true, r: [0, a, 0] });
+      k.makeBox(g, 0.08 * s, 1.3 * s, 0.08 * s, Math.cos(a) * 0.15 * s, 0.9 * s, Math.sin(a) * 0.15 * s, mStone, { cast: true, ry: a });
     }
     // Platform (chudai)
     k.makeBox(g, 0.55 * s, 0.1 * s, 0.55 * s, 0, 1.55 * s, 0, mStone, { cast: true });
@@ -422,7 +350,7 @@ export function prop_bamboo(row, k) {
       const blen = (0.8 + k.rng() * 1.2) * scale;
       const ba = k.rng() * Math.PI * 2;
       const bp = -0.3 - k.rng() * 0.4;
-      k.makeBox(g, 0.03 * scale, blen, 0.03 * scale, cx + Math.cos(ba) * blen/2, by, cz + Math.sin(ba) * blen/2, mBamboo, { cast: true, r: [0, ba, bp] });
+      k.makeBox(g, 0.03 * scale, blen, 0.03 * scale, cx + Math.cos(ba) * blen/2, by, cz + Math.sin(ba) * blen/2, mBamboo, { cast: true, ry: ba, rz: bp });
       // Leaf cluster
       k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.5 * scale, 1), mLeaf, cx + Math.cos(ba) * blen, by, cz + Math.sin(ba) * blen, { cast: true });
     }
@@ -507,7 +435,8 @@ export function bamboo_walk(row, k) {
         const by = h * (0.3 + k.rng() * 0.5);
         const blen = 0.5 + k.rng() * 1.0;
         const ba = k.rng() * Math.PI * 2;
-        k.makeBox(g, 0.03, blen, 0.03, sx + Math.cos(ba) * blen/2, by, sz + Math.sin(ba) * blen/2, mat, { cast: true, r: [0, ba, -0.3 - k.rng() * 0.4] });
+        const bp = -0.3 - k.rng() * 0.4;
+        k.makeBox(g, 0.03, blen, 0.03, sx + Math.cos(ba) * blen/2, by, sz + Math.sin(ba) * blen/2, mat, { cast: true, ry: ba, rz: bp });
         k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.5, 1), leafMat, sx + Math.cos(ba) * blen, by, sz + Math.sin(ba) * blen, { cast: true });
       }
       k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.8, 1), leafMat, sx, h + 0.5, sz, { cast: true });
@@ -1252,7 +1181,7 @@ export function bamboo_cluster(row, k) {
       const blen = (0.6 + k.rng() * 1.0) * scale;
       const ba = k.rng() * Math.PI * 2;
       const bp = -0.3 - k.rng() * 0.4;
-      k.makeBox(g, 0.03 * scale, blen, 0.03 * scale, cx + Math.cos(ba) * blen/2, by, cz + Math.sin(ba) * blen/2, mat, { cast: true, r: [0, ba, bp] });
+      k.makeBox(g, 0.03 * scale, blen, 0.03 * scale, cx + Math.cos(ba) * blen/2, by, cz + Math.sin(ba) * blen/2, mat, { cast: true, ry: ba, rz: bp });
       k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.5 * scale, 1), leafMat, cx + Math.cos(ba) * blen, by, cz + Math.sin(ba) * blen, { cast: true });
     }
 

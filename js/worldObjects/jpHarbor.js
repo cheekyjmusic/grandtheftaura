@@ -13,10 +13,8 @@
 // =============================================================================
 import {
   makeMat, makeBox, makeMesh,
-  addSolidBox, definePalette, groundMat
+  addSolidBox, groundMat
 } from '../worldkit.js';
-
-const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
 
 // Local batching helpers (worldkit.js doesn't export these)
 function makeBoxBatcher(material) {
@@ -60,81 +58,6 @@ function flushInstances(parent, geometry, material, transforms, opts = {}) {
 }
 
 import { terrainH } from '../state.js';
-
-// --- Material palette (registered with worldKit via definePalette) --------------------
-const MATS = {
-  // Concrete & stone
-  concreteDark: { hex: 0x3d3d3d, texType: 'concrete', repeatX: 8, repeatY: 8, roughness: 0.85 },
-  concreteWet:  { hex: 0x2a2a2a, texType: 'concrete', repeatX: 6, repeatY: 6, roughness: 0.7, metalness: 0.1 },
-  seawallConcrete: { hex: 0x4a4a4a, texType: 'concrete', repeatX: 4, repeatY: 12, roughness: 0.8, bumpScale: 0.02 },
-  stoneDark:    { hex: 0x3a3a3a, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.9 },
-  stoneMoss:    { hex: 0x4a5a3a, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.95 },
-  tetrapod:     { hex: 0x5a5a5a, texType: 'concrete', repeatX: 2, repeatY: 2, roughness: 0.85 },
-
-  // Wood & decking
-  deckWood:     { hex: 0x8b7355, texType: 'wood', repeatX: 20, repeatY: 2, roughness: 0.82 },
-  deckWoodWet:  { hex: 0x6b5a45, texType: 'wood', repeatX: 20, repeatY: 2, roughness: 0.75, metalness: 0.1 },
-  pierPiling:   { hex: 0x4a3a2a, texType: 'wood', repeatX: 1, repeatY: 8, roughness: 0.9 },
-  fender:       { hex: 0x2a2a2a, texType: 'rubber', repeatX: 1, repeatY: 4, roughness: 0.9 },
-
-  // Metals
-  steelGalv:    { hex: 0x9ca3af, texType: 'brushedsteel', metalness: 0.8, roughness: 0.3 },
-  steelRusted:  { hex: 0x8b4513, texType: 'brushedsteel', metalness: 0.6, roughness: 0.6 },
-  steelPainted: { hex: 0xe0e0e0, texType: 'brushedsteel', metalness: 0.7, roughness: 0.35 },
-  craneYellow:  { hex: 0xffd600, metalness: 0.3, roughness: 0.4 },
-  craneRed:     { hex: 0xcc0000, metalness: 0.3, roughness: 0.4 },
-  craneBlue:    { hex: 0x1e3a8a, metalness: 0.3, roughness: 0.4 },
-
-  // Roofing
-  roofMetal:    { hex: 0x666666, texType: 'corrugated', repeatX: 8, repeatY: 4, metalness: 0.7, roughness: 0.4 },
-  roofTile:     { hex: 0x8b2a1a, texType: 'kawara', repeatX: 5, repeatY: 3, roughness: 0.7 },
-
-  // Glass
-  glassClear:   { hex: 0x88ccff, metalness: 0.9, roughness: 0.05, transparent: true, opacity: 0.25 },
-  glassDark:    { hex: 0x1a1a2e, metalness: 0.85, roughness: 0.08, transparent: true, opacity: 0.3 },
-
-  // Water & marine
-  waterClear:   { hex: 0x2aa8d8, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.6 },
-  waterDeep:    { hex: 0x1a3a5a, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.8 },
-  waterShallow: { hex: 0x4ecdc4, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.5 },
-
-  // Marine life / details
-  seaweedGreen: { hex: 0x2d6b2d, roughness: 0.9, flatShading: true },
-  seaweedBrown: { hex: 0x5a4a2a, roughness: 0.9, flatShading: true },
-  barnacle:     { hex: 0x6b6b6b, roughness: 1.0, flatShading: true },
-  mussel:       { hex: 0x3a2a2a, roughness: 0.95, flatShading: true },
-  coralPink:    { hex: 0xff6b6b, roughness: 0.85, flatShading: true },
-  coralOrange:  { hex: 0xff8c4a, roughness: 0.85, flatShading: true },
-  anemone:      { hex: 0xff69b4, roughness: 0.9, flatShading: true },
-  starfish:     { hex: 0xff6b35, roughness: 0.9, flatShading: true },
-  crabRed:      { hex: 0xcc3333, roughness: 0.9, flatShading: true },
-  crabBlue:     { hex: 0x3366cc, roughness: 0.9, flatShading: true },
-
-  // Sand & ground
-  sandWet:      { hex: 0x8b7a5a, texType: 'sand', repeatX: 6, repeatY: 6, roughness: 0.96 },
-  sandDry:      { hex: 0xe8d3a2, texType: 'sand', repeatX: 6, repeatY: 6, roughness: 0.96 },
-  gravel:       { hex: 0xb8a898, texType: 'gravel', repeatX: 8, repeatY: 8, roughness: 0.95 },
-
-  // Signage & safety
-  signFrame:    { hex: 0x1a1a1a, roughness: 0.4 },
-  signBack:     { hex: 0x0a0a0a, roughness: 0.9 },
-  hazardYellow: { hex: 0xffcc00, emissive: 0xffcc00, emissiveIntensity: 0.5 },
-  hazardRed:    { hex: 0xff3300, emissive: 0xff3300, emissiveIntensity: 0.5 },
-  navGreen:     { hex: 0x00ff00, emissive: 0x00ff00, emissiveIntensity: 1.5 },
-  navRed:       { hex: 0xff0000, emissive: 0xff0000, emissiveIntensity: 1.5 },
-  navWhite:     { hex: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.0 },
-  navYellow:    { hex: 0xffff00, emissive: 0xffff00, emissiveIntensity: 1.0 },
-
-  // Boat colors
-  boatWhite:    { hex: 0xf5f5f5, roughness: 0.3, metalness: 0.2 },
-  boatBlue:     { hex: 0x1e3a8a, roughness: 0.3, metalness: 0.2 },
-  boatRed:      { hex: 0x991b1b, roughness: 0.3, metalness: 0.2 },
-  boatYellow:   { hex: 0xfbbf24, roughness: 0.3, metalness: 0.2 },
-  boatGreen:    { hex: 0x166534, roughness: 0.3, metalness: 0.2 },
-};
-
-// Register materials with worldKit palette
-definePalette(MATS);
 
 // --- Helper functions --------------------------------------------------------
 

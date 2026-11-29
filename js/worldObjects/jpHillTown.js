@@ -13,10 +13,8 @@
 // =============================================================================
 import {
   makeMat, makeBox, makeMesh,
-  addSolidBox, definePalette, groundMat
+  addSolidBox, groundMat
 } from '../worldkit.js';
-
-const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
 
 // Local batching helpers (worldkit.js doesn't export these)
 function makeBoxBatcher(THREE, material) {
@@ -60,65 +58,6 @@ function flushInstances(THREE, parent, geometry, material, transforms, opts = {}
 }
 
 import { terrainH } from '../state.js';
-
-// --- Material palette (registered with worldKit via definePalette) --------------------
-const MATS = {
-  // Woods
-  hinoki:      { hex: 0xc9b896, texType: 'wood', repeatX: 2, repeatY: 4, roughness: 0.7 },
-  sugi:        { hex: 0xb8956a, texType: 'wood', repeatX: 2, repeatY: 3, roughness: 0.75 },
-  kiri:        { hex: 0xd4c4a8, texType: 'wood', repeatX: 3, repeatY: 2, roughness: 0.8 },
-  bamboo:      { hex: 0x8fbc8f, texType: 'bamboo', repeatX: 1, repeatY: 6, roughness: 0.6 },
-  bambooDark:  { hex: 0x5a7d5a, texType: 'bamboo', repeatX: 1, repeatY: 6, roughness: 0.65 },
-  tatami:      { hex: 0xc8b99c, texType: 'tatami', repeatX: 4, repeatY: 4, roughness: 0.9 },
-  shojiPaper:  { hex: 0xf5f0e1, texType: 'shoji', repeatX: 1, repeatY: 1, roughness: 0.95, transparent: true, opacity: 0.85 },
-  shojiFrame:  { hex: 0x8b7355, texType: 'wood', repeatX: 1, repeatY: 8, roughness: 0.7 },
-
-  // Roof tiles
-  kawara:      { hex: 0x8b3a2a, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.6, bumpScale: 0.03 },
-  kawaraDark:  { hex: 0x5c2a1a, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.65, bumpScale: 0.03 },
-  kawaraGlazed:{ hex: 0x2d5a27, texType: 'kawara', repeatX: 4, repeatY: 2, roughness: 0.4, metalness: 0.2, bumpScale: 0.03 },
-  hiwada:      { hex: 0x6b4423, texType: 'hiwada', repeatX: 3, repeatY: 1, roughness: 0.8 },
-
-  // Walls & plaster
-  shikkui:     { hex: 0xf0ebe0, texType: 'plaster', repeatX: 6, repeatY: 4, roughness: 0.9 },
-  shikkuiDark: { hex: 0xd8d0c0, texType: 'plaster', repeatX: 6, repeatY: 4, roughness: 0.85 },
-  tsuchikabe:  { hex: 0xb8956a, texType: 'earth', repeatX: 4, repeatY: 3, roughness: 0.95 },
-  namako:      { hex: 0x3d4a3d, texType: 'namako', repeatX: 8, repeatY: 2, roughness: 0.7 },
-
-  // Stone & ground
-  ishi:        { hex: 0x6b6b6b, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.9 },
-  ishiMoss:    { hex: 0x5a6b4a, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.95 },
-  gravel:      { hex: 0xb8a898, texType: 'gravel', repeatX: 8, repeatY: 8, roughness: 0.95 },
-  steppingStone:{ hex: 0x7a7a7a, texType: 'stone', repeatX: 2, repeatY: 2, roughness: 0.9 },
-
-  // Accents
-  vermillion:  { hex: 0xe6392e, roughness: 0.5 },
-  vermillionDark:{ hex: 0xb82a1e, roughness: 0.55 },
-  goldLeaf:    { hex: 0xffd700, metalness: 0.8, roughness: 0.2 },
-  copper:      { hex: 0xb87333, metalness: 0.7, roughness: 0.35 },
-  copperPatina:{ hex: 0x5a8a7a, metalness: 0.4, roughness: 0.5 },
-  norenRed:    { hex: 0xc41e3a, texType: 'fabric', roughness: 0.9 },
-  norenBlue:   { hex: 0x2a4a8c, texType: 'fabric', roughness: 0.9 },
-  norenIndigo: { hex: 0x1a2a5a, texType: 'fabric', roughness: 0.92 },
-
-  // Nature
-  cherryLeaf:  { hex: 0xffb7c5, roughness: 0.85, flatShading: true },
-  cherryLeafDark:{ hex: 0xff8fa3, roughness: 0.85, flatShading: true },
-  mapleLeaf:   { hex: 0xd94a2b, roughness: 0.85, flatShading: true },
-  mapleLeafAutumn:{ hex: 0xff6b1a, roughness: 0.85, flatShading: true },
-  gingkoLeaf:  { hex: 0xf0d840, roughness: 0.85, flatShading: true },
-  zelkovaLeaf: { hex: 0x6ab04c, roughness: 0.85, flatShading: true },
-  moss:        { hex: 0x4a6b3a, roughness: 0.98, flatShading: true },
-  koiOrange:   { hex: 0xff6b2a, roughness: 0.3, metalness: 0.1 },
-  koiWhite:    { hex: 0xfafafa, roughness: 0.3, metalness: 0.1 },
-  koiBlack:    { hex: 0x1a1a1a, roughness: 0.3, metalness: 0.1 },
-  waterKoi:    { hex: 0x1a3a4a, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.6 },
-  lanternStone:{ hex: 0x5a5a5a, texType: 'stone', repeatX: 1, repeatY: 2, roughness: 0.9 },
-  lanternFire: { hex: 0xffaa00, emissive: 0xff6600, emissiveIntensity: 1.2 },
-};
-
-// Register materials with worldKit palette
-definePalette(MATS);
 
 // --- Helper functions --------------------------------------------------------
 function torii(k, x, y, z, scale = 1, color = 'vermillion') {
