@@ -54,13 +54,16 @@ export const BOOT = [
   'district:boardwalk+lax+nuclear',
   'placement:armory',
   'towers',
+  // Japan is built BEFORE the seabed / bounds / county-line barrier so the ocean seabed,
+  // WORLD_BOUNDS and the perimeter wall all wrap the finished map (it used to be built last,
+  // leaving the barrier ring inside the Tokyo district and the sea with no floor).
+  'district:tokyo_metro',
   'groundIntegrity',
   'water:seabed',
   'recomputeBounds',
   'edgeBarrier',
   'registerStudio',
-  'recomputeBounds',
-  'district:tokyo_metro'
+  'recomputeBounds'
 ];
 
 // =============================================================================
@@ -121,6 +124,12 @@ export const TERRAIN = [
   { id: 'gnd/aura_hills', prefab: 'terrain_heightfield', at: [-378, 0, 0],
     w: 364, d: 344, seg: [114, 114], mode: 'hills', name: 'Aura Hills terrain' },
 
+  // Japan — an island on the far side of the eastern ocean (x 1060-1420, z 460-840).
+  { id: 'gnd/tk_beach', prefab: 'terrain_plane', at: [1240, 0.12, 650], w: 360, d: 380,
+    surface: 'sand', repeat: [46, 48], roughness: 0.96, name: 'Japan shoreline' },
+  { id: 'gnd/tk_island', prefab: 'terrain_plane', at: [1240, 0.2, 650], w: 340, d: 340,
+    surface: 'grass', color: 0x5f9a52, repeat: [40, 40], roughness: 0.94, name: 'Japan island' },
+
   // Los Aura northland.
   { id: 'gnd/northland', prefab: 'terrain_plane', at: [120, 0.18, 669], w: 740, d: 522,
     seg: [185, 138], surface: 'grass', color: 0x5a9a4e, repeat: [72, 60], roughness: 0.94 }
@@ -151,17 +160,31 @@ export const WATER = [
     y: 0.10, bed: 'ocean', wave: 0.5, current: [0.2, 0.3], ocean: true, seg: 4 },
   { id: 'wat/north_ocean_e', prefab: 'water_surface', bounds: [164, 368, 220, 320],
     y: 0.10, bed: 'ocean', wave: 0.5, current: [0.25, 0.2], ocean: true, seg: 4 },
-  { id: 'wat/ocean_strait', prefab: 'water_surface', bounds: [-260, 800, 320, 380],
+  { id: 'wat/ocean_strait', prefab: 'water_surface', bounds: [-260, 562, 320, 380],
     y: 0.10, bed: 'ocean', wave: 0.4, current: [0.55, 0], ocean: true, seg: 4 },
-  { id: 'wat/north_ocean_e2', prefab: 'water_surface', bounds: [368, 800, 220, 320],
-    y: 0.10, bed: 'ocean', wave: 0.5, current: [0.3, 0.2], ocean: true, seg: 4,
-    shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
-  { id: 'wat/north_ocean_n', prefab: 'water_surface', bounds: [-260, 800, 380, 430],
-    y: 0.05, bed: 'ocean', wave: 0.3, current: [0.2, 0.4], ocean: true, seg: 4,
-    shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
+  // (removed) 'wat/north_ocean_e2' [368..800 x 220..320] sat on top of the jungle shore patch and
+  // 'wat/north_ocean_n' [-260..800 x 380..430] sat on top of the beach, boardwalk and the LAX theme
+  // building / ATC tower (z 424-440). Swim logic uses the OCEAN BED, so walking there dropped the
+  // player through the ground and "swallowed" the airport. The strait now ends exactly at the shore.
   { id: 'wat/aura_river', prefab: 'river_system', center: 'riverX',
     z: [-584, -176], halfW: 5, lift: 0.24, wave: 0.14, current: [0, 0.9], flow: 0.5,
     shallow: 0x67e8f9, deep: 0x0c4a6e, foam: 0xe0f2fe, mapStep: 60, keepoutStep: 12 },
+  // ---- THE EASTERN OCEAN — 500 m of open water between the mainland and Japan ----------------
+  // Mainland east coast is x = 562. The island (x 1060-1420, z 470-830) is ringed by four
+  // surfaces so no water body ever overlaps land. KEEP IN SYNC with SEA_RECTS in water.js.
+  { id: 'wat/tk_sea_w', prefab: 'water_surface', bounds: [562, 1060, 220, 1060],
+    y: 0.10, bed: 'ocean', wave: 0.55, current: [0.35, 0.1], ocean: true, seg: 7,
+    shallow: 0x22d3ee, deep: 0x04436b, foam: 0xf0f9ff },
+  { id: 'wat/tk_sea_n', prefab: 'water_surface', bounds: [1060, 1560, 220, 460],
+    y: 0.10, bed: 'ocean', wave: 0.55, current: [0.35, 0.1], ocean: true, seg: 7,
+    shallow: 0x22d3ee, deep: 0x04436b, foam: 0xf0f9ff },
+  { id: 'wat/tk_sea_s', prefab: 'water_surface', bounds: [1060, 1560, 840, 1060],
+    y: 0.10, bed: 'ocean', wave: 0.55, current: [0.35, 0.1], ocean: true, seg: 7,
+    shallow: 0x22d3ee, deep: 0x04436b, foam: 0xf0f9ff },
+  { id: 'wat/tk_sea_e', prefab: 'water_surface', bounds: [1420, 1560, 460, 840],
+    y: 0.10, bed: 'ocean', wave: 0.55, current: [0.35, 0.1], ocean: true, seg: 7,
+    shallow: 0x22d3ee, deep: 0x04436b, foam: 0xf0f9ff },
+
   { id: 'wat/seabed', prefab: 'ocean_seabed', at: [0, 0] }
 ];
 
@@ -320,7 +343,7 @@ export const DISTRICTS = [
 
   { id: 'tokyo_metro',
     blocks: {
-      xs: [520, 580, 640, 700, 760], zs: [520, 580, 640, 700, 760],
+      xs: [1120, 1180, 1240, 1300, 1360], zs: [520, 580, 640, 700, 760],
       layers: [
         { w: 48, h: 0.12, d: 48, y: 0.25, surface: 'asphalt', color: 0x2a2a2a, repeat: [16, 16] },
         { w: 44, h: 0.14, d: 44, y: 0.27, surface: 'sidewalk', color: 0xcccccc, repeat: [12, 12] },
@@ -329,7 +352,7 @@ export const DISTRICTS = [
     },
     detail: {
       lamps: { dx: 1.5, dz: 20 },
-      trees: { rule: 'along', from: 500, to: 800, step: 40, z: 500, s: 1.0, variant: 'gingko' }
+      trees: { rule: 'along', from: 1100, to: 1400, step: 40, z: 500, s: 1.0, variant: 'gingko' }
     } }
 ];
 
@@ -686,30 +709,47 @@ export const PLACEMENTS = [
     text: 'STAFF ONLY', bg: '#1c1917', fg: '#f87171', w: 2.4, h: 0.45 },
 
   // ---- Tokyo Metropolis placements --------------------------------------------------
-  { id: 'tk/tower', prefab: 'tokyo_tower', at: [640, 640], s: 0.1, baseY: 0.37, name: 'TOKYO TOWER' },
-  { id: 'tk/tower_block', prefab: 'tokyo_tower_block', at: [680, 600], w: 60, d: 60, h: 80, baseY: 0.37, name: 'TOKYO TOWER BLOCK' },
-  { id: 'tk/scramble', prefab: 'scramble_crossing', at: [580, 580], w: 40, d: 40, baseY: 0.37, name: 'SHIBUYA SCRAMBLE' },
-  { id: 'tk/dept_store', prefab: 'department_store', at: [600, 620], w: 50, d: 70, h: 100, floors: 12, baseY: 0.37, name: 'SHINJUKU DEPT STORE' },
-  { id: 'tk/station', prefab: 'train_station', at: [560, 700], w: 100, d: 140, h: 30, platforms: 10, baseY: 0.37, name: 'TOKYO STATION' },
-  { id: 'tk/airstrip', prefab: 'airstrip_terminal', at: [720, 520], w: 80, d: 50, h: 15, baseY: 0.37, name: 'COASTAL AIRSTRIP' },
-  { id: 'tk/helipad', prefab: 'helipad', at: [700, 580], s: 1, baseY: 0.37, name: 'HELIPAD' },
-  { id: 'tk/hangar_1', prefab: 'hangar', at: [740, 540], w: 50, d: 60, h: 18, doors: 3, baseY: 0.37, name: 'HANGAR 1' },
-  { id: 'tk/hangar_2', prefab: 'hangar', at: [740, 620], w: 50, d: 60, h: 18, doors: 3, baseY: 0.37, name: 'HANGAR 2' },
-  { id: 'tk/konbini_1', prefab: 'konbini', at: [550, 550], w: 14, d: 20, h: 7, brand: '7', baseY: 0.37, name: 'KONBINI 7-ELEVEN' },
-  { id: 'tk/konbini_2', prefab: 'konbini', at: [620, 600], w: 14, d: 20, h: 7, brand: 'F', baseY: 0.37, name: 'KONBINI FAMILYMART' },
-  { id: 'tk/konbini_3', prefab: 'konbini', at: [680, 660], w: 14, d: 20, h: 7, brand: 'L', baseY: 0.37, name: 'KONBINI LAWSON' },
-  { id: 'tk/vending_1', prefab: 'vending_row', at: [540, 540], count: 6, spacing: 1.5, baseY: 0.37, name: 'VENDING ROW' },
-  { id: 'tk/vending_2', prefab: 'vending_row', at: [620, 590], count: 4, spacing: 1.5, baseY: 0.37, name: 'VENDING ROW' },
-  { id: 'tk/ped_bridge', prefab: 'pedestrian_bridge', at: [580, 640], w: 8, d: 30, h: 8, enclosed: true, baseY: 0.37, name: 'PEDESTRIAN BRIDGE' },
-  { id: 'tk/elev_walk', prefab: 'elevated_walkway', at: [670, 600], w: 5, d: 40, h: 12, baseY: 0.37, name: 'ELEVATED WALKWAY' },
-  { id: 'tk/power_sub', prefab: 'power_substation', at: [760, 560], w: 25, d: 35, baseY: 0.37, name: 'POWER SUBSTATION' },
-  { id: 'tk/traffic_1', prefab: 'prop_traffic_light', at: [560, 560], baseY: 0.37, name: 'TRAFFIC LIGHT' },
-  { id: 'tk/traffic_2', prefab: 'prop_traffic_light', at: [600, 600], baseY: 0.37, name: 'TRAFFIC LIGHT' },
-  { id: 'tk/traffic_3', prefab: 'prop_traffic_light', at: [640, 640], baseY: 0.37, name: 'TRAFFIC LIGHT' },
-  { id: 'tk/street_light_1', prefab: 'prop_street_light', at: [550, 550], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
-  { id: 'tk/street_light_2', prefab: 'prop_street_light', at: [610, 610], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
-  { id: 'tk/street_light_3', prefab: 'prop_street_light', at: [670, 670], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
-  { id: 'tk/street_light_4', prefab: 'prop_street_light', at: [730, 530], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
+  { id: 'tk/tower', prefab: 'tokyo_tower', at: [1240, 640], s: 0.1, baseY: 0.37, name: 'TOKYO TOWER' },
+  { id: 'tk/tower_block', prefab: 'tokyo_tower_block', at: [1300, 580], w: 44, d: 44, h: 80, baseY: 0.37, name: 'TOKYO TOWER BLOCK' },
+  { id: 'tk/scramble', prefab: 'scramble_crossing', at: [1210, 610], w: 40, d: 40, baseY: 0.37, name: 'SHIBUYA SCRAMBLE' },
+  { id: 'tk/dept_store', prefab: 'department_store', at: [1180, 640], w: 44, d: 44, h: 100, floors: 12, baseY: 0.37, name: 'SHINJUKU DEPT STORE' },
+  { id: 'tk/station', prefab: 'train_station', at: [1150, 735], w: 96, d: 110, h: 30, platforms: 10, baseY: 0.37, name: 'TOKYO STATION' },
+  { id: 'tk/airstrip', prefab: 'airstrip_terminal', at: [1300, 806], w: 60, d: 40, h: 15, baseY: 0.37, name: 'COASTAL AIRSTRIP' },
+  { id: 'tk/helipad', prefab: 'helipad', at: [1360, 640], s: 1, baseY: 0.37, name: 'HELIPAD' },
+  { id: 'tk/hangar_1', prefab: 'tokyo_hangar', at: [1354, 806], w: 36, d: 36, h: 18, doors: 3, baseY: 0.37, name: 'HANGAR 1' },
+  { id: 'tk/hangar_2', prefab: 'tokyo_hangar', at: [1248, 806], w: 36, d: 36, h: 18, doors: 3, baseY: 0.37, name: 'HANGAR 2' },
+  { id: 'tk/konbini_1', prefab: 'konbini', at: [1122, 580], w: 14, d: 20, h: 7, brand: '7', baseY: 0.37, name: 'KONBINI 7-ELEVEN' },
+  { id: 'tk/konbini_2', prefab: 'konbini', at: [1240, 580], w: 14, d: 20, h: 7, brand: 'F', baseY: 0.37, name: 'KONBINI FAMILYMART' },
+  { id: 'tk/konbini_3', prefab: 'konbini', at: [1300, 700], w: 14, d: 20, h: 7, brand: 'L', baseY: 0.37, name: 'KONBINI LAWSON' },
+  { id: 'tk/vending_1', prefab: 'vending_row', at: [1140, 540], count: 6, spacing: 1.5, baseY: 0.37, name: 'VENDING ROW' },
+  { id: 'tk/vending_2', prefab: 'vending_row', at: [1220, 590], count: 4, spacing: 1.5, baseY: 0.37, name: 'VENDING ROW' },
+  { id: 'tk/ped_bridge', prefab: 'pedestrian_bridge', at: [1210, 670], w: 8, d: 30, h: 8, enclosed: true, baseY: 0.37, name: 'PEDESTRIAN BRIDGE' },
+  { id: 'tk/elev_walk', prefab: 'elevated_walkway', at: [1270, 640], w: 5, d: 40, h: 12, baseY: 0.37, name: 'ELEVATED WALKWAY' },
+  { id: 'tk/power_sub', prefab: 'power_substation', at: [1360, 530], w: 25, d: 35, baseY: 0.37, name: 'POWER SUBSTATION' },
+  { id: 'tk/traffic_1', prefab: 'prop_traffic_light', at: [1190, 590], baseY: 0.37, name: 'TRAFFIC LIGHT' },
+  { id: 'tk/traffic_2', prefab: 'prop_traffic_light', at: [1230, 590], baseY: 0.37, name: 'TRAFFIC LIGHT' },
+  { id: 'tk/traffic_3', prefab: 'prop_traffic_light', at: [1190, 630], baseY: 0.37, name: 'TRAFFIC LIGHT' },
+  { id: 'tk/street_light_1', prefab: 'prop_street_light', at: [1150, 520], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
+  { id: 'tk/street_light_2', prefab: 'prop_street_light', at: [1210, 610], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
+  { id: 'tk/street_light_3', prefab: 'prop_street_light', at: [1270, 670], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
+  { id: 'tk/street_light_4', prefab: 'prop_street_light', at: [1330, 520], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
+  { id: 'tk/rwy_1', prefab: 'runway', at: [1398, 660], w: 22, d: 240, y: 0.29 },
+
+  // ---- Japanese harbour (west coast, facing the mainland) --------------------------------------
+  { id: 'jh/lighthouse', prefab: 'prop_lighthouse', at: [1084, 812], h: 24, baseY: 0.2, name: 'HARBOR LIGHTHOUSE' },
+  { id: 'jh/warehouse', prefab: 'prop_harbor_warehouse', at: [1092, 560], baseY: 0.2, name: 'HARBOR WAREHOUSE' },
+  { id: 'jh/fish_market', prefab: 'prop_fish_market', at: [1094, 770], baseY: 0.2, name: 'TSUKIJI FISH MARKET' },
+  { id: 'jh/crane', prefab: 'prop_harbor_crane', at: [1078, 665], baseY: 0.2, name: 'HARBOR CRANE' },
+
+  // ---- Shrine park (north of the city grid) ----------------------------------------------------
+  { id: 'jb/torii', prefab: 'prop_torii', at: [1240, 493], s: 1.4, ry: 0, baseY: 0.2 },
+  { id: 'jb/shrine', prefab: 'shrine', at: [1240, 478], name: 'AURA-JINJA SHRINE' },
+  { id: 'jb/lantern_1', prefab: 'prop_stone_lantern', at: [1230, 488], baseY: 0.2 },
+  { id: 'jb/lantern_2', prefab: 'prop_stone_lantern', at: [1250, 488], baseY: 0.2 },
+  { id: 'jp/cherry_1', prefab: 'prop_cherry', at: [1150, 486], s: 1.1, baseY: 0.2 },
+  { id: 'jp/cherry_2', prefab: 'prop_cherry', at: [1190, 482], s: 1.2, baseY: 0.2 },
+  { id: 'jp/cherry_3', prefab: 'prop_cherry', at: [1290, 482], s: 1.2, baseY: 0.2 },
+  { id: 'jp/cherry_4', prefab: 'prop_cherry', at: [1330, 486], s: 1.1, baseY: 0.2 },
 
   // ---- towers (36 — exact original TOWER_PLACEMENTS heights) ------------------------
   tw('sv/tw_01', [-48, -96], 14.5, 14.5, 48, 'glass', 0x0284c7, 0x0f172a, 'AURA CORP HQ', { heli: true }),
