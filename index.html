@@ -395,9 +395,7 @@
                     <span>SINGLEPLAYER</span>
                     <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
                 </button>
-                <button id="btn-host-multiplayer" class="menu-btn py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-amber-300 cursor-pointer"><span>HOST MULTIPLAYER</span><span class="text-xs text-slate-400">ROOM CODE</span></button>
-                <div id="host-room-row" class="hidden items-center gap-2"><div id="host-room-code" class="glass-panel px-3 py-2 font-display text-lg tracking-[0.35em] text-amber-300 flex-1 text-center"></div><button id="btn-copy-room" class="menu-btn px-3 py-2 text-xs font-tactical font-bold uppercase text-white cursor-pointer">COPY</button></div>
-                <div class="flex items-center gap-2"><input id="join-room-code" maxlength="4" autocomplete="off" placeholder="CODE" class="menu-btn min-w-0 flex-1 px-3 py-2 text-center font-display text-lg uppercase tracking-[0.35em] text-white outline-none" /><button id="btn-join-multiplayer" class="menu-btn-primary px-4 py-2 font-tactical text-sm font-bold uppercase cursor-pointer">JOIN</button></div>
+                <button id="btn-open-mp-panel" class="menu-btn py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer"><span>MULTIPLAYER</span><span class="text-xs text-slate-400">LOBBY</span></button>
                 <button id="btn-start-settings" class="menu-btn py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-white cursor-pointer">
                     <span>SETTINGS</span>
                     <span class="text-xs text-amber-400">GFX / SENS</span>
@@ -406,6 +404,53 @@
                     <span>IMPORT SAVE (.JSON)</span>
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
                 </button>
+            </div>
+
+            <!-- Multiplayer Lobby Panel (Right Side) -->
+            <div id="mp-lobby-panel" class="hidden lg:block fixed right-6 top-1/2 -translate-y-1/2 z-35 w-[320px] max-h-[80vh] glass-panel-amber p-4 flex flex-col gap-4 overflow-y-auto">
+                <div class="flex items-center justify-between border-b border-white/15 pb-3">
+                    <div>
+                        <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">MULTIPLAYER LOBBY</div>
+                        <div class="font-display text-lg uppercase text-white">SUNNYVALE ONLINE</div>
+                    </div>
+                    <button id="btn-mp-panel-close" class="menu-btn px-3 py-1.5 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white" aria-label="Close lobby">CLOSE</button>
+                </div>
+
+                <!-- Username Entry -->
+                <div id="mp-username-step" class="flex flex-col gap-3">
+                    <label class="text-[10px] font-tactical uppercase text-slate-400">ENTER USERNAME</label>
+                    <input id="mp-username-input" type="text" maxlength="16" placeholder="ENTER USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
+                    <div class="flex gap-2">
+                        <button id="btn-mp-host" class="menu-btn-primary flex-1 py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">HOST</button>
+                        <button id="btn-mp-join" class="menu-btn flex-1 py-2.5 px-4 font-tactical text-sm font-bold uppercase text-sky-300 cursor-pointer">JOIN</button>
+                    </div>
+                </div>
+
+                <!-- Join Code Entry (hidden initially) -->
+                <div id="mp-join-step" class="hidden flex flex-col gap-3">
+                    <label class="text-[10px] font-tactical uppercase text-slate-400">ROOM CODE</label>
+                    <input id="mp-join-code-input" type="text" maxlength="4" placeholder="CODE" class="menu-btn px-3 py-2 text-center font-display text-xl uppercase tracking-[0.35em] text-white outline-none" autocomplete="off" />
+                    <button id="btn-mp-connect" class="menu-btn-primary py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">CONNECT</button>
+                    <button id="btn-mp-back-to-hostjoin" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white cursor-pointer">BACK</button>
+                </div>
+
+                <!-- Lobby Connected State (hidden initially) -->
+                <div id="mp-lobby-connected" class="hidden flex flex-col gap-3 flex-1">
+                    <div class="flex items-center justify-between border-b border-white/15 pb-2">
+                        <div class="text-[10px] font-tactical uppercase text-slate-400">ROOM</div>
+                        <div id="mp-lobby-room-code" class="font-display text-lg tracking-[0.35em] text-amber-300">----</div>
+                    </div>
+                    <div class="text-[10px] font-tactical uppercase text-slate-400">CONNECTED PLAYERS</div>
+                    <div id="mp-lobby-players" class="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1 scrollbar-hide">
+                        <!-- Player entries injected here -->
+                    </div>
+                    <div class="h-px bg-white/10 my-1"></div>
+                    <button id="btn-mp-lobby-play" class="menu-btn-primary py-3 px-4 font-tactical text-sm font-bold uppercase cursor-pointer w-full">PLAY</button>
+                    <button id="btn-mp-leave-lobby" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-rose-400 hover:text-white cursor-pointer w-full">LEAVE LOBBY</button>
+                </div>
+
+                <!-- Status / Error Message -->
+                <div id="mp-lobby-status" class="text-[10px] font-tactical uppercase text-center h-5 min-h-5"></div>
             </div>
 
         </div>
