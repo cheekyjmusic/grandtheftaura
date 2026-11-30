@@ -96,11 +96,11 @@ export const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-export const hemiLight = new THREE.HemisphereLight(0xffe4bc, 0x2d4a3e, 0.48);
+export const hemiLight = new THREE.HemisphereLight(0xffe8cc, 0x3a5a4a, 0.48);
 hemiLight.position.set(0, 110, 0);
 scene.add(hemiLight);
 
-export const sunLight = new THREE.DirectionalLight(0xffd28e, 2.2);
+export const sunLight = new THREE.DirectionalLight(0xffdfb3, 2.2);
 sunLight.position.copy(SUN_OFFSET);
 sunLight.target = sunTarget;
 sunLight.castShadow = true;
@@ -119,7 +119,7 @@ sunLight.shadow.bias = -0.0003;
 sunLight.shadow.normalBias = 0.04;
 scene.add(sunLight);
 
-export const rimLight = new THREE.DirectionalLight(0xffb97a, 0);
+export const rimLight = new THREE.DirectionalLight(0xffc896, 0);
 rimLight.position.set(-72, 56, -85);
 scene.add(rimLight);
 
@@ -131,9 +131,9 @@ skyCanvas.width = 32;
 skyCanvas.height = 256;
 export const sCtx = skyCanvas.getContext('2d');
 export const skyGrad = sCtx.createLinearGradient(0, 0, 0, 256);
-skyGrad.addColorStop(0.0, '#1e3a8a');
-skyGrad.addColorStop(0.4, '#ea580c');
-skyGrad.addColorStop(0.75, '#f59e0b');
+skyGrad.addColorStop(0.0, '#1a3680');
+skyGrad.addColorStop(0.35, '#ea580c');
+skyGrad.addColorStop(0.7, '#f59e0b');
 skyGrad.addColorStop(1.0, '#fef08a');
 sCtx.fillStyle = skyGrad;
 sCtx.fillRect(0, 0, 32, 256);
@@ -142,8 +142,8 @@ const SUN_SKY_DIR = new THREE.Vector3(160, 225, 120);
 
 export const skyShaderMaterial = new THREE.ShaderMaterial({
   uniforms: {
-    topColor: { value: new THREE.Color(0x1e3a8a) },
-    horizonColor: { value: new THREE.Color(0xf97316) },
+    topColor: { value: new THREE.Color(0x1a3680) },
+    horizonColor: { value: new THREE.Color(0xf57c1a) },
     hazeColor: { value: new THREE.Color(0xfde68a) },
     sunPosition: { value: SUN_SKY_DIR.clone() }
   },
@@ -430,13 +430,31 @@ export function buildTexture(type) {
   const ctx = c.getContext('2d');
 
   if (type === 'asphalt') {
-    ctx.fillStyle = '#232936';
+    ctx.fillStyle = '#1e2430';
     ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 1400; i++) {
-      const v = 30 + Math.floor(Math.random() * 45);
-      const isGlint = Math.random() > 0.96;
-      ctx.fillStyle = isGlint ? '#e2e8f0' : `rgb(${v},${v + 4},${v + 10})`;
+    // Base noise
+    for (let i = 0; i < 1200; i++) {
+      const v = 25 + Math.floor(Math.random() * 40);
+      const isGlint = Math.random() > 0.97;
+      ctx.fillStyle = isGlint ? '#d0d8e0' : `rgb(${v},${v + 3},${v + 8})`;
       ctx.fillRect(Math.random() * 128, Math.random() * 128, isGlint ? 1 : 2, isGlint ? 1 : 2);
+    }
+    // Larger aggregate stones
+    for (let i = 0; i < 80; i++) {
+      const v = 45 + Math.floor(Math.random() * 25);
+      const size = 2 + Math.floor(Math.random() * 3);
+      ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
+    }
+    // Subtle tire wear lines
+    ctx.strokeStyle = 'rgba(60,70,85,0.15)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 6; i++) {
+      const y = 15 + i * 20 + Math.random() * 8;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(128, y + (Math.random() - 0.5) * 4);
+      ctx.stroke();
     }
   } else if (type === 'sidewalk') {
     ctx.fillStyle = '#cbd5e1';
@@ -482,16 +500,34 @@ export function buildTexture(type) {
       ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
     }
   } else if (type === 'concrete') {
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = '#8a9ab0';
     ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 900; i++) {
-      const v = 125 + Math.floor(Math.random() * 45);
-      ctx.fillStyle = `rgb(${v},${v},${v + 4})`;
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+    // Fine aggregate
+    for (let i = 0; i < 800; i++) {
+      const v = 120 + Math.floor(Math.random() * 40);
+      ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1, 1);
     }
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    // Larger stones
+    for (let i = 0; i < 60; i++) {
+      const v = 100 + Math.floor(Math.random() * 30);
+      const size = 2 + Math.floor(Math.random() * 2);
+      ctx.fillStyle = `rgb(${v},${v},${v + 2})`;
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
+    }
+    // Control joints
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
     ctx.fillRect(0, 62, 128, 2);
     ctx.fillRect(62, 0, 2, 128);
+    // Subtle staining
+    for (let i = 0; i < 30; i++) {
+      ctx.fillStyle = `rgba(${80 + Math.random() * 30},${70 + Math.random() * 25},${60 + Math.random() * 20},0.08)`;
+      const x = Math.random() * 128;
+      const y = Math.random() * 128;
+      const w = 8 + Math.random() * 20;
+      const h = 4 + Math.random() * 12;
+      ctx.fillRect(x, y, w, h);
+    }
   } else if (type === 'diamondplate') {
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(0, 0, 128, 128);
@@ -657,7 +693,7 @@ function buildExtraTexture(type, ctx) {
     case 'tactile': {
       fill('#e2e8f0');
       for (let y = 8; y < 128; y += 16) for (let x = 8; x < 128; x += 16) {
-        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = '#e8eef4'; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 6.2832); ctx.fill();
         ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.beginPath(); ctx.arc(x + 1.2, y + 1.2, 3, 0, 6.2832); ctx.fill();
       }
       break;
@@ -860,7 +896,25 @@ export function makeMat(hex, opts = {}) {
       shingles: 0.05,
       wood: 0.04,
       metallicflake: 0.025,
-      sidewalk: 0.03
+      sidewalk: 0.03,
+      crosswalk: 0.01,
+      tactile: 0.02,
+      tile: 0.02,
+      metal: 0.015,
+      kawara: 0.04,
+      roofing: 0.03,
+      hiwada: 0.03,
+      thatch: 0.04,
+      tatami: 0.01,
+      shoji: 0.01,
+      plaster: 0.02,
+      earth: 0.03,
+      dirt: 0.03,
+      namako: 0.02,
+      stone: 0.04,
+      gravel: 0.03,
+      rubber: 0.01,
+      bamboo: 0.02
     };
     trackMaterial(mat, opts, defaultBumpScales);
   }
@@ -997,7 +1051,7 @@ export function applyGraphicsTier(tier) {
   }
 }
 
-export const AT = { sun: sunLight.intensity, hemi: hemiLight.intensity, bg: scene.background.clone(), on: false };
+export const AT = { sun: sunLight.intensity, hemi: hemiLight.intensity, bg: new THREE.Color(0x1a3680), on: false };
 
 export const uLight = new THREE.PointLight(0xffe2b0, 22, 18, 2);
 uLight.visible = false;
@@ -1078,7 +1132,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.toneMappingExposure = 1.15;
 
   if (!contextHandlersBound) {
     contextHandlersBound = true;

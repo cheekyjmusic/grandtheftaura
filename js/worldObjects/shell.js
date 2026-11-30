@@ -214,7 +214,8 @@ export function makeSkyEnvironment(renderer, scene) {
     ground: { value: new THREE.Color(0x8a7a5c) },
     sunDir: { value: new THREE.Vector3(0.45, 0.72, 0.3).normalize() },
     sunTint: { value: new THREE.Color(0xfff2cf) },
-    sunStrength: { value: 1.0 }
+    sunStrength: { value: 1.0 },
+    time: { value: 0.0 }
   };
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -235,14 +236,33 @@ export function makeSkyEnvironment(renderer, scene) {
       uniform vec3 sunDir;
       uniform vec3 sunTint;
       uniform float sunStrength;
+      uniform float time;
       void main() {
         vec3 d = normalize(vDir);
         float h = d.y;
-        vec3 sky = mix(horizon, zenith, pow(clamp(h, 0.0, 1.0), 0.62));
-        vec3 gnd = mix(horizon * 0.9, ground, clamp(-h * 2.2, 0.0, 1.0));
+        
+        // Subtle atmospheric scattering
+        float hClamped = clamp(h, 0.0, 1.0);
+        vec3 sky = mix(horizon, zenith, pow(hClamped, 0.55));
+        
+        // Ground reflection with subtle color variation
+        vec3 gnd = mix(horizon * 0.85, ground, clamp(-h * 2.0, 0.0, 1.0));
         vec3 col = h >= 0.0 ? sky : gnd;
+        
+        // Sun disk with softer falloff
         float s = clamp(dot(d, normalize(sunDir)), 0.0, 1.0);
-        col += sunTint * sunStrength * (pow(s, 380.0) * 6.0 + pow(s, 20.0) * 0.28);
+        float sunDisk = pow(s, 400.0) * 5.0;
+        float sunGlow = pow(s, 18.0) * 0.35;
+        col += sunTint * sunStrength * (sunDisk + sunGlow);
+        
+        // Subtle horizon glow (atmospheric scattering)
+        float horizonGlow = pow(1.0 - hClamped, 3.0) * 0.15;
+        col += mix(horizon, sunTint * 0.5, 0.3) * horizonGlow;
+        
+        // Very subtle vignette toward edges
+        float vignette = 1.0 - 0.03 * (1.0 - abs(d.y));
+        col *= vignette;
+        
         gl_FragColor = vec4(col, 1.0);
       }
     `
@@ -259,6 +279,7 @@ export function makeSkyEnvironment(renderer, scene) {
     if (sunDir) uniforms.sunDir.value.copy(sunDir).normalize();
     if (sunTint && sunTint.isColor) uniforms.sunTint.value.copy(sunTint);
     uniforms.sunStrength.value = Number.isFinite(sunStrength) ? sunStrength : 1;
+    uniforms.time.value = performance.now() * 0.001;
     const old = rt;
     rt = pmrem.fromScene(envScene, 0.035);
     scene.environment = rt.texture;
@@ -313,6 +334,7 @@ function getPBRNoiseTex() {
  *   metal  (metalness >= 0.55)           -> envMapIntensity 1.15
  *   rough  (roughness >= 0.68: roads, asphalt, concrete) -> envMapIntensity 0.5
  *          + procedural roughnessMap so sunlight grazes streets unevenly.
+ *   road markings (high roughness, bright color) -> envMapIntensity 0.25 to prevent neon glow
  *
  * allowMaps=true ONLY at boot (before prewarmLods): attaching a roughnessMap
  * changes the shader permutation. Later passes are uniform-only (envMapIntensity)
@@ -327,12 +349,18 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
       if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) continue;
       pbrSeen.add(m);
       n++;
+      const roughness = m.roughness ?? 1;
+      const metalness = m.metalness ?? 0;
+      const isBright = m.color && (m.color.r > 0.85 && m.color.g > 0.85 && m.color.b > 0.85);
+      
       if (m.transparent && m.opacity < 0.6) {
         m.envMapIntensity = 1.35;
-      } else if ((m.metalness ?? 0) >= 0.55) {
+      } else if (metalness >= 0.55) {
         m.envMapIntensity = 1.15;
-      } else if ((m.roughness ?? 1) >= 0.68) {
-        m.envMapIntensity = 0.5;
+      } else if (roughness >= 0.68) {
+        // Road markings (bright white/yellow lines) get very low envMapIntensity
+        // to prevent the "neon glow" effect while keeping roads properly lit
+        m.envMapIntensity = isBright ? 0.25 : 0.5;
         if (allowMaps && !m.roughnessMap && m.map) {
           m.roughnessMap = getPBRNoiseTex();
           m.needsUpdate = true;
@@ -350,6 +378,7 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
  * FogExp2 (player.js drives .density in the sewers), it is kept untouched.
  * If a legacy linear Fog exists, it is converted with a near/far compatibility
  * shim so any system still writing fog.far keeps working (mapped to density).
+ * Enhanced with height-based fog for more atmospheric depth.
  */
 export function upgradeSceneFog(scene, { density = 0.0042 } = {}) {
   const old = scene.fog;
@@ -376,9 +405,29 @@ export function upgradeSceneFog(scene, { density = 0.0042 } = {}) {
 }
 
 /**
+ * Height-based fog modifier - call each frame for atmospheric depth.
+ * Creates the illusion of volumetric fog without the performance cost.
+ */
+export function updateHeightFog(camera, fog, { baseDensity = 0.0042, heightFalloff = 0.0015, maxHeight = 120 } = {}) {
+  if (!fog || !fog.isFogExp2) return;
+  const camHeight = camera.position.y;
+  if (camHeight > maxHeight) {
+    // Above fog layer - reduce density significantly
+    fog.density = baseDensity * 0.15;
+  } else if (camHeight > 20) {
+    // In the fog layer - exponential falloff
+    fog.density = baseDensity * Math.exp(-(camHeight - 20) * heightFalloff);
+  } else {
+    // Ground level - full density
+    fog.density = baseDensity;
+  }
+}
+
+/**
  * Base lighting rebalance: low ambient (~0.12) for richer contrast on shaded
  * faces, hemisphere with cool sky tint + warm ground bounce. Shadow acne fix
  * (bias / normalBias) is applied here too so it survives graphics-tier changes.
+ * Also adds a subtle fill light for better depth perception.
  */
 export function tuneBaseLighting(scene, sunLight, hemiLight) {
   scene.traverse((o) => { if (o.isAmbientLight) o.intensity = 0.12; });
@@ -390,5 +439,18 @@ export function tuneBaseLighting(scene, sunLight, hemiLight) {
   if (sunLight && sunLight.shadow) {
     sunLight.shadow.bias = -0.0004;
     sunLight.shadow.normalBias = 0.03;
+    // Slightly tighter shadow bounds for crisper shadows
+    sunLight.shadow.camera.near = 8;
+    sunLight.shadow.camera.far = 260;
+  }
+  
+  // Add a subtle directional fill light from opposite side for depth
+  // This mimics PS3-era "rim/fill" lighting setup without extra cost
+  let fillLight = scene.getObjectByName('fillLight');
+  if (!fillLight) {
+    fillLight = new THREE.DirectionalLight(0x88aacc, 0.18);
+    fillLight.name = 'fillLight';
+    fillLight.position.set(-60, 40, 60);
+    scene.add(fillLight);
   }
 }

@@ -24,13 +24,14 @@ import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { installDetailCull, updateDetailCull, sceneAddCount } from './perfCull.js';
 import { prewarmLods } from './worldStream.js';
 import {
-  makeSkyEnvironment, applySurfacePBRDetail, upgradeSceneFog, tuneBaseLighting
+  makeSkyEnvironment, applySurfacePBRDetail, upgradeSceneFog, tuneBaseLighting, updateHeightFog
 } from './worldObjects/shell.js';
 // Version-matched addons via the import map pinned to three@0.170.0 in index.html.
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 let lastTime = performance.now();
 let minimapTimer = 0;
@@ -86,12 +87,50 @@ function initComposer() {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     // UnrealBloomPass(resolution, strength, radius, threshold)
+    // Higher threshold (0.92) prevents road lines & mid-bright surfaces from blooming
+    // Slightly lower strength for more natural PS3-era glow
     bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.32, 0.55, 0.88);
+      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.5, 0.92);
     composer.addPass(bloomPass);
     // OutputPass applies the renderer's tone mapping + sRGB conversion, so the
     // composer path and the direct-render fallback look identical.
     composer.addPass(new OutputPass());
+    
+    // Add subtle vignette via a custom shader pass (very cheap)
+    // This is applied after bloom for cinematic framing
+    const vignetteShader = {
+      uniforms: {
+        tDiffuse: { value: null },
+        intensity: { value: 0.18 },
+        smoothness: { value: 0.45 }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float intensity;
+        uniform float smoothness;
+        varying vec2 vUv;
+        void main() {
+          vec4 color = texture2D(tDiffuse, vUv);
+          vec2 center = vUv - 0.5;
+          float dist = length(center * 2.0);
+          float vignette = smoothstep(0.5, 1.0, dist) * intensity;
+          vignette = pow(vignette, smoothness);
+          color.rgb = mix(color.rgb, color.rgb * 0.3, vignette);
+          gl_FragColor = color;
+        }
+      `
+    };
+    const vignettePass = new THREE.ShaderPass(vignetteShader);
+    vignettePass.renderToScreen = false;
+    composer.addPass(vignettePass);
+    
     syncComposerSize();
   } catch (e) {
     console.warn('[boot] Bloom post-processing unavailable; using direct render.', e);
@@ -214,6 +253,12 @@ function animate(now) {
     updateWorldWobble(elapsed, 1.0);   // re-apply the wobble to the rebuilt projection
   }
   updateDetailCull(camera);
+  
+  // Height-based fog for atmospheric depth (negligible cost)
+  if (scene.fog && scene.fog.isFogExp2) {
+    updateHeightFog(camera, scene.fog, { baseDensity: 0.0042 });
+  }
+  
   syncComposerSize();
   if (composer && gameState.settings.graphics !== 'low') {
     composer.render();
@@ -281,9 +326,9 @@ async function boot() {
   stabilizeUtilityLights();
   await updateLoadingProgress(90, 'Baking sky reflections');
   skyEnv = makeSkyEnvironment(renderer, scene);
-  scene.environmentIntensity = 0.5;
+  scene.environmentIntensity = 0.45;
   {
-    const bg0 = (AT && AT.bg && AT.bg.isColor) ? AT.bg : new THREE.Color(0xb8d4ea);
+    const bg0 = (AT && AT.bg && AT.bg.isColor) ? AT.bg : new THREE.Color(0x1a3680);
     _sunDir.subVectors(sunLight.position, sunLight.target.position);
     if (_sunDir.lengthSq() < 1e-6) _sunDir.set(78, 130, 52);
     _sunDir.normalize();
