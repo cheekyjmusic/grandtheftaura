@@ -259,13 +259,9 @@ function animate(now) {
 }
 
 async function updateLoadingProgress(percent, status) {
-  const progress = document.getElementById('loading-progress');
-  const percentLabel = document.getElementById('loading-percent');
-  const statusLabel = document.getElementById('loading-status');
   const value = Math.max(0, Math.min(100, Math.round(percent)));
-  if (progress) progress.style.width = `${value}%`;
-  if (percentLabel) percentLabel.textContent = `${value}%`;
-  if (statusLabel) statusLabel.textContent = status;
+  // Dispatch event for loading screen controller
+  window.dispatchEvent(new CustomEvent('loading-progress', { detail: { percent: value, status } }));
   await new Promise((resolve) => requestAnimationFrame(resolve));
 }
 
@@ -371,9 +367,6 @@ async function boot() {
     await new Promise((resolve) => setTimeout(resolve, remainingLoadingTime));
   }
   await updateLoadingProgress(100, 'Ready');
-  if (loadingScreen) loadingScreen.classList.add('is-hidden');
-  // Dispatch game-ready event for loading screen controller
-  window.dispatchEvent(new Event('game-ready'));
   // Dispatch game-ready event for loading screen controller
   window.dispatchEvent(new Event('game-ready'));
 }

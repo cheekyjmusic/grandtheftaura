@@ -120,6 +120,7 @@
     </style>
 </head>
 <body class="menu-active">
+    <!-- Loading bar integrated into start menu (shown while game initializes) -->
     <div id="loading-screen" class="fixed inset-0 z-[80] flex items-center justify-center bg-gradient-to-r from-slate-950/88 via-slate-950/55 to-transparent" role="status" aria-live="polite">
         <div class="w-full max-w-lg px-8 text-center">
             <img src="assets/images/title.png" alt="Grand Theft Aura" class="w-full max-w-[520px] h-auto object-contain mx-auto mb-10" />
@@ -382,7 +383,7 @@
         </div>
     </div>
 
-    <div id="start-menu" class="fixed inset-0 z-30 flex items-center justify-between bg-gradient-to-r from-slate-950/88 via-slate-950/55 to-transparent p-6 sm:p-14">
+    <div id="start-menu" class="fixed inset-0 z-30 flex items-center justify-between bg-gradient-to-r from-slate-950/88 via-slate-950/55 to-transparent p-6 sm:p-14" style="display: none;">
         <div class="max-w-lg w-full flex flex-col justify-between h-full max-h-[640px]">
             <div>
                 <h1 class="drop-shadow-lg">
@@ -391,19 +392,26 @@
             </div>
 
             <div class="flex flex-col gap-3 w-full max-w-xs my-6" id="start-menu-buttons">
-                <button id="btn-start-play" class="menu-btn-glass py-3.5 px-6 text-left flex items-center justify-between font-display text-xl uppercase cursor-pointer">
+                <button id="btn-start-play" class="menu-btn-glass py-3.5 px-6 text-left flex items-center justify-between font-display text-xl uppercase cursor-pointer" disabled>
                     <span>SINGLEPLAYER</span>
                     <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
                 </button>
-                <button id="btn-open-mp-panel" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer"><span>MULTIPLAYER</span><span class="text-xs text-slate-400">LOBBY</span></button>
-                <button id="btn-start-settings" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-white cursor-pointer">
+                <button id="btn-open-mp-panel" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer" disabled><span>MULTIPLAYER</span><span class="text-xs text-slate-400">LOBBY</span></button>
+                <button id="btn-start-settings" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-white cursor-pointer" disabled>
                     <span>SETTINGS</span>
                     <span class="text-xs text-amber-400">GFX / SENS</span>
                 </button>
-                <button id="btn-start-import" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer">
+                <button id="btn-start-import" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer" disabled>
                     <span>IMPORT SAVE (.JSON)</span>
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
                 </button>
+            </div>
+
+            <!-- Loading bar overlay on start menu (shown during initial load) -->
+            <div id="start-menu-loading" class="absolute bottom-8 left-1/2 -translate-x-1/2 w-full max-w-xs text-center pointer-events-none">
+                <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-amber-300 mb-2">Preparing game</div>
+                <div class="h-1.5 overflow-hidden bg-white/10"><div id="loading-progress" class="h-full bg-amber-400 transition-all duration-200" style="width:0%"></div></div>
+                <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
             </div>
 
             <!-- Multiplayer Lobby Panel (Right Side) -->
@@ -643,41 +651,70 @@
 
     <script type="module" src="js/main.js"></script>
     <script>
-        // Loading screen controller - hides loading overlay when game is ready
+        // Loading screen controller - shows start menu with loading bar, enables buttons when game is ready
         (function() {
             const loadingScreen = document.getElementById('loading-screen');
+            const startMenu = document.getElementById('start-menu');
+            const startMenuLoading = document.getElementById('start-menu-loading');
             const startMenuButtons = document.getElementById('start-menu-buttons');
+            const loadingProgress = document.getElementById('loading-progress');
+            const loadingPercent = document.getElementById('loading-percent');
+            const loadingStatus = document.getElementById('loading-status');
             
-            // Initially hide buttons during loading
-            if (startMenuButtons) {
-                startMenuButtons.style.opacity = '0';
-                startMenuButtons.style.pointerEvents = 'none';
-                startMenuButtons.style.transition = 'opacity 0.4s ease';
+            // Initially hide the start menu (loading screen shows instead)
+            if (startMenu) {
+                startMenu.style.display = 'none';
             }
+            
+            // Listen for loading progress updates from main.js
+            window.addEventListener('loading-progress', function(e) {
+                const { percent, status } = e.detail;
+                if (loadingProgress) loadingProgress.style.width = percent + '%';
+                if (loadingPercent) loadingPercent.textContent = percent + '%';
+                if (loadingStatus) loadingStatus.textContent = status;
+            });
             
             // Listen for game ready signal from main.js
             window.addEventListener('game-ready', function() {
-                // Fade out loading screen
+                // Hide the full-screen loading screen
                 if (loadingScreen) {
                     loadingScreen.classList.add('is-hidden');
                 }
-                // Fade in buttons
+                // Show the start menu
+                if (startMenu) {
+                    startMenu.style.display = 'flex';
+                }
+                // Hide the loading bar on start menu
+                if (startMenuLoading) {
+                    startMenuLoading.style.display = 'none';
+                }
+                // Enable buttons
                 if (startMenuButtons) {
-                    startMenuButtons.style.opacity = '1';
-                    startMenuButtons.style.pointerEvents = 'auto';
+                    const buttons = startMenuButtons.querySelectorAll('button');
+                    buttons.forEach(btn => {
+                        btn.disabled = false;
+                        btn.style.opacity = '1';
+                        btn.style.pointerEvents = 'auto';
+                    });
                 }
             });
             
-            // Fallback: if game-ready doesn't fire within 10 seconds, show buttons anyway
+            // Fallback: if game-ready doesn't fire within 15 seconds, show menu anyway
             setTimeout(function() {
                 if (loadingScreen && !loadingScreen.classList.contains('is-hidden')) {
                     loadingScreen.classList.add('is-hidden');
+                    if (startMenu) startMenu.style.display = 'flex';
+                    if (startMenuLoading) startMenuLoading.style.display = 'none';
                     if (startMenuButtons) {
-                        startMenuButtons.style.opacity = '1';
-                        startMenuButtons.style.pointerEvents = 'auto';
+                        const buttons = startMenuButtons.querySelectorAll('button');
+                        buttons.forEach(btn => {
+                            btn.disabled = false;
+                            btn.style.opacity = '1';
+                            btn.style.pointerEvents = 'auto';
+                        });
                     }
                 }
-            }, 10000);
+            }, 15000);
         })();
     </script>
 </body>
