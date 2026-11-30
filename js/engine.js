@@ -466,7 +466,7 @@ export function buildTexture(type) {
     ctx.strokeRect(1.5, 65.5, 61, 61);
     ctx.strokeRect(65.5, 65.5, 61, 61);
     for (let i = 0; i < 400; i++) {
-      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.15)' : 'rgba(15,23,42,0.1)';
+      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(230,235,240,0.12)' : 'rgba(15,23,42,0.1)';
       ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
     }
   } else if (type === 'cobblestone') {
