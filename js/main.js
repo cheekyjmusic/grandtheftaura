@@ -94,6 +94,8 @@ function initComposer() {
     composer.addPass(bloomPass);
 
     // Subtle vignette in linear space before OutputPass tone mapping / sRGB conversion
+    // Also sanitizes NaN/Inf and clamps extreme HDR radiance so UnrealBloomPass never
+    // downsamples corrupted pixels across the screen.
     const vignetteShader = {
       uniforms: {
         tDiffuse: { value: null },
@@ -113,18 +115,28 @@ function initComposer() {
         uniform float smoothness;
         varying vec2 vUv;
         void main() {
-          vec4 color = texture2D(tDiffuse, vUv);
+          vec4 tex = texture2D(tDiffuse, vUv);
+          vec3 c = tex.rgb;
+          if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
+          c = clamp(c, vec3(0.0), vec3(10.0));
           vec2 center = vUv - 0.5;
           float dist = length(center * 2.0);
           float falloff = pow(max(smoothstep(0.5, 1.0, dist), 1e-5), smoothness);
           float vignette = falloff * intensity;
-          color.rgb = mix(color.rgb, color.rgb * 0.3, vignette);
-          gl_FragColor = color;
+          c = mix(c, c * 0.3, vignette);
+          gl_FragColor = vec4(c, tex.a);
         }
       `
     };
     const vignettePass = new ShaderPass(vignetteShader);
     composer.addPass(vignettePass);
+
+    // UnrealBloomPass(resolution, strength, radius, threshold)
+    // Higher threshold (0.92) prevents road lines & mid-bright surfaces from blooming
+    // Slightly lower strength for more natural PS3-era glow
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.5, 0.92);
+    composer.addPass(bloomPass);
 
     // OutputPass applies the renderer's tone mapping + sRGB conversion as the final pass,
     // so the composer path and the direct-render fallback look identical.

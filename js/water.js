@@ -381,24 +381,30 @@ function createOceanWaterMaterial({
         vec3 wNorm = normalize(vec3(worldMacroN.x - capGradO.x * 0.55, max(0.35, worldMacroN.y), worldMacroN.z - capGradO.y * 0.55));
 
         float NdotV = max(dot(wNorm, V_w), 0.0);
-        float fresnel = 0.025 + 0.975 * pow(1.0 - NdotV, 4.5);
+        float fresnel = 0.025 + 0.975 * pow(max(1.0 - NdotV, 0.0), 4.5);
         vec3 R_w = reflect(-V_w, wNorm);
         float reflUp = clamp(R_w.y, 0.0, 1.0);
-        vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(reflUp, 0.58));
+        vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(max(reflUp, 0.0), 0.58));
 
         vec3 sunDir = normalize(vec3(0.44, 0.66, -0.61));
         float RdotL = max(dot(R_w, sunDir), 0.0);
-        float specTight = pow(RdotL, mix(140.0, 320.0, step(1.5, uQuality))) * mix(1.1, 1.85, step(1.5, uQuality));
-        float specBroad = pow(RdotL, 34.0) * 0.22;
+        float specTight = pow(max(RdotL, 0.0), mix(140.0, 320.0, step(1.5, uQuality))) * mix(1.1, 1.85, step(1.5, uQuality));
+        float specBroad = pow(max(RdotL, 0.0), 34.0) * 0.22;
         vec3 sunGlint = vec3(1.0, 0.97, 0.90) * (specTight + specBroad);
 
-        float sssTerm = pow(clamp(dot(V_w, -sunDir + wNorm * 0.55), 0.0, 1.0), 4.0);
+        float sssTerm = pow(max(clamp(dot(V_w, -sunDir + wNorm * 0.55), 0.0, 1.0), 0.0), 4.0);
         float crestMask = smoothstep(-0.02, 0.22, vWaveCrest) * smoothstep(0.25, 2.2, vDepth);
         vec3 sssGlow = vec3(0.08, 0.78, 0.74) * sssTerm * crestMask * 0.52 * step(0.5, uQuality);
 
         float reflStrength = fresnel * mix(0.48, 0.72, step(1.5, uQuality)) * smoothstep(0.02, 0.45, vDepth);
         outgoingLight = mix(outgoingLight, skyRefl, reflStrength);
         outgoingLight += sssGlow + sunGlint;
+
+        // Sanitize NaN/Inf and clamp HDR spikes before output
+        vec3 col = outgoingLight.rgb;
+        if (any(isnan(col)) || any(isinf(col))) col = vec3(0.02, 0.14, 0.28);
+        col = clamp(col, vec3(0.0), vec3(8.0));
+        outgoingLight.rgb = col;
         #include <opaque_fragment>`
       );
   };
