@@ -99,6 +99,16 @@ function roomCode() {
   return code;
 }
 
+function sanitizeUsername(raw, fallback = 'PLAYER') {
+  const cleaned = String(raw || '').trim().toUpperCase().slice(0, 16);
+  return cleaned || fallback;
+}
+
+function syncLobbyRoomCodeUI() {
+  const lobbyCodeEl = document.getElementById('mp-lobby-room-code');
+  if (lobbyCodeEl) lobbyCodeEl.textContent = multiplayer.roomCode;
+}
+
 function setConnectionStatus(text, isError = false) {
   const statusEl = document.getElementById('mp-status') || document.getElementById('mp-connection-status');
   if (statusEl) {
@@ -190,7 +200,9 @@ export function mpResetConnectionState() {
   multiplayer.remotePlayers.clear();
   clearRemoteRender();
   hooks.mpJetApplyRemote?.(null);
+  syncLobbyRoomCodeUI();
   updateHud();
+  updateLobbyPlayersUI();
 }
 
 function broadcast(data, exceptId = null) {
@@ -293,6 +305,20 @@ function makeNameTag(text) {
   const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
   spr.scale.set(1.6, 0.4, 1);
   return spr;
+}
+
+function updateRemoteNameTag(remote, label) {
+  if (!remote || !remote.tag) return;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgba(8,11,17,.72)'; ctx.fillRect(28, 10, 200, 44);
+  ctx.strokeStyle = 'rgba(245,158,11,.8)'; ctx.lineWidth = 3; ctx.strokeRect(28, 10, 200, 44);
+  ctx.fillStyle = '#fcd34d'; ctx.font = 'bold 28px Rajdhani, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, 128, 33);
+  const tex = new THREE.CanvasTexture(c);
+  if (remote.tag.material.map) remote.tag.material.map.dispose();
+  remote.tag.material.map = tex;
+  remote.tag.material.needsUpdate = true;
 }
 
 function buildProxySedanMesh(colorHex = 0xdc2626) {
@@ -423,6 +449,17 @@ function ensureRemoteRig(id) {
   return remote;
 }
 
+function setRemotePlayerName(id, rawName) {
+  if (!id || id === multiplayer.localId) return;
+  const cleanName = sanitizeUsername(rawName, id === multiplayer.hostId ? 'HOST' : id);
+  const remote = ensureRemoteRig(id);
+  if (remote.name !== cleanName) {
+    remote.name = cleanName;
+    updateRemoteNameTag(remote, cleanName);
+    updateLobbyPlayersUI();
+  }
+}
+
 function pushSnapshot(list, snap) {
   if (list.length > 0) {
     const prev = list[list.length - 1];
@@ -478,6 +515,8 @@ function sampleSnapshotStream(list, renderT) {
 
 function feedRemoteState(id, s) {
   if (!s || id === multiplayer.localId) return;
+  const hadRemote = multiplayer.remotePlayers.has(id);
+  const prevName = multiplayer.remotePlayers.get(id)?.name;
   const remote = ensureRemoteRig(id);
   const now = performance.now();
   remote.lastHeard = now;
@@ -515,18 +554,13 @@ function feedRemoteState(id, s) {
 
   Object.assign(remote, s);
 
-  // Update nametag with username if provided
-  if (s.name && remote.tag) {
-    const c = document.createElement('canvas'); c.width = 256; c.height = 64;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = 'rgba(8,11,17,.72)'; ctx.fillRect(28, 10, 200, 44);
-    ctx.strokeStyle = 'rgba(245,158,11,.8)'; ctx.lineWidth = 3; ctx.strokeRect(28, 10, 200, 44);
-    ctx.fillStyle = '#fcd34d'; ctx.font = 'bold 28px Rajdhani, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(s.name, 128, 33);
-    const tex = new THREE.CanvasTexture(c);
-    if (remote.tag.material.map) remote.tag.material.map.dispose();
-    remote.tag.material.map = tex;
-    remote.tag.material.needsUpdate = true;
+  if (s.name) {
+    remote.name = sanitizeUsername(s.name, id === multiplayer.hostId ? 'HOST' : id);
+    updateRemoteNameTag(remote, remote.name);
+  }
+
+  if (!hadRemote || remote.name !== prevName) {
+    updateLobbyPlayersUI();
   }
 }
 
@@ -746,7 +780,7 @@ function buildDigest() {
       x: r.x, y: r.y, z: r.z, vx: r.vx || 0, vy: r.vy || 0, vz: r.vz || 0,
       yaw: r.yaw, pitch: r.pitch, crouching: r.crouching, inCar: r.inCar,
       carIdx: r.carIdx, car: r.car || null, weapon: r.weapon, hp: r.hp, moving: r.moving,
-      bodyColor: r.bodyColor, accentColor: r.accentColor,
+      bodyColor: r.bodyColor, accentColor: r.accentColor, name: r.name,
     }]),
   };
 }
@@ -801,6 +835,7 @@ function applyDigest(d) {
   if (d.jet && d.jet.owner && d.jet.owner !== multiplayer.localId && (d.jet.flying || d.jet.dead)) multiplayer.remoteJet = d.jet;
   else multiplayer.remoteJet = null;
   (d.players || []).forEach(([id, s]) => { if (id !== multiplayer.localId) feedRemoteState(id, s); });
+  updateLobbyPlayersUI();
 }
 function buildWorldStream() {
   const anchors = [{ x: player.x, z: player.z }];
@@ -1475,7 +1510,7 @@ export function broadcastShoot(origin, dir, weapon = 'pistol') {
     }
   }
 
-  const attackerName = isHost() ? 'HOST' : multiplayer.localId;
+  const attackerName = multiplayer.username || (isHost() ? 'HOST' : multiplayer.localId);
 
   // Dispatch authoritative hit messages for confirmed targets
   for (const [targetId, totalDamage] of damageByTarget) {
@@ -1514,7 +1549,7 @@ export function broadcastShoot(origin, dir, weapon = 'pistol') {
 export function broadcastChatMessage(text) {
   const clean = String(text || '').trim().slice(0, 160);
   if (!clean) return;
-  const sender = isHost() ? 'HOST' : multiplayer.localId;
+  const sender = multiplayer.username || (isHost() ? 'HOST' : multiplayer.localId);
   pushFeed(`${sender}: ${clean}`, 'border-l-amber-400');
   const chatBox = document.getElementById('mp-chat-messages');
   if (chatBox) {
@@ -1699,13 +1734,21 @@ function attachHostConnection(conn) {
   conn.on('open', () => {
     if (!multiplayer.playerOrder.includes(id)) multiplayer.playerOrder.push(id);
     multiplayer.playerCount = 1 + multiplayer.connections.size;
-    conn.send({ type: 'welcome', playerId: id, hostId: multiplayer.localId, roomCode: multiplayer.roomCode,
-      playerCount: multiplayer.playerCount, order: multiplayer.playerOrder.slice(),
-      hostState: currentState(), digest: buildDigest() });
+    conn.send({
+      type: 'welcome',
+      playerId: id,
+      hostId: multiplayer.localId,
+      hostName: multiplayer.username,
+      roomCode: multiplayer.roomCode,
+      playerCount: multiplayer.playerCount,
+      order: multiplayer.playerOrder.slice(),
+      hostState: currentState(),
+      digest: buildDigest(),
+    });
     broadcast({ type: 'roster', order: multiplayer.playerOrder.slice(), hostId: multiplayer.localId, playerCount: multiplayer.playerCount }, id);
     pushFeed(`PLAYER ${id} JOINED THE CITY`, 'border-l-emerald-400');
     updateHud();
-    updateLobbyPlayerList();
+    updateLobbyPlayersUI();
   });
 }
 function setupHostPeer(peer, onOpen) {
@@ -1731,6 +1774,8 @@ export function mpStartHost(requestedCode = '') {
   multiplayer.playerCount = 1;
   multiplayer.playerOrder = ['1'];
   setConnectionStatus('OPENING ROOM...');
+  syncLobbyRoomCodeUI();
+  updateLobbyPlayersUI();
 
   const peer = new Peer(`gta-aura-main-${multiplayer.roomCode}-HOST`, PEER_CONFIG);
   multiplayer.peer = peer;
@@ -1752,8 +1797,10 @@ export function mpStartHost(requestedCode = '') {
     const rowEl = document.getElementById('host-room-row');
     if (codeEl) codeEl.textContent = multiplayer.roomCode;
     if (rowEl) rowEl.className = 'flex items-center gap-2';
+    syncLobbyRoomCodeUI();
     setConnectionStatus(`ROOM ${multiplayer.roomCode} LIVE`);
     updateHud();
+    updateLobbyPlayersUI();
     pushFeed(`ROOM OPEN — CODE ${multiplayer.roomCode}. PRESS ENTER CITY TO START THE SIM.`, 'border-l-amber-400');
   });
   peer.on('error', err => {
@@ -1781,7 +1828,7 @@ function guestDisconnected(id) {
   broadcastLocks();
   pushFeed(`PLAYER ${id} LEFT THE CITY`, 'border-l-slate-400');
   updateHud();
-  updateLobbyPlayerList();
+  updateLobbyPlayersUI();
 }
 function hostData(id, data) {
   if (!data || typeof data !== 'object') return;
@@ -1789,10 +1836,25 @@ function hostData(id, data) {
   if (remote) remote.lastHeard = performance.now();
 
   switch (data.type) {
-    case 'hello':
-      multiplayer.connections.get(id)?.send({ type: 'welcome', playerId: id, hostId: multiplayer.localId, roomCode: multiplayer.roomCode,
-        playerCount: multiplayer.playerCount, order: multiplayer.playerOrder.slice(), hostState: currentState(), digest: buildDigest() });
+    case 'hello': {
+      if (data.s) feedRemoteState(id, data.s);
+      else if (data.name) setRemotePlayerName(id, data.name);
+      const guestState = multiplayer.remotePlayers.get(id) || { name: sanitizeUsername(data.name, id) };
+      broadcast({ type: 'pstate', id, s: { ...currentState(), ...guestState, name: guestState.name } }, id);
+      multiplayer.connections.get(id)?.send({
+        type: 'welcome',
+        playerId: id,
+        hostId: multiplayer.localId,
+        hostName: multiplayer.username,
+        roomCode: multiplayer.roomCode,
+        playerCount: multiplayer.playerCount,
+        order: multiplayer.playerOrder.slice(),
+        hostState: currentState(),
+        digest: buildDigest(),
+      });
+      updateLobbyPlayersUI();
       break;
+    }
     case 'rejoin': {
       if (Array.isArray(data.order)) {
         for (const pid of data.order) if (!multiplayer.playerOrder.includes(pid)) multiplayer.playerOrder.push(pid);
@@ -1800,12 +1862,23 @@ function hostData(id, data) {
       if (!multiplayer.playerOrder.includes(multiplayer.localId)) multiplayer.playerOrder.unshift(multiplayer.localId);
       if (data.carIdx >= 0 && !multiplayer.carOwners.has(data.carIdx)) multiplayer.carOwners.set(data.carIdx, id);
       if (data.s) feedRemoteState(id, data.s);
+      else if (data.name) setRemotePlayerName(id, data.name);
       multiplayer.playerCount = 1 + multiplayer.connections.size;
-      multiplayer.connections.get(id)?.send({ type: 'welcome', playerId: id, hostId: multiplayer.localId, roomCode: multiplayer.roomCode,
-        playerCount: multiplayer.playerCount, order: multiplayer.playerOrder.slice(), hostState: currentState(), digest: buildDigest() });
+      multiplayer.connections.get(id)?.send({
+        type: 'welcome',
+        playerId: id,
+        hostId: multiplayer.localId,
+        hostName: multiplayer.username,
+        roomCode: multiplayer.roomCode,
+        playerCount: multiplayer.playerCount,
+        order: multiplayer.playerOrder.slice(),
+        hostState: currentState(),
+        digest: buildDigest(),
+      });
       broadcast({ type: 'roster', order: multiplayer.playerOrder.slice(), hostId: multiplayer.localId, playerCount: multiplayer.playerCount }, id);
       broadcastLocks();
       updateHud();
+      updateLobbyPlayersUI();
       break;
     }
     case 'pstate':
@@ -1906,8 +1979,11 @@ export function mpStartGuest(code) {
   multiplayer.localId = id;
   multiplayer.hostId = '1';
   multiplayer.playerCount = 2;
+  multiplayer.playerOrder = ['1', id];
   setConnectionStatus(`CONNECTING TO ${roomCodeValue}...`);
+  syncLobbyRoomCodeUI();
   updateHud();
+  updateLobbyPlayersUI();
 
   const peer = new Peer(`gta-aura-main-${roomCodeValue}-${id}`, PEER_CONFIG);
   multiplayer.peer = peer;
@@ -1970,9 +2046,13 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
     multiplayer.lastHostHeard = performance.now();
     startHeartbeatLoop();
     setConnectionStatus(`CONNECTED · ${multiplayer.roomCode}`);
-    if (attempt === 0 && multiplayer.playerOrder.length <= 1) conn.send({ type: 'hello', id: multiplayer.localId });
-    else conn.send({ type: 'rejoin', id: multiplayer.localId, order: multiplayer.playerOrder.slice(), s: currentState(), carIdx: gameState.inCar ? gameState.activeCarIndex : -1 });
+    if (attempt === 0 && multiplayer.playerOrder.length <= 2) {
+      conn.send({ type: 'hello', id: multiplayer.localId, name: multiplayer.username, s: currentState() });
+    } else {
+      conn.send({ type: 'rejoin', id: multiplayer.localId, name: multiplayer.username, order: multiplayer.playerOrder.slice(), s: currentState(), carIdx: gameState.inCar ? gameState.activeCarIndex : -1 });
+    }
     updateHud();
+    updateLobbyPlayersUI();
   });
   conn.on('data', data => {
     multiplayer.lastHostHeard = performance.now();
@@ -1998,13 +2078,17 @@ function guestData(data) {
     case 'welcome':
       multiplayer.localId = data.playerId || multiplayer.localId;
       multiplayer.hostId = data.hostId || '1';
+      multiplayer.roomCode = data.roomCode || multiplayer.roomCode;
       multiplayer.playerCount = Number(data.playerCount) || 2;
       if (Array.isArray(data.order)) multiplayer.playerOrder = data.order;
+      if (!multiplayer.playerOrder.includes(multiplayer.localId)) multiplayer.playerOrder.push(multiplayer.localId);
+      if (data.hostName) setRemotePlayerName(multiplayer.hostId, data.hostName);
       if (data.hostState) feedRemoteState(multiplayer.hostId, data.hostState);
       applyDigest(data.digest);
+      syncLobbyRoomCodeUI();
       pushFeed('SYNCED WITH HOST — SAME CITY, SAME TIME', 'border-l-emerald-400');
       updateHud();
-      updateLobbyPlayerList();
+      updateLobbyPlayersUI();
       break;
     case 'roster':
       if (Array.isArray(data.order)) multiplayer.playerOrder = data.order;
@@ -2017,7 +2101,7 @@ function guestData(data) {
         }
       }
       updateHud();
-      updateLobbyPlayerList();
+      updateLobbyPlayersUI();
       break;
     case 'pstate':
       feedRemoteState(data.id, data.s);
@@ -2135,35 +2219,61 @@ function mpDrawMap(ctx, X, Y) {
   }
 }
 
-function updateLobbyPlayerList() {
+export function updateLobbyPlayersUI() {
   const container = document.getElementById('mp-lobby-players');
   if (!container) return;
   container.innerHTML = '';
-  for (const id of multiplayer.playerOrder) {
+
+  const order = multiplayer.playerOrder.includes(multiplayer.localId)
+    ? multiplayer.playerOrder
+    : [...multiplayer.playerOrder, multiplayer.localId];
+
+  for (const id of order) {
     const remote = multiplayer.remotePlayers.get(id);
     const isLocal = id === multiplayer.localId;
-    const name = isLocal ? multiplayer.username : (remote?.name || (id === multiplayer.hostId ? 'HOST' : id));
-    const div = document.createElement('div');
-    div.className = 'flex items-center gap-2 px-2 py-1.5 glass-panel text-sm font-tactical uppercase';
-    div.innerHTML = `
-      <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-      <span class="text-white">${name}</span>
-      ${isLocal ? '<span class="text-[10px] text-amber-400 ml-auto">(YOU)</span>' : ''}
-      ${id === multiplayer.hostId ? '<span class="text-[10px] text-sky-400 ml-1">★</span>' : ''}
-    `;
-    container.appendChild(div);
+    const name = isLocal
+      ? sanitizeUsername(multiplayer.username, 'PLAYER')
+      : sanitizeUsername(remote?.name, id === multiplayer.hostId ? 'HOST' : id);
+
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-2 px-2 py-1.5 glass-panel text-sm font-tactical uppercase';
+
+    const dot = document.createElement('span');
+    dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+    row.appendChild(dot);
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'text-white';
+    nameSpan.textContent = name;
+    row.appendChild(nameSpan);
+
+    if (isLocal) {
+      const youBadge = document.createElement('span');
+      youBadge.className = 'text-[10px] text-amber-400 ml-auto';
+      youBadge.textContent = '(YOU)';
+      row.appendChild(youBadge);
+    }
+
+    if (id === multiplayer.hostId) {
+      const hostBadge = document.createElement('span');
+      hostBadge.className = isLocal ? 'text-[10px] text-sky-400 ml-1' : 'text-[10px] text-sky-400 ml-auto';
+      hostBadge.textContent = '★';
+      row.appendChild(hostBadge);
+    }
+
+    container.appendChild(row);
   }
 }
+
+const updateLobbyPlayerList = updateLobbyPlayersUI;
 
 function showLobbyPanel(show) {
   const panel = document.getElementById('mp-lobby-panel');
   if (!panel) return;
   if (show) {
     panel.classList.remove('hidden');
-    panel.classList.add('block');
   } else {
     panel.classList.add('hidden');
-    panel.classList.remove('block');
   }
 }
 
@@ -2171,22 +2281,58 @@ function showLobbyStep(step) {
   document.getElementById('mp-username-step')?.classList.toggle('hidden', step !== 'username');
   document.getElementById('mp-join-step')?.classList.toggle('hidden', step !== 'join');
   document.getElementById('mp-lobby-connected')?.classList.toggle('hidden', step !== 'connected');
+  if (step === 'connected') {
+    document.getElementById('mp-lobby-players')?.classList.remove('hidden');
+    document.getElementById('btn-mp-lobby-play')?.classList.remove('hidden');
+    document.getElementById('mp-lobby-room-code')?.classList.remove('hidden');
+  }
+}
+
+export function hostRoom(requestedCode = '') {
+  const usernameInput = document.getElementById('mp-username-input');
+  if (usernameInput) {
+    multiplayer.username = sanitizeUsername(usernameInput.value, 'PLAYER');
+  }
+  mpStartHost(requestedCode);
+  document.getElementById('mp-join-box')?.classList.add('hidden');
+  showLobbyStep('connected');
+  syncLobbyRoomCodeUI();
+  updateLobbyPlayersUI();
+}
+
+export function joinRoom(code) {
+  const usernameInput = document.getElementById('mp-username-input');
+  if (usernameInput) {
+    multiplayer.username = sanitizeUsername(usernameInput.value, 'PLAYER');
+  }
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z2-9]{4}$/.test(cleanCode)) {
+    setConnectionStatus('INVALID 4-CHAR ROOM CODE', true);
+    pushFeed('ENTER A 4-CHARACTER ROOM CODE', 'border-l-rose-500');
+    return;
+  }
+  mpStartGuest(cleanCode);
+  document.getElementById('mp-join-box')?.classList.add('hidden');
+  showLobbyStep('connected');
+  syncLobbyRoomCodeUI();
+  updateLobbyPlayersUI();
 }
 
 export function initMultiplayer() {
   const hostBtn = document.getElementById('btn-host-multiplayer');
   const joinBtn = document.getElementById('btn-join-multiplayer');
   const copyBtn = document.getElementById('btn-copy-room');
-  hostBtn?.addEventListener('click', () => mpStartHost());
-  joinBtn?.addEventListener('click', () => mpStartGuest(document.getElementById('join-room-code')?.value || ''));
+  hostBtn?.addEventListener('click', () => hostRoom());
+  joinBtn?.addEventListener('click', () => joinRoom(document.getElementById('join-room-code')?.value || ''));
   copyBtn?.addEventListener('click', () => {
-    const code = document.getElementById('host-room-code')?.textContent || '';
+    const code = document.getElementById('host-room-code')?.textContent || multiplayer.roomCode || '';
     if (code) navigator.clipboard?.writeText(code).catch(() => {});
   });
 
-  // New lobby panel wiring
+  // Start-menu Multiplayer Lobby panel wiring
   const openPanelBtn = document.getElementById('btn-open-mp-panel');
-  const closePanelBtn = document.getElementById('btn-mp-panel-close');
+  const closePanelBtn = document.getElementById('btn-close-mp-panel');
+  const legacyClosePanelBtn = document.getElementById('btn-mp-panel-close');
   const hostLobbyBtn = document.getElementById('btn-mp-host');
   const joinLobbyBtn = document.getElementById('btn-mp-join');
   const connectBtn = document.getElementById('btn-mp-connect');
@@ -2196,47 +2342,71 @@ export function initMultiplayer() {
   const playBtn = document.getElementById('btn-mp-lobby-play');
   const leaveBtn = document.getElementById('btn-mp-leave-lobby');
 
+  if (usernameInput && usernameInput.value.trim()) {
+    multiplayer.username = sanitizeUsername(usernameInput.value, 'PLAYER');
+  }
+
   openPanelBtn?.addEventListener('click', () => {
     showLobbyPanel(true);
-    showLobbyStep('username');
+    if (isActive()) {
+      showLobbyStep('connected');
+      syncLobbyRoomCodeUI();
+    } else {
+      document.getElementById('mp-join-box')?.classList.add('hidden');
+      showLobbyStep('username');
+    }
+    updateLobbyPlayersUI();
     usernameInput?.focus();
   });
 
-  closePanelBtn?.addEventListener('click', () => showLobbyPanel(false));
+  const handleCloseLobby = () => showLobbyPanel(false);
+  closePanelBtn?.addEventListener('click', handleCloseLobby);
+  legacyClosePanelBtn?.addEventListener('click', handleCloseLobby);
+
+  const handleUsernameUpdate = () => {
+    multiplayer.username = sanitizeUsername(usernameInput?.value, 'PLAYER');
+    updateLobbyPlayersUI();
+    if (isActive()) {
+      multiplayer.lastPlayerSend = performance.now();
+      const state = currentState();
+      if (isHost()) {
+        broadcast({ type: 'pstate', id: multiplayer.localId, s: state });
+      } else {
+        sendHost({ type: 'pstate', s: state });
+      }
+    }
+  };
+  usernameInput?.addEventListener('input', handleUsernameUpdate);
+  usernameInput?.addEventListener('change', handleUsernameUpdate);
 
   hostLobbyBtn?.addEventListener('click', () => {
-    const name = usernameInput?.value?.trim().toUpperCase() || 'PLAYER';
-    multiplayer.username = name.slice(0, 16);
-    mpStartHost();
-    showLobbyStep('connected');
-    document.getElementById('mp-lobby-room-code')!.textContent = multiplayer.roomCode;
-    updateLobbyPlayerList();
+    hostRoom();
   });
 
   joinLobbyBtn?.addEventListener('click', () => {
+    document.getElementById('mp-join-box')?.classList.remove('hidden');
     showLobbyStep('join');
     joinCodeInput?.focus();
   });
 
-  backBtn?.addEventListener('click', () => showLobbyStep('username'));
+  backBtn?.addEventListener('click', () => {
+    document.getElementById('mp-join-box')?.classList.add('hidden');
+    showLobbyStep('username');
+  });
 
   connectBtn?.addEventListener('click', () => {
-    const name = usernameInput?.value?.trim().toUpperCase() || 'PLAYER';
-    multiplayer.username = name.slice(0, 16);
     const code = joinCodeInput?.value?.trim().toUpperCase() || '';
-    if (/^[A-Z2-9]{4}$/.test(code)) {
-      mpStartGuest(code);
-      showLobbyStep('connected');
-    }
+    joinRoom(code);
   });
 
   playBtn?.addEventListener('click', () => {
     showLobbyPanel(false);
-    if (typeof startGame === 'function') startGame();
+    document.getElementById('btn-start-play')?.click();
   });
 
   leaveBtn?.addEventListener('click', () => {
     mpShutdown();
+    document.getElementById('mp-join-box')?.classList.add('hidden');
     showLobbyStep('username');
     showLobbyPanel(false);
   });
@@ -2251,6 +2421,7 @@ export function initMultiplayer() {
 
   window.addEventListener('beforeunload', () => mpShutdown());
   updateHud();
+  updateLobbyPlayersUI();
 }
 
 export const initMultiplayerUI = initMultiplayer;
