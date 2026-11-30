@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
-import { AT, camera, hemiLight, makeMat, meteorCore, meteorGroup, meteorReticle, renderer, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
+import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, renderer, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
 import { LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, updateProjectileWieners } from './items.js';
 import { GEAR_CAPS_MPH, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame } from './vehicles.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateLampposts, updateSkyscraperInteriors } from './world.js';
-import { clearWantedLevel, copFrame, damageNpc, makeFace, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
+import { clearWantedLevel, copFrame, damageNpc, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
 import { getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
+import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
+
+export { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm };
 
 function clampMeteorPosition(x, z) {
   return {
@@ -74,88 +77,14 @@ const meteorFlamePlanes = [];
   meteorGroup.add(meteorFlame);
 }
 
-const clothTextures = (() => {
-  const size = 128;
-  const weaveCanvas = document.createElement('canvas');
-  weaveCanvas.width = size;
-  weaveCanvas.height = size;
-  const wCtx = weaveCanvas.getContext('2d');
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d');
-  const wImg = wCtx.createImageData(size, size);
-  const bImg = bCtx.createImageData(size, size);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const idx = (y * size + x) * 4;
-      const warp = Math.sin((x / 4) * Math.PI * 2);
-      const weft = Math.sin((y / 4) * Math.PI * 2);
-      const twill = Math.sin(((x + y) / 8) * Math.PI * 2) * 0.35;
-      const grain = (Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
-      const thread = (warp * 0.4 + weft * 0.4 + twill) * 0.5 + (grain - 0.5) * 0.18;
-      const albedoVal = Math.max(215, Math.min(255, Math.round(238 + thread * 17)));
-      wImg.data[idx] = albedoVal;
-      wImg.data[idx + 1] = albedoVal;
-      wImg.data[idx + 2] = albedoVal;
-      wImg.data[idx + 3] = 255;
-      const bumpVal = Math.max(0, Math.min(255, Math.round(128 + thread * 95)));
-      bImg.data[idx] = bumpVal;
-      bImg.data[idx + 1] = bumpVal;
-      bImg.data[idx + 2] = bumpVal;
-      bImg.data[idx + 3] = 255;
-    }
-  }
-  wCtx.putImageData(wImg, 0, 0);
-  bCtx.putImageData(bImg, 0, 0);
-  const map = new THREE.CanvasTexture(weaveCanvas);
-  map.wrapS = THREE.RepeatWrapping;
-  map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(3, 3);
-  if ('colorSpace' in map && THREE.SRGBColorSpace) map.colorSpace = THREE.SRGBColorSpace;
-  map.needsUpdate = true;
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(3, 3);
-  bumpMap.needsUpdate = true;
-  return { map, bumpMap };
-})();
-
-function makeClothMat(color) {
-  const mat = makeMat(color);
-  mat.map = clothTextures.map;
-  mat.bumpMap = clothTextures.bumpMap;
-  mat.bumpScale = 0.018;
-  mat.roughnessMap = clothTextures.bumpMap;
-  mat.roughness = Math.max(mat.roughness ?? 0.85, 0.88);
-  mat.needsUpdate = true;
-  return mat;
-}
-
+const initialPlayerParams = levelData?.params?.player || {};
 export const fpRoot = new THREE.Group();
 camera.add(fpRoot);
-export const skinMat = makeMat(0xe2a87e);
-export const sleeveMat = makeClothMat(0x1e293b);
+export const skinMat = makeSkinMat(initialPlayerParams.skinColor ?? 0xe2a87e);
+export const sleeveMat = makeClothMat(initialPlayerParams.bodyColor ?? 0x1e293b);
 
-export function createFirstPersonArm(side) {
-  const pivot = new THREE.Group();
-  pivot.position.set(side * 0.32, -0.26, -0.34);
-  const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.30), sleeveMat);
-  sleeve.position.set(0, -0.02, 0.12);
-  const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.095, 0.24), skinMat);
-  forearm.position.set(0, 0, -0.06);
-  const fist = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.105, 0.11), skinMat);
-  fist.position.set(0, 0.005, -0.19);
-  const itemMount = new THREE.Group();
-  itemMount.position.set(0, 0.02, -0.20);
-  pivot.add(sleeve, forearm, fist, itemMount);
-  fpRoot.add(pivot);
-  return { pivot, fist, itemMount };
-}
-
-export const fpRight = createFirstPersonArm(1);
-export const fpLeft = createFirstPersonArm(-1);
+export const fpRight = createFirstPersonArm(1, { parent: fpRoot, skinMat, sleeveMat });
+export const fpLeft = createFirstPersonArm(-1, { parent: fpRoot, skinMat, sleeveMat });
 
 const FLASHLIGHT_INTENSITY = 3.6;
 export const spotLight = new THREE.SpotLight(0xfef9c3, 0, 36, Math.PI / 5.5, 0.42, 1.1);
@@ -175,284 +104,8 @@ function refreshFlashlightBeam() {
   }
 }
 
-export function buildPlayerRigMesh(params = {}) {
-  const toHex = (c, d) => (c === undefined || c === null || c === '') ? d : (typeof c === 'number' ? c : new THREE.Color(c).getHex());
-  const bodyColor = toHex(params.bodyColor, 0x1e293b);
-  const accentColor = toHex(params.accentColor, 0x0f172a);
-  const shirtClothMat = makeClothMat(bodyColor);
-  const pantsClothMat = makeClothMat(accentColor);
-  const cuffMat = makeClothMat(toHex(params.cuffColor, 0x334155));
-  const beltMat = makeMat(0x18181b);
-  const buckleMat = makeMat(0xcbd5e1);
-  const shoeSoleMat = makeMat(0xf8fafc);
-  const shoeUpperMat = makeClothMat(0x0f172a);
-  const shoeLaceMat = makeMat(0xe2e8f0);
-  const skinMatLocal = skinMat;
-  const hairMat = makeMat(accentColor);
-
-  // Helper: create tapered cylinder (wider at top)
-  function taperedCylinder(radiusTop, radiusBottom, height, radialSegments = 8) {
-    const geo = new THREE.CylinderGeometry(radiusTop, radiusBottom, height, radialSegments);
-    geo.translate(0, height / 2, 0);
-    return geo;
-  }
-
-  // Helper: create sphere for joints
-  function jointSphere(radius, segments = 8) {
-    return new THREE.SphereGeometry(radius, segments, segments);
-  }
-
-  // Helper: create box with UVs for cloth
-  function clothBox(w, h, d) {
-    const geo = new THREE.BoxGeometry(w, h, d);
-    return geo;
-  }
-
-  const tpRig = new THREE.Group();
-  const tpHip = new THREE.Group();
-  tpHip.position.y = 0.90;
-  tpRig.add(tpHip);
-
-  // ===== TORSO =====
-  const torsoGroup = new THREE.Group();
-  torsoGroup.position.y = 0.28;
-
-  // Lower torso / hips (wider)
-  const lowerTorso = new THREE.Mesh(taperedCylinder(0.24, 0.20, 0.22, 8), shirtClothMat);
-  lowerTorso.position.y = -0.11;
-  lowerTorso.castShadow = true;
-  torsoGroup.add(lowerTorso);
-
-  // Upper torso / chest (tapered)
-  const upperTorso = new THREE.Mesh(taperedCylinder(0.20, 0.16, 0.30, 8), shirtClothMat);
-  upperTorso.position.y = 0.16;
-  upperTorso.castShadow = true;
-  torsoGroup.add(upperTorso);
-
-  // Collar
-  const collarGeo = new THREE.CylinderGeometry(0.17, 0.13, 0.06, 8, 1, true);
-  collarGeo.translate(0, 0.33, 0);
-  const collar = new THREE.Mesh(collarGeo, shirtClothMat);
-  collar.castShadow = true;
-  torsoGroup.add(collar);
-
-  // Belt
-  const beltStrap = new THREE.Mesh(clothBox(0.475, 0.05, 0.255), beltMat);
-  beltStrap.position.set(0, -0.22, 0);
-  beltStrap.castShadow = true;
-  torsoGroup.add(beltStrap);
-  const beltBuckle = new THREE.Mesh(clothBox(0.10, 0.06, 0.03), buckleMat);
-  beltBuckle.position.set(0, -0.22, 0.14);
-  torsoGroup.add(beltBuckle);
-
-  // Back pocket detail
-  const pocketGeo = clothBox(0.12, 0.10, 0.02);
-  const leftPocket = new THREE.Mesh(pocketGeo, pantsClothMat);
-  leftPocket.position.set(-0.18, -0.18, -0.13);
-  torsoGroup.add(leftPocket);
-  const rightPocket = new THREE.Mesh(pocketGeo, pantsClothMat);
-  rightPocket.position.set(0.18, -0.18, -0.13);
-  torsoGroup.add(rightPocket);
-
-  const tpTorso = torsoGroup;
-
-  // ===== NECK =====
-  const neckGeo = taperedCylinder(0.075, 0.085, 0.10, 8);
-  neckGeo.translate(0, 0.05, 0);
-  const tpNeck = new THREE.Mesh(neckGeo, skinMatLocal);
-  tpNeck.position.y = 0.43;
-  tpNeck.castShadow = true;
-  torsoGroup.add(tpNeck);
-
-  // ===== HEAD =====
-  const headGroup = new THREE.Group();
-  headGroup.position.y = 0.58;
-
-  // Head main shape - slightly oval with chin taper
-  const headGeo = new THREE.CylinderGeometry(0.12, 0.095, 0.24, 8);
-  headGeo.translate(0, 0.12, 0);
-  const tpHead = new THREE.Mesh(headGeo, skinMatLocal);
-  tpHead.castShadow = true;
-  headGroup.add(tpHead);
-
-  // Hair
-  const hairGeo = new THREE.CylinderGeometry(0.135, 0.11, 0.10, 8);
-  hairGeo.translate(0, 0.22, 0);
-  const tpHair = new THREE.Mesh(hairGeo, hairMat);
-  headGroup.add(tpHair);
-
-  // Face (uses existing makeFace)
-  tpHead.add(makeFace(0.24, 0.24, 0.24, -1, { age: 'adult', skin: 0xe2a87e, brow: 0x0f172a, iris: 0x1e40af }));
-
-  // Ears
-  const earGeo = new THREE.BoxGeometry(0.025, 0.05, 0.035);
-  const leftEar = new THREE.Mesh(earGeo, skinMatLocal);
-  leftEar.position.set(-0.125, 0.10, 0);
-  headGroup.add(leftEar);
-  const rightEar = new THREE.Mesh(earGeo, skinMatLocal);
-  rightEar.position.set(0.125, 0.10, 0);
-  headGroup.add(rightEar);
-
-  torsoGroup.add(headGroup);
-
-  // ===== ARMS =====
-  function createTpArticulatedArm(side) {
-    const shoulderPivot = new THREE.Group();
-    shoulderPivot.position.set(side * 0.20, 0.42, 0);
-
-    // Shoulder joint sphere
-    const shoulderJoint = new THREE.Mesh(jointSphere(0.065, 8), shirtClothMat);
-    shoulderJoint.position.set(side * 0.11, 0, 0);
-    shoulderPivot.add(shoulderJoint);
-
-    // Upper arm - tapered
-    const upperArmGeo = taperedCylinder(0.065, 0.05, 0.27, 8);
-    const upperArm = new THREE.Mesh(upperArmGeo, shirtClothMat);
-    upperArm.position.y = -0.135;
-    upperArm.castShadow = true;
-
-    // Sleeve cuff
-    const cuffGeo = taperedCylinder(0.055, 0.05, 0.045, 8);
-    cuffGeo.translate(0, -0.255, 0);
-    const sleeveCuff = new THREE.Mesh(cuffGeo, cuffMat);
-    upperArm.add(sleeveCuff);
-
-    // Elbow joint
-    const elbowPivot = new THREE.Group();
-    elbowPivot.position.set(0, -0.27, 0);
-    const elbowJoint = new THREE.Mesh(jointSphere(0.045, 8), skinMatLocal);
-    elbowPivot.add(elbowJoint);
-
-    // Forearm - tapered
-    const forearmGeo = taperedCylinder(0.05, 0.038, 0.24, 8);
-    const forearm = new THREE.Mesh(forearmGeo, skinMatLocal);
-    forearm.position.y = -0.12;
-    forearm.castShadow = true;
-
-    // Wrist joint
-    const wristJoint = new THREE.Mesh(jointSphere(0.038, 8), skinMatLocal);
-    wristJoint.position.set(0, -0.24, 0);
-    forearm.add(wristJoint);
-
-    // Hand (mitten style)
-    const handGroup = new THREE.Group();
-    handGroup.position.set(0, -0.26, 0);
-    const handPalm = new THREE.Mesh(clothBox(0.075, 0.035, 0.065), skinMatLocal);
-    handPalm.position.set(0, -0.01, 0.015);
-    handGroup.add(handPalm);
-    // Thumb
-    const thumbGeo = taperedCylinder(0.018, 0.012, 0.045, 6);
-    thumbGeo.translate(0, 0.0225, 0);
-    const thumb = new THREE.Mesh(thumbGeo, skinMatLocal);
-    thumb.position.set(side * 0.045, -0.01, 0.01);
-    thumb.rotation.z = side * -0.5;
-    handGroup.add(thumb);
-    // Fingers (as single block)
-    const fingersGeo = taperedCylinder(0.035, 0.025, 0.07, 6);
-    fingersGeo.translate(0, 0.035, 0);
-    const fingers = new THREE.Mesh(fingersGeo, skinMatLocal);
-    fingers.position.set(0, 0.01, 0.035);
-    fingers.rotation.x = -0.2;
-    handGroup.add(fingers);
-
-    elbowPivot.add(forearm, handGroup);
-    shoulderPivot.add(upperArm, elbowPivot);
-    return { shoulderPivot, elbowPivot };
-  }
-
-  const tpArmLeftRig = createTpArticulatedArm(-1);
-  const tpArmRightRig = createTpArticulatedArm(1);
-  const tpArmL = tpArmLeftRig.shoulderPivot;
-  const tpArmR = tpArmRightRig.shoulderPivot;
-  const tpElbowL = tpArmLeftRig.elbowPivot;
-  const tpElbowR = tpArmRightRig.elbowPivot;
-
-  // ===== LEGS =====
-  function createTpArticulatedLeg(side) {
-    const hipJoint = new THREE.Group();
-    hipJoint.position.set(side * 0.11, 0.0, 0);
-
-    // Hip ball joint
-    const hipBall = new THREE.Mesh(jointSphere(0.06, 8), pantsClothMat);
-    hipJoint.add(hipBall);
-
-    // Thigh - tapered
-    const thighGeo = taperedCylinder(0.095, 0.07, 0.38, 8);
-    const thigh = new THREE.Mesh(thighGeo, pantsClothMat);
-    thigh.position.y = -0.19;
-    thigh.castShadow = true;
-
-    // Knee joint
-    const kneeJoint = new THREE.Group();
-    kneeJoint.position.set(0, -0.37, 0);
-    const kneeCap = new THREE.Mesh(jointSphere(0.055, 8), skinMatLocal);
-    kneeJoint.add(kneeCap);
-
-    // Shin - tapered
-    const shinGeo = taperedCylinder(0.07, 0.05, 0.34, 8);
-    const shin = new THREE.Mesh(shinGeo, pantsClothMat);
-    shin.position.y = -0.17;
-    shin.castShadow = true;
-
-    // Ankle joint
-    const ankleJoint = new THREE.Mesh(jointSphere(0.045, 8), skinMatLocal);
-    ankleJoint.position.set(0, -0.34, 0);
-    shin.add(ankleJoint);
-
-    // Foot / Shoe
-    const sneakerGroup = new THREE.Group();
-    sneakerGroup.position.set(0, -0.34, 0.02);
-
-    // Sole
-    const soleGeo = new THREE.BoxGeometry(0.14, 0.045, 0.25);
-    soleGeo.translate(0, -0.0225, -0.02);
-    const sole = new THREE.Mesh(soleGeo, shoeSoleMat);
-    sole.castShadow = true;
-    sneakerGroup.add(sole);
-
-    // Shoe upper - main body
-    const upperGeo = new THREE.BoxGeometry(0.13, 0.08, 0.18);
-    upperGeo.translate(0, 0.04, -0.01);
-    const upper = new THREE.Mesh(upperGeo, shoeUpperMat);
-    upper.castShadow = true;
-    sneakerGroup.add(upper);
-
-    // Shoe toe cap
-    const toeGeo = new THREE.BoxGeometry(0.12, 0.05, 0.07);
-    toeGeo.translate(0, 0.025, 0.09);
-    const toe = new THREE.Mesh(toeGeo, shoeUpperMat);
-    sneakerGroup.add(toe);
-
-    // Laces
-    const lacesGeo = new THREE.BoxGeometry(0.09, 0.015, 0.06);
-    lacesGeo.translate(0, 0.085, 0.01);
-    const laces = new THREE.Mesh(lacesGeo, shoeLaceMat);
-    sneakerGroup.add(laces);
-
-    // Heel counter
-    const heelGeo = new THREE.BoxGeometry(0.11, 0.06, 0.03);
-    heelGeo.translate(0, 0.03, -0.11);
-    const heel = new THREE.Mesh(heelGeo, shoeUpperMat);
-    sneakerGroup.add(heel);
-
-    kneeJoint.add(shin, sneakerGroup);
-    hipJoint.add(thigh, kneeJoint);
-    return { hipJoint, kneeJoint };
-  }
-
-  const tpLegLeftRig = createTpArticulatedLeg(-1);
-  const tpLegRightRig = createTpArticulatedLeg(1);
-  const tpLegL = tpLegLeftRig.hipJoint;
-  const tpLegR = tpLegRightRig.hipJoint;
-  const tpKneeL = tpLegLeftRig.kneeJoint;
-  const tpKneeR = tpLegRightRig.kneeJoint;
-
-  tpHip.add(tpTorso, tpArmL, tpArmR, tpLegL, tpLegR);
-  tpRig.visible = false;
-  return { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR };
-}
-
-export const { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = buildPlayerRigMesh(levelData.params.player);
+export const playerRig = buildPlayerRigMesh(levelData.params.player);
+export const { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = playerRig;
 worldRoot.add(tpRig);
 
 export function syncEquippedMeshes() {
@@ -461,7 +114,9 @@ export function syncEquippedMeshes() {
   }
   const rId = gameState.activeRightWeapon;
   if (rId !== 'fists') {
-    { const wm = buildRightWeaponMesh(rId); applyModelPreset(rId, wm); fpRight.itemMount.add(wm); }
+    const wm = buildRightWeaponMesh(rId);
+    applyModelPreset(rId, wm);
+    fpRight.itemMount.add(wm);
   }
   while (fpLeft.itemMount.children.length > 0) {
     fpLeft.itemMount.remove(fpLeft.itemMount.children[0]);
@@ -1723,12 +1378,6 @@ export function stepSimulation(dt, elapsed) {
   updateBuildingLods();
   updateSkyscraperInteriors();
   updateNPCs(dt, elapsed);
-  // Shadow map refresh. The map is re-rendered by hand (autoUpdate=false) because a shadow pass
-  // re-submits every caster in the frustum. Two changes vs. the old logic:
-  //   1. The sun target is snapped to a 6 m grid, so the map is bit-identical until the player
-  //      crosses a cell (the old un-snapped target made every refresh shimmer).
-  //   2. The refresh happens on a cell change, or every 0.45 s for moving casters (the old code
-  //      re-rendered the whole shadow map 5x per second even when standing still).
   const SH_CELL = 6;
   const sunY = Math.max(0, player.y);
   const sqx = Math.round(player.x / SH_CELL) * SH_CELL;
@@ -1840,7 +1489,6 @@ export function auraFrame(dt, t) {
   }
   else if (player.z < -175) { scene.fog.color.lerp(hazeC, .02); }
   copFrame(dt, t); suspFrame(dt, t);
-  // Underground network: only submit it when it can actually be seen.
   {
     let wantDeep = u || climb.on;
     if (!wantDeep && !gameState.inCar) {
@@ -1852,8 +1500,6 @@ export function auraFrame(dt, t) {
     }
     if (hooks.setSewerDeepVisible) hooks.setSewerDeepVisible(wantDeep);
   }
-  // HUD text: cache the element lookups and only touch the DOM when the string changes
-  // (textContent / style writes every frame force style recalculation).
   const cp = _aoCompass || (_aoCompass = document.getElementById('ao-compass'));
   if (cp) {
     if (swimState.active) {

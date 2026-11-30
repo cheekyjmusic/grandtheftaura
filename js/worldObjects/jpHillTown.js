@@ -16,47 +16,6 @@ import {
   addSolidBox, groundMat
 } from '../worldkit.js';
 
-// Local batching helpers (worldkit.js doesn't export these)
-function makeBoxBatcher(THREE, material) {
-  const matrices = [];
-  return {
-    add(x, y, z, w, h, d, ry = 0) {
-      const m = new THREE.Matrix4();
-      m.compose(
-        new THREE.Vector3(x, y, z),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)),
-        new THREE.Vector3(w, h, d)
-      );
-      matrices.push(m);
-    },
-    flush(parent, opts = {}) {
-      if (!matrices.length) return null;
-      const geo = new THREE.BoxGeometry(1, 1, 1);
-      const mesh = new THREE.InstancedMesh(geo, material, matrices.length);
-      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.castShadow = !!opts.cast;
-      mesh.receiveShadow = !!opts.recv;
-      if (opts.name) mesh.userData.studioName = opts.name;
-      parent.add(mesh);
-      matrices.length = 0;
-      return mesh;
-    }
-  };
-}
-
-function flushInstances(THREE, parent, geometry, material, transforms, opts = {}) {
-  if (!transforms.length) return null;
-  const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
-  transforms.forEach((m, i) => mesh.setMatrixAt(i, m));
-  mesh.instanceMatrix.needsUpdate = true;
-  mesh.castShadow = !!opts.cast;
-  mesh.receiveShadow = !!opts.recv;
-  if (opts.name) mesh.userData.studioName = opts.name;
-  parent.add(mesh);
-  return mesh;
-}
-
 import { terrainH } from '../state.js';
 
 // --- Helper functions --------------------------------------------------------
@@ -886,7 +845,7 @@ export function onsen(row, k) {
 export function prop_cherry(row, k) {
   const { at, s = 1, ry = 0, variant = 'spring' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -937,7 +896,7 @@ export function prop_cherry(row, k) {
 export function prop_maple(row, k) {
   const { at, s = 1, ry = 0, variant = 'autumn' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -975,7 +934,7 @@ export function prop_maple(row, k) {
 export function prop_gingko(row, k) {
   const { at, s = 1, ry = 0, variant = 'autumn' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1021,7 +980,7 @@ export function prop_gingko(row, k) {
 export function prop_zelkova(row, k) {
   const { at, s = 1, ry = 0 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1066,7 +1025,7 @@ export function prop_zelkova(row, k) {
 export function prop_koi_pond(row, k) {
   const { at, w = 6, d = 4, ry = 0, name } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;

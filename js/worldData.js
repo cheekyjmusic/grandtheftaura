@@ -1,31 +1,3 @@
-// =============================================================================
-// worldData.js — Grand Theft Aura · THE MAP (pure layout data)
-//
-// Reconstructed 1:1 from the original world.js. No geometry, no imports of
-// THREE — rows only. worldRuntime resolves symbolic coords/heights before
-// worldKit sees them.
-//
-// REQUIRED RUNTIME PATCHES (audited separately — data assumes these are in):
-//   1. worldRuntime: import { buildHideout as buildCriminalHideout }
-//   2. worldStream.registerCell: clone handed boxes; deactivate(): snapshot
-//      _pendingSolids before removeSolidBoxes (colliders survive reload).
-//   3. worldObjects/index.js: re-export keepouts from ./keepouts.js (one list).
-//   4. Re-register 'lodgeY' height refs every build (not once).
-//   5. STEP_FIRST frostpine: insert 'wat/frostpine_creek' BEFORE 'br/frost'.
-//   6. ROAD_STEP  += 'rd/mtn_': 'terrain:mountains'
-//      PLACEMENT_STEP += 'mtn/': 'terrain:mountains'
-//      terrain:mountains case: add placeRows(rowsForStep(PLACEMENT_STEP,...)).
-//   7. worldRoads.buildRoadRibbon: path:'mountain' mode (roadC/roadH).
-//
-// PENDING PREFABS (rows warn+skip gracefully until street.js / worldSystems
-// land): prop_sign_arch, prop_campfire, prop_tent, prop_lifeguard, prop_pier,
-// prop_fountain, prop_cart, prop_cliff, prop_dumpster, prop_ferris_wheel,
-// prop_jet, prop_service, prop_lamppost, prop_hydrant, prop_shelter,
-// ice_zones, sewer_network.
-//
-// <catalog> regenerate with `npm run catalog` (kit.generateCatalog()).
-// =============================================================================
-
 export const WORLD = {
   name: 'Aura County',
   chunkSize: 128,
@@ -35,8 +7,6 @@ export const WORLD = {
   stream: { lodOn: 54, lodOff: 66, loadPerFrame: 3, unloadPerFrame: 6, urgentRadius: 14 }
 };
 
-// Original buildWorld() order — load-bearing for hospital lot selection,
-// keep-out completeness before scatters, and footprint validation.
 export const BOOT = [
   'terrain',
   'roads:city+desert',
@@ -54,9 +24,6 @@ export const BOOT = [
   'district:boardwalk+lax+nuclear',
   'placement:armory',
   'towers',
-  // Japan is built BEFORE the seabed / bounds / county-line barrier so the ocean seabed,
-  // WORLD_BOUNDS and the perimeter wall all wrap the finished map (it used to be built last,
-  // leaving the barrier ring inside the Tokyo district and the sea with no floor).
   'district:tokyo_metro',
   'groundIntegrity',
   'water:seabed',
@@ -66,21 +33,16 @@ export const BOOT = [
   'recomputeBounds'
 ];
 
-// =============================================================================
-// TERRAIN — at:[x,y,z] for plane/heightfield (centre), at:[x,z] for bed/skirt.
-// =============================================================================
 export const TERRAIN = [
   { id: 'gnd/city', prefab: 'terrain_plane', at: [-16, 0, -30], w: 360, d: 440,
     surface: 'grass', repeat: [52, 64], roughness: 0.94, name: 'City ground' },
   { id: 'gnd/desert', prefab: 'terrain_plane', at: [120, 0.02, -10], w: 520, d: 460,
     surface: 'sand', repeat: [76, 64], roughness: 0.95, name: 'Redrock desert ground' },
 
-  // Frostpine alpine — 650×210, 5 m grid.
   { id: 'gnd/frostpine', prefab: 'terrain_heightfield', at: [-375, 0, 214],
     w: 650, d: 210, seg: [130, 42], mode: 'alpine', cast: true, roughness: 0.9,
     name: 'Frostpine mountains' },
 
-  // Emerald woods — moved further east, connected to extended cove beach.
   { id: 'gnd/woods_w', prefab: 'terrain_plane', at: [280, 0.17, 127.45], w: 80, d: 38.9,
     surface: 'grass', color: 0x4f8f46, repeat: [12, 16], roughness: 0.95 },
   { id: 'gnd/woods_e', prefab: 'terrain_plane', at: [280, 0.17, 180.55], w: 80, d: 54.9,
@@ -89,15 +51,12 @@ export const TERRAIN = [
     seg: [40, 6], top: 0.17, depth: 0.58, surface: 'dirt', color: 0x8a7a58,
     repeat: [10, 1], name: 'Emerald stream bed' },
 
-  // Sunset cove — extended further east to connect with Emerald Woods.
   { id: 'gnd/cove', prefab: 'terrain_plane', at: [83, 0.17, 138], w: 350, d: 60,
     surface: 'sand', repeat: [44, 14], roughness: 0.96 },
 
-  // Connecting sand bridge — fills void between cove and woods.
   { id: 'gnd/cove_woods_bridge', prefab: 'terrain_plane', at: [255, 0.17, 138], w: 50, d: 60,
     surface: 'sand', repeat: [6, 14], roughness: 0.96 },
 
-  // Verdant jungle — raised 1.5 m shelf, river carve, retaining skirts. Adjacent to desert east edge (x=380).
   { id: 'gnd/jungle_w', prefab: 'terrain_heightfield', at: [358, 1.5, 30],
     w: 44, d: 420, seg: [22, 210], mode: 'jungle', roughness: 0.96 },
   { id: 'gnd/jungle_e', prefab: 'terrain_heightfield', at: [446.5, 1.5, 30],
@@ -120,28 +79,21 @@ export const TERRAIN = [
   { id: 'gnd/jungle_trail_e', prefab: 'terrain_plane', at: [417, 1.52, 40], w: 50, d: 10,
     surface: 'sand', color: 0x5c4033, repeat: [10, 2], roughness: 0.95 },
 
-  // Northern range — collision-domain heightfield.
   { id: 'gnd/north_range', prefab: 'terrain_heightfield', at: [114, 0, -385],
     w: 620, d: 430, seg: [310, 215], mode: 'mountains', name: 'Northern mountains' },
 
-  // Aura Hills.
   { id: 'gnd/aura_hills', prefab: 'terrain_heightfield', at: [-378, 0, 0],
     w: 364, d: 344, seg: [114, 114], mode: 'hills', name: 'Aura Hills terrain' },
 
-  // Japan — an island on the far side of the eastern ocean (x 1060-1420, z 460-840).
   { id: 'gnd/tk_beach', prefab: 'terrain_plane', at: [1240, 0.12, 650], w: 360, d: 380,
     surface: 'sand', repeat: [46, 48], roughness: 0.96, name: 'Japan shoreline' },
   { id: 'gnd/tk_island', prefab: 'terrain_plane', at: [1240, 0.2, 650], w: 340, d: 340,
     surface: 'grass', color: 0x5f9a52, repeat: [40, 40], roughness: 0.94, name: 'Japan island' },
 
-  // Los Aura northland.
   { id: 'gnd/northland', prefab: 'terrain_plane', at: [120, 0.18, 669], w: 740, d: 522,
     seg: [185, 138], surface: 'grass', color: 0x5a9a4e, repeat: [72, 60], roughness: 0.94 }
 ];
 
-// =============================================================================
-// WATER — bounds [x0,x1,z0,z1]; river z:[z0,z1].
-// =============================================================================
 export const WATER = [
   { id: 'wat/frostpine_creek', prefab: 'river_system', center: 'frostCreekX',
     z: [136, 312], halfW: 3.2, lift: 0.24, wave: 0.12, current: [0, 0.7], flow: 0.55,
@@ -158,24 +110,15 @@ export const WATER = [
   { id: 'wat/verdant_river', prefab: 'water_surface', bounds: [380, 392, -180, 240],
     y: 1.53, bed: 'jungle', wave: 0.2, current: [0, 1.1], seg: 4,
     shallow: 0x2dd4bf, deep: 0x0f766e, foam: 0xccfbf1 },
-  // Original built these inside the jungle pass; 'wat/' fallback routes them to
-  // the boardwalk step — nothing in the jungle pass depends on them.
   { id: 'wat/north_ocean_w', prefab: 'water_surface', bounds: [-50, 164, 208, 320],
     y: 0.10, bed: 'ocean', wave: 0.5, current: [0.2, 0.3], ocean: true, seg: 4 },
   { id: 'wat/north_ocean_e', prefab: 'water_surface', bounds: [164, 368, 220, 320],
     y: 0.10, bed: 'ocean', wave: 0.5, current: [0.25, 0.2], ocean: true, seg: 4 },
   { id: 'wat/ocean_strait', prefab: 'water_surface', bounds: [-260, 562, 320, 380],
     y: 0.10, bed: 'ocean', wave: 0.4, current: [0.55, 0], ocean: true, seg: 4 },
-  // (removed) 'wat/north_ocean_e2' [368..800 x 220..320] sat on top of the jungle shore patch and
-  // 'wat/north_ocean_n' [-260..800 x 380..430] sat on top of the beach, boardwalk and the LAX theme
-  // building / ATC tower (z 424-440). Swim logic uses the OCEAN BED, so walking there dropped the
-  // player through the ground and "swallowed" the airport. The strait now ends exactly at the shore.
   { id: 'wat/aura_river', prefab: 'river_system', center: 'riverX',
     z: [-584, -176], halfW: 5, lift: 0.24, wave: 0.14, current: [0, 0.9], flow: 0.5,
     shallow: 0x67e8f9, deep: 0x0c4a6e, foam: 0xe0f2fe, mapStep: 60, keepoutStep: 12 },
-  // ---- THE EASTERN OCEAN — 500 m of open water between the mainland and Japan ----------------
-  // Mainland east coast is x = 562. The island (x 1060-1420, z 470-830) is ringed by four
-  // surfaces so no water body ever overlaps land. KEEP IN SYNC with SEA_RECTS in water.js.
   { id: 'wat/tk_sea_w', prefab: 'water_surface', bounds: [562, 1060, 220, 1060],
     y: 0.10, bed: 'ocean', wave: 0.55, current: [0.35, 0.1], ocean: true, seg: 7,
     shallow: 0x22d3ee, deep: 0x04436b, foam: 0xf0f9ff },
@@ -192,12 +135,8 @@ export const WATER = [
   { id: 'wat/seabed', prefab: 'ocean_seabed', at: [0, 0] }
 ];
 
-// =============================================================================
-// ROADS
-// =============================================================================
 const PI = Math.PI;
 export const ROADS = [
-  // --- Sunnyvale grid (non-solid: reserved footprints only, as original) ----
   { id: 'rd/sv_grid', prefab: 'road_grid', at: [0, 0], top: 0.08, thick: 0.08, solid: false,
     ns: { at: [-120, -72, -24, 24, 72, 120], w: 12, d: 252, c: -48 },
     ew: { at: [-168, -120, -72, -24, 24, 72], w: 12, d: 252, c: 0 },
@@ -223,7 +162,6 @@ export const ROADS = [
     top: 0.10, thick: 0.09, solid: false, map: ['#334155', '#facc15'],
     dash: { axis: 'x', from: -120, to: 360, step: 7, y: 0.065, len: 3.2, wide: 0.26, thick: 0.10 } },
 
-  // --- Frostpine loop + spur + lodge drive ---------------------------------
   { id: 'rd/frost_loop', prefab: 'road_loop', at: [0, 0], samples: 420, halfW: 4.5, dy: 0.12,
     name: 'Frostpine Loop Road',
     pts: [[-92, 130], [-170, 120], [-268, 116], [-372, 122], [-470, 130],
@@ -243,12 +181,10 @@ export const ROADS = [
     pts: ['loopNearest:-70,139', [-80, 152], [-71, 148]] },
   { id: 'rd/lodge_ramp', prefab: 'ramp_driveable', bounds: [-72, -68, 144.3, 150.3],
     axis: 'z', dir: 1, startY: 'lodgeY', endY: 'terrain' },
-  // NEEDS PATCH 5: creek must build before this bridge (STEP_FIRST order).
   { id: 'br/frost', prefab: 'bridge_river', at: ['frostCreekX', 'loopCross'],
     river: 'wat/frostpine_creek', deckY: 'max(creek,loop)+0.3',
     span: 12.4, deckW: 5.2, stone: true, approachRamps: true },
 
-  // --- Emerald woods / cove boulevards --------------------------------------
   { id: 'rd/forest', prefab: 'road_run', at: [268, 141], w: 12, d: 134,
     top: 0.18, thick: 0.12, tag: 'biome_road', gap: [146.9, 153.1],
     map: ['#334155', '#475569'], name: 'Forest Road',
@@ -260,13 +196,11 @@ export const ROADS = [
     name: 'Cove Boulevard',
     dash: { from: 80, to: 206, step: 6, y: 0.19, len: 2.5, wide: 0.26, thick: 0.02 } },
 
-  // --- Jungle entry ----------------------------------------------------------
   { id: 'rd/jungle_ramp', prefab: 'ramp_driveable', bounds: [336, 344, 34, 46],
     axis: 'x', dir: 1, startY: 0.05, endY: 1.5, visual: { w: 8.2, d: 12, at: [340, 40] } },
   { id: 'br/jungle', prefab: 'bridge_deck', at: [386, 40], w: 14, d: 11.5, y: 1.71,
     rails: 0.85, tag: 'jungle_bridge' },
 
-  // --- Mountain highway (NEEDS PATCHES 6+7: prefix + path:'mountain') -------
   { id: 'rd/mtn_hwy', prefab: 'road_ribbon', at: [0, 0], path: 'mountain',
     from: -168, to: -584, step: 2.5, halfW: 5.2, dy: 0.05,
     color: 0x23262b, center: 0xe9c33a },
@@ -275,14 +209,12 @@ export const ROADS = [
   { id: 'br/aura_2', prefab: 'bridge_river', at: ['riverX', -430], river: 'wat/aura_river',
     deckY: 'river+0.3', span: 16, deckW: 4.2 },
 
-  // --- Aura Hills drive + westside shelves -----------------------------------
   { id: 'rd/hills', prefab: 'road_ribbon', at: [0, 0], path: 'hills',
     from: -196, to: -470, step: 3, halfW: 4.8, dy: 0.12, color: 0x2a2d31, center: 0xe8c547 },
   { id: 'rd/westside', prefab: 'road_ribbon', path: 'westside',
     at: [-330, -310, -290, -270, -250, -230], z: [-94, 94], gap: 28, floorOffset: 9,
     halfW: 3, color: 0x303840, center: 0xf5c84c, dash: { step: 8, y: 0.112 } },
 
-  // --- Downtown Los Aura grid ------------------------------------------------
   { id: 'rd/la_grid', prefab: 'road_grid', at: [0, 0], top: 0.24, thick: 0.08,
     tag: 'dt_road', map: ['#334155', '#475569'],
     ns: { at: [-108, -60, -12, 36, 84, 124], w: 12, d: 204, c: 564 },
@@ -291,7 +223,6 @@ export const ROADS = [
   { id: 'rd/la_link564', prefab: 'road_run', at: [135, 564], w: 22, d: 12, top: 0.24, thick: 0.08, tag: 'dt_connector', map: false },
   { id: 'rd/la_link660', prefab: 'road_run', at: [135, 660], w: 22, d: 12, top: 0.24, thick: 0.08, tag: 'dt_connector', map: false },
 
-  // --- West bank streets -------------------------------------------------------
   { id: 'rd/wb_main', prefab: 'road_run', at: [-145, 570], w: 12, d: 248, top: 0.24, thick: 0.08,
     tag: 'westbank_road', map: ['#334155', '#475569'] },
   { id: 'rd/wb_x480', prefab: 'road_run', at: [-126, 480], w: 26, d: 12, top: 0.24, thick: 0.08, tag: 'westbank_road', map: false },
@@ -299,7 +230,6 @@ export const ROADS = [
   { id: 'rd/wb_x600', prefab: 'road_run', at: [-126, 600], w: 26, d: 12, top: 0.24, thick: 0.08, tag: 'westbank_road', map: false },
   { id: 'rd/wb_x660', prefab: 'road_run', at: [-126, 660], w: 26, d: 12, top: 0.24, thick: 0.08, tag: 'westbank_road', map: false },
 
-  // --- Boardwalk / LAX ---------------------------------------------------------
   { id: 'rd/boardwalk', prefab: 'road_run', at: [-39, 428], w: 362, d: 12, top: 0.24, thick: 0.08,
     tag: 'boardwalk_ave', map: ['#334155', '#facc15'] },
   { id: 'rd/lax_curb', prefab: 'road_run', at: [216, 565], w: 12, d: 178, top: 0.26, thick: 0.08,
@@ -308,7 +238,6 @@ export const ROADS = [
   { id: 'rd/lax_access', prefab: 'road_run', at: [194, 564], w: 64, d: 14, top: 0.26, thick: 0.08,
     tag: 'lax_access', map: false },
 
-  // Nuclear Facility access road
   { id: 'rd/nuclear_access', prefab: 'road_run', at: [91, 738], w: 102, d: 16, top: 0.26, thick: 0.08, tag: 'nuclear_access', map: ['#334155', '#facc15'],
     dash: { from: 91, to: 193, step: 8, y: 0.27 } },
 
@@ -316,9 +245,6 @@ export const ROADS = [
   { id: 'lax/rwy_2', prefab: 'runway', at: [394, 565], w: 22, d: 240, y: 0.29 }
 ];
 
-// =============================================================================
-// DISTRICTS — block grids + detail rules (expandDistricts).
-// =============================================================================
 export const DISTRICTS = [
   { id: 'sunnyvale',
     blocks: {
@@ -329,7 +255,7 @@ export const DISTRICTS = [
         { w: 30.4, h: 0.20, d: 30.4, y: 0.20, rule: 'bz<=-72 ? plaza : lawn', repeat: [14, 14] }
       ]
     },
-    detail: { lamps: { dx: 1.2, dz: 16.8 } } },   // 50 lampposts, bx±16.8 / bz±16.8
+    detail: { lamps: { dx: 1.2, dz: 16.8 } } },        
 
   { id: 'losaura_downtown',
     blocks: {
@@ -360,9 +286,6 @@ export const DISTRICTS = [
     } }
 ];
 
-// =============================================================================
-// SCATTERS — deterministic per-id RNG; keep-outs published by roads/rivers.
-// =============================================================================
 export const SCATTERS = [
   { id: 'sc/frost_pines', prefab: 'prop_pine', bounds: [-700, 108, -50, 320],
     count: 340, tries: 1400, s: [0.7, 1.3], snow: 'random', keepout: 1.2,
@@ -414,16 +337,12 @@ export const SCATTERS = [
 
 ];
 
-// =============================================================================
-// PLACEMENTS — array order inside each BOOT step is load-bearing.
-// =============================================================================
 const walk = (id, at, w, d, wall, roof, name, extra = {}) =>
   ({ id, prefab: 'house_walkin', at, w, d, wall, roof, name, ...extra });
 const sub = (id, at, wall, roof, ry = 0) =>
   ({ id, prefab: 'house_suburban', at, wall, roof, ry });
 const umb = (id, at, color, towel) => ({ id, prefab: 'prop_umbrella', at, color, towel });
 
-// Tower helper: exact original heights. h = lobbyH + (floors-1)·floorH.
 const tw = (id, at, w, d, h, style, glass, frame, name, o = {}) => {
   const lobbyH = 4.6;
   const floors = Math.max(2, Math.round((h - lobbyH) / 3.55) + 1);
@@ -438,7 +357,6 @@ const tw = (id, at, w, d, h, style, glass, frame, name, o = {}) => {
 };
 
 export const PLACEMENTS = [
-  // ---- biome:redrock -------------------------------------------------------
   { id: 'rr/mesa_1', prefab: 'mesa', at: [215, -45], w: 26, d: 22, h: 7.5 },
   { id: 'rr/mesa_2', prefab: 'mesa', at: [295, -85], w: 34, d: 28, h: 11.0 },
   { id: 'rr/mesa_3', prefab: 'mesa', at: [225, 125], w: 28, d: 24, h: 8.5 },
@@ -452,12 +370,9 @@ export const PLACEMENTS = [
       at: [x, z], y: 0.4, r: 1.45, mat: 'redrock' })),
   walk('rr/outpost', [254, 84], 10.4, 8.6, 0xfde68a, 0x9a3412, 'REDROCK DESERT OUTPOST'),
 
-  // Gas station in expanded desert (west of original desert)
   { id: 'rr/gas_station', prefab: 'gas_station', at: [80, 20], yaw: 0,
     name: 'AURA FUEL', martColor: 0xf5f0e1, roofColor: 0x9a3412, canopyColor: 0xdc2626, pumps: 2 },
 
-  // ---- biome:frostpine+woods+cove -------------------------------------------
-  // fp/lodge, rd/lodge_*, br/frost are STEP_FIRST — order handled by runtime.
   walk('fp/lodge', [-70, 139], 11, 9, 0x92400e, 0xf8fafc, 'FROSTPINE SKI LODGE',
     { baseY: 'maxTerrain+0.12', foundation: { w: 12.6, d: 10.6, h: 2.4 } }),
   { id: 'fp/arch', prefab: 'prop_sign_arch', at: [-24, 203], w: 13.6,
@@ -504,7 +419,6 @@ export const PLACEMENTS = [
     mat: { hex: 0xffffff, transparent: true, opacity: 0.55, emissive: 0xffffff, emissiveIntensity: 0.4 },
     solid: false, reserve: false },
 
-  // ---- biome:jungle -----------------------------------------------------------
   { id: 'jg/temple', prefab: 'temple', at: [424, -70], platW: 60, platD: 60, platH: 3,
     baseY: 1.5, ramp: { run: 12, w: 12 }, relic: true },
   walk('jg/research', [422, 96], 10.6, 8.8, 0x4d7c0f, 0x78350f, 'JUNGLE RESEARCH STATION', { baseY: 1.5 }),
@@ -516,7 +430,6 @@ export const PLACEMENTS = [
   { id: 'jg/river_rock_4', prefab: 'prop_boulder', at: [384.5, 150], y: 1.0, r: 0.9, mat: 'riverrock' },
   { id: 'jg/log', prefab: 'prop_log', at: [387.5, 120] },
 
-  // ---- district:sunnyvale (order matches original buildCityLandmarks) ---------
   { id: 'sv/plaza_ns', prefab: 'slab', at: [0, 0], w: 4.6, d: 36, y: 0.235, h: 0.05,
     mat: { hex: 0xa8a29e, texType: 'cobblestone', repeatX: 3, repeatY: 18, roughness: 0.78, bumpScale: 0.025 },
     solid: false, reserve: false },
@@ -577,7 +490,6 @@ export const PLACEMENTS = [
       [-82.0, -82.0], [82.0, -82.0], [-82.0, -130.0], [82.0, -130.0]]
     .map(([x, z], i) => ({ id: `sv/sttree_${i + 1}`, prefab: 'prop_tree', at: [x, z], s: 0.95 })),
 
-  // ---- terrain:mountains (NEEDS PATCH 6: 'mtn/' prefix + placements pass) -----
   { id: 'mtn/rock_1', prefab: 'prop_boulder', at: ['riverX-2', -220], y: 'terrain', r: 1.0 },
   { id: 'mtn/rock_2', prefab: 'prop_boulder', at: ['riverX+2', -300], y: 'terrain', r: 1.25 },
   { id: 'mtn/rock_3', prefab: 'prop_boulder', at: ['riverX-2', -380], y: 'terrain', r: 1.5 },
@@ -586,7 +498,6 @@ export const PLACEMENTS = [
   { id: 'mtn/log_1', prefab: 'prop_log', at: ['riverX+1', -340] },
   { id: 'mtn/log_2', prefab: 'prop_log', at: ['riverX-1', -480] },
 
-  // ---- district:aura_hills+estates --------------------------------------------
   { id: 'ah/wall_1', prefab: 'estate_wall', at: [-480, -85], w: 96, d: 0.8, y: 39.7, h: 3.4 },
   { id: 'ah/wall_2', prefab: 'estate_wall', at: [-480, -5], w: 96, d: 0.8, y: 39.7, h: 3.4 },
   { id: 'ah/wall_3', prefab: 'estate_wall', at: [-528, -45], w: 0.8, d: 80, y: 39.7, h: 3.4 },
@@ -599,11 +510,9 @@ export const PLACEMENTS = [
   { id: 'ah/house_4', prefab: 'estate_house', at: [-470, -20], dir: -1, stone: true, baseY: 38.18 },
   { id: 'ah/house_5', prefab: 'estate_house', at: [-448, -70], dir: 1, stone: false, baseY: 38.18 },
   { id: 'ah/house_6', prefab: 'estate_house', at: [-448, -20], dir: -1, stone: true, baseY: 38.18 },
-  // Auto-sited: first clear lot in the scan window (order-sensitive — keep here).
   { id: 'ah/hospital', prefab: 'hospital', w: 36, d: 26, h: 7,
     scan: { xs: [-170, 110], zs: [-140, 160], step: 10, pad: 4 } },
 
-  // ---- district:westside ---------------------------------------------------------
   ...[0, 1, 2, 3, 4].flatMap((i) => [-1, 1].map((side) => ({
     id: `ws/tower_${i}_${side > 0 ? 'n' : 's'}`, prefab: 'westside_tower',
     at: [-320 + i * 20, side > 0 ? 'ahRz+43' : 'ahRz-43'],
@@ -615,14 +524,10 @@ export const PLACEMENTS = [
     w: 9 + (i % 2), d: 10 + (i % 3), h: 13 + (i * 7 + side * 3 + 30) % 15,
     tint: (i + (side > 0 ? 1 : 0)) % 3 }))),
 
-  // ---- placement:hideout -----------------------------------------------------------
   { id: 'rr/hideout', prefab: 'hideout', at: [332, 130], half: 30, peak: 32, baseY: 0.02 },
-  // NOTE: tank hull is unported — systems/hideout must build it (original hid
-  // chassis/wheels and attached armor+turret). Adapter only sets isTank.
   { id: 'rr/tank', prefab: 'vehicle', at: [333, 130], y: 0.14, ry: -PI / 2,
     name: 'REDROCK SCORPION TANK', body: 0x4b5541, accent: 0x252a22, coupe: false, tank: true },
 
-  // ---- district:boardwalk+lax+speedway ------------------------------------------------
   { id: 'bw/foam_strait', prefab: 'slab', at: [120, 380.3], w: 740, d: 2.2, y: 0.215, h: 0.02,
     mat: { hex: 0xffffff, transparent: true, opacity: 0.58, emissive: 0xffffff, emissiveIntensity: 0.4 },
     solid: false, reserve: false },
@@ -691,19 +596,16 @@ export const PLACEMENTS = [
   { id: 'lax/cones_1', prefab: 'prop_service', kind: 'cones', at: [302, 502] },
   { id: 'lax/cones_2', prefab: 'prop_service', kind: 'cones', at: [302, 622] },
 
-  // Nuclear Reactor Facility (replaces speedway)
   { id: 'nf/reactor', prefab: 'nuclear_facility', at: [50, 780],
     w: 120, d: 100, h: 55, baseY: 0.26, cullR: 180,
     name: 'AURA COUNTY NUCLEAR GENERATING STATION',
     marquee: '⚠ RESTRICTED AREA — AUTHORIZED PERSONNEL ONLY ⚠' },
 
-  // West bank kerb strips (tower plinths are built by the tower rows themselves).
   { id: 'wb/pad_480', prefab: 'slab', at: [-195, 480], w: 60, d: 44, y: 0.26, h: 0.10, surface: 'sidewalk', repeat: [8, 8] },
   { id: 'wb/pad_540', prefab: 'slab', at: [-195, 540], w: 60, d: 44, y: 0.26, h: 0.10, surface: 'sidewalk', repeat: [8, 8] },
   { id: 'wb/pad_600', prefab: 'slab', at: [-195, 600], w: 60, d: 44, y: 0.26, h: 0.10, surface: 'sidewalk', repeat: [8, 8] },
   { id: 'wb/pad_660', prefab: 'slab', at: [-195, 660], w: 60, d: 44, y: 0.26, h: 0.10, surface: 'sidewalk', repeat: [8, 8] },
 
-  // ---- placement:armory -----------------------------------------------------------
   { id: 'la/armory', prefab: 'shop_armory', at: [104, 494], w: 20, d: 22, h: 5.2, baseY: 0.24 },
   { id: 'la/armory_dumpster', prefab: 'prop_dumpster', at: [99, 478], hammer: true },
   { id: 'la/armory_pallet', prefab: 'prop_pallet', at: [109.5, 478.5], y: 0.24, crate: true },
@@ -712,7 +614,6 @@ export const PLACEMENTS = [
   { id: 'la/armory_sign', prefab: 'prop_sign', at: [104, 482.85], y: 2.6,
     text: 'STAFF ONLY', bg: '#1c1917', fg: '#f87171', w: 2.4, h: 0.45 },
 
-  // ---- Tokyo Metropolis placements --------------------------------------------------
   { id: 'tk/tower', prefab: 'tokyo_tower', at: [1240, 640], s: 0.1, baseY: 0.37, name: 'TOKYO TOWER' },
   { id: 'tk/tower_block', prefab: 'tokyo_tower_block', at: [1300, 580], w: 44, d: 44, h: 80, baseY: 0.37, name: 'TOKYO TOWER BLOCK' },
   { id: 'tk/scramble', prefab: 'scramble_crossing', at: [1210, 610], w: 40, d: 40, baseY: 0.37, name: 'SHIBUYA SCRAMBLE' },
@@ -739,13 +640,11 @@ export const PLACEMENTS = [
   { id: 'tk/street_light_4', prefab: 'prop_street_light', at: [1330, 520], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
   { id: 'tk/rwy_1', prefab: 'runway', at: [1398, 660], w: 22, d: 240, y: 0.29 },
 
-  // ---- Japanese harbour (west coast, facing the mainland) --------------------------------------
   { id: 'jh/lighthouse', prefab: 'prop_lighthouse', at: [1084, 812], h: 24, baseY: 0.2, name: 'HARBOR LIGHTHOUSE' },
   { id: 'jh/warehouse', prefab: 'prop_harbor_warehouse', at: [1092, 560], baseY: 0.2, name: 'HARBOR WAREHOUSE' },
   { id: 'jh/fish_market', prefab: 'prop_fish_market', at: [1094, 770], baseY: 0.2, name: 'TSUKIJI FISH MARKET' },
   { id: 'jh/crane', prefab: 'prop_harbor_crane', at: [1078, 665], baseY: 0.2, name: 'HARBOR CRANE' },
 
-  // ---- Shrine park (north of the city grid) ----------------------------------------------------
   { id: 'jb/torii', prefab: 'prop_torii', at: [1240, 493], s: 1.4, ry: 0, baseY: 0.2 },
   { id: 'jb/shrine', prefab: 'shrine', at: [1240, 478], name: 'AURA-JINJA SHRINE' },
   { id: 'jb/lantern_1', prefab: 'prop_stone_lantern', at: [1230, 488], baseY: 0.2 },
@@ -755,7 +654,6 @@ export const PLACEMENTS = [
   { id: 'jp/cherry_3', prefab: 'prop_cherry', at: [1290, 482], s: 1.2, baseY: 0.2 },
   { id: 'jp/cherry_4', prefab: 'prop_cherry', at: [1330, 486], s: 1.1, baseY: 0.2 },
 
-  // ---- towers (36 — exact original TOWER_PLACEMENTS heights) ------------------------
   tw('sv/tw_01', [-48, -96], 14.5, 14.5, 48, 'glass', 0x0284c7, 0x0f172a, 'AURA CORP HQ', { heli: true }),
   tw('sv/tw_02', [48, -96], 14.5, 14.5, 54, 'glass', 0x0d9488, 0x1e293b, 'SUNNYVALE EXCHANGE'),
   tw('sv/tw_03', [-96, -96], 14, 14, 42, 'glass', 0x2563eb, 0x1e293b, 'WESTSIDE TOWER', { heli: true }),
@@ -771,7 +669,6 @@ export const PLACEMENTS = [
   tw('sv/tw_13', [-162, 48], 14, 14, 46, 'brutalist', 0x67e8f9, 0x57534e, 'CIVIC ANNEX', { pad: true }),
   tw('sv/tw_14', [-162, 96], 14, 14, 32, 'slab', 0xa7f3d0, 0x8c8172, 'NORTHGATE FLATS', { pad: true }),
 
-  // US Aura: original had helipad AND crown rings; one crown slot → rings win.
   tw('la/tw_01', [-36, 540], 18, 18, 86, 'glass', 0x38bdf8, 0xe2e8f0, 'US AURA TOWER', { crown: 'crown' }),
   tw('la/tw_02', [12, 540], 16.5, 15, 80, 'glass', 0x0284c7, 0x0f172a, 'WILSHIRE GRAND', { crown: 'sail' }),
   tw('la/tw_03', [-84, 540], 15.5, 15.5, 72, 'glass', 0x1e3a8a, 0xf8fafc, 'AON AURA CENTER', { heli: true }),
@@ -797,9 +694,6 @@ export const PLACEMENTS = [
   tw('wb/tw_08', [-215, 660], 16, 16, 46, 'glass', 0x2563eb, 0x0f172a, 'NORTHSHORE TOWER', { pad: true })
 ];
 
-// =============================================================================
-// SYSTEMS — behaviour specs consumed by worldSystems/* (install/update).
-// =============================================================================
 export const SYSTEMS = {
   retiredEntityIds: ['road_mwr8epy21', 'road_mwr8fxyy2', 'road_mwsebg0p1'],
 
@@ -810,7 +704,7 @@ export const SYSTEMS = {
     edges: [['A', 'B'], ['B', 'C'], ['C', 'D'], ['D', 'E'], ['D', 'F'],
             ['C', 'G'], ['C', 'H'], ['H', 'I'], ['H', 'J']],
     exits: ['J', 'F', 'B', 'G'],
-    autoExits: ['A', 'E', 'I']        // added only if the surface lot is clear
+    autoExits: ['A', 'E', 'I']                
   },
 
   armory: {
@@ -863,10 +757,6 @@ export const SYSTEMS = {
       { bounds: [-760, 580, -640, -168], name: 'Northern backstop' },
       { bounds: [-760, -196, -168, 108], name: 'Western backstop' },
 
-      // Edge aprons (visual-only, NO colliders so WORLD_BOUNDS cannot creep). Fill the
-      // 24 m bounds padding and the unbuilt corners that used to be walkable invisible
-      // floor over the void. y sits 6 cm below the floor contract so overlaps with real
-      // ground are hidden (no z-fighting); none touch the ocean strait (z 320-382).
       { bounds: [-730, -260, 320, 382], y: 0.12, color: 0x4a5d3a, name: 'NW apron (strait side)' },
       { bounds: [-730, -262, 382, 958], y: 0.12, color: 0x4a5d3a, name: 'NW apron' },
       { bounds: [-730, -700, 108, 320], y: 0.12, color: 0x4a5d3a, name: 'West alpine apron' },
@@ -883,7 +773,7 @@ export const SYSTEMS = {
     ]
   },
 
-  hideout: { tankHull: true },   // systems/hideout must port the armor/turret hull
+  hideout: { tankHull: true },         
   nuclear: {
     fenceHealth: 100,
     lightsOn: true,

@@ -721,8 +721,6 @@ function ensureMuzzleRig() {
     const side1 = new THREE.Mesh(boxGeo(0.30, 0.035, 0.035), basicMat('mzOuter', 0xffb020, { transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }));
     const side2 = new THREE.Mesh(boxGeo(0.035, 0.30, 0.035), basicMat('mzOuter', 0xffb020, { transparent: true, opacity: 0.92, depthWrite: false, blending: THREE.AdditiveBlending }));
     muzzleRig.add(petal, core, side1, side2);
-    // The RIG stays visible forever (its PointLight must never leave the scene or
-    // the light count flips each shot); only the flash meshes are toggled.
     muzzleRig.userData.flashMeshes = [petal, core, side1, side2];
     for (const m of muzzleRig.userData.flashMeshes) m.visible = false;
     muzzleLight = new THREE.PointLight(0xffc46b, 0, 16, 2);
@@ -735,7 +733,6 @@ function setMuzzleFlashVisible(on) {
   if (!muzzleRig) return;
   for (const m of muzzleRig.userData.flashMeshes) m.visible = on;
 }
-/** Boot-time: create the muzzle rig + light so the first shot never adds a light (shader recompile). */
 export function warmMuzzleRig() { ensureMuzzleRig(); }
 let muzzleTimer = 0;
 
@@ -1403,7 +1400,7 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
     pushFeed('ATE VENISON (+25 HP / +10 STAM)', 'border-l-amber-400');
   } else if (item.id === 'bear_hide' || item.id === 'deer_hide') {
     pushFeed(`${item.name.toUpperCase()} IS A CRAFTING MATERIAL`, 'border-l-slate-400');
-    return; // Don't consume crafting materials on use
+    return;       
   }
   slot.count -= 1;
   if (slot.count <= 0) {

@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { aura, enterableZones, hillsH } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
-import { addSolidBox, footprintClear, makeBox, rngFor } from '../worldKit.js';
+import { addSolidBox, footprintClear, makeBox, rngFor } from '../worldkit.js';
 import { resolveRowXZ } from '../worldTerrain.js';
 import { neon } from './shell.js';
 

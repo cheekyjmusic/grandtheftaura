@@ -1,16 +1,5 @@
-// =============================================================================
-// levelData.js — single source of truth for tunable parameters, asset bindings,
-// model presets and editable world entities.
-//
-//  * The game (index.html) and the editor (studio.html) both import `levelData`.
-//  * Studio edits the live object, can "Save & Test in Game" (localStorage) and
-//    "Export levelData.js" (rewrites the DEFAULT_LEVEL_DATA block below).
-//  * Layer 0 of the import hierarchy: this file imports nothing.
-// =============================================================================
-
 export const LEVEL_STORAGE_KEY = 'gta_aura_studio_level';
 
-// ---- DEFAULT_LEVEL_DATA:BEGIN (Studio "Export levelData.js" rewrites this block) ----
 export const DEFAULT_LEVEL_DATA = {
   "version": 1,
   "terrain": {
@@ -4941,9 +4930,15 @@ export const DEFAULT_LEVEL_DATA = {
     }
   },
   "entities": [
-    {"id":"veh_apex_gt","type":"vehicle","name":"AURA APEX GT SUPERCAR","pos":[0,0.12,-48.2],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#f97316","accentHex":"#0f172a","isCoupe":true,"isSupercar":true}},
+  { id: 'veh_boat_1', type: 'boat', name: 'Bayliner 240', pos: [-228, 0.1, -68], yaw: 1.57, color: 0x0ea5e9 },
+{ id: 'veh_boat_2', type: 'boat', name: 'Marlin Sport', pos: [-228, 0.1, -86], yaw: 1.57, color: 0xf97316 },
+{ id: 'veh_boat_tokyo', type: 'boat', name: 'Tokyo Bay Cruiser', pos: [895, 0.1, 10], yaw: -1.57, color: 0x10b981 },
+
+    {"id":"veh_apex_gt","type":"vehicle","name":"AURA APEX GT SUPERCAR","pos":[14,0.25,-48],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#f97316","accentHex":"#0f172a","isCoupe":true,"isSupercar":true}},
+
     {"id":"veh_crimson_coupe","type":"vehicle","name":"CRIMSON SPORTS COUPE","pos":[-19.5,0.12,6],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#dc2626","accentHex":"#f8fafc","isCoupe":true,"isSupercar":false}},
-    {"id":"veh_midnight_sedan","type":"vehicle","name":"MIDNIGHT MUSCLE SEDAN","pos":[19.5,0.12,-34],"rot":[0,3.141592653589793,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#1d4ed8","accentHex":"#38bdf8","isCoupe":false,"isSupercar":false}},
+        {"id":"veh_midnight_sedan","type":"vehicle","name":"MIDNIGHT MUSCLE SEDAN","pos":[26,0.25,-48],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#1d4ed8","accentHex":"#38bdf8","isCoupe":false,"isSupercar":false}},
+
     {"id":"veh_slate_suv","type":"vehicle","name":"SLATE URBAN SUV","pos":[-24,0.12,-67.5],"rot":[0,1.5707963267948966,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#e2e8f0","accentHex":"#f59e0b","isCoupe":false,"isSupercar":false}},
     {"id":"veh_desert_interceptor","type":"vehicle","name":"REDROCK DESERT INTERCEPTOR","pos":[244,0.12,40],"rot":[0,-1.5707963267948966,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#f59e0b","accentHex":"#1e293b","isCoupe":true,"isSupercar":false}},
     {"id":"crate_1","type":"crate","name":"Smash Crate (cash)","pos":[13.5,0.18,-12.5],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","loot":{"type":"left","id":"cash"}},
@@ -4975,14 +4970,8 @@ export const DEFAULT_LEVEL_DATA = {
     {"id":"vehicle_mwseh9qs4","type":"vehicle","name":"Apex GT Supercar","pos":[-36.089,0.41,492.432],"rot":[0,0,0],"scale":[1.35,1.35,1.35],"texture":"","texRepeat":[1,1],"color":"#1d23d3","vehicle":{"bodyHex":"#f97316","accentHex":"#0f172a","isCoupe":true,"isSupercar":true}}
   ]
 };
-// ---- DEFAULT_LEVEL_DATA:END ----
-
-// -----------------------------------------------------------------------------
-// Entity type catalogue (used by the world spawner and by Studio's Toolbox).
-// -----------------------------------------------------------------------------
 export const ENTITY_TYPES = ['vehicle', 'pickup', 'crate', 'barrel', 'ramp', 'block', 'prop', 'building', 'road'];
 
-/** Create a fresh entity of the given prefab with a unique id. */
 export function makeEntity(prefab, pos = [0, 0, 0], rot = [0, 0, 0]) {
   const base = { id: '', type: prefab.type, name: prefab.name, pos: [...pos], rot: [...rot], scale: [...(prefab.scale || [1, 1, 1])], texture: '', texRepeat: [1, 1], color: prefab.color || '' };
   const extra = structuredClone(prefab.extra || {});
@@ -5023,12 +5012,8 @@ export const PREFABS = {
   ]
 };
 
-// -----------------------------------------------------------------------------
-// Load / save helpers
-// -----------------------------------------------------------------------------
 function isPlainObject(v) { return v && typeof v === 'object' && !Array.isArray(v); }
 
-/** Deep-merge saved data over defaults so older saves keep working. */
 function mergeDefaults(def, saved) {
   if (Array.isArray(def)) return Array.isArray(saved) ? structuredClone(saved) : structuredClone(def);
   if (!isPlainObject(def)) return saved === undefined ? def : saved;
@@ -5038,7 +5023,6 @@ function mergeDefaults(def, saved) {
   return out;
 }
 
-/** Reads localStorage override if valid JSON exists, else a clone of the defaults. */
 export function loadLevelData() {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LEVEL_STORAGE_KEY) : null;
@@ -5056,7 +5040,6 @@ export function loadLevelData() {
   return structuredClone(DEFAULT_LEVEL_DATA);
 }
 
-/** Live singleton shared by every module (mutated in place by Studio). */
 export const levelData = loadLevelData();
 
 const TERRAIN_CELL_SIZE = 2;
@@ -5065,7 +5048,6 @@ function terrainCell(heights, x, z) {
   return Number(heights[`${x},${z}`]) || 0;
 }
 
-/** Bilinearly sample the saved terrain height offset at world coordinates. */
 export function terrainHeightOffset(x, z, data = levelData) {
   const heights = data.terrain && data.terrain.heights;
   if (!heights) return 0;
@@ -5077,7 +5059,6 @@ export function terrainHeightOffset(x, z, data = levelData) {
   return (a + (b - a) * tx) * (1 - tz) + (c + (d - c) * tx) * tz;
 }
 
-/** Raise, lower, or smooth the saved terrain heightfield with a soft circular brush. */
 export function sculptTerrain(data, centerX, centerZ, radius, strength, mode = 'raise', baseHeightAt = () => 0) {
   if (!data.terrain || typeof data.terrain !== 'object') data.terrain = { cellSize: TERRAIN_CELL_SIZE, heights: {} };
   if (!data.terrain.heights || typeof data.terrain.heights !== 'object') data.terrain.heights = {};
@@ -5117,7 +5098,6 @@ export function sculptTerrain(data, centerX, centerZ, radius, strength, mode = '
   }
 }
 
-/** Replace the contents of the live singleton while keeping its identity. */
 export function replaceLevelData(next) {
   for (const k of Object.keys(levelData)) delete levelData[k];
   Object.assign(levelData, structuredClone(next));
@@ -5132,20 +5112,17 @@ export function clearSavedLevelData() {
   localStorage.removeItem(LEVEL_STORAGE_KEY);
 }
 
-/** "#rrggbb" | number -> number (0xrrggbb). Empty/invalid -> fallback. */
 export function colorToHex(c, fallback = 0xffffff) {
   if (typeof c === 'number') return c;
   if (typeof c === 'string' && /^#?[0-9a-f]{6}$/i.test(c.trim())) return parseInt(c.trim().replace('#', ''), 16);
   return fallback;
 }
 
-/** number -> "#rrggbb" */
 export function hexToCss(n) {
   return '#' + (Math.max(0, Math.min(0xffffff, n | 0))).toString(16).padStart(6, '0');
 }
 
 let _idCounter = 0;
-/** Unique entity id inside the given data set. */
 export function nextEntityId(prefix, data = levelData) {
   const used = new Set(data.entities.map((e) => e.id));
   let id;

@@ -53,6 +53,7 @@ const flagMaterial = new THREE.MeshStandardMaterial({
   roughness: 0.75,
   side: THREE.DoubleSide
 });
+flagMaterial.userData.shared = true;             
 
 
 function box(parent, width, height, depth, mat, x, y, z, shadow = false) {

@@ -26,7 +26,7 @@ import {
 import { makeMat, realWindowGlassMat, worldRoot } from '../engine.js';
 import {
   UNIT_BOX, addSolidBox, flushInstances, footprintClear, makeBox, xform
-} from '../worldKit.js';
+} from '../worldkit.js';
 import { neon } from './shell.js';
 
 export const TOWER_WALL_T = 0.48;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AIRFIELD, AO, addWorldBox, aura, collidesHorizontally, computeSupportFloor, flashEdge, gameState, hillsH, hooks, inputState, keys, meteorDrop, npcs, player, pushFeed, terrainH, worldBoxes } from './state.js';
-import { camera, canvas, scene, worldRoot } from './engine.js';
+import { camera, canvas, fxFlashLight, scene, worldRoot } from './engine.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
 import { createNeonSign } from './world.js';
@@ -11,7 +11,7 @@ export { AIRFIELD };
 const GEAR = 1.6, STALL = 22, ROTATE = 28, MAX_SPEED = 140, AFTERBURNER_SPEED = 210;
 const BOEING_GEAR = 2.6;
 const LAX_AIRPORT = { x: 336, z: 465, yaw: 0, minX: 180, maxX: 468, minZ: 435, maxZ: 695 };
-const AIRSPACE = { minX: -720, maxX: 680, minZ: -720, maxZ: 1080, centerX: 40, centerZ: 180, ceiling: 850 };
+const AIRSPACE = { minX: -720, maxX: 1600, minZ: -720, maxZ: 1100, centerX: 420, centerZ: 300, ceiling: 850 };
 const Z_FORWARD = new THREE.Vector3(0, 0, 1), X_LEFT = new THREE.Vector3(1, 0, 0), Y_UP = new THREE.Vector3(0, 1, 0);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -989,6 +989,8 @@ export function boardJet() {
   return true;
 }
 
+export function isAircraftFlying() { return jetState.flying; }
+
 export function endJetFlight() {
   saveActiveToRecord();
   jetState.flying = false; engineAudio(false);
@@ -996,7 +998,7 @@ export function endJetFlight() {
   hooks.syncMobileControls(true);
   const hud = hudEls.root || document.getElementById('jet-hud'); if (hud) hud.style.display = 'none';
   const crosshair = hudEls.crosshair || document.getElementById('crosshair'); if (crosshair) crosshair.style.display = '';
-  camera.up.set(0, 1, 0); camera.rotation.z = 0; camera.fov = 72; camera.near = 0.14; camera.far = 1150; camera.updateProjectionMatrix();
+  camera.up.set(0, 1, 0); camera.rotation.z = 0; camera.fov = 72; camera.near = 0.14; camera.far = 760; camera.updateProjectionMatrix();
   for (const ac of aircraftFleet) {
     if (ac.mesh?.userData?.can) ac.mesh.userData.can.visible = true;
   }
@@ -1067,10 +1069,10 @@ function crashExplosion(position) {
     }, i * 140);
   }
   [0xf97316, 0xfacc15, 0xef4444, 0x1f2937, 0x111827].forEach(c => spawnParticles(position.x, position.y + 0.6, position.z, c, 22, 24));
-  const flashLight = new THREE.PointLight(0xff7b1c, 950, 140, 2);
-  flashLight.position.set(position.x, position.y + 3, position.z);
-  scene.add(flashLight);
-  setTimeout(() => scene.remove(flashLight), 420);
+  fxFlashLight.position.set(position.x, position.y + 3, position.z);
+  fxFlashLight.intensity = fxFlashLight.userData.baseIntensity;
+  const flashToken = (fxFlashLight.userData.flashToken = (fxFlashLight.userData.flashToken || 0) + 1);
+  setTimeout(() => { if (fxFlashLight.userData.flashToken === flashToken) fxFlashLight.intensity = 0; }, 420);
   const chunkMats = getDebrisMats();
   for (let i = 0; i < 12; i++) {
     const chunk = new THREE.Mesh(new THREE.BoxGeometry(0.5 + Math.random() * 1.1, 0.25 + Math.random() * 0.4, 0.6 + Math.random() * 1.3), chunkMats[i % chunkMats.length]);
@@ -1387,7 +1389,7 @@ function jetUpdate(dt) {
       _e0.set(0, targetYaw, 0, 'YXZ');
       _q0.setFromEuler(_e0);
       jetState.q.slerp(_q0, 1 - Math.exp(-dt * 1.8));
-      jetState.warning = 'LEAVING LOS AURA AIRSPACE — TURN BACK';
+      jetState.warning = 'LEAVING AURA / JAPAN AIRSPACE — TURN BACK';
     }
   } else {
     const steer = clamp(jetState.rollRate + jetState.yawRate, -1, 1) * 1.15 * Math.min(1, jetState.speed / 12);

@@ -6,7 +6,7 @@
 // =============================================================================
 import * as THREE from 'three';
 import { makeMat } from '../engine.js';
-import { getPlacement, makeBox } from '../worldKit.js';
+import { getPlacement, makeBox } from '../worldkit.js';
 import { vehicles } from '../vehicles.js';
 
 export function install({ spec = {} } = {}) {

@@ -1,24 +1,3 @@
-// =============================================================================
-// worldRoads.js — CARRIAGEWAYS, FREEWAYS, LOOPS, RUNWAYS, TRACKS
-//
-// Every drivable surface in the county. Owns:
-//   road_grid · road_run · road_ribbon · road_loop · freeway_i88
-//   bridge_deck · ramp_driveable · pullout · runway
-//   speedway_track · speedway_pit
-//
-// TWO CONTRACTS THAT MATTER
-//
-// 1. KEEP-OUTS. Every carriageway publishes exclusion volumes via addKeepout()
-//    BEFORE the scatter pass runs. Without this, forests grow through the
-//    Frostpine loop. BOOT must place roads before expandScatters().
-//
-// 2. RESERVED FOOTPRINTS. Every carriageway reserves slab bounds + 1 m so
-//    footprintClear() rejects buildings dropped on the road.
-//
-// Markings (dashes, studs, crosswalks, curbs, grid boxes) go through kit inst()
-// and batch into chunked InstancedMeshes — a 420-station loop costs one draw
-// call per material per chunk, not 840 meshes.
-// =============================================================================
 import * as THREE from 'three';
 import {
   I88, ahRy, ahRz, aviationBeacons, mapShapes, terrainH
@@ -27,13 +6,10 @@ import { makeMat, worldRoot } from './engine.js';
 import {
   UNIT_BOX, addRamp, addSolidBox, dist2, geo, groundMat, inst, makeBox,
   reserveFootprint, rngFor, signBoxMaterials
-} from './worldKit.js';
+} from './worldkit.js';
 import { addKeepout, addKeepoutPath } from './worldObjects/keepouts.js';
 import { loopNormals, ribbonGeometry } from './worldTerrain.js';
 
-// =============================================================================
-// MATERIALS (module-owned; kit disposal skips shared materials)
-// =============================================================================
 const matCache = new Map();
 const ownedMats = [];
 function cached(key, make) {
@@ -55,7 +31,6 @@ const woodMat = (rx = 4, ry = 2, hex = 0x78350f) => cached(`wd|${hex}|${rx}|${ry
 const stoneMat = (rx = 5, ry = 2) => cached(`st|${rx}|${ry}`,
   () => makeMat(0x9aa0a6, { texType: 'cobblestone', repeatX: rx, repeatY: ry, roughness: 0.9 }));
 
-/** Resolve a row's surface into a material, tiling along the long axis. */
 function surfaceMat(row, w, d) {
   const s = row.surface || 'asphalt';
   const hex = row.color;
@@ -72,9 +47,6 @@ function surfaceMat(row, w, d) {
 const P = (row) => row.parent || worldRoot;
 const num = (v, f) => (Number.isFinite(v) ? v : f);
 
-// =============================================================================
-// SYMBOLIC HEIGHTS  ('lodgeY', 'terrain', …) — worldRuntime registers refs.
-// =============================================================================
 const heightRefs = new Map();
 export function defineHeightRef(name, fn) { heightRefs.set(name, fn); }
 export function clearHeightRefs() { heightRefs.clear(); }
@@ -86,9 +58,6 @@ function resolveY(spec, x, z, fallback = 0.18) {
   return fallback;
 }
 
-// =============================================================================
-// SHARED MARKING HELPERS
-// =============================================================================
 function dashLine({ axis = 'z', from, to, step = 6, y = 0.05, at = 0, color = 0xfacc15,
                     len = 2.5, wide = 0.26, thick = 0.09, skip = null }) {
   const m = paint(color);
@@ -109,7 +78,6 @@ function reserve(x, z, w, d, pad = 1) {
   reserveFootprint(x - w / 2 - pad, x + w / 2 + pad, z - d / 2 - pad, z + d / 2 + pad, 'road');
 }
 
-/** Overhead sign gantry. Exported so street.js can expose `prop_gantry`. */
 export function buildGantry(parent, x, z, y, halfW, text, bg = '#065f46', fg = '#f8fafc', w = 15) {
   const sm = steelMat();
   for (const s of [-1, 1]) makeBox(parent, 0.45, 7.4, 0.45, x + s * (halfW + 0.7), y + 3.7, z, sm, { cast: true });
@@ -118,9 +86,6 @@ export function buildGantry(parent, x, z, y, halfW, text, bg = '#065f46', fg = '
     signBoxMaterials(text, bg, fg), { name: `Gantry: ${text}` });
 }
 
-// =============================================================================
-// 1 — ROAD GRID
-// =============================================================================
 export function buildRoadGrid(row) {
   const parent = P(row);
   const g = new THREE.Group();
@@ -171,9 +136,6 @@ export function buildRoadGrid(row) {
   return { object: g, boxes };
 }
 
-// =============================================================================
-// 2 — ROAD RUN  (single slab, optional stream gap, dashes, zebras)
-// =============================================================================
 export function buildRoadRun(row) {
   const parent = P(row);
   const [x, z] = row.at;
@@ -213,9 +175,6 @@ export function buildRoadRun(row) {
   return { object: g, boxes };
 }
 
-// =============================================================================
-// 3 — ROAD RIBBON  (hills drive · westside streets · custom paths)
-// =============================================================================
 let lastLoop = null;
 export function loopNearest(x, z) {
   if (!lastLoop) return { x, y: terrainH(x, z), z };
@@ -248,7 +207,6 @@ export function buildRoadRibbon(row) {
   const boxes = [];
   const dy = num(row.dy, 0.12), halfW = num(row.halfW, 4.8);
 
-  // --- Westside grid: straight shelves either side of the hills drive ------
   if (row.path === 'westside') {
     const [za, zb] = row.z || [-94, 94];
     const gap = num(row.gap, 28), off = num(row.floorOffset, 9);
@@ -268,7 +226,6 @@ export function buildRoadRibbon(row) {
     return { object: g, boxes };
   }
 
-  // --- Sampled path --------------------------------------------------------
   let pts;
   if (row.path === 'hills') {
     pts = [];
@@ -298,9 +255,6 @@ export function buildRoadRibbon(row) {
   return { object: g, boxes, pts };
 }
 
-// =============================================================================
-// 4 — ROAD LOOP  (Frostpine scenic loop: rails, pullouts, signs)
-// =============================================================================
 export function buildPullout(parent, p, normal, halfW, dy, name, boxes) {
   const { nx, nz, yaw } = normal;
   const dropL = p.y - terrainH(p.x + nx * 9, p.z + nz * 9);
@@ -374,7 +328,6 @@ export function buildRoadLoop(row) {
     }
   }
 
-  // Guardrails only where the shoulder actually drops away.
   if (row.rails !== false) {
     const rm = railMat();
     const postGeo = new THREE.CylinderGeometry(0.09, 0.11, 0.95, 6);
@@ -438,9 +391,6 @@ export function buildRoadLoop(row) {
   return { object: g, boxes, pts, normalAt, dy, halfW };
 }
 
-// =============================================================================
-// 5 — I-88 INTERSTATE  (continuous viaduct + cable-stayed ocean bridge)
-// =============================================================================
 export function buildFreeway(row) {
   const F = I88;
   const X = F.x, HW = F.halfW, W = HW * 2, RAIL_X = HW - 0.35;
@@ -579,7 +529,6 @@ export function buildFreeway(row) {
   flat(F.rampDownEnd, F.northEnd, F.northY);
   barrierRun(F.rampDownEnd, F.northEnd, F.northY, openings);
 
-  // Freeway lighting — instanced poles + heads.
   const poleGeo = new THREE.CylinderGeometry(0.12, 0.16, 9, 8);
   const headGeo = new THREE.BoxGeometry(2.2, 0.2, 0.5);
   const poleT = [], headT = [];
@@ -623,9 +572,6 @@ export function buildFreeway(row) {
   return { object: g, boxes };
 }
 
-// =============================================================================
-// 6 — BRIDGE DECK · RAMP · PULLOUT (standalone rows)
-// =============================================================================
 export function buildBridgeDeck(row) {
   const [x, z] = row.at;
   const w = row.w, d = row.d, y = num(row.y, 0.29);
@@ -669,7 +615,6 @@ export function buildDriveableRamp(row) {
       : cached('ramp', () => makeMat(0x57534e, { texType: 'redrock', repeatX: 1, repeatY: 2 }));
     object = makeBox(P(row), w, 0.3, Math.hypot(run, rise), vx, (startY + endY) / 2 - 0.15, vz, mat,
       axis === 'z' ? { recv: true, rx: ang } : { recv: true, rz: ang, ry: Math.PI / 2 });
-    // axis 'x': swap so the hypotenuse runs along X.
     if (axis === 'x') {
       object.scale.set(Math.hypot(run, rise), 0.3, d);
       object.rotation.set(0, 0, Math.atan2(rise, run) * dir);
@@ -693,9 +638,6 @@ export function buildPulloutRow(row) {
   return { object: m, boxes };
 }
 
-// =============================================================================
-// 7 — RUNWAY
-// =============================================================================
 export function buildRunway(row) {
   const [x, z] = row.at;
   const w = row.w ?? 22, d = row.d ?? 240, y = num(row.y, 0.29);
@@ -720,9 +662,6 @@ export function buildRunway(row) {
   return { object: g, boxes: [box] };
 }
 
-// =============================================================================
-// 8 — MOTOR SPEEDWAY
-// =============================================================================
 export function buildSpeedwayTrack(row) {
   const parent = P(row);
   const g = new THREE.Group();
@@ -836,9 +775,6 @@ export function buildSpeedwayPit(row) {
   return { object: g, boxes };
 }
 
-// =============================================================================
-// REGISTRY / TEARDOWN
-// =============================================================================
 export const ROAD_BUILDERS = {
   road_grid: buildRoadGrid,
   road_run: buildRoadRun,

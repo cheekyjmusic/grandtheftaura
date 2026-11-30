@@ -1,16 +1,3 @@
-// =============================================================================
-// worldObjects/buildings.js — 17 BUILDING PREFABS
-//
-// Signatures match what worldObjects/index.js adapters expect:
-//   house_walkin / house_suburban  -> ({ x, z, w, d, h, wallColor, ... })
-//   shop_hotdog / shop_bank / shop_dealer -> (x, z)
-//   everything else                -> (row)   [passthrough adapter]
-//
-// REMOVED vs the original (now separate layout rows, would double-spawn):
-//   • hideout's tank            -> rr/tank
-//   • armory's dumpster/pallet/crate/walllamp -> la/armory_* rows
-//   • armory's display cases + alarm + hooks  -> worldSystems/armory.js
-// =============================================================================
 import * as THREE from 'three';
 import { aura, aviationBeacons, enterableZones, mapShapes, registerBuildingLod } from '../state.js';
 import { makeMat, regHigh, worldRoot } from '../engine.js';
@@ -23,9 +10,6 @@ import {
 
 const M = (hex, opts) => makeMat(hex, opts);
 
-// =============================================================================
-// HOUSES
-// =============================================================================
 export function buildWalkInHouse(o) {
   const w = o.w ?? 9.8, d = o.d ?? 8.6, h = o.h ?? 4.0;
   const { x, z } = o;
@@ -41,7 +25,6 @@ export function buildWalkInHouse(o) {
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
 
-  // Foundation plinth (Frostpine lodge sits on 2.4 m of rock).
   if (o.foundation) {
     const f = o.foundation, fw = f.w ?? w + 1.6, fd = f.d ?? d + 1.6, fh = f.h ?? 2.4;
     makeBox(worldRoot, fw, fh, fd, x, y - fh / 2, z,
@@ -50,11 +33,9 @@ export function buildWalkInHouse(o) {
     solid(x - fw / 2, x + fw / 2, y - fh, y, z - fd / 2, z + fd / 2, 'lodge_foundation', true);
   }
 
-  // Door trim.
   const trim = M(0x78350f, { texType: 'wood' });
   for (const s of [-1, 1]) makeBox(g, 0.14, 2.85, 0.44, s * 1.3, 1.425, d / 2 - 0.18, trim);
 
-  // Furniture — every collider explicit, exactly as the original.
   const sofa = M(0x334155, { texType: 'fabric', repeatX: 2, repeatY: 4, roughness: 0.95 });
   makeBox(g, 1.1, 0.72, 2.5, -w / 2 + 1.0, 0.42, -0.2, sofa);
   solid(x - w / 2 + 0.45, x - w / 2 + 1.55, y, y + 0.72, z - 1.45, z + 1.05, 'sofa', true);
@@ -79,7 +60,6 @@ export function buildWalkInHouse(o) {
   gableRoof(g, w, d, h, 2.3, 0.55, rm);
   solid(minX, maxX, y + h - 0.2, y + h, minZ, maxZ, 'roof', true);
 
-  // Distance-culled interior lamp.
   const lod = new THREE.Group();
   const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 1.5, 8), M(0xfbbf24, { metalness: 0.85 }));
   stand.position.set(-w / 2 + 0.9, 0.85, d / 2 - 1.2);
@@ -188,9 +168,6 @@ export function buildSuburbanHouse(o) {
   return rec;
 }
 
-// =============================================================================
-// SHOPS — five fittings on one shell
-// =============================================================================
 export function buildHotdogStore(x, z) {
   const w = 11.4, d = 9.6, h = 4.2, y = 0.18;
   const S = shell({
@@ -203,7 +180,6 @@ export function buildHotdogStore(x, z) {
   const red = M(0xdc2626, { roughness: 0.45 });
   flatRoof(S, red, { over: 0.6, thick: 0.36 });
 
-  // Roof mascot.
   const mascot = new THREE.Group();
   mascot.position.set(0, h + 1.15, 0.5);
   const bun = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 2.6, 6, 10), M(0xd97706, { roughness: 0.6 }));
@@ -245,105 +221,313 @@ export function buildHotdogStore(x, z) {
 }
 
 export function buildCarDealership(x, z) {
-  const w = 64, d = 28, h = 6.5, y = 0.18;
+  const w = 64, d = 32, h = 7.0, y = 0.18;
   const dark = M(0x1e293b, { texType: 'concrete', repeatX: 5, repeatY: 2, roughness: 0.45 });
+  const wallMatOffice = M(0x0f172a, { texType: 'concrete', roughness: 0.5 });
   const trim = M(0xf59e0b, { metalness: 0.85, roughness: 0.2 });
-  const glass = M(0x88ccff, { texType: 'glass', metalness: 0.95, roughness: 0.05, opacity: 0.18, transparent: true });
+  const glass = M(0x88ccff, { texType: 'glass', metalness: 0.95, roughness: 0.05, opacity: 0.22, transparent: true });
+  const marbleFloor = M(0xf8fafc, { texType: 'marble', repeatX: 12, repeatY: 8, roughness: 0.12, clearcoat: 0.95, flatShading: false });
+  const woodTrim = M(0x451a03, { texType: 'wood', roughness: 0.4 });
+
   const S = shell({
-    x, z, y, w, d, h, t: 0.45, doorW: 7, doorH: 4.2, wallMat: dark,
+    x, z, y, w, d, h, t: 0.45, doorW: 10.0, doorH: 4.8, wallMat: dark,
     name: 'AURA EXOTIC MOTORS', mullions: false,
-    side: [d - 4, 3.0, 2.2], front: 'auto',
-    floorMat: M(0xf8fafc, { texType: 'marble', repeatX: 12, repeatY: 8, roughness: 0.12, clearcoat: 0.95, flatShading: false })
+    side: [d - 4, 3.2, 2.4], front: 'auto',
+    floorMat: marbleFloor
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
   flatRoof(S, dark, { over: 1.0, thick: 0.45 });
   makeBox(g, w + 1.2, 0.35, d + 1.2, 0, h + 0.05, 0, trim);
 
-  // Main showcase room - two elevated turntables
+  for (const cx of [-22, -8, 8, 22]) {
+    for (const cz of [-d / 2 + 2, d / 2 - 2]) {
+      makeBox(g, 0.6, h, 0.6, cx, h / 2, cz, trim);
+    }
+  }
+
+  const driveLaneMat = M(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.4 });
+  makeBox(g, 0.15, 0.02, d - 4, -4.8, 0.02, 0, driveLaneMat);
+  makeBox(g, 0.15, 0.02, d - 4, 4.8, 0.02, 0, driveLaneMat);
+
   const turntable1 = new THREE.Group();
-  turntable1.position.set(-16, 0.6, -2);
-  const ttBase1 = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 0.3, 32),
-    M(0x0f172a, { metalness: 0.8, roughness: 0.2 }));
-  ttBase1.position.y = 0.15;
-  const ttRing1 = new THREE.Mesh(new THREE.RingGeometry(4.5, 4.8, 32),
+  turntable1.position.set(-18, 0.2, -3);
+  const ttBase1 = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.25, 32),
+    M(0x0f172a, { metalness: 0.85, roughness: 0.2 }));
+  ttBase1.position.y = 0.125;
+  const ttRing1 = new THREE.Mesh(new THREE.RingGeometry(4.8, 5.1, 32),
     new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }));
   ttRing1.rotation.x = -Math.PI / 2;
-  ttRing1.position.y = 0.31;
+  ttRing1.position.y = 0.26;
   turntable1.add(ttBase1, ttRing1);
   g.add(turntable1);
-  solid(x - 20.5, x - 11.5, y, y + 0.6, z - 6.5, z + 2.5, 'turntable_1', true);
+  solid(x - 22.8, x - 13.2, y, y + 0.5, z - 7.8, z + 1.8, 'turntable_1', true);
 
   const turntable2 = new THREE.Group();
-  turntable2.position.set(16, 0.6, -2);
-  const ttBase2 = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 0.3, 32),
-    M(0x0f172a, { metalness: 0.8, roughness: 0.2 }));
-  ttBase2.position.y = 0.15;
-  const ttRing2 = new THREE.Mesh(new THREE.RingGeometry(4.5, 4.8, 32),
+  turntable2.position.set(18, 0.2, -3);
+  const ttBase2 = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.25, 32),
+    M(0x0f172a, { metalness: 0.85, roughness: 0.2 }));
+  ttBase2.position.y = 0.125;
+  const ttRing2 = new THREE.Mesh(new THREE.RingGeometry(4.8, 5.1, 32),
     new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }));
   ttRing2.rotation.x = -Math.PI / 2;
-  ttRing2.position.y = 0.31;
+  ttRing2.position.y = 0.26;
   turntable2.add(ttBase2, ttRing2);
   g.add(turntable2);
-  solid(x + 11.5, x + 20.5, y, y + 0.6, z - 6.5, z + 2.5, 'turntable_2', true);
+  solid(x + 13.2, x + 22.8, y, y + 0.5, z - 7.8, z + 1.8, 'turntable_2', true);
 
-  // Ceiling chandelier
   const chandelier = new THREE.Group();
-  chandelier.position.set(0, h - 0.8, -2);
+  chandelier.position.set(0, h - 0.6, -2);
+  const goldMat = M(0xf59e0b, { metalness: 0.95, roughness: 0.1, clearcoat: 0.9 });
+
+  const ringOuter = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.05, 12, 36), goldMat);
+  ringOuter.rotation.x = Math.PI / 2;
+  ringOuter.position.y = -0.5;
+  const ringInner = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.04, 12, 28), goldMat);
+  ringInner.rotation.x = Math.PI / 2;
+  ringInner.position.y = -1.1;
+  chandelier.add(ringOuter, ringInner);
+
+  const crystalMat = M(0xfffbeb, { emissive: 0xfef08a, emissiveIntensity: 0.8, opacity: 0.85, transparent: true });
   for (let i = 0; i < 12; i++) {
     const angle = (i / 12) * Math.PI * 2;
-    const arm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.03, 1.8, 6),
-      M(0xf59e0b, { metalness: 0.9, roughness: 0.15 })
-    );
-    arm.position.set(Math.cos(angle) * 1.2, -0.9, Math.sin(angle) * 1.2);
-    arm.rotation.z = Math.PI / 2;
-    const light = new THREE.PointLight(0xfff8e7, 1.2, 12, 2);
-    light.position.copy(arm.position);
-    light.position.y -= 0.9;
-    chandelier.add(arm, light);
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 12), crystalMat);
+    orb.position.set(Math.cos(angle) * 2.6, -0.65, Math.sin(angle) * 2.6);
+    chandelier.add(orb);
   }
-  const centerGlow = new THREE.Mesh(
-    new THREE.SphereGeometry(0.4, 16, 16),
-    new THREE.MeshBasicMaterial({ color: 0xfff8e7, transparent: true, opacity: 0.6 })
-  );
-  centerGlow.position.y = -1.8;
-  chandelier.add(centerGlow);
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * Math.PI * 2;
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), crystalMat);
+    orb.position.set(Math.cos(angle) * 1.4, -1.22, Math.sin(angle) * 1.4);
+    chandelier.add(orb);
+  }
+
+  const centralLight = new THREE.PointLight(0xfff4e0, 3.8, 24, 2);
+  centralLight.position.set(0, -1.5, 0);
+  chandelier.add(centralLight);
   g.add(chandelier);
 
-  // Glass-walled sales office (back right)
-  const officeX = w / 2 - 6;
-  const officeZ = -d / 2 + 6;
-  makeBox(g, 10, h - 1.2, 0.1, officeX, y + (h - 1.2) / 2, officeZ - 5.5, glass);
-  makeBox(g, 0.1, h - 1.2, 11, officeX + 5, y + (h - 1.2) / 2, officeZ, glass);
-  makeBox(g, 10, h - 1.2, 0.1, officeX, y + (h - 1.2) / 2, officeZ + 5.5, glass);
-  makeBox(g, 0.1, h - 1.2, 11, officeX - 5, y + (h - 1.2) / 2, officeZ, glass);
-  makeBox(g, 10, 0.2, 11, officeX, y + h - 0.1, officeZ, dark);
-  solid(x + officeX - 5, x + officeX + 5, y, y + h - 1, z + officeZ - 5.5, z + officeZ + 5.5, 'sales_office', true);
+  const offW = 10, offD = 10;
+  const officeX = w / 2 - offW / 2 - 1;     
+  const officeZ = -d / 2 + offD / 2 + 1;     
+  const offH = h - 0.2;
+  const wallThick = 0.28;
 
-  // Waiting lounge (back left)
-  const loungeX = -w / 2 + 7;
-  const loungeZ = -d / 2 + 6;
-  makeBox(g, 12, 0.8, 10, loungeX, 0.4, loungeZ, M(0x1e293b, { texType: 'fabric', repeatX: 4, repeatY: 3, roughness: 0.9 }));
-  makeBox(g, 12, 0.4, 10, loungeX, 1.0, loungeZ, M(0x0f172a, { texType: 'leather', repeatX: 4, repeatY: 3, roughness: 0.3 }));
-  for (let i = 0; i < 3; i++) {
-    makeBox(g, 2.5, 0.9, 2.2, loungeX - 4.5 + i * 4.5, 0.45, loungeZ - 3.5, M(0x1e293b, { texType: 'leather', roughness: 0.3 }));
-    makeBox(g, 2.5, 1.2, 0.3, loungeX - 4.5 + i * 4.5, 1.1, loungeZ - 4.5, M(0x1e293b, { texType: 'leather', roughness: 0.3 }));
+  makeBox(g, wallThick, offH, offD, officeX - offW / 2, y + offH / 2, officeZ, wallMatOffice);
+  solid(x + officeX - offW / 2 - wallThick / 2, x + officeX - offW / 2 + wallThick / 2, y, y + offH, z + officeZ - offD / 2, z + officeZ + offD / 2, 'office_wall_left', true);
+
+  const doorW = 2.2, doorH = 3.2;
+  const frontZ = officeZ + offD / 2;
+  const leftSegW = (offW - doorW) / 2;     
+  const leftSegX = officeX - offW / 2 + leftSegW / 2;
+  makeBox(g, leftSegW, offH, wallThick, leftSegX, y + offH / 2, frontZ, wallMatOffice);
+  solid(x + leftSegX - leftSegW / 2, x + leftSegX + leftSegW / 2, y, y + offH, z + frontZ - wallThick / 2, z + frontZ + wallThick / 2, 'office_wall_front_l', true);
+
+  const rightSegX = officeX + offW / 2 - leftSegW / 2;
+  makeBox(g, leftSegW, offH, wallThick, rightSegX, y + offH / 2, frontZ, wallMatOffice);
+  solid(x + rightSegX - leftSegW / 2, x + rightSegX + leftSegW / 2, y, y + offH, z + frontZ - wallThick / 2, z + frontZ + wallThick / 2, 'office_wall_front_r', true);
+
+  const doorCenterX = officeX;
+  makeBox(g, doorW + 0.2, offH - doorH, wallThick, doorCenterX, y + doorH + (offH - doorH) / 2, frontZ, wallMatOffice);
+  solid(x + doorCenterX - doorW / 2, x + doorCenterX + doorW / 2, y + doorH, y + offH, z + frontZ - wallThick / 2, z + frontZ + wallThick / 2, 'office_door_header', true);
+
+  makeBox(g, 0.12, doorH, wallThick + 0.08, doorCenterX - doorW / 2, y + doorH / 2, frontZ, woodTrim);
+  makeBox(g, 0.12, doorH, wallThick + 0.08, doorCenterX + doorW / 2, y + doorH / 2, frontZ, woodTrim);
+  makeBox(g, doorW + 0.24, 0.14, wallThick + 0.08, doorCenterX, y + doorH, frontZ, woodTrim);
+
+  makeBox(g, offW, 0.2, offD, officeX, y + offH, officeZ, dark);
+
+  makeBox(g, 3.2, 0.78, 1.4, officeX, y + 0.39, officeZ - 1.5, woodTrim, { cast: true });
+  makeBox(g, 3.3, 0.08, 1.5, officeX, y + 0.82, officeZ - 1.5, M(0x0f172a, { roughness: 0.2 }), { cast: true });
+  makeBox(g, 0.9, 0.52, 0.08, officeX, y + 1.12, officeZ - 1.4, resolveMat('screen'));
+  makeBox(g, 0.8, 1.15, 0.8, officeX, y + 0.58, officeZ - 2.8, M(0x1e293b, { texType: 'leather', roughness: 0.4 }));
+
+  for (const cs of [-1.1, 1.1]) {
+    makeBox(g, 0.7, 0.85, 0.7, officeX + cs, y + 0.42, officeZ - 0.2, M(0x334155, { texType: 'leather', roughness: 0.5 }));
   }
-  makeBox(g, 4, 0.5, 2.5, loungeX, 0.4, loungeZ + 3.5, M(0x334155, { texType: 'brushedsteel', metalness: 0.8 }));
-  solid(x + loungeX - 6, x + loungeX + 6, y, y + 1.5, z + loungeZ - 5, z + loungeZ + 5, 'waiting_lounge', true);
+  makeBox(g, 2.8, 2.4, 0.6, officeX - offW / 2 + 1.8, y + 1.2, officeZ - offD / 2 + 0.4, woodTrim);
+  neon(g, 'EXECUTIVE SUITE', doorCenterX, y + doorH + 0.4, frontZ + 0.16, '#0f172a', '#f59e0b', 3.8, 0.45);
 
-  // Reception desk (front center)
-  makeBox(g, 3.5, 1.1, 1.2, 0, 0.55, d / 2 - 2.5, M(0x0f172a));
-  makeBox(g, 3.6, 0.1, 1.3, 0, 1.15, d / 2 - 2.5, trim);
-  solid(x - 1.8, x + 1.8, y, y + 1.25, z + d / 2 - 3.1, z + d / 2 - 1.9, 'dealer_desk', true);
+  const loungeX = -w / 2 + 7;
+  const loungeZ = -d / 2 + 7;
+  const leather = M(0x0f172a, { texType: 'leather', repeatX: 3, repeatY: 2, roughness: 0.3 });
+  const fabric = M(0x334155, { texType: 'fabric', repeatX: 4, repeatY: 3, roughness: 0.9 });
+  const rugMat = M(0x1e1b4b, { texType: 'fabric', repeatX: 6, repeatY: 6, roughness: 0.96 });
+  const velvetMat = M(0x991b1b, { texType: 'fabric', roughness: 0.85 });
+  const pillowGold = M(0xd97706, { texType: 'fabric', roughness: 0.75 });
+  const pillowSlate = M(0x1e293b, { texType: 'leather', roughness: 0.35 });
+  const vipGlowMat = M(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.7 });
 
-  // Showroom floor
+  // Plush VIP area rug with brushed gold trim border
+  makeBox(g, 7.6, 0.03, 7.4, loungeX - 1.2, 0.02, loungeZ - 0.8, rugMat);
+  makeBox(g, 7.8, 0.025, 0.12, loungeX - 1.2, 0.02, loungeZ - 4.5, trim);
+  makeBox(g, 7.8, 0.025, 0.12, loungeX - 1.2, 0.02, loungeZ + 2.9, trim);
+  makeBox(g, 0.12, 0.025, 7.4, loungeX - 5.05, 0.02, loungeZ - 0.8, trim);
+  makeBox(g, 0.12, 0.025, 7.4, loungeX + 2.65, 0.02, loungeZ - 0.8, trim);
+
+  // L-shaped sectional sofa, backrests, armrests, and accent throw pillows
+  makeBox(g, 7.5, 0.45, 2.2, loungeX - 1.0, 0.23, loungeZ - 3.2, fabric, { cast: true });
+  makeBox(g, 2.2, 0.45, 5.0, loungeX - 3.65, 0.23, loungeZ + 0.4, fabric, { cast: true });
+  makeBox(g, 7.5, 0.65, 0.4, loungeX - 1.0, 0.78, loungeZ - 4.1, leather);
+  makeBox(g, 0.4, 0.65, 5.0, loungeX - 4.55, 0.78, loungeZ + 0.4, leather);
+  makeBox(g, 0.35, 0.56, 2.2, loungeX + 2.85, 0.32, loungeZ - 3.2, leather, { cast: true });
+  makeBox(g, 2.2, 0.56, 0.35, loungeX - 3.65, 0.32, loungeZ + 3.0, leather, { cast: true });
+
+  const pillows = [
+    [loungeX - 4.0, loungeZ - 3.55, pillowGold, 0.35],
+    [loungeX - 3.3, loungeZ - 3.65, pillowSlate, -0.25],
+    [loungeX + 1.8, loungeZ - 3.65, pillowGold, -0.3],
+    [loungeX - 4.05, loungeZ + 2.1, pillowGold, 0.28]
+  ];
+  for (const [px, pz, pMat, rotY] of pillows) {
+    const pMesh = makeBox(g, 0.52, 0.42, 0.18, px, 0.62, pz, pMat, { cast: true });
+    pMesh.rotation.set(-0.22, rotY, 0);
+  }
+
+  // Glass coffee table + gold tray, decanter, crystal glasses, and luxury magazines
+  makeBox(g, 3.2, 0.38, 1.8, loungeX + 0.5, 0.19, loungeZ - 0.5, M(0x020617, { metalness: 0.9, roughness: 0.1 }), { cast: true });
+  makeBox(g, 3.3, 0.05, 1.9, loungeX + 0.5, 0.41, loungeZ - 0.5, glass);
+  makeBox(g, 0.95, 0.03, 0.65, loungeX + 0.1, 0.45, loungeZ - 0.5, goldMat);
+
+  const decanter = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.32, 12),
+    M(0xd97706, { roughness: 0.15, opacity: 0.85, transparent: true }));
+  decanter.position.set(loungeX - 0.1, 0.62, loungeZ - 0.55);
+  const stopper = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), goldMat);
+  stopper.position.set(loungeX - 0.1, 0.81, loungeZ - 0.55);
+  g.add(decanter, stopper);
+
+  for (const [gx, gz] of [[loungeX + 0.25, loungeZ - 0.38], [loungeX + 0.32, loungeZ - 0.66]]) {
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.13, 10), glass);
+    cup.position.set(gx, 0.53, gz);
+    g.add(cup);
+  }
+  makeBox(g, 0.55, 0.03, 0.42, loungeX + 1.25, 0.45, loungeZ - 0.42, M(0xf8fafc, { roughness: 0.3 }));
+  const topBook = makeBox(g, 0.5, 0.03, 0.38, loungeX + 1.28, 0.48, loungeZ - 0.45, velvetMat);
+  topBook.rotation.y = 0.25;
+
+  // Private VIP espresso & champagne bar counter + bar stools
+  const barX = loungeX + 3.9, barZ = loungeZ - 3.4;
+  makeBox(g, 1.2, 1.02, 3.2, barX, 0.51, barZ, M(0x0f172a, { texType: 'granite', roughness: 0.2 }), { cast: true });
+  makeBox(g, 1.32, 0.08, 3.32, barX, 1.06, barZ, goldMat, { cast: true });
+  makeBox(g, 0.06, 0.06, 3.0, barX - 0.62, 0.92, barZ, vipGlowMat);
+
+  makeBox(g, 0.58, 0.52, 0.68, barX, 1.36, barZ - 0.85,
+    M(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.18 }), { cast: true });
+  makeBox(g, 0.46, 0.24, 0.56, barX - 0.05, 1.32, barZ - 0.85, M(0x020617, { roughness: 0.3 }));
+  const iceBucket = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.28, 14), goldMat);
+  iceBucket.position.set(barX, 1.24, barZ + 0.65);
+  const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.38, 10),
+    M(0x14532d, { roughness: 0.2, metalness: 0.3 }));
+  bottle.rotation.z = 0.32;
+  bottle.position.set(barX - 0.04, 1.38, barZ + 0.65);
+  g.add(iceBucket, bottle);
+
+  for (const sz of [barZ - 0.75, barZ + 0.75]) {
+    const sx = barX - 1.1;
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.05, 14), goldMat);
+    base.position.set(sx, 0.025, sz);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.72, 10), goldMat);
+    stem.position.set(sx, 0.38, sz);
+    const footRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.02, 8, 18), goldMat);
+    footRing.rotation.x = Math.PI / 2;
+    footRing.position.set(sx, 0.26, sz);
+    const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.24, 0.1, 16), leather);
+    seat.position.set(sx, 0.77, sz);
+    g.add(base, stem, footRing, seat);
+  }
+
+  // Architectural wood & gold media wall, floating console, and miniature display models
+  makeBox(g, 5.4, 3.1, 0.16, loungeX, 3.2, loungeZ - 5.52, woodTrim, { cast: true });
+  makeBox(g, 5.5, 0.08, 0.2, loungeX, 4.78, loungeZ - 5.52, goldMat);
+  makeBox(g, 5.5, 0.08, 0.2, loungeX, 1.64, loungeZ - 5.52, goldMat);
+  makeBox(g, 4.2, 2.2, 0.1, loungeX, 3.2, loungeZ - 5.4, resolveMat('screen'));
+  makeBox(g, 3.6, 0.12, 0.42, loungeX, 1.72, loungeZ - 5.25, M(0x0f172a, { roughness: 0.25 }), { cast: true });
+  makeBox(g, 1.8, 0.1, 0.12, loungeX, 1.83, loungeZ - 5.18, M(0x1e293b, { metalness: 0.8 }));
+
+  for (const [tx, tColor] of [[loungeX - 1.35, 0xf59e0b], [loungeX + 1.35, 0x38bdf8]]) {
+    makeBox(g, 0.38, 0.06, 0.24, tx, 1.81, loungeZ - 5.22, goldMat);
+    makeBox(g, 0.3, 0.09, 0.15, tx, 1.89, loungeZ - 5.22, M(tColor, { metalness: 0.9, roughness: 0.15 }));
+  }
+
+  // Corner botanical planter & arching gold floor lamp
+  const planterPot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.85, 14), M(0x0f172a, { metalness: 0.85 }));
+  planterPot.position.set(loungeX - 5.0, 0.43, loungeZ - 4.9);
+  const planterBand = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.43, 0.08, 14), goldMat);
+  planterBand.position.set(loungeX - 5.0, 0.78, loungeZ - 4.9);
+  const foliageLow = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 1), M(0x15803d, { roughness: 0.8 }));
+  foliageLow.position.set(loungeX - 5.0, 1.15, loungeZ - 4.9);
+  const foliageHigh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 1), M(0x16a34a, { roughness: 0.75 }));
+  foliageHigh.position.set(loungeX - 4.9, 1.62, loungeZ - 4.8);
+  g.add(planterPot, planterBand, foliageLow, foliageHigh);
+
+  const lampX = loungeX - 5.05, lampZ = loungeZ - 3.6;
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.06, 14), goldMat);
+  lampBase.position.set(lampX, 0.03, lampZ);
+  const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 2.35, 10), goldMat);
+  lampStem.position.set(lampX, 1.2, lampZ);
+  const lampArm = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.2, 8), goldMat);
+  lampArm.rotation.z = -Math.PI / 3;
+  lampArm.position.set(lampX + 0.5, 2.55, lampZ + 0.25);
+  lampArm.rotation.y = -0.45;
+  const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.24, 14),
+    M(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.75 }));
+  lampShade.position.set(lampX + 0.95, 2.72, lampZ + 0.48);
+  g.add(lampBase, lampStem, lampArm, lampShade);
+
+  // Gold VIP stanchions & crimson velvet ropes framing the lounge perimeter
+  const stanchionPairs = [
+    [[loungeX - 5.05, loungeZ + 4.25], [loungeX - 1.55, loungeZ + 4.25]],
+    [[loungeX + 5.05, loungeZ - 5.05], [loungeX + 5.05, loungeZ - 1.25]]
+  ];
+  for (const [[ax, az], [bx, bz]] of stanchionPairs) {
+    for (const [px, pz] of [[ax, az], [bx, bz]]) {
+      const sBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.05, 12), goldMat);
+      sBase.position.set(px, 0.025, pz);
+      const sPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.92, 10), goldMat);
+      sPole.position.set(px, 0.48, pz);
+      const sTop = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), goldMat);
+      sTop.position.set(px, 0.97, pz);
+      g.add(sBase, sPole, sTop);
+    }
+    const rLen = Math.hypot(bx - ax, bz - az);
+    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, rLen, 8), velvetMat);
+    rope.position.set((ax + bx) / 2, 0.84, (az + bz) / 2);
+    rope.rotation.z = Math.PI / 2;
+    rope.rotation.y = -Math.atan2(bz - az, bx - ax);
+    g.add(rope);
+  }
+
+  const vipLight = new THREE.PointLight(0x7dd3fc, 1.8, 14, 2);
+  vipLight.position.set(loungeX, 4.2, loungeZ - 1.5);
+  g.add(vipLight);
+
+  neon(g, 'AURA VIP LOUNGE', loungeX, 4.5, loungeZ - 5.3, '#0b0f19', '#38bdf8', 4.5, 0.5);
+  solid(x + loungeX - 5.5, x + loungeX + 5.5, y, y + 1.5, z + loungeZ - 5.5, z + loungeZ + 5.5, 'vip_lounge', true);
+
+  for (const [px, pz] of [[-12, d / 2 - 3], [12, d / 2 - 3]]) {
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.3, 0.8, 12), M(0x0f172a, { metalness: 0.8 }));
+    pot.position.set(px, 0.4, pz);
+    const plant = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 1), M(0x15803d, { roughness: 0.8 }));
+    plant.position.set(px, 1.1, pz);
+    g.add(pot, plant);
+  }
+
   solid(minX + 0.5, maxX - 0.5, y, 0.3, minZ + 0.5, maxZ - 0.5, 'dealer_floor', true);
-  neon(g, 'AURA EXOTIC MOTORS', 0, 5.5, d / 2 + 0.15, '#090d14', '#f59e0b', 10, 1.4);
+  neon(g, 'AURA EXOTIC MOTORS', 0, 5.8, d / 2 + 0.15, '#090d14', '#f59e0b', 11, 1.5);
 
   zone('AURA EXOTIC MOTORS', minX + 0.5, maxX - 0.5, minZ + 0.5, maxZ - 0.3);
   mapRect(x, z, w, d, '#1e293b', '#f59e0b', true);
-  return { object: g, boxes: S.boxes, anchors: { turntable: [x, y + 0.1, z - 0.4], turntable2: [x + 16, y + 0.1, z - 2] } };
+
+  return {
+    object: g,
+    boxes: S.boxes,
+    anchors: {
+      turntable: [x - 18, y + 0.25, z - 3],
+      turntable2: [x + 18, y + 0.25, z - 3],
+      office: [officeX, y, officeZ],
+      lounge: [loungeX, y, loungeZ],
+      driveExit: [x, y, z + d / 2 + 3]
+    }
+  };
 }
 
 export function buildReserveBank(x, z) {
@@ -391,10 +575,6 @@ export function buildReserveBank(x, z) {
   return { object: g, boxes: S.boxes };
 }
 
-/**
- * Shell + interior fit-out ONLY. Display cases, dumpster, alarm and the [E]/[F]
- * hooks live in worldSystems/armory.js, which consumes the returned record.
- */
 export function buildFirearmsArmory(row) {
   const x = row.at[0], z = row.at[1];
   const w = row.w ?? 20, d = row.d ?? 22, h = row.h ?? 5.2;
@@ -413,7 +593,6 @@ export function buildFirearmsArmory(row) {
   neon(g, 'AURA ARMORY', 0, 4.35, d / 2 + 0.16, '#0b0b0f', '#ef4444', 9.0, 1.25);
   neon(g, 'FIREARMS  •  AMMO  •  MELEE', 0, 3.35, d / 2 + 0.16, '#0b0b0f', '#facc15', 8.0, 0.6);
 
-  // Interior lives in a distance-culled group (adopted by worldStream).
   const inn = new THREE.Group();
   inn.userData.studioName = 'Armory interior';
   g.add(inn);

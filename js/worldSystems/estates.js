@@ -7,7 +7,7 @@
 import { aura, crime, gameState, hooks, player, pushFeed, under } from '../state.js';
 import { sfx } from '../audio.js';
 import { spawnParticles } from '../items.js';
-import { allPlacements, dist2, getPlacement, removeSolidBox } from '../worldKit.js';
+import { allPlacements, dist2, getPlacement, removeSolidBox } from '../worldkit.js';
 
 let gate = null;
 let houses = [];

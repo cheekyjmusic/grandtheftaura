@@ -4,9 +4,19 @@ import {
   CAR_PTS, collidesHorizontally, computeSupportFloor, gameState, hooks, inputState,
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
-import { camera, makeMat, worldRoot } from './engine.js';
+import { camera, worldRoot } from './engine.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
+import {
+  BUS_DEFAULT_SCALE,
+  BUS_SEAT_ANCHORS,
+  DEFAULT_SCALE,
+  buildBusMesh,
+  buildEntryProxyMesh,
+  buildSportsCarMesh
+} from './vehicleModels.js';
+
+export { buildBusMesh, buildSportsCarMesh } from './vehicleModels.js';
 
 export const vehicles = [];
 
@@ -15,9 +25,7 @@ export const GEAR_CAPS_MPH = [36, 0, 39, 66, 95, 125, 154, 180];
 export const BUS_GEAR_CAPS_MPH = [26, 0, 30, 50, 70, 88, 104, 118];
 export const GEAR_RATIO_MULT = [-0.55, 0, 1.0, 0.66, 0.46, 0.34, 0.26, 0.21];
 
-const DEFAULT_SCALE = 1.35;
-const BUS_DEFAULT_SCALE = 1.2;
-export const BUS_SEAT_COUNT = 8;
+export const BUS_SEAT_COUNT = BUS_SEAT_ANCHORS.length;
 
 const STEP_HEIGHT = 0.55;
 const NPC_HIT_RADIUS = 0.5;
@@ -188,8 +196,6 @@ function getVehicleSupportY(x, z, footY, radius) {
   const rawSupport = computeSupportFloor(x, z, footY, radius);
   if (surf === null) return rawSupport;
 
-  // Over water, treat ground within 0.3 units of the water surface as solid (beaches, shallows)
-  // Only fall back to water bed for genuinely deep water
   const bed = waterBedY(x, z, surf);
   if (rawSupport > surf - 0.3) {
     return rawSupport;
@@ -255,7 +261,6 @@ function stepVehicleSinking(v, dt, w) {
   const floorY = (w.surfaceY !== null && deckSupport > w.surfaceY + 0.14) ? deckSupport : bed;
   const seabed = floorY + offset;
 
-  // Brief trapped-air buoyancy on initial splashdown, then steady sink to the seabed
   const sinkAccel = WATER_SINK_GRAVITY * (w.awash && w.t < 0.85 ? 0.32 : 1.0);
   v.vy = Math.max(-WATER_MAX_SINK_SPD, (v.vy || 0) - sinkAccel * dt);
   v.y += v.vy * dt;
@@ -266,7 +271,6 @@ function stepVehicleSinking(v, dt, w) {
     v.vy = 0;
   }
 
-  // Heavy front engine pitches the nose (+Z) downward while sinking, then levels out on the seabed
   const roll = wrapPi(v.roll || 0);
   const restRoll = Math.abs(roll) > ROLL_TIP_START ? (roll >= 0 ? Math.PI : -Math.PI) : 0;
   const targetSinkPitch = onBottom ? 0.05 : (v.isBus || v.isTank ? 0.22 : 0.36);
@@ -291,17 +295,6 @@ function stepVehicleSinking(v, dt, w) {
   }
 }
 
-const BUS_SEAT_ANCHORS = [
-  [-0.62, 1.95, 3.30],    
-  [ 0.66, 1.95, 2.30],        
-  [-0.66, 1.95, 2.30],   
-  [ 0.66, 1.95, 1.20],   
-  [-0.66, 1.95, 1.20],   
-  [ 0.66, 1.95, 0.10],   
-  [-0.66, 1.95, 0.10],   
-  [ 0.66, 1.95, -1.00]   
-];
-
 export function seatCapacity(v) {
   if (!v) return 0;
   if (v.isBus) return BUS_SEAT_COUNT;
@@ -314,14 +307,12 @@ function localPlayerId() {
   return (hooks.mpLocalId && hooks.mpLocalId()) || 'local';
 }
 
-// Scratch vectors: seatLocalPos() is hit every frame in first-person driving and
-// during enter/exit animations, so it fills a caller-supplied (or shared) vector
-// instead of allocating. Callers that KEEP the result must pass their own `out`.
 const _seatTmp = new THREE.Vector3();
 const _eaAnchor = new THREE.Vector3(), _eaSeatW = new THREE.Vector3(), _eaFloorW = new THREE.Vector3(),
   _eaCur = new THREE.Vector3(), _eaTgt = new THREE.Vector3(), _eaLook = new THREE.Vector3(),
   _eaEnd = new THREE.Vector3(), _eaExit = new THREE.Vector3(), _eaMid = new THREE.Vector3(),
   _eaUp = new THREE.Vector3(0, 1, 0), _eaMat = new THREE.Matrix4(), _eaQuat = new THREE.Quaternion();
+
 function seatLocalPos(v, seatIndex, out = _seatTmp) {
   if (v.isBus) {
     const a = BUS_SEAT_ANCHORS[Math.max(0, Math.min(BUS_SEAT_ANCHORS.length - 1, seatIndex))];
@@ -337,7 +328,7 @@ function seatLocalPos(v, seatIndex, out = _seatTmp) {
 }
 
 function seatSideSign(seatIndex, v = null) {
-  if (v && v.isBus) return seatIndex === 0 ? -1 : 1;     
+  if (v && v.isBus) return seatIndex === 0 ? -1 : 1;
   return (seatIndex % 2 === 0) ? -1 : 1;
 }
 
@@ -394,692 +385,6 @@ export function getVehicleSeatInfo(idx) {
   };
 }
 
-function createRemappedTexture(defaultFill) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = `rgb(${defaultFill}, ${defaultFill}, ${defaultFill})`;
-  ctx.fillRect(0, 0, 64, 64);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  return { canvas, tex };
-}
-
-const carBaseRough = createRemappedTexture(56);
-const carClearcoatRough = createRemappedTexture(36);
-const texLoader = new THREE.TextureLoader();
-const carScratchBumpTex = texLoader.load('assets/textures/metal.png', (tex) => {
-  const img = tex.image;
-  if (!img || !img.width || !img.height) return;
-
-  carBaseRough.canvas.width = img.width;
-  carBaseRough.canvas.height = img.height;
-  const rCtx = carBaseRough.canvas.getContext('2d');
-  rCtx.drawImage(img, 0, 0);
-  const rData = rCtx.getImageData(0, 0, img.width, img.height);
-
-  carClearcoatRough.canvas.width = img.width;
-  carClearcoatRough.canvas.height = img.height;
-  const cCtx = carClearcoatRough.canvas.getContext('2d');
-  const cData = cCtx.createImageData(img.width, img.height);
-
-  const rd = rData.data;
-  const cd = cData.data;
-  for (let i = 0; i < rd.length; i += 4) {
-    const lum = (rd[i] + rd[i + 1] + rd[i + 2]) / 3;
-    const t = lum / 255;
-    const baseVal = Math.round(54 + t * 168);
-    rd[i] = baseVal;
-    rd[i + 1] = baseVal;
-    rd[i + 2] = baseVal;
-    const coatVal = Math.round(34 + t * 151);
-    cd[i] = coatVal;
-    cd[i + 1] = coatVal;
-    cd[i + 2] = coatVal;
-    cd[i + 3] = 255;
-  }
-  rCtx.putImageData(rData, 0, 0);
-  cCtx.putImageData(cData, 0, 0);
-  carBaseRough.tex.needsUpdate = true;
-  carClearcoatRough.tex.needsUpdate = true;
-});
-carScratchBumpTex.wrapS = THREE.RepeatWrapping;
-carScratchBumpTex.wrapT = THREE.RepeatWrapping;
-carScratchBumpTex.repeat.set(3, 3);
-
-export function buildSportsCarMesh({
-  name = 'SPORTS CAR',
-  bodyHex = 0xdc2626,
-  accentHex = 0xf8fafc,
-  x = 0,
-  y = 0.12,
-  z = 0,
-  yaw = 0,
-  scale = DEFAULT_SCALE,
-  isCoupe = true,
-  isSupercar = false
-} = {}) {
-  const root = new THREE.Group();
-  root.userData.studioName = name;
-  const carScale = Number.isFinite(scale) && scale > 0.2 ? scale : DEFAULT_SCALE;
-  root.scale.setScalar(carScale);
-  root.position.set(x, Number.isFinite(y) ? y : 0.12, z);
-  root.rotation.order = 'YXZ';
-  root.rotation.y = yaw;
-
-  const chassis = new THREE.Group();
-  chassis.userData.studioName = 'Chassis';
-  root.add(chassis);
-
-  const bodyMat = makeMat(bodyHex, {
-    isCarMetal: true,
-    texType: 'metallicflake',
-    repeatX: 6,
-    repeatY: 6,
-    metalness: isSupercar ? 0.78 : 0.72,
-    roughness: 0.88,
-    clearcoat: isSupercar ? 0.95 : 0.85,
-    clearcoatRoughness: 0.95,
-    envMapIntensity: 1.45,
-    flatShading: false
-  });
-  bodyMat.roughnessMap = carBaseRough.tex;
-  bodyMat.clearcoatRoughnessMap = carClearcoatRough.tex;
-  bodyMat.bumpMap = carScratchBumpTex;
-  bodyMat.bumpScale = 0.01;
-  bodyMat.needsUpdate = true;
-
-  const accentMat = makeMat(accentHex, {
-    isCarMetal: true,
-    metalness: 0.74,
-    roughness: 0.88,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.95,
-    envMapIntensity: 1.45,
-    flatShading: false
-  });
-  accentMat.roughnessMap = carBaseRough.tex;
-  accentMat.clearcoatRoughnessMap = carClearcoatRough.tex;
-  accentMat.bumpMap = carScratchBumpTex;
-  accentMat.bumpScale = 0.009;
-  accentMat.needsUpdate = true;
-
-  const chromeMat = makeMat(0xf8fafc, {
-    texType: 'brushedsteel',
-    metalness: 0.92,
-    roughness: 0.55,
-    envMapIntensity: 1.65,
-    flatShading: false
-  });
-  chromeMat.roughnessMap = carBaseRough.tex;
-  chromeMat.bumpMap = carScratchBumpTex;
-  chromeMat.bumpScale = 0.007;
-  chromeMat.needsUpdate = true;
-
-  const carbonMat = makeMat(0x0f172a, { roughness: 0.45, metalness: 0.35, clearcoat: 0.25, flatShading: false });
-  const glassMat = makeMat(0x38bdf8, {
-    metalness: 0.25,
-    roughness: 0.16,
-    clearcoat: 0.55,
-    envMapIntensity: 0.9,
-    transparent: true,
-    opacity: 0.22,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    flatShading: false
-  });
-
-  const lowerH = isSupercar ? 0.42 : 0.54;
-  const lowerY = isSupercar ? 0.54 : 0.62;
-  const bodyLen = 4.46;
-  const bodyHalfZ = bodyLen / 2;
-  const doorLen = isSupercar ? 1.34 : (isCoupe ? 1.44 : 1.32);
-  const doorFrontZ = isSupercar ? 0.62 : (isCoupe ? 0.54 : 0.72);
-  const doorRearZ = doorFrontZ - doorLen;
-  const doorCenterZ = (doorFrontZ + doorRearZ) * 0.5;
-
-  const frontLen = bodyHalfZ - doorFrontZ;
-  const lowerFront = new THREE.Mesh(new THREE.BoxGeometry(2.04, lowerH, frontLen), bodyMat);
-  lowerFront.userData.studioName = 'Body Front';
-  lowerFront.position.set(0, lowerY, doorFrontZ + frontLen * 0.5);
-  lowerFront.castShadow = true;
-  lowerFront.receiveShadow = true;
-
-  const rearLen = doorRearZ - (-bodyHalfZ);
-  const lowerRear = new THREE.Mesh(new THREE.BoxGeometry(2.04, lowerH, rearLen), bodyMat);
-  lowerRear.userData.studioName = 'Body Rear';
-  lowerRear.position.set(0, lowerY, -bodyHalfZ + rearLen * 0.5);
-  lowerRear.castShadow = true;
-  lowerRear.receiveShadow = true;
-
-  const floorPan = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.14, doorLen), carbonMat);
-  floorPan.position.set(0, lowerY - lowerH / 2 + 0.07, doorCenterZ);
-  floorPan.receiveShadow = true;
-
-  const centerConsole = new THREE.Mesh(new THREE.BoxGeometry(0.28, lowerH * 0.76, doorLen), carbonMat);
-  centerConsole.position.set(0, lowerY - lowerH / 2 + lowerH * 0.38, doorCenterZ);
-
-  const sideSkirtL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 2.7), carbonMat);
-  sideSkirtL.position.set(-1.04, 0.34, 0);
-  const sideSkirtR = sideSkirtL.clone();
-  sideSkirtR.position.x = 1.04;
-
-  const stripeFront = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.02, frontLen - 0.04), accentMat);
-  stripeFront.position.set(0, lowerY + lowerH / 2 + 0.01, doorFrontZ + frontLen * 0.5);
-  const stripeRear = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.02, rearLen - 0.04), accentMat);
-  stripeRear.position.set(0, lowerY + lowerH / 2 + 0.01, -bodyHalfZ + rearLen * 0.5);
-
-  const cabinLen = isSupercar ? 1.85 : (isCoupe ? 2.0 : 2.65);
-  const cabinH = isSupercar ? 0.56 : 0.78;
-  const cabinZ = isSupercar ? -0.10 : (isCoupe ? -0.22 : -0.05);
-  const cabin = new THREE.Group();
-  cabin.userData.studioName = 'Cabin';
-  cabin.position.set(0, lowerY + lowerH / 2 + cabinH / 2 - 0.02, cabinZ);
-
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.09, cabinLen), bodyMat);
-  roof.userData.studioName = 'Cabin roof';
-  roof.position.y = cabinH / 2 - 0.045;
-  roof.castShadow = true;
-  cabin.add(roof);
-
-  const rearQuarterLen = Math.max(0, doorRearZ - (cabinZ - cabinLen / 2 + 0.06));
-  const pillarGeo = new THREE.BoxGeometry(0.11, cabinH - 0.08, 0.11);
-  for (const side of [-1, 1]) {
-    for (const end of [-1, 1]) {
-      const pillar = new THREE.Mesh(pillarGeo, bodyMat);
-      pillar.position.set(side * 0.82, -0.02, end * (cabinLen / 2 - 0.06));
-      pillar.castShadow = true;
-      cabin.add(pillar);
-    }
-    if (rearQuarterLen > 0.05) {
-      const qCenterZ = (doorRearZ + (cabinZ - cabinLen / 2 + 0.06)) * 0.5 - cabinZ;
-      const rearSill = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, rearQuarterLen), bodyMat);
-      rearSill.position.set(side * 0.82, -cabinH / 2 + 0.05, qCenterZ);
-      const rearQuarterGlass = new THREE.Mesh(new THREE.PlaneGeometry(rearQuarterLen, cabinH * 0.64), glassMat);
-      rearQuarterGlass.position.set(side * 0.79, -0.015, qCenterZ);
-      rearQuarterGlass.rotation.y = side * (Math.PI / 2);
-      cabin.add(rearSill, rearQuarterGlass);
-    }
-  }
-
-  const glassFront = new THREE.Mesh(new THREE.PlaneGeometry(1.48, cabinH * 0.74), glassMat);
-  glassFront.position.set(0, -0.015, cabinLen / 2 - 0.035);
-  glassFront.rotation.x = -0.16;
-  const glassRear = new THREE.Mesh(new THREE.PlaneGeometry(1.48, cabinH * 0.68), glassMat);
-  glassRear.position.set(0, -0.015, -cabinLen / 2 + 0.035);
-  glassRear.rotation.y = Math.PI;
-  cabin.add(glassFront, glassRear);
-
-  function buildDoorAssembly(side) {
-    const doorPivot = new THREE.Group();
-    doorPivot.userData.studioName = side < 0 ? 'Left Door' : 'Right Door';
-    doorPivot.position.set(side * 0.96, lowerY, doorFrontZ);
-
-    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.12, lowerH, doorLen), bodyMat);
-    doorPanel.position.set(0, 0, -doorLen * 0.5);
-    doorPanel.castShadow = true;
-    doorPanel.receiveShadow = true;
-
-    const beltTrim = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.045, doorLen), carbonMat);
-    beltTrim.position.set(0, lowerH * 0.5 - 0.01, -doorLen * 0.5);
-
-    const doorGlass = new THREE.Mesh(new THREE.PlaneGeometry(doorLen - 0.12, cabinH * 0.64), glassMat);
-    doorGlass.position.set(side * 0.01, lowerH * 0.5 + cabinH * 0.33, -doorLen * 0.5);
-    doorGlass.rotation.y = side * (Math.PI / 2);
-
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.18), chromeMat);
-    handle.position.set(side * 0.065, lowerH * 0.5 - 0.09, -doorLen + 0.24);
-
-    const mirrorArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.05), carbonMat);
-    mirrorArm.position.set(side * 0.09, lowerH * 0.5 + 0.05, -0.14);
-    const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.075, 0.09), bodyMat);
-    mirrorCap.position.set(side * 0.15, lowerH * 0.5 + 0.07, -0.14);
-
-    doorPivot.add(doorPanel, beltTrim, doorGlass, handle, mirrorArm, mirrorCap);
-    return doorPivot;
-  }
-
-  const doorLeftPivot = buildDoorAssembly(-1);
-  const doorRightPivot = buildDoorAssembly(1);
-
-  const dashboard = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.15, 0.42), carbonMat);
-  dashboard.userData.studioName = 'Dashboard';
-  dashboard.position.set(0, lowerY + lowerH / 2 + 0.08, 0.76);
-
-  const seatBackHeight = isSupercar ? 0.25 : 0.38;
-  const seats = [];
-  for (const side of [-1, 1]) {
-    const seat = new THREE.Group();
-    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.12, 0.52), carbonMat);
-    cushion.position.set(0, 0.83, -0.26);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.48, seatBackHeight, 0.12), carbonMat);
-    back.position.set(0, 0.88 + seatBackHeight / 2, -0.5);
-    seat.add(cushion, back);
-    seat.position.x = side * 0.4;
-    seats.push(seat);
-  }
-
-  if (!isCoupe && !isSupercar) {
-    const bench = new THREE.Group();
-    bench.userData.studioName = 'Rear bench';
-    const cushion = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.12, 0.5), carbonMat);
-    cushion.position.set(0, 0.83, -0.86);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(1.32, seatBackHeight, 0.12), carbonMat);
-    back.position.set(0, 0.88 + seatBackHeight / 2, -1.08);
-    bench.add(cushion, back);
-    seats.push(bench);
-  }
-
-  const steeringPivot = new THREE.Group();
-  steeringPivot.userData.studioName = 'Steering assembly';
-  steeringPivot.position.set(-0.42, cabin.position.y - (isSupercar ? 0.12 : 0.16), 0.54);
-  const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.25, 0.035, 8, 20), carbonMat);
-  steeringWheel.userData.studioName = 'Steering wheel';
-  steeringPivot.add(steeringWheel);
-  const steeringHub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.09, 8), chromeMat);
-  steeringHub.userData.studioName = 'Steering hub';
-  steeringHub.rotation.x = Math.PI / 2;
-  steeringPivot.add(steeringHub);
-  for (let spoke = 0; spoke < 3; spoke++) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.22, 0.035), chromeMat);
-    bar.userData.studioName = `Steering spoke ${spoke + 1}`;
-    bar.rotation.z = spoke * Math.PI * 2 / 3;
-    steeringPivot.add(bar);
-  }
-
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.24, 0.08), carbonMat);
-  grille.position.set(0, 0.52, 2.24);
-  const splitter = new THREE.Mesh(new THREE.BoxGeometry(2.08, 0.07, 0.35), carbonMat);
-  splitter.position.set(0, 0.32, 2.26);
-
-  const hlMat = makeMat(0xfef9c3, { emissive: 0xfef08a, emissiveIntensity: 0.9 });
-  const hlL = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.14, 0.08), hlMat);
-  hlL.position.set(-0.68, 0.66, 2.24);
-  const hlR = hlL.clone();
-  hlR.position.x = 0.68;
-
-  const tlMat = makeMat(0xef4444, { emissive: 0xdc2626, emissiveIntensity: 0.65 });
-  const tlL = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.08), tlMat);
-  tlL.position.set(-0.64, 0.68, -2.24);
-  const tlR = tlL.clone();
-  tlR.position.x = 0.64;
-
-  const diffuser = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.22, 0.14), carbonMat);
-  diffuser.position.set(0, 0.36, -2.23);
-
-  const pipeGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.22, 10);
-  const pipeL = new THREE.Mesh(pipeGeo, chromeMat);
-  pipeL.rotation.x = Math.PI / 2;
-  pipeL.position.set(-0.52, 0.34, -2.28);
-  const pipeR = pipeL.clone();
-  pipeR.position.x = 0.52;
-
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.92 });
-  const flameCoreMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95 });
-  const flameL = new THREE.Group();
-  const fOuterL = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.95, 8), flameMat);
-  fOuterL.rotation.x = -Math.PI / 2;
-  fOuterL.position.z = -0.45;
-  const fInnerL = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.52, 8), flameCoreMat);
-  fInnerL.rotation.x = -Math.PI / 2;
-  fInnerL.position.z = -0.26;
-  flameL.add(fOuterL, fInnerL);
-  flameL.position.set(-0.52, 0.34, -2.35);
-  flameL.visible = false;
-  const flameR = flameL.clone();
-  flameR.position.x = 0.52;
-  flameR.visible = false;
-
-  chassis.add(
-    lowerFront, lowerRear, floorPan, centerConsole,
-    sideSkirtL, sideSkirtR, stripeFront, stripeRear,
-    cabin, doorLeftPivot, doorRightPivot,
-    dashboard, steeringPivot, ...seats,
-    grille, splitter, hlL, hlR, tlL, tlR, diffuser, pipeL, pipeR, flameL, flameR
-  );
-
-  if (isCoupe || isSupercar) {
-    const wingY = isSupercar ? 1.02 : 1.04;
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(isSupercar ? 2.06 : 1.88, 0.07, 0.34), carbonMat);
-    wing.position.set(0, wingY, -2.06);
-    const s1 = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.24, 0.22), carbonMat);
-    s1.position.set(-0.62, wingY - 0.11, -2.06);
-    const s2 = s1.clone();
-    s2.position.x = 0.62;
-    chassis.add(wing, s1, s2);
-  }
-
-  const tireMat = makeMat(0x111827, { roughness: 0.85, flatShading: false });
-  const rimMat = chromeMat;
-  const brakeCaliperMat = makeMat(isSupercar ? 0xef4444 : accentHex, { metalness: 0.55, roughness: 0.32 });
-  const wheelPivots = [];
-  const wheelSpinners = [];
-  [
-    [-0.98, 0.38, 1.38],
-    [0.98, 0.38, 1.38],
-    [-0.98, 0.38, -1.38],
-    [0.98, 0.38, -1.38]
-  ].forEach(([wx, wy, wz], idx) => {
-    const steerPivot = new THREE.Group();
-    steerPivot.userData.studioName = `${idx < 2 ? 'Front' : 'Rear'} ${idx % 2 === 0 ? 'left' : 'right'} wheel`;
-    steerPivot.position.set(wx, wy, wz);
-    const spinGroup = new THREE.Group();
-    const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.28, 18), tireMat);
-    tire.rotation.z = Math.PI / 2;
-    tire.castShadow = true;
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.295, 14), rimMat);
-    rim.rotation.z = Math.PI / 2;
-    const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.12), brakeCaliperMat);
-    caliper.position.set(idx % 2 === 0 ? -0.06 : 0.06, 0.11, -0.09);
-    spinGroup.add(tire, rim, caliper);
-    steerPivot.add(spinGroup);
-    root.add(steerPivot);
-    wheelPivots.push(steerPivot);
-    wheelSpinners.push(spinGroup);
-  });
-
-  return {
-    root, chassis, doorLeftPivot, doorRightPivot, wheelPivots, wheelSpinners, flameL, flameR,
-    windowMaterial: glassMat, steeringPivot, name, isSupercar, isCoupe, isBus: false,
-    carScale, wheelRadius: 0.38,
-    cameraSeat: new THREE.Vector3(-0.38, isSupercar ? 1.02 : 1.30, 0.12),
-    cameraYaw: yaw + Math.PI, cameraPitch: 0.25, cameraLookIdle: 2, lastCameraYaw: yaw
-  };
-}
-
-export function buildBusMesh({
-  name = 'CITY BUS',
-  bodyHex = 0xf59e0b,
-  accentHex = 0x0f172a,
-  x = 0,
-  y = 0.12,
-  z = 0,
-  yaw = 0,
-  scale = BUS_DEFAULT_SCALE
-} = {}) {
-  const root = new THREE.Group();
-  root.userData.studioName = name;
-  const carScale = Number.isFinite(scale) && scale > 0.2 ? scale : BUS_DEFAULT_SCALE;
-  root.scale.setScalar(carScale);
-  root.position.set(x, Number.isFinite(y) ? y : 0.12, z);
-  root.rotation.order = 'YXZ';
-  root.rotation.y = yaw;
-
-  const chassis = new THREE.Group();
-  chassis.userData.studioName = 'Chassis';
-  root.add(chassis);
-
-  const bodyMat = makeMat(bodyHex, {
-    isCarMetal: true,
-    texType: 'metallicflake',
-    repeatX: 8,
-    repeatY: 4,
-    metalness: 0.58,
-    roughness: 0.88,
-    clearcoat: 0.62,
-    clearcoatRoughness: 0.95,
-    envMapIntensity: 1.25,
-    flatShading: false
-  });
-  bodyMat.roughnessMap = carBaseRough.tex;
-  bodyMat.clearcoatRoughnessMap = carClearcoatRough.tex;
-  bodyMat.bumpMap = carScratchBumpTex;
-  bodyMat.bumpScale = 0.012;
-  bodyMat.needsUpdate = true;
-
-  const accentMat = makeMat(accentHex, {
-    isCarMetal: true, metalness: 0.6, roughness: 0.88, clearcoat: 0.5,
-    clearcoatRoughness: 0.95, envMapIntensity: 1.2, flatShading: false
-  });
-  accentMat.roughnessMap = carBaseRough.tex;
-  accentMat.bumpMap = carScratchBumpTex;
-  accentMat.bumpScale = 0.01;
-  accentMat.needsUpdate = true;
-
-  const chromeMat = makeMat(0xf8fafc, {
-    texType: 'brushedsteel', metalness: 0.92, roughness: 0.55,
-    envMapIntensity: 1.6, flatShading: false
-  });
-  const darkMat = makeMat(0x1f2937, { roughness: 0.72, metalness: 0.25, flatShading: false });
-  const floorMat = makeMat(0x334155, { roughness: 0.92, flatShading: false });
-  const seatMat = makeMat(0x1e3a8a, { roughness: 0.8, flatShading: false });
-  const glassMat = makeMat(0x38bdf8, {
-    metalness: 0.25, roughness: 0.16, clearcoat: 0.55, envMapIntensity: 0.9,
-    transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, flatShading: false
-  });
-
-  const halfLen = 4.35;
-  const bodyLen = halfLen * 2;
-
-  const skirt = new THREE.Mesh(new THREE.BoxGeometry(2.36, 0.95, bodyLen), bodyMat);
-  skirt.userData.studioName = 'Body Lower';
-  skirt.position.set(0, 1.05, 0);
-  skirt.castShadow = true;
-  skirt.receiveShadow = true;
-
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(2.38, 0.14, bodyLen + 0.02), accentMat);
-  belt.userData.studioName = 'Belt rail';
-  belt.position.set(0, 1.60, 0);
-
-  const floorPan = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.12, bodyLen - 0.4), floorMat);
-  floorPan.position.set(0, 0.74, 0);
-  floorPan.receiveShadow = true;
-
-  const roofPanel = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.12, bodyLen - 0.04), bodyMat);
-  roofPanel.userData.studioName = 'Roof';
-  roofPanel.position.set(0, 2.86, 0);
-  roofPanel.castShadow = true;
-
-  const roofCap = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.10, bodyLen - 0.4), bodyMat);
-  roofCap.position.set(0, 2.97, 0);
-  roofCap.castShadow = true;
-
-  const acUnit = new THREE.Mesh(new THREE.BoxGeometry(1.30, 0.22, 2.20), darkMat);
-  acUnit.userData.studioName = 'Roof AC unit';
-  acUnit.position.set(0, 3.08, -1.20);
-
-  const frontCap = new THREE.Mesh(new THREE.BoxGeometry(2.34, 1.24, 0.16), bodyMat);
-  frontCap.position.set(0, 2.24, halfLen - 0.05);
-  frontCap.castShadow = true;
-  const rearCap = new THREE.Mesh(new THREE.BoxGeometry(2.34, 1.24, 0.16), bodyMat);
-  rearCap.position.set(0, 2.24, -halfLen + 0.05);
-  rearCap.castShadow = true;
-
-  const windshield = new THREE.Mesh(new THREE.PlaneGeometry(2.02, 1.02), glassMat);
-  windshield.position.set(0, 2.26, halfLen + 0.04);
-  const rearWindow = new THREE.Mesh(new THREE.PlaneGeometry(1.90, 0.92), glassMat);
-  rearWindow.position.set(0, 2.26, -halfLen - 0.04);
-  rearWindow.rotation.y = Math.PI;
-
-  const signMat = makeMat(0xfef3c7, { emissive: 0xfbbf24, emissiveIntensity: 0.85 });
-  const destSign = new THREE.Mesh(new THREE.BoxGeometry(1.60, 0.28, 0.06), signMat);
-  destSign.userData.studioName = 'Destination sign';
-  destSign.position.set(0, 2.76, halfLen + 0.05);
-
-  const sideParts = [];
-  for (const side of [-1, 1]) {
-    const glassStrip = new THREE.Mesh(new THREE.PlaneGeometry(bodyLen - 1.0, 1.02), glassMat);
-    glassStrip.position.set(side * 1.19, 2.24, -0.25);
-    glassStrip.rotation.y = side * (Math.PI / 2);
-    sideParts.push(glassStrip);
-    for (let pz = 3.55; pz >= -4.0; pz -= 1.28) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.10, 1.22, 0.12), bodyMat);
-      pillar.position.set(side * 1.17, 2.24, pz);
-      pillar.castShadow = true;
-      sideParts.push(pillar);
-    }
-    const lowerRail = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.16, bodyLen - 0.2), accentMat);
-    lowerRail.position.set(side * 1.19, 1.70, 0);
-    sideParts.push(lowerRail);
-  }
-
-  function buildBusDoor(side, leafCount) {
-    const pivot = new THREE.Group();
-    pivot.userData.studioName = side < 0 ? 'Driver Door' : 'Passenger Door';
-    pivot.position.set(side * 1.19, 1.55, 3.95);
-    const leafLen = leafCount === 2 ? 0.56 : 0.95;
-    for (let i = 0; i < leafCount; i++) {
-      const zOff = -0.30 - i * (leafLen + 0.04);
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.85, leafLen), bodyMat);
-      panel.position.set(0, 0.35, zOff);
-      panel.castShadow = true;
-      const glass = new THREE.Mesh(new THREE.PlaneGeometry(leafLen - 0.10, 1.05), glassMat);
-      glass.position.set(side * 0.02, 0.62, zOff);
-      glass.rotation.y = side * (Math.PI / 2);
-      pivot.add(panel, glass);
-    }
-    return pivot;
-  }
-  const doorLeftPivot = buildBusDoor(-1, 1);
-  const doorRightPivot = buildBusDoor(1, 2);
-
-  const seats = [];
-  BUS_SEAT_ANCHORS.forEach((a, i) => {
-    const seat = new THREE.Group();
-    seat.userData.studioName = i === 0 ? 'Driver seat' : `Passenger seat ${i}`;
-    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.12, 0.52), seatMat);
-    cushion.position.set(0, 1.20, 0);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.52, 0.12), seatMat);
-    back.position.set(0, 1.50, -0.26);
-    const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.44, 0.16), darkMat);
-    pedestal.position.set(0, 0.98, 0);
-    seat.add(cushion, back, pedestal);
-    seat.position.set(a[0], 0, a[2]);
-    seats.push(seat);
-  });
-
-  const rearBench = new THREE.Mesh(new THREE.BoxGeometry(2.00, 0.14, 0.60), seatMat);
-  rearBench.position.set(0, 1.20, -3.60);
-  const rearBenchBack = new THREE.Mesh(new THREE.BoxGeometry(2.00, 0.52, 0.12), seatMat);
-  rearBenchBack.position.set(0, 1.50, -3.90);
-
-  const poles = [];
-  for (const pz of [2.85, 1.75, 0.65, -0.45]) {
-    for (const px of [-0.34, 0.34]) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.05, 8), chromeMat);
-      pole.position.set(px, 1.80, pz);
-      poles.push(pole);
-    }
-  }
-  const grabRail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 6.4, 8), chromeMat);
-  grabRail.rotation.x = Math.PI / 2;
-  grabRail.position.set(0, 2.72, -0.4);
-
-  const dashboard = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.28, 0.55), darkMat);
-  dashboard.userData.studioName = 'Dashboard';
-  dashboard.position.set(0, 1.62, 4.00);
-
-  const steeringPivot = new THREE.Group();
-  steeringPivot.userData.studioName = 'Steering assembly';
-  steeringPivot.position.set(-0.62, 1.74, 3.82);
-  steeringPivot.rotation.x = -0.85;
-  const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.038, 8, 22), darkMat);
-  steeringWheel.userData.studioName = 'Steering wheel';
-  steeringPivot.add(steeringWheel);
-  const steeringHub = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.10, 8), chromeMat);
-  steeringHub.rotation.x = Math.PI / 2;
-  steeringPivot.add(steeringHub);
-  for (let spoke = 0; spoke < 3; spoke++) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.26, 0.04), chromeMat);
-    bar.rotation.z = spoke * Math.PI * 2 / 3;
-    steeringPivot.add(bar);
-  }
-
-  const hlMat = makeMat(0xfef9c3, { emissive: 0xfef08a, emissiveIntensity: 0.9 });
-  const tlMat = makeMat(0xef4444, { emissive: 0xdc2626, emissiveIntensity: 0.65 });
-  const amberMat = makeMat(0xf59e0b, { emissive: 0xf59e0b, emissiveIntensity: 0.6 });
-  const lamps = [];
-  for (const side of [-1, 1]) {
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.24, 0.10), hlMat);
-    hl.position.set(side * 0.76, 0.98, halfLen + 0.04);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.10), tlMat);
-    tl.position.set(side * 0.92, 1.18, -halfLen - 0.04);
-    const indicator = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.14, 0.08), amberMat);
-    indicator.position.set(side * 1.06, 0.98, halfLen + 0.04);
-    const mirrorArm = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.05, 0.05), darkMat);
-    mirrorArm.position.set(side * 1.34, 2.52, halfLen - 0.18);
-    const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.34, 0.16), darkMat);
-    mirrorCap.position.set(side * 1.50, 2.42, halfLen - 0.18);
-    lamps.push(hl, tl, indicator, mirrorArm, mirrorCap);
-  }
-  const bumperF = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.30, 0.24), darkMat);
-  bumperF.position.set(0, 0.66, halfLen + 0.10);
-  const bumperR = bumperF.clone();
-  bumperR.position.z = -halfLen - 0.10;
-
-  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.26, 10), chromeMat);
-  exhaust.rotation.x = Math.PI / 2;
-  exhaust.position.set(-0.70, 0.46, -halfLen - 0.14);
-
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9 });
-  const flameCoreMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92 });
-  const flameL = new THREE.Group();
-  const fOuter = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.62, 8), flameMat);
-  fOuter.rotation.x = -Math.PI / 2;
-  fOuter.position.z = -0.30;
-  const fInner = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.34, 8), flameCoreMat);
-  fInner.rotation.x = -Math.PI / 2;
-  fInner.position.z = -0.17;
-  flameL.add(fOuter, fInner);
-  flameL.position.set(-0.70, 0.46, -halfLen - 0.22);
-  flameL.visible = false;
-  const flameR = flameL.clone();
-  flameR.position.x = 0.70;
-  flameR.visible = false;
-
-  chassis.add(
-    skirt, belt, floorPan, roofPanel, roofCap, acUnit,
-    frontCap, rearCap, windshield, rearWindow, destSign,
-    ...sideParts, doorLeftPivot, doorRightPivot,
-    ...seats, rearBench, rearBenchBack, ...poles, grabRail,
-    dashboard, steeringPivot, ...lamps, bumperF, bumperR, exhaust, flameL, flameR
-  );
-
-  const tireMat = makeMat(0x111827, { roughness: 0.88, flatShading: false });
-  const wheelPivots = [];
-  const wheelSpinners = [];
-  const R = 0.52;
-  [
-    [-1.02, R, 3.05, 0.34],
-    [1.02, R, 3.05, 0.34],
-    [-1.22, R, -2.55, 0.30],
-    [1.22, R, -2.55, 0.30],
-    [-0.88, R, -2.55, 0.30],
-    [0.88, R, -2.55, 0.30]
-  ].forEach(([wx, wy, wz, width], idx) => {
-    const pivot = new THREE.Group();
-    pivot.userData.studioName = `${idx < 2 ? 'Front' : 'Rear'} wheel ${idx}`;
-    pivot.position.set(wx, wy, wz);
-    const spinGroup = new THREE.Group();
-    const tire = new THREE.Mesh(new THREE.CylinderGeometry(R, R, width, 18), tireMat);
-    tire.rotation.z = Math.PI / 2;
-    tire.castShadow = true;
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.58, R * 0.58, width + 0.02, 14), chromeMat);
-    rim.rotation.z = Math.PI / 2;
-    spinGroup.add(tire, rim);
-    pivot.add(spinGroup);
-    root.add(pivot);
-    wheelPivots.push(pivot);
-    wheelSpinners.push(spinGroup);
-
-    const arch = new THREE.Mesh(new THREE.BoxGeometry(width + 0.14, 0.14, R * 2.3), darkMat);
-    arch.position.set(wx, R + 0.52, wz);
-    chassis.add(arch);
-  });
-
-  return {
-    root, chassis, doorLeftPivot, doorRightPivot, wheelPivots, wheelSpinners, flameL, flameR,
-    windowMaterial: glassMat, steeringPivot, name,
-    isSupercar: false, isCoupe: false, isBus: true,
-    carScale, wheelRadius: R,
-    cameraSeat: new THREE.Vector3(BUS_SEAT_ANCHORS[0][0], BUS_SEAT_ANCHORS[0][1], BUS_SEAT_ANCHORS[0][2]),
-    cameraYaw: yaw + Math.PI, cameraPitch: 0.25, cameraLookIdle: 2, lastCameraYaw: yaw
-  };
-}
-
 function createVehicleRecord(cfg, parts, spawnY) {
   const { name, x, z, yaw } = cfg;
   const carObj = {
@@ -1101,7 +406,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
     speed: 0,
     velX: 0,
     velZ: 0,
-    gearIndex: 2,      
+    gearIndex: 2,
     rpm: 900,
     steerAngle: 0,
     pitchAngle: 0,
@@ -1176,45 +481,6 @@ export function resetVehicles() {
   }
   vehicles.length = 0;
   carCollisionCooldowns.clear();
-}
-
-function buildEntryProxyMesh() {
-  const pp = levelData?.params?.player || {};
-  const toHex = (c, d) => (c === undefined || c === null || c === '')
-    ? d
-    : (typeof c === 'number' ? c : new THREE.Color(c).getHex());
-  const shirtMat = makeMat(toHex(pp.bodyColor, 0x1e293b));
-  const pantsMat = makeMat(toHex(pp.accentColor, 0x0f172a));
-  const skinMat = makeMat(0xe2a87e);
-
-  const rig = new THREE.Group();
-  const hip = new THREE.Group();
-  hip.position.y = 0.88;
-  rig.add(hip);
-
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.54, 0.22), shirtMat);
-  torso.position.y = 0.27;
-  torso.castShadow = true;
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.27, 0.25), skinMat);
-  head.position.y = 0.70;
-  head.castShadow = true;
-  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.09, 0.27), pantsMat);
-  hair.position.y = 0.82;
-
-  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.46, 0.11), shirtMat);
-  armL.position.set(-0.30, 0.28, 0.04);
-  armL.rotation.x = -0.35;
-  const armR = armL.clone();
-  armR.position.x = 0.30;
-
-  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.70, 0.14), pantsMat);
-  legL.position.set(-0.12, -0.35, 0);
-  legL.castShadow = true;
-  const legR = legL.clone();
-  legR.position.x = 0.12;
-
-  hip.add(torso, head, hair, armL, armR, legL, legR);
-  return { rig, hip, legL, legR };
 }
 
 function disposeEntryProxy(anim) {
@@ -1950,7 +1216,6 @@ export function stepVehicleDriving(dt, elapsed) {
   const water = updateVehicleWater(v, dt);
   const engineDead = water.floodLatch;
   const roofDown = roofDownFactor(v) > 0.35;
-  // Vehicles cannot drive on or through deep water
   const driveEnabled = !water.active && !roofDown;
 
   const animLock = Boolean(v.entryAnim);
@@ -1986,11 +1251,11 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   let onLimiter = false;
-  if (gIdx === 1) {  
+  if (gIdx === 1) {
     if (throttleInput) v.rpm = Math.min(7900, v.rpm + 6400 * dt);
     else v.rpm = Math.max(880, v.rpm - 4400 * dt);
     v.speed *= Math.max(0, 1 - 0.45 * dt);
-  } else if (gIdx === 0) {  
+  } else if (gIdx === 0) {
     const targetRpm = 900 + (Math.abs(v.speed) / Math.max(1, gearCapMps)) * 6600;
     v.rpm += (targetRpm - v.rpm) * Math.min(1, dt * 10);
     if (throttleInput && driveEnabled) {
@@ -1998,7 +1263,7 @@ export function stepVehicleDriving(dt, elapsed) {
     } else {
       v.speed *= Math.max(0, 1 - 1.5 * dt);
     }
-  } else {    
+  } else {
     const speedRatio = Math.max(0, v.speed / Math.max(1, gearCapMps));
     const rawRpm = 900 + speedRatio * 6950;
     v.rpm += (Math.min(8000, rawRpm) - v.rpm) * Math.min(1, dt * 11);
@@ -2137,7 +1402,6 @@ export function stepVehicleDriving(dt, elapsed) {
       v.y = groundY;
     }
 
-    // Shallow shoreline splash when wheels roll through water's edge before full submersion
     const shallowSurf = waterSurfaceY(nextX, nextZ);
     if (shallowSurf !== null && v.y < shallowSurf + 0.12 && Math.abs(v.speed) > 1.2 && Math.random() < dt * 14) {
       spawnParticles(nextX, shallowSurf + 0.05, nextZ, 0x7dd3fc, 2, 2.8);

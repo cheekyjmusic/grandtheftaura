@@ -109,7 +109,6 @@ sunLight.shadow.mapSize.height = 1024;
 sunLight.shadow.camera.near = 10;
 sunLight.shadow.camera.far = 280;
 
-// 70 m half-extent: ~40% fewer shadow casters than 90 and ~30% more texels per metre.
 export const sb = 70;
 sunLight.shadow.camera.left = -sb;
 sunLight.shadow.camera.right = sb;
@@ -432,21 +431,18 @@ export function buildTexture(type) {
   if (type === 'asphalt') {
     ctx.fillStyle = '#1e2430';
     ctx.fillRect(0, 0, 128, 128);
-    // Base noise
     for (let i = 0; i < 1200; i++) {
       const v = 25 + Math.floor(Math.random() * 40);
       const isGlint = Math.random() > 0.97;
       ctx.fillStyle = isGlint ? '#d0d8e0' : `rgb(${v},${v + 3},${v + 8})`;
       ctx.fillRect(Math.random() * 128, Math.random() * 128, isGlint ? 1 : 2, isGlint ? 1 : 2);
     }
-    // Larger aggregate stones
     for (let i = 0; i < 80; i++) {
       const v = 45 + Math.floor(Math.random() * 25);
       const size = 2 + Math.floor(Math.random() * 3);
       ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
       ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
     }
-    // Subtle tire wear lines
     ctx.strokeStyle = 'rgba(60,70,85,0.15)';
     ctx.lineWidth = 1;
     for (let i = 0; i < 6; i++) {
@@ -502,24 +498,20 @@ export function buildTexture(type) {
   } else if (type === 'concrete') {
     ctx.fillStyle = '#8a9ab0';
     ctx.fillRect(0, 0, 128, 128);
-    // Fine aggregate
     for (let i = 0; i < 800; i++) {
       const v = 120 + Math.floor(Math.random() * 40);
       ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
       ctx.fillRect(Math.random() * 128, Math.random() * 128, 1, 1);
     }
-    // Larger stones
     for (let i = 0; i < 60; i++) {
       const v = 100 + Math.floor(Math.random() * 30);
       const size = 2 + Math.floor(Math.random() * 2);
       ctx.fillStyle = `rgb(${v},${v},${v + 2})`;
       ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
     }
-    // Control joints
     ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
     ctx.fillRect(0, 62, 128, 2);
     ctx.fillRect(62, 0, 2, 128);
-    // Subtle staining
     for (let i = 0; i < 30; i++) {
       ctx.fillStyle = `rgba(${80 + Math.random() * 30},${70 + Math.random() * 25},${60 + Math.random() * 20},0.08)`;
       const x = Math.random() * 128;
@@ -662,10 +654,6 @@ export function buildTexture(type) {
   return tex;
 }
 
-/**
- * Extra procedural surfaces (Tokyo / Japan palette). Light, low-contrast bases so
- * the material colour tints them rather than being swamped by them.
- */
 function buildExtraTexture(type, ctx) {
   const R = Math.random;
   const fill = (col) => { ctx.fillStyle = col; ctx.fillRect(0, 0, 128, 128); };
@@ -795,7 +783,6 @@ const PROC_TEXTURE_TYPES = [
   'asphalt', 'sidewalk', 'cobblestone', 'marble', 'granite', 'concrete',
   'diamondplate', 'brushedsteel', 'corrugated', 'fabric', 'water', 'sand',
   'redrock', 'metallicflake', 'grass', 'siding', 'shingles', 'brick', 'wood',
-  // Japan / Tokyo surfaces
   'tile', 'crosswalk', 'tactile', 'metal', 'kawara', 'hiwada', 'thatch', 'tatami',
   'shoji', 'plaster', 'earth', 'namako', 'stone', 'gravel', 'dirt', 'rubber',
   'bamboo', 'roofing'
@@ -1057,9 +1044,6 @@ export const uLight = new THREE.PointLight(0xffe2b0, 22, 18, 2);
 uLight.visible = false;
 scene.add(uLight);
 
-// Resident one-shot flash light (explosions). Adding/removing a light at runtime
-// changes the scene light count and recompiles every lit material, so this one
-// lives in the scene permanently at intensity 0 and is only ever re-aimed/pulsed.
 export const fxFlashLight = new THREE.PointLight(0xff7b1c, 0, 140, 2);
 fxFlashLight.userData.baseIntensity = 950;
 scene.add(fxFlashLight);

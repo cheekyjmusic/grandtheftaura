@@ -11,15 +11,22 @@ import { enterVehicle, vehicles } from './vehicles.js';
 import {
   SKINS,
   HAIRS,
-  buildNpcMeshLegacy,
+  SKIN_TONES,
+  HAIR_COLORS,
+  HAIRSTYLES,
+  OUTFIT_PRESETS,
+  buildCharacterRig,
+  buildPlayerRigMesh,
+  createFirstPersonArm,
+  buildHairMesh,
+  createRandomCharacterParams,
+  makeClothMat,
+  makeSkinMat,
+  disposeCharacterRig,
   buildSleepZzzGroup,
   makeFace,
   setFaceMood,
   addHair,
-  buildNpcMeshRaw,
-  buildNpcMesh,
-  attachDriverToVehicle,
-  buildCopMesh,
   buildCopCarMesh,
   buildDrivableCruiser,
   ratG,
@@ -31,20 +38,27 @@ import {
   cachedStd,
   sharedSphereGeo,
   sharedCylGeo
-} from './npcmodels.js';
+} from './characterModels.js';
 
 export {
   SKINS,
   HAIRS,
-  buildNpcMeshLegacy,
+  SKIN_TONES,
+  HAIR_COLORS,
+  HAIRSTYLES,
+  OUTFIT_PRESETS,
+  buildCharacterRig,
+  buildPlayerRigMesh,
+  createFirstPersonArm,
+  buildHairMesh,
+  createRandomCharacterParams,
+  makeClothMat,
+  makeSkinMat,
+  disposeCharacterRig,
   buildSleepZzzGroup,
   makeFace,
   setFaceMood,
   addHair,
-  buildNpcMeshRaw,
-  buildNpcMesh,
-  attachDriverToVehicle,
-  buildCopMesh,
   buildCopCarMesh,
   buildDrivableCruiser,
   ratG,
@@ -61,6 +75,165 @@ export {
 function hash01(n) {
   const v = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return v - Math.floor(v);
+}
+
+const SKIN_LIST = Object.values(SKIN_TONES);
+const HAIR_LIST = [
+  HAIR_COLORS.black, HAIR_COLORS.darkBrown, HAIR_COLORS.brown, HAIR_COLORS.chestnut,
+  HAIR_COLORS.auburn, HAIR_COLORS.ginger, HAIR_COLORS.blonde, HAIR_COLORS.platinum
+];
+const SENIOR_HAIR = [HAIR_COLORS.gray, HAIR_COLORS.silver, HAIR_COLORS.white];
+const ADULT_STYLES = HAIRSTYLES.filter((s) => s !== 'none');
+
+const ROLE_OUTFITS = [
+  [/TELLER|ANALYST/, { topStyle: 'suit', bottomStyle: 'pants', shoeStyle: 'dress', glasses: true }],
+  [/GUARD|TSA OFFICER/, { topStyle: 'cop', bottomStyle: 'pants', shoeStyle: 'boots', hat: 'police_hat' }],
+  [/VENDOR/, { topStyle: 'tshirt', bottomStyle: 'pants', shoeStyle: 'sneakers', hat: 'cap' }],
+  [/DOCKWORKER|CREW|BAGGAGE|MARSHAL|ATTENDANT/, { topStyle: 'tshirt', bottomStyle: 'cargo', shoeStyle: 'boots', hat: 'cap' }],
+  [/JOGGER/, { topStyle: 'tank', bottomStyle: 'shorts', shoeStyle: 'sneakers' }],
+  [/LIFEGUARD|SURF|BEACH|PIER|SUNBATHER|SANDCASTLE/, { topStyle: 'tank', bottomStyle: 'shorts', shoeStyle: 'sandals' }],
+  [/SKIER|SKI BANDIT/, { topStyle: 'jacket', bottomStyle: 'pants', shoeStyle: 'boots', hat: 'beanie' }],
+  [/RANGER|POACHER/, { topStyle: 'jacket', bottomStyle: 'cargo', shoeStyle: 'boots' }]
+];
+
+function inferCharacterAppearance(npc = {}, overrides = {}) {
+  const seed = Number.isFinite(npc.id)
+    ? npc.id + 1
+    : Math.abs(Math.round((npc.x || 0) * 13 + (npc.z || 0) * 29)) + 7;
+  const pick = (arr, salt) => arr[Math.floor(hash01(seed * 17.3 + salt) * arr.length)];
+
+  const rawAge = overrides.age ?? npc.age ?? 'adult';
+  const age = rawAge === 'elder' ? 'senior' : rawAge;
+  const nameUpper = String(npc.name || '').toUpperCase();
+  const aggro = npc.aggro || 'passive';
+  const roleMatch = ROLE_OUTFITS.find(([rx]) => rx.test(nameUpper))?.[1] || {};
+
+  const hairstyle = overrides.hairstyle ?? npc.hairstyle ?? (
+    npc.crackhead ? 'spiky'
+      : age === 'child' ? pick(['short', 'parted', 'curly', 'afro', 'bob', 'ponytail', 'spiky'], 3.7)
+      : age === 'senior' ? pick(['short', 'parted', 'none', 'bun', 'bob', 'curly'], 3.7)
+      : (npc.clanId || aggro === 'thug') ? pick(['fade', 'buzz', 'short', 'spiky', 'mohawk', 'ponytail', 'afro'], 3.7)
+      : pick(ADULT_STYLES, 3.7)
+  );
+
+  const defaultOutfit = npc.crackhead
+    ? { topStyle: 'hoodie', bottomStyle: 'sweatpants', shoeStyle: 'sneakers', build: 'slim' }
+    : (npc.clanId || aggro === 'thug')
+    ? { topStyle: pick(['hoodie', 'jacket'], 4.3), bottomStyle: pick(['cargo', 'pants'], 4.7), shoeStyle: 'sneakers' }
+    : age === 'child'
+    ? { topStyle: 'tshirt', bottomStyle: pick(['shorts', 'pants'], 4.7), shoeStyle: 'sneakers' }
+    : age === 'senior'
+    ? { topStyle: 'longsleeve', bottomStyle: pick(['pants', 'skirt'], 4.7), shoeStyle: 'dress' }
+    : {
+        topStyle: pick(['tshirt', 'longsleeve', 'hoodie', 'jacket'], 4.3),
+        bottomStyle: pick(['pants', 'cargo', 'shorts', 'sweatpants'], 4.7),
+        shoeStyle: pick(['sneakers', 'boots', 'dress'], 5.1)
+      };
+
+  const baseHeight = age === 'child' ? 1.24 : age === 'teen' ? 1.62 : age === 'senior' ? 1.67 : 1.75;
+
+  return {
+    age,
+    height: overrides.height ?? npc.height ?? Number((baseHeight + (hash01(seed * 13.9) - 0.5) * 0.14).toFixed(2)),
+    build: overrides.build ?? npc.build ?? defaultOutfit.build ?? (
+      (aggro === 'fighter' || npc.clanId) ? pick(['average', 'athletic', 'heavy'], 6.1)
+        : age === 'child' ? 'average'
+        : pick(['slim', 'average', 'athletic', 'heavy'], 6.1)
+    ),
+    skinColor: overrides.skinColor ?? overrides.skin ?? npc.skinColor ?? npc.skin ?? pick(SKIN_LIST, 1.1),
+    hairColor: overrides.hairColor ?? overrides.hair ?? npc.hairColor ?? npc.hair ?? pick(age === 'senior' ? SENIOR_HAIR : HAIR_LIST, 2.3),
+    hairstyle,
+    topStyle: overrides.topStyle ?? npc.topStyle ?? roleMatch.topStyle ?? defaultOutfit.topStyle,
+    bottomStyle: overrides.bottomStyle ?? npc.bottomStyle ?? roleMatch.bottomStyle ?? defaultOutfit.bottomStyle,
+    shoeStyle: overrides.shoeStyle ?? npc.shoeStyle ?? roleMatch.shoeStyle ?? defaultOutfit.shoeStyle,
+    hat: overrides.hat ?? npc.hat ?? roleMatch.hat ?? 'none',
+    glasses: overrides.glasses ?? npc.glasses ?? roleMatch.glasses ?? (
+      age === 'senior' ? hash01(seed * 15.1) < 0.42 : hash01(seed * 15.1) < 0.12
+    ),
+    visible: true
+  };
+}
+
+export function buildNpcMeshRaw(shirt, pants, bandana, npc = {}) {
+  const rig = buildCharacterRig({
+    ...inferCharacterAppearance(npc),
+    bodyColor: shirt ?? npc.shirt ?? 0x1e293b,
+    accentColor: pants ?? npc.pants ?? 0x0f172a,
+    cuffColor: npc.cuffColor ?? shirt ?? npc.shirt ?? 0x334155,
+    undershirtColor: npc.undershirtColor ?? 0xf8fafc,
+    visible: true
+  });
+
+  const bandColor = bandana ?? npc.bandana;
+  if (bandColor != null && rig.head) {
+    const mat = makeClothMat(bandColor);
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.114, 0.103, 0.075, 12), mat);
+    wrap.position.set(0, 0.056, 0.008);
+    wrap.castShadow = true;
+    const knot = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.035), mat);
+    knot.position.set(0, 0.056, -0.106);
+    rig.head.add(wrap, knot);
+  }
+  return rig.tpRig;
+}
+
+export function buildNpcMesh(shirtOrParams = 0x1e293b, pants = 0x0f172a, bandana = null, opts = {}) {
+  if (shirtOrParams && typeof shirtOrParams === 'object') {
+    const p = shirtOrParams;
+    return buildNpcMeshRaw(p.bodyColor ?? p.shirt ?? 0x1e293b, p.accentColor ?? p.pants ?? 0x0f172a, p.bandana ?? null, p);
+  }
+  return buildNpcMeshRaw(shirtOrParams, pants, bandana, opts);
+}
+
+export function buildNpcMeshLegacy(shirt, pants, bandana, opts = {}) {
+  return buildNpcMeshRaw(shirt, pants, bandana, opts);
+}
+
+export function buildCopMesh(seed = 0) {
+  const s = (Number.isFinite(seed) ? seed : 0) + 1;
+  const pick = (arr, salt) => arr[Math.floor(hash01(s * 19.7 + salt) * arr.length)];
+  const rig = buildCharacterRig({
+    outfit: 'cop',
+    age: 'adult',
+    height: Number((1.75 + (hash01(s * 11.3) - 0.5) * 0.1).toFixed(2)),
+    build: pick(['average', 'athletic', 'heavy'], 2.1),
+    skinColor: pick(SKIN_LIST, 3.3),
+    hairColor: pick(HAIR_LIST, 4.7),
+    hairstyle: pick(['buzz', 'fade', 'short', 'parted'], 5.9),
+    glasses: hash01(s * 7.7) < 0.18 ? 'sunglasses' : false,
+    visible: true
+  });
+
+  if (rig.elbowR) {
+    const gunMat = cachedStd(0x18181b, { roughness: 0.35, metalness: 0.75 });
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.085, 0.042), gunMat);
+    grip.position.set(0, -0.28, 0.03);
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.036, 0.15), gunMat);
+    barrel.position.set(0, -0.32, 0.08);
+    rig.elbowR.add(grip, barrel);
+  }
+  return rig.tpRig;
+}
+
+export function attachDriverToVehicle(vehicleGroup, opts = {}) {
+  const isCop = Boolean(opts.isCop || opts.police);
+  const rig = buildCharacterRig(
+    isCop
+      ? { outfit: 'cop', age: 'adult', skinColor: opts.skinColor ?? SKIN_TONES.warm, hairColor: opts.hairColor ?? HAIR_COLORS.darkBrown, glasses: 'sunglasses', visible: true, ...opts }
+      : { ...inferCharacterAppearance(opts, opts), bodyColor: opts.bodyColor ?? opts.shirt ?? 0x1e293b, accentColor: opts.accentColor ?? opts.pants ?? 0x0f172a, visible: true }
+  );
+
+  rig.hip.position.y = 0.52;
+  rig.legL.rotation.x = rig.legR.rotation.x = -1.35;
+  rig.kneeL.rotation.x = rig.kneeR.rotation.x = 1.35;
+  rig.armL.rotation.set(-0.95, 0, -0.18);
+  rig.armR.rotation.set(-0.95, 0, 0.18);
+  rig.elbowL.rotation.x = rig.elbowR.rotation.x = -0.35;
+
+  const off = opts.offset || { x: -0.36, y: 0.22, z: 0.12 };
+  rig.tpRig.position.set(off.x, off.y, off.z);
+  if (vehicleGroup?.add) vehicleGroup.add(rig.tpRig);
+  return rig.tpRig;
 }
 
 export const CLAN_DEFS = {
@@ -80,7 +253,7 @@ export const CLAN_DEFS = {
     shirt: 0xb91c1c,
     pants: 0x18181b,
     bandana: 0xfacc15,
-    inTurf: (x, z) => (x >= 22 && x <= 126 && z >= 22 && z <= 78) || (x >= 175 && z >= -120 && z <= 210)
+    inTurf: (x, z) => (x >= 22 && x <= 126 && z >= 22 && z <= 78) || (x >= 175 && x >= -120 && z <= 210)
   },
   iron_jackals: {
     id: 'iron_jackals',
@@ -152,6 +325,14 @@ NPC_ROSTER.forEach((def, idx) => {
     age: def.age || 'adult',
     skin: def.skin,
     hair: def.hair,
+    hairstyle: def.hairstyle,
+    topStyle: def.topStyle,
+    bottomStyle: def.bottomStyle,
+    shoeStyle: def.shoeStyle,
+    hat: def.hat,
+    glasses: def.glasses,
+    height: def.height,
+    build: def.build,
     sewer: !!def.sewer,
     crackhead: !!def.crackhead,
     begTimer: 2 + hash01(idx) * 4,
@@ -397,8 +578,12 @@ export function updateNPCs(dt, elapsed) {
       npc.mesh.rotation.z = 0;
       u.legL.rotation.x = 0.08;
       u.legR.rotation.x = -0.06;
+      if (u.kneeL) u.kneeL.rotation.x = 0.12;
+      if (u.kneeR) u.kneeR.rotation.x = 0.16;
       u.armL.rotation.x = 0.15;
       u.armR.rotation.x = -0.15;
+      if (u.elbowL) u.elbowL.rotation.x = -0.15;
+      if (u.elbowR) u.elbowR.rotation.x = -0.15;
       if (npc.isKnockedElder && u.head) {
         u.head.rotation.y = Math.sin(elapsed * 11.0 + npc.id) * 0.52;
         u.head.rotation.z = Math.cos(elapsed * 7.0 + npc.id) * 0.15;
@@ -415,6 +600,10 @@ export function updateNPCs(dt, elapsed) {
         npc.hp = npc.maxHp;
         npc.mesh.rotation.x = 0;
         npc.mesh.position.y = groundY;
+        if (u.kneeL) u.kneeL.rotation.x = 0;
+        if (u.kneeR) u.kneeR.rotation.x = 0;
+        if (u.elbowL) u.elbowL.rotation.x = 0;
+        if (u.elbowR) u.elbowR.rotation.x = 0;
         if (u.head) { u.head.rotation.y = 0; u.head.rotation.z = 0; }
         if (npc.sleepZGroup) {
           worldRoot.remove(npc.sleepZGroup);
@@ -593,27 +782,39 @@ export function updateNPCs(dt, elapsed) {
       const sw = Math.sin(npc.walkCycle) * (moveSpeed > 3.5 ? 0.78 : 0.52);
       u.legL.rotation.x = sw;
       u.legR.rotation.x = -sw;
+      if (u.kneeL) u.kneeL.rotation.x = Math.max(0, -sw * 0.55);
+      if (u.kneeR) u.kneeR.rotation.x = Math.max(0, sw * 0.55);
       if (npc.punchTimer <= 0) {
         if (npc.hostile) {
           u.armL.rotation.x = -1.25; u.armL.rotation.z = 0.38;
           u.armR.rotation.x = -1.25; u.armR.rotation.z = -0.38;
+          if (u.elbowL) u.elbowL.rotation.x = -0.45;
+          if (u.elbowR) u.elbowR.rotation.x = -0.45;
           u.torso.rotation.y = Math.sin(elapsed * 7.0 + npc.id) * 0.18;
         } else {
           u.armL.rotation.x = -sw * 0.75; u.armR.rotation.x = sw * 0.75;
           u.armL.rotation.z = 0; u.armR.rotation.z = 0; u.torso.rotation.y = 0;
+          if (u.elbowL) u.elbowL.rotation.x = -0.18;
+          if (u.elbowR) u.elbowR.rotation.x = -0.18;
         }
       }
     } else {
       u.legL.rotation.x = 0;
       u.legR.rotation.x = 0;
+      if (u.kneeL) u.kneeL.rotation.x = 0;
+      if (u.kneeR) u.kneeR.rotation.x = 0;
       if (npc.punchTimer <= 0) {
         if (npc.hostile) {
           u.armL.rotation.x = -1.25; u.armL.rotation.z = 0.38;
           u.armR.rotation.x = -1.25; u.armR.rotation.z = -0.38;
+          if (u.elbowL) u.elbowL.rotation.x = -0.45;
+          if (u.elbowR) u.elbowR.rotation.x = -0.45;
           u.torso.rotation.y = Math.sin(elapsed * 7.0 + npc.id) * 0.18;
         } else {
           u.armL.rotation.x = 0; u.armR.rotation.x = 0;
           u.armL.rotation.z = 0; u.armR.rotation.z = 0; u.torso.rotation.y = 0;
+          if (u.elbowL) u.elbowL.rotation.x = -0.06;
+          if (u.elbowR) u.elbowR.rotation.x = -0.06;
         }
       }
     }
@@ -624,10 +825,12 @@ export function updateNPCs(dt, elapsed) {
       if (npc.punchSide === 0) {
         u.armR.rotation.x = -1.45 * swingArc;
         u.armR.rotation.z = -0.65 * swingArc;
+        if (u.elbowR) u.elbowR.rotation.x = -0.55 * swingArc;
         u.torso.rotation.y = 0.42 * swingArc;
       } else {
         u.armL.rotation.x = -1.45 * swingArc;
         u.armL.rotation.z = 0.65 * swingArc;
+        if (u.elbowL) u.elbowL.rotation.x = -0.55 * swingArc;
         u.torso.rotation.y = -0.42 * swingArc;
       }
     }
@@ -1288,6 +1491,13 @@ export function copFrame(dt, t) {
     c.mesh.position.set(c.x, copGround + Math.abs(Math.sin(t * 9 + c.x)) * 0.04 * (want > 0), c.z);
     c.mesh.rotation.y = Math.atan2(dx, dz);
     const u = c.mesh.userData;
+    const legSw = want > 0 ? Math.sin(t * 9 + c.x) * 0.62 : 0;
+    if (u && u.legL && u.legR) {
+      u.legL.rotation.x = legSw;
+      u.legR.rotation.x = -legSw;
+      if (u.kneeL) u.kneeL.rotation.x = Math.max(0, -legSw * 0.55);
+      if (u.kneeR) u.kneeR.rotation.x = Math.max(0, legSw * 0.55);
+    }
     if (u && u.armR && u.armL) {
       if (d < 28 && !pu && s > 0 && !isSearching) {
         const dy = (py + 1.1) - (c.mesh.position.y + 1.4);
@@ -1296,16 +1506,20 @@ export function copFrame(dt, t) {
         u.armR.rotation.x = -Math.PI / 2 + pitchAngle;
         u.armR.rotation.y = 0;
         u.armR.rotation.z = -0.08;
+        if (u.elbowR) u.elbowR.rotation.x = -0.18;
         u.armL.rotation.order = 'YXZ';
         u.armL.rotation.x = -1.1 + pitchAngle * 0.5;
         u.armL.rotation.y = 0.25;
         u.armL.rotation.z = 0.35;
+        if (u.elbowL) u.elbowL.rotation.x = -0.35;
       } else {
         const sw = want > 0 ? Math.sin(t * 8 + c.x) * 0.5 : 0;
         u.armR.rotation.order = 'XYZ';
         u.armR.rotation.x = -sw; u.armR.rotation.y = 0; u.armR.rotation.z = 0;
         u.armL.rotation.order = 'XYZ';
         u.armL.rotation.x = sw; u.armL.rotation.y = 0; u.armL.rotation.z = 0;
+        if (u.elbowR) u.elbowR.rotation.x = want > 0 ? -0.18 : -0.06;
+        if (u.elbowL) u.elbowL.rotation.x = want > 0 ? -0.18 : -0.06;
       }
     }
     c.shoot -= dt;
@@ -1468,15 +1682,10 @@ export function ratFrame(dt, t) {
   }
 }
 
-// ============================================================================
-// SOUTHERN FOREST WILDLIFE (BEARS & DEER HERDS)
-// ============================================================================
-
 export const bears = [];
 export const deer = [];
 export const deerHerds = [];
 
-// Southern forest area with elevation changes (south of the main map)
 const SOUTHERN_FOREST_BOUNDS = { minX: -200, maxX: 200, minZ: -400, maxZ: -150 };
 const BEAR_ZONE = { minX: -150, maxX: 150, minZ: -380, maxZ: -200, minH: 2.0, maxH: 18.0 };
 const DEER_ZONE = { minX: -180, maxX: 180, minZ: -390, maxZ: -180, minH: 0.5, maxH: 12.0 };
@@ -1505,21 +1714,11 @@ function terrainSlopeGradient(x, z, step = 1.2) {
 
 function isSouthernForestExcluded(x, z, h = terrainH(x, z)) {
   if (!Number.isFinite(h)) return true;
-
-  // Ocean water exclusion (southern coast)
   if (h <= 0.3) return true;
-
-  // Steep cliff exclusion (too steep for animals)
   if (terrainSlopeGradient(x, z, 1.5) > 0.65) return true;
-
-  // Main roads / paths through southern forest
-  // Southern highway (roughly x: -200 to 200, z: -280)
   if (Math.abs(z + 280) < 8 && x > -200 && x < 200) return true;
-
-  // Ranger station area (if any structures exist)
   const rsx = x - 0, rsz = z + 220;
   if (rsx * rsx + rsz * rsz < 20 * 20) return true;
-
   return false;
 }
 
@@ -1589,7 +1788,6 @@ function animateQuadruped(animal, moveSpeed, dt, elapsed) {
     const amp = bounding ? (isBear ? 0.72 : 0.88) : (isBear ? 0.44 : 0.52);
 
     if (bounding) {
-      // Gallop / bound gait
       const fSw = Math.sin(animal.walkCycle) * amp;
       const bSw = Math.sin(animal.walkCycle - 0.85) * amp * 1.05;
       u.legFL.rotation.x = fSw;
@@ -1599,7 +1797,6 @@ function animateQuadruped(animal, moveSpeed, dt, elapsed) {
       animal.bounceY = Math.max(0, Math.sin(animal.walkCycle * 2)) * (isBear ? 0.07 : 0.14);
       if (u.hip) u.hip.rotation.z = Math.sin(animal.walkCycle) * 0.04;
     } else {
-      // Diagonal quadruped walk
       const sw = Math.sin(animal.walkCycle) * amp;
       u.legFL.rotation.x = sw;
       u.legBR.rotation.x = sw;
@@ -1618,7 +1815,6 @@ function animateQuadruped(animal, moveSpeed, dt, elapsed) {
     if (u.hip) u.hip.rotation.z += (0 - u.hip.rotation.z) * relax;
   }
 
-  // Neck, head & tail secondary animation
   let targetNeckX = 0;
   let targetHeadX = 0;
   let targetHeadY = 0;
@@ -1640,10 +1836,9 @@ function animateQuadruped(animal, moveSpeed, dt, elapsed) {
       targetHeadY = Math.sin(elapsed * 0.9 + animal.id * 1.7) * 0.18;
     }
   } else {
-    // Deer
     if (animal.state === 'flee') {
       targetNeckX = -0.14;
-      targetTailX = 1.15; // Raised white flag tail when spooked
+      targetTailX = 1.15;
     } else if (animal.state === 'graze') {
       targetNeckX = 0.92;
       targetHeadX = 0.32 + Math.sin(elapsed * 6.5 + animal.id) * 0.08;
@@ -1666,11 +1861,11 @@ function animateQuadruped(animal, moveSpeed, dt, elapsed) {
 }
 
 let _wildlifeInitialized = false;
+export function prewarmWildlife() { ensureWildlifeInit(); }
 function ensureWildlifeInit() {
   if (_wildlifeInitialized) return;
   _wildlifeInitialized = true;
 
-  // 1. Spawn 5 solitary / widely spaced bears in southern forest hills
   const bearVariants = ['grizzly', 'black', 'grizzly', 'black', 'grizzly'];
   const TARGET_BEARS = 5;
   let attempts = 0;
@@ -1682,7 +1877,6 @@ function ensureWildlifeInit() {
     if (!Number.isFinite(h) || h < BEAR_ZONE.minH || h > BEAR_ZONE.maxH) continue;
     if (wildlifeBlocked(rx, rz, 0.9)) continue;
 
-    // Enforce wide territorial spacing (>= 60 units between bears)
     let tooClose = false;
     for (let i = 0; i < bears.length; i++) {
       const dx = bears[i].homeX - rx, dz = bears[i].homeZ - rz;
@@ -1731,7 +1925,6 @@ function ensureWildlifeInit() {
     });
   }
 
-  // 2. Spawn 6 deer herds (each 2–4 deer) in southern forest clearings & gentle slopes
   const TARGET_HERDS = 6;
   let herdAttempts = 0;
   while (deerHerds.length < TARGET_HERDS && herdAttempts < 1600) {
@@ -1741,11 +1934,8 @@ function ensureWildlifeInit() {
     const h = terrainH(hx, hz);
     if (!Number.isFinite(h) || h < DEER_ZONE.minH || h > DEER_ZONE.maxH) continue;
     if (wildlifeBlocked(hx, hz, 0.65)) continue;
-
-    // Avoid steep cliffs via nearby terrainH slope gradient check
     if (terrainSlopeGradient(hx, hz, 1.5) > 0.5) continue;
 
-    // Space herds out across the meadows (>= 45 units apart)
     let herdTooClose = false;
     for (let i = 0; i < deerHerds.length; i++) {
       const dx = deerHerds[i].homeX - hx, dz = deerHerds[i].homeZ - hz;
@@ -1754,7 +1944,7 @@ function ensureWildlifeInit() {
     if (herdTooClose) continue;
 
     const herdIdx = deerHerds.length;
-    const herdSize = 2 + Math.floor(hash01(herdIdx * 11.3 + 5.9) * 3); // 2 to 4 deer
+    const herdSize = 2 + Math.floor(hash01(herdIdx * 11.3 + 5.9) * 3);
     const herd = {
       id: herdIdx,
       homeX: hx,
@@ -1819,27 +2009,19 @@ function ensureWildlifeInit() {
   }
 }
 
-// Carcass collection system
 export const carcasses = [];
 
 function createCarcass(animal) {
-  // Create a ragdoll-like carcass mesh (simplified - just the body lying down)
   const carcassGroup = new THREE.Group();
-  
-  // Use the animal's existing mesh geometry but positioned as a carcass
   if (animal.mesh) {
-    // Clone the mesh for the carcass
     const carcassMesh = animal.mesh.clone();
     carcassGroup.add(carcassMesh);
-    
-    // Position lying on side
     carcassGroup.rotation.x = -Math.PI / 2;
     carcassGroup.rotation.z = (Math.random() - 0.5) * 0.5;
   }
-  
   carcassGroup.position.set(animal.x, animal.y + 0.1, animal.z);
   worldRoot.add(carcassGroup);
-  
+
   const carcass = {
     id: animal.id,
     kind: animal.kind,
@@ -1849,9 +2031,8 @@ function createCarcass(animal) {
     z: animal.z,
     mesh: carcassGroup,
     collected: false,
-    despawnTimer: 300 // 5 minutes before despawn
+    despawnTimer: 300
   };
-  
   carcasses.push(carcass);
   return carcass;
 }
@@ -1863,7 +2044,6 @@ function despawnAnimal(animal) {
     animal.mesh = null;
   }
   if (animal.carcass) {
-    // Remove carcass if it exists
     const idx = carcasses.indexOf(animal.carcass);
     if (idx !== -1) {
       worldRoot.remove(animal.carcass.mesh);
@@ -1877,7 +2057,6 @@ function despawnAnimal(animal) {
 
 function steerAnimalStep(animal, targetYaw, speed, dt, minH, maxH, maxSlope = 0.95) {
   if (speed <= 0) return false;
-  // Smooth turn toward targetYaw
   let dy = targetYaw - animal.yaw;
   dy = Math.atan2(Math.sin(dy), Math.cos(dy));
   const turnRate = speed > 4.5 ? 5.2 : 3.0;
@@ -1898,7 +2077,6 @@ function steerAnimalStep(animal, targetYaw, speed, dt, minH, maxH, maxSlope = 0.
     animal.z = nz;
     return true;
   }
-  // Boxed in: turn around gradually
   animal.yaw += Math.PI * 0.5 * dt;
   return false;
 }
@@ -1914,7 +2092,7 @@ function damageWildlife(animal, amount, knockYaw) {
     animal.ignoreCool = 0;
     if (animal.hp <= 0) {
       animal.state = 'dead';
-      animal.deadTimer = 2.0; // Brief moment before carcass creation
+      animal.deadTimer = 2.0;
       animal.extraRoll = Math.PI / 2;
       pushFeed(`${animal.name} WAS TAKEN DOWN!`, 'border-l-amber-400');
     } else {
@@ -1925,7 +2103,7 @@ function damageWildlife(animal, amount, knockYaw) {
   } else if (animal.kind === 'deer') {
     if (animal.hp <= 0) {
       animal.state = 'dead';
-      animal.deadTimer = 2.0; // Brief moment before carcass creation
+      animal.deadTimer = 2.0;
       animal.extraRoll = Math.PI / 2;
       pushFeed(`${animal.name} COLLAPSED!`, 'border-l-amber-400');
     }
@@ -1949,7 +2127,6 @@ export function updateWildlife(dt, elapsed) {
   const targets = fillTargets('all');
   const localTgt = targets[0];
 
-  // Track local player movement speed accurately for bear stealth/agitation checks
   if (localTgt) {
     if (_lastTrackPlayerX !== null && dt > 0.0001) {
       const moved = Math.hypot(localTgt.x - _lastTrackPlayerX, localTgt.z - _lastTrackPlayerZ);
@@ -1960,7 +2137,6 @@ export function updateWildlife(dt, elapsed) {
     _lastTrackPlayerZ = localTgt.z;
   }
 
-  // Update carcass despawn timers
   for (let i = carcasses.length - 1; i >= 0; i--) {
     const c = carcasses[i];
     c.despawnTimer -= dt;
@@ -1971,12 +2147,8 @@ export function updateWildlife(dt, elapsed) {
     }
   }
 
-  // ============================================================================
-  // PIGEONS - City ambient birds
-  // ============================================================================
   updatePigeons(dt, elapsed);
 
-  // Handle player melee & hotdog projectile hits against wildlife
   const meleeActive = player.attackTimer > 0 && !player._wildlifeHit
     && (1 - player.attackTimer / player.attackDuration) >= 0.35;
   const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
@@ -1984,12 +2156,10 @@ export function updateWildlife(dt, elapsed) {
 
   if (player.attackTimer <= 0) player._wildlifeHit = false;
 
-  // --- 1. UPDATE DEER HERDS ---
   for (let hi = 0; hi < deerHerds.length; hi++) {
     const herd = deerHerds[hi];
     if (herd.spookTimer > 0) herd.spookTimer -= dt;
 
-    // Periodically pick a new meadow grazing spot near herd home
     herd.wanderTimer -= dt;
     if (herd.wanderTimer <= 0 && herd.spookTimer <= 0) {
       herd.wanderTimer = 7 + Math.random() * 7;
@@ -2013,7 +2183,6 @@ export function updateWildlife(dt, elapsed) {
     const d = deer[i];
     const { tgt, dist: distToPlayer } = nearestTo(d.x, d.z);
 
-    // Streaming spawn / despawn
     if (!d.spawned && distToPlayer < SPAWN_DIST) {
       d.y = terrainH(d.x, d.z);
       if (!Number.isFinite(d.y)) d.y = 2.0;
@@ -2029,23 +2198,18 @@ export function updateWildlife(dt, elapsed) {
     if (d.state === 'dead') {
       d.deadTimer -= dt;
       if (d.spawned) alignAnimalToTerrain(d, dt);
-      
-      // Create carcass when deadTimer reaches 0
+
       if (d.deadTimer <= 0 && !d.carcass) {
-        // Remove the living mesh
         if (d.mesh) {
           worldRoot.remove(d.mesh);
           freeGeo(d.mesh);
           d.mesh = null;
         }
-        // Create carcass
         d.carcass = createCarcass(d);
         d.spawned = false;
       }
-      
-      // Respawn logic after carcass is collected or despawned
+
       if (d.carcass && (d.carcass.collected || d.carcass.despawnTimer <= 0)) {
-        // Respawn deer cleanly at herd meadow
         d.state = 'graze';
         d.hp = d.maxHp;
         d.extraPitch = 0;
@@ -2055,11 +2219,9 @@ export function updateWildlife(dt, elapsed) {
         d.y = terrainH(d.x, d.z);
         d.carcass = null;
       }
-      // Dead animals do nothing else - no movement, no fleeing
       continue;
     }
 
-    // Check melee/projectile hits on spawned deer
     if (d.spawned) {
       if (meleeActive && distToPlayer < 2.6 && Math.abs(player.y - d.y) < 2.2) {
         const dx = d.x - player.x, dz = d.z - player.z;
@@ -2082,7 +2244,6 @@ export function updateWildlife(dt, elapsed) {
 
     if (!d.spawned) continue;
 
-    // Threat detection: Player or Bear within 22 units
     let threatDist = Infinity;
     let threatX = 0, threatZ = 0;
 
@@ -2124,7 +2285,6 @@ export function updateWildlife(dt, elapsed) {
       const awayZ = d.z - (threatDist < 22.0 ? threatZ : herd.threatZ);
       let fleeYaw = Math.atan2(awayX, awayZ);
 
-      // Keep fleeing herd loosely aligned and pulled gently back if straying too far from meadow
       const hdx = herd.homeX - d.x, hdz = herd.homeZ - d.z;
       const homeDist = Math.hypot(hdx, hdz);
       if (homeDist > 55) {
@@ -2145,12 +2305,10 @@ export function updateWildlife(dt, elapsed) {
         herd.anchorZ = d.z;
       }
     } else {
-      // Loose herd cohesion + grazing behavior
       const toAnchorX = herd.anchorX - d.x;
       const toAnchorZ = herd.anchorZ - d.z;
       const distAnchor = Math.hypot(toAnchorX, toAnchorZ);
 
-      // Soft separation from nearby herd members so they don't overlap
       let sepX = 0, sepZ = 0;
       for (let m = 0; m < herd.members.length; m++) {
         const mate = herd.members[m];
@@ -2202,12 +2360,10 @@ export function updateWildlife(dt, elapsed) {
 
   updateCarcassPrompt();
 
-  // --- 2. UPDATE BEARS ---
   for (let i = 0; i < bears.length; i++) {
     const b = bears[i];
     const { tgt, dist: distToPlayer } = nearestTo(b.x, b.z);
 
-    // Streaming spawn / despawn
     if (!b.spawned && distToPlayer < SPAWN_DIST) {
       b.y = terrainH(b.x, b.z);
       if (!Number.isFinite(b.y)) b.y = 8.0;
@@ -2223,21 +2379,17 @@ export function updateWildlife(dt, elapsed) {
     if (b.state === 'dead') {
       b.deadTimer -= dt;
       if (b.spawned) alignAnimalToTerrain(b, dt);
-      
-      // Create carcass when deadTimer reaches 0 (transition from death animation to carcass)
+
       if (b.deadTimer <= 0 && !b.carcass) {
-        // Remove the living mesh
         if (b.mesh) {
           worldRoot.remove(b.mesh);
           freeGeo(b.mesh);
           b.mesh = null;
         }
-        // Create carcass
         b.carcass = createCarcass(b);
-        b.spawned = false; // Mark as not spawned (carcass is separate)
+        b.spawned = false;
       }
-      
-      // Respawn logic after carcass is collected or despawned
+
       if (b.carcass && (b.carcass.collected || b.carcass.despawnTimer <= 0)) {
         b.state = 'roam';
         b.hp = b.maxHp;
@@ -2249,11 +2401,9 @@ export function updateWildlife(dt, elapsed) {
         b.y = terrainH(b.x, b.z);
         b.carcass = null;
       }
-      // Dead animals do nothing else - no movement, no attacks
       continue;
     }
 
-    // Check melee/projectile hits on spawned bear (always provokes bear)
     if (b.spawned) {
       if (meleeActive && distToPlayer < 2.8 && Math.abs(player.y - b.y) < 2.4) {
         const dx = b.x - player.x, dz = b.z - player.z;
@@ -2288,7 +2438,6 @@ export function updateWildlife(dt, elapsed) {
 
     const homeDist = Math.hypot(b.x - b.homeX, b.z - b.homeZ);
 
-    // Leash back to home territory if pulled too far (> 66 units)
     if (homeDist > 66 && b.state !== 'leash') {
       b.state = 'leash';
       b.agitation = 0;
@@ -2298,7 +2447,6 @@ export function updateWildlife(dt, elapsed) {
       }
     }
 
-    // Player encounter & stealth/agitation evaluation (within 18 units)
     const playerInRange = !meteorDrop.active && distToPlayer < 18.0 && Math.abs(tgt.y - b.y) < 5.5;
     if (playerInRange && b.state !== 'leash') {
       const crouched = !!tgt.crouching;
@@ -2306,11 +2454,9 @@ export function updateWildlife(dt, elapsed) {
       const airPunching = tgt.local && player.attackTimer > 0;
 
       if (airPunching) {
-        // Swinging punches in the air rapidly agitates the bear
         b.agitation = Math.min(1.0, b.agitation + dt * 1.45);
         b.ignoreCool = 0;
       } else if (crouched && pSpeed < 0.45) {
-        // Crouched & staying still: bear calms down and ignores you
         b.agitation = Math.max(0, b.agitation - dt * 0.45);
         if (b.state === 'warn' && b.agitation <= 0.08) {
           b.state = 'roam';
@@ -2320,11 +2466,9 @@ export function updateWildlife(dt, elapsed) {
           }
         }
       } else if (crouched) {
-        // Crouched but moving around a lot
         const moveAg = Math.max(0, (pSpeed - 0.5) * 0.22) + (distToPlayer < 6.5 ? 0.18 : 0);
         b.agitation = Math.min(1.0, b.agitation + moveAg * dt);
       } else {
-        // Standing upright / walking / sprinting inside 18 units
         const closeFactor = distToPlayer < 8.5 ? 0.45 : 0.22;
         const motionFactor = pSpeed * 0.16;
         b.agitation = Math.min(1.0, b.agitation + (closeFactor + motionFactor) * dt);
@@ -2378,7 +2522,6 @@ export function updateWildlife(dt, elapsed) {
       }
 
     } else if (b.state === 'warn') {
-      // Stand ground, face player, growl/huff
       const dx = tgt.x - b.x, dz = tgt.z - b.z;
       const wantYaw = Math.atan2(dx, dz);
       let dy = wantYaw - b.yaw;
@@ -2399,7 +2542,6 @@ export function updateWildlife(dt, elapsed) {
           moveSpeed = 6.1;
           steerAnimalStep(b, huntYaw, moveSpeed, dt, 1.0, BEAR_ZONE.maxH);
         } else {
-          // Caught the deer — take it down and eat
           target.state = 'dead';
           target.deadTimer = 45 + Math.random() * 25;
           target.extraRoll = Math.PI / 2;
@@ -2424,10 +2566,8 @@ export function updateWildlife(dt, elapsed) {
       }
 
     } else {
-      // Slow solitary territory patrol roaming
       b.agitation = Math.max(0, b.agitation - dt * 0.25);
 
-      // Occasionally decide to hunt a nearby deer
       if (b.huntCooldown <= 0 && (!playerInRange || b.ignoreCool > 0)) {
         let bestDeer = null, bestD = 36.0;
         for (let di = 0; di < deer.length; di++) {
@@ -2476,7 +2616,6 @@ export function updateWildlife(dt, elapsed) {
   }
 }
 
-// Carcass collection interaction
 let _carcassPromptBound = false;
 let _carcassPromptEl = null;
 function bindCarcassPrompt() {
@@ -2488,8 +2627,7 @@ function bindCarcassPrompt() {
     if (tag && /INPUT|TEXTAREA|SELECT/.test(tag)) return;
     if (gameState.screen !== 'playing') return;
     if (gameState.inCar || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
-    
-    // Find nearest carcass within interaction range
+
     let best = null, bestDist = 2.5 * 2.5;
     for (const c of carcasses) {
       if (c.collected) continue;
@@ -2500,7 +2638,7 @@ function bindCarcassPrompt() {
         best = c;
       }
     }
-    
+
     if (best) {
       e.preventDefault();
       e.stopPropagation();
@@ -2515,7 +2653,7 @@ function updateCarcassPrompt() {
     if (_carcassPromptEl) _carcassPromptEl.style.display = 'none';
     return;
   }
-  
+
   let best = null, bestDist = 3.5 * 3.5;
   for (const c of carcasses) {
     if (c.collected) continue;
@@ -2526,7 +2664,7 @@ function updateCarcassPrompt() {
       best = c;
     }
   }
-  
+
   if (best) {
     if (!_carcassPromptEl) {
       _carcassPromptEl = document.createElement('div');
@@ -2544,55 +2682,39 @@ function updateCarcassPrompt() {
 function collectCarcass(carcass) {
   if (carcass.collected) return;
   carcass.collected = true;
-  
-  // Give loot based on animal type
+
   if (carcass.kind === 'bear') {
-    // 4x meat + bear hide
     addLeftItemToBag('bear_meat', 4);
     addLeftItemToBag('bear_hide', 1);
     pushFeed('COLLECTED: 4x BEAR MEAT, 1x BEAR HIDE', 'border-l-emerald-400');
   } else if (carcass.kind === 'deer') {
-    // 2x meat + deer hide
     addLeftItemToBag('deer_meat', 2);
     addLeftItemToBag('deer_hide', 1);
     pushFeed('COLLECTED: 2x DEER MEAT, 1x DEER HIDE', 'border-l-emerald-400');
   }
-  
+
   sfx.pickup();
   flashEdge('rgba(16, 185, 129, 0.35)');
   hooks.updateHUD();
-  
-  // Remove carcass mesh
+
   worldRoot.remove(carcass.mesh);
   freeGeo(carcass.mesh);
   const idx = carcasses.indexOf(carcass);
   if (idx !== -1) carcasses.splice(idx, 1);
-  
+
   hooks.mpWorldEvent({ t: 'carcass_collected', kind: carcass.kind });
 }
 
 Object.assign(hooks, { damageNpc, collectCarcass });
 
-// Export pigeons for potential external access
-hooks.pigeons = pigeons;
-
-// ============================================================================
-// PIGEON SYSTEM - Ambient city birds
-// ============================================================================
-
 export const pigeons = [];
+hooks.pigeons = pigeons;
 const PIGEON_SPAWN_ZONES = [
-  // Downtown / Plaza area
   { minX: -100, maxX: 100, minZ: -100, maxZ: 50, count: 8 },
-  // Harbor / Boardwalk
   { minX: -150, maxX: 150, minZ: 350, maxZ: 500, count: 6 },
-  // West Bank / Financial district
   { minX: -220, maxX: -100, minZ: 450, maxZ: 680, count: 5 },
-  // Airport perimeter
   { minX: 180, maxX: 450, minZ: 480, maxZ: 700, count: 4 },
-  // Industrial / Docks
   { minX: -250, maxX: -130, minZ: 450, maxZ: 680, count: 4 },
-  // Race track / Stadium
   { minX: -120, maxX: 50, minZ: 720, maxZ: 850, count: 3 }
 ];
 
@@ -2605,10 +2727,10 @@ function ensurePigeonsInit() {
     for (let i = 0; i < zone.count; i++) {
       const x = zone.minX + Math.random() * (zone.maxX - zone.minX);
       const z = zone.minZ + Math.random() * (zone.maxZ - zone.minZ);
-      const y = terrainH(x, z) + 8 + Math.random() * 12; // Flying height
-      
+      const y = terrainH(x, z) + 8 + Math.random() * 12;
+
       if (!Number.isFinite(y)) continue;
-      
+
       pigeons.push({
         id: pigeons.length,
         x, y, z,
@@ -2617,7 +2739,7 @@ function ensurePigeonsInit() {
         homeY: y,
         yaw: Math.random() * Math.PI * 2,
         pitch: (Math.random() - 0.5) * 0.3,
-        state: 'circle', // 'circle', 'land', 'peck', 'takeoff'
+        state: 'circle',
         stateTimer: Math.random() * 10,
         circleRadius: 15 + Math.random() * 25,
         circleCenterX: x,
@@ -2636,71 +2758,64 @@ function ensurePigeonsInit() {
 
 function buildPigeonMesh() {
   const group = new THREE.Group();
-  
-  // Body
+
   const bodyMat = cachedStd(0x888888, { roughness: 0.7, metalness: 0.05 });
   const body = new THREE.Mesh(sharedSphereGeo(0.12, 6, 5), bodyMat);
   body.scale.set(1.2, 0.8, 1.5);
   body.position.y = 0.05;
   body.castShadow = true;
   group.add(body);
-  
-  // Head
+
   const head = new THREE.Mesh(sharedSphereGeo(0.06, 5, 4), bodyMat);
   head.position.set(0, 0.08, 0.14);
   group.add(head);
-  
-  // Beak
+
   const beakMat = cachedStd(0xccaa66, { roughness: 0.6 });
   const beak = new THREE.Mesh(sharedCylGeo(0.015, 0.005, 0.05, 5), beakMat);
   beak.rotation.x = -Math.PI / 2;
   beak.position.set(0, 0.06, 0.19);
   group.add(beak);
-  
-  // Eyes
+
   const eyeMat = cachedStd(0x111111, { roughness: 0.2 });
   for (const side of [-1, 1]) {
     const eye = new THREE.Mesh(sharedSphereGeo(0.012, 4, 3), eyeMat);
     eye.position.set(side * 0.025, 0.095, 0.16);
     group.add(eye);
   }
-  
-  // Wings (animated)
+
   const wingMat = cachedStd(0x666666, { roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide });
   const wingGeo = new THREE.PlaneGeometry(0.35, 0.12);
-  wingGeo.translate(0.2, 0, 0); // Pivot at body
-  
+  wingGeo.translate(0.2, 0, 0);
+
   const wingL = new THREE.Mesh(wingGeo, wingMat);
   wingL.position.set(-0.1, 0.05, 0);
   wingL.rotation.y = Math.PI / 2;
   group.add(wingL);
-  
+
   const wingR = new THREE.Mesh(wingGeo, wingMat);
   wingR.position.set(0.1, 0.05, 0);
   wingR.rotation.y = -Math.PI / 2;
   group.add(wingR);
-  
-  // Tail
+
   const tail = new THREE.Mesh(sharedCylGeo(0.05, 0.01, 0.08, 5), bodyMat);
   tail.rotation.x = Math.PI / 2;
   tail.position.set(0, 0.02, -0.14);
   group.add(tail);
-  
+
   group.userData = { wingL, wingR, body, head, tail };
   return group;
 }
 
 function updatePigeons(dt, elapsed) {
   ensurePigeonsInit();
-  
+
   const targets = fillTargets('all');
   const localTgt = targets[0];
-  
+
   for (let i = 0; i < pigeons.length; i++) {
     const p = pigeons[i];
     const distToPlayer = localTgt ? Math.hypot(p.x - localTgt.x, p.z - localTgt.z) : Infinity;
-    
-    // Streaming spawn/despawn
+
     if (!p.spawned && distToPlayer < 140) {
       p.mesh = buildPigeonMesh();
       p.mesh.position.set(p.x, p.y, p.z);
@@ -2715,33 +2830,29 @@ function updatePigeons(dt, elapsed) {
       p.spawned = false;
       continue;
     }
-    
+
     if (!p.spawned) continue;
-    
-    // Animate wings
+
     p.wingPhase += dt * 18;
     const wingFlap = Math.sin(p.wingPhase) * 0.8;
     if (p.mesh && p.mesh.userData.wingL) {
       p.mesh.userData.wingL.rotation.x = wingFlap;
       p.mesh.userData.wingR.rotation.x = -wingFlap;
     }
-    
-    // State machine
+
     p.stateTimer -= dt;
-    
+
     if (p.state === 'circle') {
-      // Circle around home position
       p.circleAngle += dt * (0.4 + Math.random() * 0.2);
       const targetX = p.circleCenterX + Math.cos(p.circleAngle) * p.circleRadius;
       const targetZ = p.circleCenterZ + Math.sin(p.circleAngle) * p.circleRadius;
       const targetY = p.homeY + Math.sin(elapsed * 0.7 + p.id) * 2;
-      
-      // Smooth movement toward circle point
+
       const dx = targetX - p.x;
       const dz = targetZ - p.z;
       const dy = targetY - p.y;
       const dist = Math.hypot(dx, dz);
-      
+
       if (dist > 0.5) {
         p.yaw = Math.atan2(dx, dz);
         p.pitch = Math.atan2(-dy, dist) * 0.5;
@@ -2750,10 +2861,8 @@ function updatePigeons(dt, elapsed) {
         p.z += Math.cos(p.yaw) * speed * dt;
         p.y += dy * dt * 2;
       }
-      
-      // Occasionally decide to land
+
       if (p.stateTimer <= 0 && Math.random() < 0.02) {
-        // Find a flat spot nearby to land
         for (let tries = 0; tries < 5; tries++) {
           const ang = Math.random() * Math.PI * 2;
           const rad = 5 + Math.random() * 15;
@@ -2769,16 +2878,15 @@ function updatePigeons(dt, elapsed) {
             break;
           }
         }
-        if (p.state === 'circle') p.stateTimer = 5 + Math.random() * 10; // Couldn't find spot, keep circling
+        if (p.state === 'circle') p.stateTimer = 5 + Math.random() * 10;
       }
-      
+
     } else if (p.state === 'land') {
-      // Descend to landing spot
       const dx = p.landTargetX - p.x;
       const dz = p.landTargetZ - p.z;
       const dy = p.landTargetY - p.y;
       const dist = Math.hypot(dx, dz);
-      
+
       if (dist > 0.3 || Math.abs(dy) > 0.2) {
         p.yaw = Math.atan2(dx, dz);
         p.pitch = Math.atan2(-dy, Math.max(0.1, dist));
@@ -2787,20 +2895,17 @@ function updatePigeons(dt, elapsed) {
         p.z += Math.cos(p.yaw) * speed * dt;
         p.y += dy * dt * 3;
       } else {
-        // Landed
         p.state = 'peck';
         p.stateTimer = 4 + Math.random() * 6;
         p.pitch = 0;
         p.y = p.landTargetY;
       }
-      
+
     } else if (p.state === 'peck') {
-      // Peck at ground, look around
       p.y = p.landTargetY;
       p.yaw += (Math.random() - 0.5) * dt * 2;
       p.mesh.userData.head.rotation.y = Math.sin(elapsed * 3 + p.id) * 0.5;
-      
-      // Spook if player gets too close
+
       if (distToPlayer < 4 && localTgt && !localTgt.crouching) {
         p.state = 'takeoff';
         p.stateTimer = 2;
@@ -2808,15 +2913,14 @@ function updatePigeons(dt, elapsed) {
         p.state = 'takeoff';
         p.stateTimer = 2;
       }
-      
+
     } else if (p.state === 'takeoff') {
-      // Fly up and away
       p.y += dt * 8;
       p.pitch = -0.5;
       const speed = 10;
       p.x += Math.sin(p.yaw) * speed * dt;
       p.z += Math.cos(p.yaw) * speed * dt;
-      
+
       if (p.y > p.homeY + 5 || p.stateTimer <= 0) {
         p.state = 'circle';
         p.circleCenterX = p.x;
@@ -2825,14 +2929,13 @@ function updatePigeons(dt, elapsed) {
         p.stateTimer = 8 + Math.random() * 12;
       }
     }
-    
-    // Update mesh position/rotation
+
     if (p.mesh) {
       p.mesh.position.set(p.x, p.y, p.z);
       p.mesh.rotation.order = 'YXZ';
       p.mesh.rotation.y = p.yaw;
       p.mesh.rotation.x = p.pitch;
-      p.mesh.rotation.z = Math.sin(elapsed * 2 + p.id) * 0.1; // Slight bank
+      p.mesh.rotation.z = Math.sin(elapsed * 2 + p.id) * 0.1;
     }
   }
 }

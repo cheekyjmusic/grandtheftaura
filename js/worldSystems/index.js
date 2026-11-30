@@ -3,6 +3,7 @@
 //
 // worldRuntime drives install() from BOOT, in this order:
 //   sewer → estates → hideout → airport → armory → concertHall → towerLift → atmosphere
+// (nuclear is installed by worldRuntime's own step, but it IS ticked from here)
 // ESTATES MUST INSTALL BEFORE ARMORY, and towerLift last: each chains onto
 // aura.ahF / aura.ahHint, so the last installer is the first handler called.
 //
@@ -18,10 +19,12 @@ import * as edgeBarrier from './edgeBarrier.js';
 import * as towerLift from './towerLift.js';
 import * as hideout from './hideout.js';
 import * as concertHall from './concertHall.js';
+import nuclear from './nuclear.js';
 
-export const systems = { sewer, estates, armory, airport, atmosphere, edgeBarrier, towerLift, hideout, concertHall };
+export const systems = { sewer, estates, armory, airport, atmosphere, edgeBarrier, towerLift, hideout, concertHall, nuclear };
 
-const TICK = [sewer, estates, armory, airport, concertHall, atmosphere];
+// nuclear was missing from TICK: its gate-ram / SCRAM / meltdown logic never advanced.
+const TICK = [sewer, estates, armory, airport, concertHall, atmosphere, nuclear];
 const ALL = [sewer, estates, armory, airport, atmosphere, edgeBarrier, towerLift, hideout, concertHall];
 
 export function updateWorldSystems(dt, elapsed) {

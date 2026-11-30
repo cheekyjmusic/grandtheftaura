@@ -1,20 +1,3 @@
-// =============================================================================
-// state.js — Grand Theft Aura · SHARED WORLD STATE
-//
-// Leaf-ish module: imports only levelData.js. Everything else imports THIS.
-//
-// -----------------------------------------------------------------------------
-// COLLIDER QUERY NARROWING
-// -----------------------------------------------------------------------------
-// worldkit.js maintains a spatial hash of worldBoxes and publishes it through
-// hooks.queryWorldBoxes. The three hot loops below (computeSupportFloor,
-// collidesHorizontally, hasDetectedMapRegionAt) ask for a CANDIDATE SET and then
-// apply their own exact tests — unchanged. Until the kit installs the hook we
-// fall back to the full array, so this file works standalone.
-//
-// IMPORTANT: queryBoxes() returns a REUSED scratch array. Never hold onto it
-// across another query. The three call sites below are strictly sequential.
-// =============================================================================
 import { terrainHeightOffset } from './levelData.js';
 
 export const noop = () => {};
@@ -43,7 +26,6 @@ export const hooks = {
   getRightMountWorldPosition: noop,
   recomputeWorldBounds: noop,
 
-  // --- late-bound by worldRuntime.js (declared so the shape is stable) ------
   updateWater: noop,
   resetWaterSystem: noop,
   getWaterHeightAt: () => null,
@@ -54,11 +36,9 @@ export const hooks = {
   buildWorld: noop,
   worldRuntimeStats: () => null,
 
-  // --- late-bound by worldkit.js / worldStream.js ---------------------------
   queryWorldBoxes: null,
   worldStreamRegister: null,
 
-  // --- multiplayer ---------------------------------------------------------
   mpActive: () => false,
   mpIsHost: () => false,
   mpIsGuest: () => false,
@@ -89,7 +69,6 @@ export const hooks = {
   mpShutdown: noop
 };
 
-/** Rotated-Y AABB footprint of an object. Used by vehicles and props. */
 export function uprightFootprint(obj, halfX, halfZ, height) {
   const sx = Math.abs(obj.scale.x), sy = Math.abs(obj.scale.y), sz = Math.abs(obj.scale.z);
   const c = Math.abs(Math.cos(obj.rotation.y)), s = Math.abs(Math.sin(obj.rotation.y));
@@ -102,9 +81,6 @@ export function uprightFootprint(obj, halfX, halfZ, height) {
   };
 }
 
-// =============================================================================
-// GAME STATE
-// =============================================================================
 export const MAX_HOTDOG_AMMO = 60;
 
 export const gameState = {
@@ -195,9 +171,6 @@ export const meteorDrop = {
   shockwaveLife: 0
 };
 
-// =============================================================================
-// WORLD REGISTRIES
-// =============================================================================
 export const worldBoxes = [];
 export const driveableRamps = [];
 export const mapShapes = [];
@@ -216,16 +189,9 @@ export const sausageRefillZones = [];
 export const waterZones = [];
 export const iceZones = [];
 
-/**
- * Narrowed candidate solids. worldKit publishes queryBoxes() once its spatial
- * hash is installed; before that we scan everything (identical results).
- */
 const boxCandidates = (x, z, r) =>
   (hooks.queryWorldBoxes ? hooks.queryWorldBoxes(x, z, r) : worldBoxes);
 
-// =============================================================================
-// I-88 INTERSTATE — frozen geometry contract shared by roads, terrain, gameplay
-// =============================================================================
 export const I88 = Object.freeze({
   x: 152,
   halfW: 11,
@@ -256,14 +222,8 @@ export function onFreeway(x, z, pad = 0) {
     && z >= I88.southEnd - pad && z <= I88.northEnd + pad;
 }
 
-// =============================================================================
-// WORLD BOUNDS
-// =============================================================================
 const WORLD_BOUNDS_PAD = 24;
 const BASE_WORLD_BOUNDS = { minX: -260, maxX: 260, minZ: -260, maxZ: 260 };
-// The mountain heightfields end at x = -720 (NW range) and z = -600 (all ranges). The 24 m
-// padding used to push the playable bounds past that, leaving an invisible floor tens of
-// metres up with nothing rendered under it. Keep the playable edge inside the real mesh.
 const TERRAIN_EDGE_MIN_X = -718;
 const TERRAIN_EDGE_MIN_Z = -598;
 
@@ -274,11 +234,23 @@ export const WORLD_BOUNDS = {
   maxZ: BASE_WORLD_BOUNDS.maxZ
 };
 
+export const WORLD_LIMITS = { minX: -Infinity, maxX: Infinity, minZ: -Infinity, maxZ: Infinity };
+export function setWorldLimits(l = {}) {
+  for (const k of ['minX', 'maxX', 'minZ', 'maxZ']) if (Number.isFinite(l[k])) WORLD_LIMITS[k] = l[k];
+}
+function applyWorldLimits() {
+  WORLD_BOUNDS.minX = Math.max(WORLD_LIMITS.minX, WORLD_BOUNDS.minX);
+  WORLD_BOUNDS.maxX = Math.min(WORLD_LIMITS.maxX, WORLD_BOUNDS.maxX);
+  WORLD_BOUNDS.minZ = Math.max(WORLD_LIMITS.minZ, WORLD_BOUNDS.minZ);
+  WORLD_BOUNDS.maxZ = Math.min(WORLD_LIMITS.maxZ, WORLD_BOUNDS.maxZ);
+}
+
 export function expandWorldBounds(minX, maxX, minZ, maxZ, pad = WORLD_BOUNDS_PAD) {
   if (Number.isFinite(minX)) WORLD_BOUNDS.minX = Math.max(TERRAIN_EDGE_MIN_X, Math.min(WORLD_BOUNDS.minX, minX - pad));
   if (Number.isFinite(maxX)) WORLD_BOUNDS.maxX = Math.max(WORLD_BOUNDS.maxX, maxX + pad);
   if (Number.isFinite(minZ)) WORLD_BOUNDS.minZ = Math.max(TERRAIN_EDGE_MIN_Z, Math.min(WORLD_BOUNDS.minZ, minZ - pad));
   if (Number.isFinite(maxZ)) WORLD_BOUNDS.maxZ = Math.max(WORLD_BOUNDS.maxZ, maxZ + pad);
+  applyWorldLimits();
 }
 
 export function resetWorldBounds() {
@@ -358,14 +330,12 @@ export function recomputeWorldBounds() {
   WORLD_BOUNDS.maxX = maxX;
   WORLD_BOUNDS.minZ = Math.max(TERRAIN_EDGE_MIN_Z, minZ);
   WORLD_BOUNDS.maxZ = maxZ;
+  applyWorldLimits();
   markBoundsClean();
   _lastBoundsSync = now();
   return WORLD_BOUNDS;
 }
 
-// --- change detection --------------------------------------------------------
-// Was a 13-field template string built on EVERY collision query. Now it is 13
-// integer compares against a cached length vector — zero allocation.
 const BOUNDS_SOURCES = [
   worldBoxes, driveableRamps, mapShapes, enterableZones, waterZones, iceZones,
   lampPosts, buildingLods, skyscrapers, sausageRefillZones, worldPickups,
@@ -387,12 +357,6 @@ function markBoundsClean() {
   for (let i = 0; i < BOUNDS_SOURCES.length; i++) _boundsLens[i] = BOUNDS_SOURCES[i].length;
 }
 
-/**
- * Rate-limited lazy recompute. Streamed floor colliders are always INSIDE
- * already-registered buildings, so streaming changes lengths without ever
- * changing the bounds — throttling is a pure win with no behavioural risk.
- * worldRuntime still calls recomputeWorldBounds() explicitly after the build.
- */
 function syncWorldBounds() {
   if (!boundsChanged()) return;
   const t = now();
@@ -423,12 +387,7 @@ function hasDetectedMapRegionAt(x, z, pad = 28) {
   return false;
 }
 
-// =============================================================================
-// WORLD MUTATORS
-// =============================================================================
 export function addWorldBox(minX, maxX, minY, maxY, minZ, maxZ, tag = 'solid', climbable = true) {
-  // Builders that mirror a box with a sign (dir / side = -1) hand over swapped extents; an inverted
-  // box matches no collision query, i.e. a silently non-solid wall/counter. Normalise every axis.
   if (minX > maxX) { const t = minX; minX = maxX; maxX = t; }
   if (minY > maxY) { const t = minY; minY = maxY; maxY = t; }
   if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
@@ -447,21 +406,12 @@ export function addDriveableRamp({ minX, maxX, minZ, maxZ, startY, endY, axis = 
   return ramp;
 }
 
-/**
- * Distance-culled detail group.
- * r/off are optional: a 90 m tower should keep its crown far longer than a
- * house keeps its chimney. worldStream.adoptBuildingLods() honours them and
- * falls back to 54 / 66 when they are absent.
- */
 export function registerBuildingLod(x, z, lodGroup, r = 54, off = null) {
   lodGroup.visible = false;
   buildingLods.push({ x, z, group: lodGroup, active: false, r, off });
   expandWorldBounds(x, x, z, z);
 }
 
-// =============================================================================
-// UI HELPERS
-// =============================================================================
 export function flashEdge(cssColor) {
   const el = document.getElementById('screen-flash');
   if (!el) return;
@@ -485,15 +435,12 @@ export function pushFeed(text, borderClass = 'border-l-amber-400') {
 export const keys = {};
 export const inputState = { isDraggingLook: false, isPrimaryFireHeld: false, lastMouseX: 0, lastMouseY: 0 };
 
-// =============================================================================
-// COLLISION QUERIES  (exact tests unchanged — only the candidate set narrows)
-// =============================================================================
 export function computeSupportFloor(x, z, footY, radius) {
   if (footY < -1.0 && !isInWater(x, z)) return sewerFloor(x, z);
 
   const inJungle = x >= 368 && x <= 533 && z >= -180 && z <= 240;
   const inNorth = x >= -250 && x <= 490 && z >= 380 && z <= 930;
-  const base = inJungle ? 1.5 : (inNorth ? 0.18 : (x >= 164 ? 0.02 : 0.18));
+  const base = inJungle ? 1.5 : (inNorth ? 0.18 : (inJapanIsland(x, z) ? 0.2 : (x >= 164 ? 0.02 : 0.18)));
   let highest = base + terrainHeightOffset(x, z);
 
   if (z < -170 || x < -196 || (x >= -700 && x <= -50 && z >= 108 && z <= 320)) {
@@ -527,13 +474,11 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
   if (nx < WORLD_BOUNDS.minX + radius || nx > WORLD_BOUNDS.maxX - radius
     || nz < WORLD_BOUNDS.minZ + radius || nz > WORLD_BOUNDS.maxZ - radius) return true;
 
-  // Western backcountry is closed unless something has actually been built there.
   if (nx < -196 && nx > -560
     && (nz < -170 + radius || nz > 170 - radius)
     && !(nx >= -700 && nx <= -50 && nz >= 108 && nz <= 320)
     && !hasDetectedMapRegionAt(nx, nz)) return true;
 
-  // Only enforce sewer bounds outside of water bodies so deep ocean diving isn't blocked
   if (footY < -1.0 && !isInWater(nx, nz) && !sewerOK(nx, nz, radius)) return true;
 
   if (footY > -0.5) {
@@ -541,8 +486,6 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
     if (th > -90 && th - footY > 1.0) return true;
   }
 
-  // NOTE: hasDetectedMapRegionAt() above already consumed the scratch array.
-  // This query is strictly after it — never nest these two.
   const cands = boxCandidates(nx, nz, radius);
   for (let i = 0; i < cands.length; i++) {
     const b = cands[i];
@@ -554,16 +497,10 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
   return false;
 }
 
-// =============================================================================
-// DETERMINISTIC RNG  (legacy global stream; worldKit uses per-id hashing)
-// =============================================================================
 export let _seed = 1337;
 export const rnd = () => { _seed = (_seed * 1664525 + 1013904223) >>> 0; return _seed / 4294967296; };
 export const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
 
-// =============================================================================
-// BIOMES & SURFACE
-// =============================================================================
 export function biomeAt(x, z) {
   if (x >= 368 && x <= 533 && z >= -180 && z <= 240) return 'jungle';
   if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return 'alpine';
@@ -574,9 +511,12 @@ export function biomeAt(x, z) {
   return 'city';
 }
 
+export const JAPAN_ISLAND = Object.freeze({ minX: 1060, maxX: 1420, minZ: 460, maxZ: 840 });
+export const inJapanIsland = (x, z) =>
+  x >= JAPAN_ISLAND.minX && x <= JAPAN_ISLAND.maxX && z >= JAPAN_ISLAND.minZ && z <= JAPAN_ISLAND.maxZ;
+
 export function isInWater(x, z) {
-  // Tokyo Metropolis district (dry land)
-  if (x >= 500 && x <= 800 && z >= 500 && z <= 800) return false;
+  if (inJapanIsland(x, z)) return false;
   for (const w of waterZones) if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) return true;
   return false;
 }
@@ -593,9 +533,6 @@ export function surfaceGrip(x, z) {
   return 14;
 }
 
-// =============================================================================
-// NOISE
-// =============================================================================
 export function sstep(a, b, x) {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -627,9 +564,6 @@ export function ridge(x, z, o) {
   return s;
 }
 
-// =============================================================================
-// PATHS & HEIGHT FIELDS
-// =============================================================================
 export function roadC(z) { const t = -170 - z; return 116 + 64 * Math.sin(t * 0.019) + 24 * Math.sin(t * 0.052 + 1); }
 export function roadH(z) { return 0.2 + Math.min(82, (-170 - z) * 0.16); }
 
@@ -639,58 +573,6 @@ export const CAR_PTS = [[2.2, 0], [2.1, .9], [2.1, -.9], [0, .95], [0, -.95], [-
 export const ahRz = x => 45 * Math.sin(Math.min(-196 - x, 236) * .02);
 export const ahRzD = x => (-196 - x) < 236 ? .9 * Math.cos((-196 - x) * .02) : 0;
 export const ahRy = x => 38 * sstep(0, 230, -196 - x);
-
-// ============================================================
-// JAPANESE EXPANSION ROAD PATHS
-// ============================================================
-// (a) Rocky Harbor — switchback climbing cliff face
-export function japanHarborPath(z) {
-  // Zigzag switchback: x oscillates as z increases, y follows terrain
-  const segment = Math.floor((z + 250) / 50); // 50m per switchback leg
-  const localZ = (z + 250) % 50;
-  const direction = segment % 2 === 0 ? 1 : -1;
-  const x = 800 + direction * (10 + localZ * 0.8); // 10-50m from cliff base
-  return { x, y: terrainH(x, z) };
-}
-
-// (b) Bamboo Forest — winding mountain road
-export function japanBambooPath(z) {
-  // Gentle S-curve through forest
-  const x = 920 + 40 * Math.sin(z * 0.012 + 0.5) + 15 * Math.sin(z * 0.03 + 1.2);
-  return { x, y: terrainH(x, z) };
-}
-
-// (b2) Bamboo Shrine Approach — straight approach to shrine
-export function japanBambooShrinePath(z) {
-  const x = 950 + 30 * Math.sin(z * 0.02);
-  return { x, y: terrainH(x, z) };
-}
-
-// (c) Hill City — terraced boulevard following contours
-export function japanHillCityPath(z) {
-  // Follows hill contours with wider curves
-  const x = 1080 + 80 * Math.sin(z * 0.01 + 1) + 20 * Math.sin(z * 0.025 + 0.7);
-  return { x, y: terrainH(x, z) };
-}
-
-// (d) Tokyo Metropolis Expressway N-S — elevated loop
-export function japanExpresswayNSPath(z) {
-  // Shuto-style C1 loop: offset from main avenues
-  const x = 1380 + 50 * Math.sin(z * 0.01);
-  return { x, y: 18 }; // Fixed elevation for elevated expressway
-}
-
-// (d) Tokyo Metropolis Expressway E-W — bayshore route
-export function japanExpresswayEWPath(x) {
-  // East-west bayshore route at fixed elevation
-  return { x, y: 18 };
-}
-
-// (d) Tokyo Metropolis Main Avenue N-S — Chuo-dori
-export function japanMetroNSPath(z) {
-  const x = 1300 + 120 * Math.sin(z * 0.008 + 1.5);
-  return { x, y: 55 }; // Metro plateau elevation
-}
 
 export const AIRFIELD = Object.freeze({
   y: 38,
@@ -766,9 +648,6 @@ export function terrainH(x, z) {
   return terrainBaseH(x, z) + terrainHeightOffset(x, z);
 }
 
-// =============================================================================
-// SEWERS
-// =============================================================================
 export const SCX = 20, SCZ = -30, SFY = -9;
 export function sewerFloor() { return SFY; }
 
@@ -795,9 +674,6 @@ export function sewerOK(x, z, r) {
 export const under = () => player.y < -1.2 && !isInWater(player.x, player.z);
 export const climb = { on: false, dir: 0, t: 0, i: 0 };
 
-// =============================================================================
-// WANTED LEVEL
-// =============================================================================
 export const AO = { heat: 0, calm: 0, cops: [], cars: [], spawnT: 0, shotT: 0, lastAtk: 0 };
 export const stars = () => Math.min(5, Math.ceil(AO.heat - .001));
 
@@ -809,9 +685,6 @@ export function crime(a) {
   if (stars() > s0) pushFeed('WANTED LEVEL ' + stars() + ' — POLICE DISPATCHED', 'border-l-blue-500');
 }
 
-// =============================================================================
-// RESET
-// =============================================================================
 export function resetWorldState() {
   worldBoxes.length = 0;
   driveableRamps.length = 0;
@@ -845,8 +718,6 @@ export function resetWorldState() {
   aura.culls = [];
   aura.estates = null;
 
-  // Rebuild determinism: the legacy global stream restarts with the world.
-  // (worldKit's per-placement RNG is seeded from hash(id) and is unaffected.)
   _seed = 1337;
 
   resetWorldBounds();

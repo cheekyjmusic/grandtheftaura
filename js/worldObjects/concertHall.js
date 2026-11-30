@@ -29,7 +29,7 @@ import { loadTexture } from '../assets.js';
 import {
   UNIT_BOX, addSolidBox, flushInstances, geo, makeBox, reserveFootprint,
   resolveMat, rngFor, xform
-} from '../worldKit.js';
+} from '../worldkit.js';
 import { mapRect, neon, zone } from './shell.js';
 
 const M = (hex, opts) => makeMat(hex, opts);

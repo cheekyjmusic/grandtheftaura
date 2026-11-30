@@ -10,7 +10,7 @@
 // =============================================================================
 import * as THREE from 'three';
 import { worldRoot } from '../engine.js';
-import { addSolidBox, registerBuilder } from '../worldKit.js';
+import { addSolidBox, registerBuilder } from '../worldkit.js';
 
 const entries = new Map();
 const CATALOG_KEYS = [

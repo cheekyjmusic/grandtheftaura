@@ -16,47 +16,6 @@ import {
   addSolidBox, groundMat
 } from '../worldkit.js';
 
-// Local batching helpers (worldkit.js doesn't export these)
-function makeBoxBatcher(THREE, material) {
-  const matrices = [];
-  return {
-    add(x, y, z, w, h, d, ry = 0) {
-      const m = new THREE.Matrix4();
-      m.compose(
-        new THREE.Vector3(x, y, z),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)),
-        new THREE.Vector3(w, h, d)
-      );
-      matrices.push(m);
-    },
-    flush(parent, opts = {}) {
-      if (!matrices.length) return null;
-      const geo = new THREE.BoxGeometry(1, 1, 1);
-      const mesh = new THREE.InstancedMesh(geo, material, matrices.length);
-      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.castShadow = !!opts.cast;
-      mesh.receiveShadow = !!opts.recv;
-      if (opts.name) mesh.userData.studioName = opts.name;
-      parent.add(mesh);
-      matrices.length = 0;
-      return mesh;
-    }
-  };
-}
-
-function flushInstances(THREE, parent, geometry, material, transforms, opts = {}) {
-  if (!transforms.length) return null;
-  const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
-  transforms.forEach((m, i) => mesh.setMatrixAt(i, m));
-  mesh.instanceMatrix.needsUpdate = true;
-  mesh.castShadow = !!opts.cast;
-  mesh.receiveShadow = !!opts.recv;
-  if (opts.name) mesh.userData.studioName = opts.name;
-  parent.add(mesh);
-  return mesh;
-}
-
 import { terrainH } from '../state.js';
 
 // --- Helper functions --------------------------------------------------------
@@ -308,7 +267,7 @@ function bambooGrove(k, centerX, centerZ, radius, count, heightRange, k_ref) {
 export function prop_bamboo(row, k) {
   const { at, s = 1, ry = 0, variant = 'normal' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -376,7 +335,7 @@ export function prop_bamboo(row, k) {
 export function bamboo_walk(row, k) {
   const { at, w = 3, d = 20, ry = 0, name } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -461,7 +420,7 @@ export function bamboo_walk(row, k) {
 export function stone_stepping_path(row, k) {
   const { at, w = 1.2, d = 15, ry = 0, name, variant = 'ishi' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -500,7 +459,7 @@ export function stone_stepping_path(row, k) {
 export function prop_waterfall(row, k) {
   const { at, w = 4, h = 8, d = 2, ry = 0, name, flow = 1 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -785,7 +744,7 @@ export function tea_house(row, k) {
 export function prop_torii(row, k) {
   const { at, s = 1, ry = 0, color = 'vermillion', style = 'myojin' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -805,7 +764,7 @@ export function prop_torii(row, k) {
 export function prop_stone_lantern(row, k) {
   const { at, s = 1, ry = 0, lit = true, style = 'kasuga' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -824,7 +783,7 @@ export function prop_stone_lantern(row, k) {
 export function bamboo_fence(row, k) {
   const { at, w = 8, h = 1.8, ry = 0, name, style = 'takeyarai' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -906,7 +865,7 @@ export function bamboo_fence(row, k) {
 export function prop_tsukubai(row, k) {
   const { at, s = 1, ry = 0, style = 'standard' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -959,7 +918,7 @@ export function prop_tsukubai(row, k) {
 export function prop_shishi_odoshi(row, k) {
   const { at, s = 1, ry = 0 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1000,7 +959,7 @@ export function prop_shishi_odoshi(row, k) {
 export function bamboo_forest(row, k) {
   const { at, w = 30, d = 30, ry = 0, name, density = 1 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1021,11 +980,11 @@ export function bamboo_forest(row, k) {
 
   // Bamboo clusters using batching for performance
   const clusterCount = Math.round(20 * density);
-  const batcher = makeBoxBatcher(k.THREE, mBamboo);
-  const batcherDark = makeBoxBatcher(k.THREE, mBambooDark);
-  const batcherYoung = makeBoxBatcher(k.THREE, mBambooYoung);
-  const leafBatcher = makeBoxBatcher(k.THREE, mLeaf);
-  const leafDarkBatcher = makeBoxBatcher(k.THREE, mLeafDark);
+  const batcher = k.makeBoxBatcher(mBamboo);
+  const batcherDark = k.makeBoxBatcher(mBambooDark);
+  const batcherYoung = k.makeBoxBatcher(mBambooYoung);
+  const leafBatcher = k.makeBoxBatcher(mLeaf);
+  const leafDarkBatcher = k.makeBoxBatcher(mLeafDark);
 
   for (let c = 0; c < clusterCount; c++) {
     const cx = (k.rng() - 0.5) * w * 0.9;
@@ -1135,7 +1094,7 @@ export function bamboo_forest(row, k) {
 export function bamboo_cluster(row, k) {
   const { at, s = 1, ry = 0, count = 5 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;

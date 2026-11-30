@@ -5,7 +5,7 @@
 // to world. Nothing extends west of x = -24 so the city road network and
 // `rd/lax_curb` remain completely unobstructed, while the entire LAX
 // horseshoe loop, 2-story central shopping pavilion, expanded Terminal 1,
-// jet bridges, apron tarmac, and ATC tower sit cleanly on the airport side.
+// jet bridges, apron tarmac, restrooms, and ATC tower sit cleanly on the airport side.
 //
 // PERF:
 //   • Repetitive boxes batch through makeBoxBatcher() -> ONE InstancedMesh per
@@ -25,7 +25,7 @@ import * as THREE from 'three';
 import { aura, enterableZones, mapShapes } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
 import { loadTexture } from '../assets.js';
-import { UNIT_BOX, addSolidBox, flushInstances, makeBox, rngFor, xform } from '../worldKit.js';
+import { UNIT_BOX, addSolidBox, flushInstances, makeBox, rngFor, xform } from '../worldkit.js';
 import { neon } from './shell.js';
 
 const ownedMats = [];
@@ -216,6 +216,10 @@ export function buildAirportTerminal(row) {
   curtain.side = THREE.DoubleSide; curtain.depthWrite = false;
   const floorMat    = own(makeMat(0xf1f5f9, { texType: 'marble', repeatX: 16, repeatY: 64, roughness: 0.16, clearcoat: 0.85, flatShading: false }));
   const darkMarble  = own(makeMat(0x1e293b, { texType: 'marble', repeatX: 12, repeatY: 48, roughness: 0.18, clearcoat: 0.85 }));
+  const tileMat     = own(makeMat(0x334155, { texType: 'marble', repeatX: 8, repeatY: 8, roughness: 0.2, clearcoat: 0.9 }));
+  const mirrorMat   = own(makeMat(0xe2e8f0, { metalness: 0.95, roughness: 0.05 }));
+  const glassDispMat= own(makeMat(0xbfdbfe, { transparent: true, opacity: 0.45, roughness: 0.1, metalness: 0.4 }));
+  const chromeMat   = own(makeMat(0xf1f5f9, { metalness: 0.95, roughness: 0.1 }));
   const white       = own(makeMat(0xf8fafc, { roughness: 0.55 }));
   const deskMat     = own(makeMat(0x1e293b, { metalness: 0.4, roughness: 0.4 }));
   const topMat      = own(makeMat(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.9, roughness: 0.2, flatShading: false }));
@@ -502,6 +506,47 @@ export function buildAirportTerminal(row) {
   g.add(inn);
   const I = (w, h, d, x, y, z, m, o) => IB(inn, w, h, d, x, y, z, m, o);
 
+  // Helper for adding fully detailed Restroom complexes
+  const addRestroomComplex = (rx, ry, rz, rw, rd, rh, tagLabel) => {
+    // Outer walls & floor tiling
+    I(rw, rh, rd, rx, ry + rh / 2, rz, darkMarble);
+    S(rx - rw / 2, rx + rw / 2, ry, ry + rh, rz - rd / 2, rz + rd / 2, 'restroom_wall', false);
+
+    // Front entrance vestibule cut-out sign
+    neon(inn, tagLabel, rx, ry + rh - 0.6, rz - rd / 2 - 0.25, '#0f172a', '#38bdf8', 5.5, 0.65);
+
+    // Interior Tiled Floor Accent & Mirror Sinks
+    I(rw - 0.8, 0.04, rd - 0.8, rx, ry + 0.02, rz, tileMat);
+    I(rw - 1.2, 0.85, 1.4, rx, ry + 0.425, rz - rd / 4, topMat);
+    I(rw - 1.4, 1.3, 0.1, rx, ry + 1.5, rz - rd / 2 + 0.2, mirrorMat);
+    S(rx - rw / 2 + 0.6, rx + rw / 2 - 0.6, ry, ry + 0.9, rz - rd / 2, rz - rd / 4 + 0.7, 'restroom_counter', true);
+
+    // Faucets & Sinks
+    const sinkCnt = Math.max(2, Math.floor(rw / 2.2));
+    for (let s = 0; s < sinkCnt; s++) {
+      const sx = rx - (rw / 3) + (s * (rw / (sinkCnt > 1 ? sinkCnt - 1 : 1))) * 0.65;
+      I(0.7, 0.1, 0.9, sx, ry + 0.86, rz - rd / 4, chromeMat);
+      I(0.12, 0.35, 0.25, sx, ry + 1.05, rz - rd / 4 - 0.3, chromeMat);
+    }
+
+    // Individual Stall Dividers & Toilets
+    const stallCnt = 3;
+    for (let i = 0; i < stallCnt; i++) {
+      const stZ = rz + (i * 1.8) - 0.9;
+      I(rw * 0.65, rh * 0.7, 0.1, rx + rw * 0.1, ry + rh * 0.35, stZ, tileMat);
+      I(0.6, 0.5, 0.7, rx + rw * 0.2, ry + 0.25, stZ + 0.8, white);
+      I(0.62, 0.08, 0.72, rx + rw * 0.2, ry + 0.54, stZ + 0.8, deskMat);
+    }
+
+    // Hand Dryer & Trash Bins
+    I(0.35, 0.6, 0.4, rx - rw / 2 + 0.3, ry + 1.1, rz + rd / 4, chromeMat);
+    I(0.45, 0.75, 0.45, rx - rw / 2 + 0.3, ry + 0.375, rz + rd / 4, deskMat);
+  };
+
+  // Add Restroom Facilities to Terminal 1 (North & South concourse wings)
+  addRestroomComplex(T1_CX + 18.0, 0.10, -112.0, 8.5, 12.0, 4.2, 'RESTROOMS  •  MEN & WOMEN');
+  addRestroomComplex(T1_CX + 18.0, 0.10, 112.0, 8.5, 12.0, 4.2, 'RESTROOMS  •  MEN & WOMEN');
+
   // Check-in Islands (6 islands along x = +75.0) — props, no shadow casting
   const screenT = [], beltT = [];
   checkin.forEach((cz, i) => {
@@ -592,16 +637,27 @@ export function buildAirportTerminal(row) {
   S(T1_W_X + 1.5, T1_W_X + 4.5, MEZZ, MEZZ + 1.22, -7, 7, 'mezz_bar', true);
   neon(inn, 'SKY DECK  •  BAR & GRILL  •  SKYBRIDGES', T1_W_X + 7.5, MEZZ + 3.2, 0, '#1c1917', '#fcd34d', 12.0, 0.85);
 
-  // Airside Retail + Food Court + Gate Hold Lounges
+  // Airside Retail + Food Court + Gate Hold Lounges (Enhanced Store Decor)
   I(10.0, 3.4, 15.0, 99.0, 1.7, -108, own(makeMat(0x7f1d1d, { texType: 'wood', repeatX: 3, repeatY: 2 })));
   I(10.4, 0.25, 15.4, 99.0, 3.5, -108, topMat);
   S(94.0, 104.0, 0, 3.4, -115.5, -100.5, 'duty_free', false);
   neon(inn, 'DUTY FREE', 99.0, 4.4, -115.8, '#0b1220', '#facc15', 7.5, 0.85);
+  // Duty Free Shelving & Registers
+  for (let sz = -113; sz <= -103; sz += 3.5) {
+    I(0.8, 2.2, 2.2, 95.5, 1.1, sz, glassDispMat);
+    I(0.8, 2.2, 2.2, 102.5, 1.1, sz, glassDispMat);
+  }
+  I(3.5, 1.1, 1.2, 99.0, 0.55, -102.0, deskMat);
+  I(0.6, 0.45, 0.5, 99.0, 1.325, -102.0, cyanGlow);
 
   I(3.6, 1.1, 3.6, 99.0, 0.55, 108, woodMat);
   I(4.0, 0.2, 4.0, 99.0, 1.2, 108, topMat);
   S(97.2, 100.8, 0, 1.3, 106.2, 109.8, 'cafe_kiosk', true);
   neon(inn, 'SKY BEANS COFFEE', 99.0, 2.7, 106.0, '#1c1917', '#fcd34d', 5.2, 0.7);
+  // Coffee Shop Machines & Menu Board
+  I(1.4, 0.85, 0.8, 98.2, 1.625, 108.0, chromeMat);
+  I(0.4, 1.2, 2.8, 100.6, 2.1, 108.0, deskMat);
+  neon(inn, 'MENU  •  ESPRESSO  PASTRY', 100.8, 2.1, 108.0, '#1c1917', '#38bdf8', 2.6, 0.45, { ry: Math.PI / 2 });
 
   for (const tz of [-60, 0, 60]) {
     for (const dz of [-6, 6]) {
@@ -774,6 +830,10 @@ export function buildAirportTerminal(row) {
   S(PX_W, PX_E, 0, 0.10, PZ_N, PZ_S, 'pavilion_floor1', true);
   IB(g, 6.0, 0.02, PL - 8, PX_CX, 0.11, 0, darkMarble, { recv: true });
 
+  // Restroom Facilities in Central Pavilion (Floor 1 North & South Ends)
+  addRestroomComplex(PX_CX, 0.10, -84.0, 10.0, 10.0, 4.0, 'PUBLIC RESTROOMS');
+  addRestroomComplex(PX_CX, 0.10, 84.0, 10.0, 10.0, 4.0, 'PUBLIC RESTROOMS');
+
   // Second Floor Slab (West & East galleries + North, Center & South crossover decks)
   IB(g, 11.5, 0.30, PL, PX_W + 5.75, FL2 - 0.15, 0, floorMat, { recv: true, cast: true });
   S(PX_W, PX_W + 11.5, FL2 - 0.30, FL2, PZ_N, PZ_S, 'pavilion_floor2', true);
@@ -904,7 +964,7 @@ export function buildAirportTerminal(row) {
   g.add(ftnWater);
   S(PX_CX - 3.4, PX_CX + 3.4, 0.10, 0.88, -3.4, 3.4, 'atrium_fountain', true);
 
-  // --- Shops & Restaurants on Floor 1 (y = 0.10) & Floor 2 (y = 6.20) ------
+  // --- Shops & Restaurants on Floor 1 (y = 0.10) & Floor 2 (y = 6.20) (Rich Store Decor) ------
   const buildShop = (floorY, side, zCenter, name, accentHex, style) => {
     const isWest = side === 'W';
     const xBack = isWest ? PX_W + 0.4 : PX_E - 0.4;
@@ -915,41 +975,122 @@ export function buildAirportTerminal(row) {
     const hShop = 4.6;
     const dir = isWest ? 1 : -1;
 
+    // Enclosing interior walls & headers
     IB(g, wShop, hShop, 0.35, xMid, floorY + hShop / 2, zCenter - dShop / 2, white);
     IB(g, wShop, hShop, 0.35, xMid, floorY + hShop / 2, zCenter + dShop / 2, white);
     S(Math.min(xBack, xFront), Math.max(xBack, xFront), floorY, floorY + hShop, zCenter - dShop / 2 - 0.18, zCenter - dShop / 2 + 0.18, 'shop_wall', false);
     S(Math.min(xBack, xFront), Math.max(xBack, xFront), floorY, floorY + hShop, zCenter + dShop / 2 - 0.18, zCenter + dShop / 2 + 0.18, 'shop_wall', false);
 
+    // Front Signage Header & Glass Storefront framing
     IB(g, 0.4, 1.1, dShop, xFront, floorY + hShop - 0.55, zCenter, deskMat);
     neon(g, name, xFront + dir * 0.25, floorY + hShop - 0.55, zCenter, '#0f172a', accentHex, 14.0, 0.85, { ry: dir * Math.PI / 2 });
+    IB(g, 0.2, hShop - 1.1, 0.4, xFront, floorY + (hShop - 1.1) / 2, zCenter - dShop / 2 + 0.2, deskMat);
+    IB(g, 0.2, hShop - 1.1, 0.4, xFront, floorY + (hShop - 1.1) / 2, zCenter + dShop / 2 - 0.2, deskMat);
 
-    if (style === 'dining') {
-      IB(g, 1.4, 1.1, 14.0, xBack + dir * 2.4, floorY + 0.55, zCenter, woodMat);
+    // Interior Store Decorations by Style & Theme
+    if (style === 'boutique') {
+      // Luxury Fashion Boutique: Illuminated Pedestals, Mannequins & Shelves
+      IB(g, 1.4, 1.1, 14.0, xBack + dir * 2.4, floorY + 0.55, zCenter, darkMarble);
       IB(g, 1.6, 0.12, 14.2, xBack + dir * 2.4, floorY + 1.15, zCenter, topMat);
       S(xBack + dir * 1.6, xBack + dir * 3.2, floorY, floorY + 1.2, zCenter - 7.0, zCenter + 7.0, 'shop_counter', true);
-      for (const tz of [-7.5, 0, 7.5]) {
-        IB(g, 1.5, 0.08, 1.5, xMid + dir * 1.4, floorY + 0.78, zCenter + tz, woodMat);
-        IB(g, 0.16, 0.74, 0.16, xMid + dir * 1.4, floorY + 0.37, zCenter + tz, ribMat);
+
+      for (const dz of [-8.0, 0, 8.0]) {
+        IB(g, 2.0, 0.4, 2.0, xMid + dir * 0.5, floorY + 0.2, zCenter + dz, glowMat);
+        IB(g, 0.8, 2.2, 0.8, xMid + dir * 0.5, floorY + 1.5, zCenter + dz, white);
+        S(xMid + dir * 0.5 - 1.0, xMid + dir * 0.5 + 1.0, floorY, floorY + 2.6, zCenter + dz - 1.0, zCenter + dz + 1.0, 'shop_display', true);
       }
-    } else {
-      IB(g, 1.2, 2.8, 18.0, xBack + dir * 0.8, floorY + 1.4, zCenter, woodMat);
+      // Designer Rug & Ottoman
+      IB(g, 4.5, 0.04, 8.0, xMid, floorY + 0.02, zCenter, own(makeMat(0xbe185d, { roughness: 0.8 })));
+      IB(g, 1.6, 0.5, 1.6, xMid, floorY + 0.25, zCenter, seatMat);
+
+    } else if (style === 'news') {
+      // News & Souvenirs: Magazine Racks, Spinner Stand Props & Checkout
+      IB(g, 1.2, 1.1, 6.0, xFront - dir * 1.5, floorY + 0.55, zCenter - 8.0, woodMat);
+      IB(g, 0.5, 0.4, 0.5, xFront - dir * 1.5, floorY + 1.3, zCenter - 8.0, cyanGlow); // Register
+
+      for (const dz of [-6.0, -2.0, 2.0, 6.0]) {
+        IB(g, 1.6, 2.4, 0.5, xBack + dir * 1.0, floorY + 1.2, zCenter + dz, woodMat);
+        IB(g, 1.8, 0.08, 0.6, xBack + dir * 1.0, floorY + 0.8, zCenter + dz, topMat);
+        IB(g, 1.8, 0.08, 0.6, xBack + dir * 1.0, floorY + 1.6, zCenter + dz, topMat);
+      }
+      // Spinner Merch Towers
+      for (const dz of [-4.0, 4.0]) {
+        IB(g, 1.0, 2.2, 1.0, xMid + dir * 0.6, floorY + 1.1, zCenter + dz, chromeMat);
+      }
+
+    } else if (style === 'tech') {
+      // Audio & Tech: Glowing Phone/Tablet Tables, Headphone Wall & Sleek Pods
+      for (const dz of [-7.0, 0, 7.0]) {
+        IB(g, 2.4, 1.0, 4.0, xMid + dir * 0.2, floorY + 0.5, zCenter + dz, deskMat);
+        IB(g, 2.6, 0.1, 4.2, xMid + dir * 0.2, floorY + 1.05, zCenter + dz, cyanGlow);
+        S(xMid + dir * 0.2 - 1.3, xMid + dir * 0.2 + 1.3, floorY, floorY + 1.1, zCenter + dz - 2.1, zCenter + dz + 2.1, 'tech_table', true);
+      }
+      // Interactive LED Accent Wall
+      IB(g, 0.1, 3.2, 20.0, xBack + dir * 0.2, floorY + 2.0, zCenter, cyanGlow);
+
+    } else if (style === 'bakery') {
+      // California Juice & Bakery: Glass Pastry Counter, Espresso Machines & Bistro Seats
+      IB(g, 1.4, 1.1, 12.0, xFront - dir * 2.0, floorY + 0.55, zCenter, woodMat);
+      IB(g, 1.2, 0.8, 11.6, xFront - dir * 2.0, floorY + 1.5, zCenter, glassDispMat);
+      S(xFront - dir * 2.7, xFront - dir * 1.3, floorY, floorY + 1.9, zCenter - 6.0, zCenter + 6.0, 'pastry_counter', true);
+
+      for (const dz of [-8.0, 8.0]) {
+        IB(g, 1.4, 0.75, 1.4, xBack + dir * 2.0, floorY + 0.375, zCenter + dz, woodMat);
+        for (const s of [-1, 1]) IB(g, 0.6, 0.45, 0.6, xBack + dir * 2.0 + s * 1.2, floorY + 0.225, zCenter + dz, seatMat);
+      }
+
+    } else if (style === 'watches') {
+      // Rodeo Drive Watches: Glass Cases, Spotlights & Buyer Seating
+      IB(g, 1.4, 1.1, 14.0, xBack + dir * 1.2, floorY + 0.55, zCenter, darkMarble);
       for (const dz of [-6.0, 0, 6.0]) {
-        IB(g, 2.2, 0.95, 3.2, xMid + dir * 0.6, floorY + 0.475, zCenter + dz, darkMarble);
-        IB(g, 2.0, 0.06, 3.0, xMid + dir * 0.6, floorY + 0.98, zCenter + dz, glowMat);
-        S(xMid + dir * 0.6 - 1.1, xMid + dir * 0.6 + 1.1, floorY, floorY + 1.0, zCenter + dz - 1.6, zCenter + dz + 1.6, 'shop_display', true);
+        IB(g, 1.8, 1.2, 2.4, xMid + dir * 0.5, floorY + 0.6, zCenter + dz, glassDispMat);
+        IB(g, 1.6, 0.1, 2.2, xMid + dir * 0.5, floorY + 0.6, zCenter + dz, glowMat);
+        S(xMid + dir * 0.5 - 0.9, xMid + dir * 0.5 + 0.9, floorY, floorY + 1.2, zCenter + dz - 1.2, zCenter + dz + 1.2, 'watch_case', true);
+      }
+
+    } else if (style === 'dutyfree') {
+      // Pavilion Duty Free: Cologne Podiums, Liquor Rack Display Wall
+      for (const dz of [-8.0, -2.0, 4.0, 9.0]) {
+        IB(g, 1.6, 2.8, 1.6, xMid + dir * 0.4, floorY + 1.4, zCenter + dz, darkMarble);
+        IB(g, 1.4, 0.1, 1.4, xMid + dir * 0.4, floorY + 1.45, zCenter + dz, cyanGlow);
+      }
+      IB(g, 0.5, 3.2, 22.0, xBack + dir * 0.6, floorY + 1.6, zCenter, woodMat);
+
+    } else if (style === 'sushi') {
+      // Sunset Sushi & Ramen: Wooden Dining Counter, Bamboo Partitions, Tables
+      IB(g, 1.6, 1.1, 16.0, xBack + dir * 2.5, floorY + 0.55, zCenter, woodMat);
+      IB(g, 1.8, 0.1, 16.2, xBack + dir * 2.5, floorY + 1.15, zCenter, topMat);
+      S(xBack + dir * 1.6, xBack + dir * 3.4, floorY, floorY + 1.2, zCenter - 8.0, zCenter + 8.0, 'sushi_bar', true);
+
+      for (const sz of [-6.0, -2.0, 2.0, 6.0]) {
+        IB(g, 0.6, 0.75, 0.6, xBack + dir * 4.0, floorY + 0.375, zCenter + sz, woodMat);
+      }
+      for (const dz of [-8.0, 8.0]) {
+        IB(g, 1.8, 0.75, 1.8, xMid + dir * 1.2, floorY + 0.375, zCenter + dz, woodMat);
+      }
+
+    } else if (style === 'brewhouse') {
+      // Brewhouse & Grill: Brass Tap Tower Bar, High-top Stools, Booth Seats
+      IB(g, 1.8, 1.1, 18.0, xBack + dir * 2.2, floorY + 0.55, zCenter, woodMat);
+      IB(g, 2.0, 0.12, 18.2, xBack + dir * 2.2, floorY + 1.16, zCenter, darkMarble);
+      IB(g, 0.4, 0.8, 2.4, xBack + dir * 2.2, floorY + 1.6, zCenter, chromeMat); // Tap tower
+      S(xBack + dir * 1.2, xBack + dir * 3.2, floorY, floorY + 1.2, zCenter - 9.0, zCenter + 9.0, 'brew_bar', true);
+
+      for (const bz of [-7.0, 0, 7.0]) {
+        IB(g, 0.6, 0.8, 0.6, xBack + dir * 3.8, floorY + 0.4, zCenter + bz, seatMat);
       }
     }
   };
 
-  buildShop(0.10, 'W', -48.0, 'AURA LUXE BOUTIQUE',       '#f472b6', 'retail');
-  buildShop(0.10, 'E', -48.0, 'LAX NEWS & SOUVENIRS',     '#38bdf8', 'retail');
-  buildShop(0.10, 'W',  48.0, 'PACIFIC TECH & AUDIO',     '#22d3ee', 'retail');
-  buildShop(0.10, 'E',  48.0, 'CALIFORNIA JUICE & BAKERY','#facc15', 'dining');
+  buildShop(0.10, 'W', -48.0, 'AURA LUXE BOUTIQUE',       '#f472b6', 'boutique');
+  buildShop(0.10, 'E', -48.0, 'LAX NEWS & SOUVENIRS',     '#38bdf8', 'news');
+  buildShop(0.10, 'W',  48.0, 'PACIFIC TECH & AUDIO',     '#22d3ee', 'tech');
+  buildShop(0.10, 'E',  48.0, 'CALIFORNIA JUICE & BAKERY','#facc15', 'bakery');
 
-  buildShop(FL2,  'W', -48.0, 'RODEO DRIVE WATCHES',      '#fbbf24', 'retail');
-  buildShop(FL2,  'E', -48.0, 'TERMINAL DUTY-FREE',       '#a78bfa', 'retail');
-  buildShop(FL2,  'W',  48.0, 'SUNSET SUSHI & RAMEN',     '#fb7185', 'dining');
-  buildShop(FL2,  'E',  48.0, 'SKYLINE BREWHOUSE & GRILL','#4ade80', 'dining');
+  buildShop(FL2,  'W', -48.0, 'RODEO DRIVE WATCHES',      '#fbbf24', 'watches');
+  buildShop(FL2,  'E', -48.0, 'TERMINAL DUTY-FREE',       '#a78bfa', 'dutyfree');
+  buildShop(FL2,  'W',  48.0, 'SUNSET SUSHI & RAMEN',     '#fb7185', 'sushi');
+  buildShop(FL2,  'E',  48.0, 'SKYLINE BREWHOUSE & GRILL','#4ade80', 'brewhouse');
 
   // Pavilion Interior Lighting (emissive strips — dynamic lighting handled by persistent pavLight)
   const pavGlowT = [];

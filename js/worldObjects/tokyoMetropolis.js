@@ -14,122 +14,14 @@
 // =============================================================================
 import {
   makeMat, makeBox, makeMesh,
-  addSolidBox, definePalette, groundMat
+  addSolidBox, groundMat
 } from '../worldkit.js';
 
 const colorToHex = (c) => typeof c === 'number' ? c : parseInt(String(c).replace('#', ''), 16) || 0x888888;
 
-// Local batching helpers (worldkit.js doesn't export these)
-function makeBoxBatcher(material) {
-  const matrices = [];
-  return {
-    add(x, y, z, w, h, d, ry = 0) {
-      const m = new THREE.Matrix4();
-      m.compose(
-        new THREE.Vector3(x, y, z),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)),
-        new THREE.Vector3(w, h, d)
-      );
-      matrices.push(m);
-    },
-    flush(parent, opts = {}) {
-      if (!matrices.length) return null;
-      const geo = new THREE.BoxGeometry(1, 1, 1);
-      const mesh = new THREE.InstancedMesh(geo, material, matrices.length);
-      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.castShadow = !!opts.cast;
-      mesh.receiveShadow = !!opts.recv;
-      if (opts.name) mesh.userData.studioName = opts.name;
-      parent.add(mesh);
-      matrices.length = 0;
-      return mesh;
-    }
-  };
-}
-
-function flushInstances(parent, geometry, material, transforms, opts = {}) {
-  if (!transforms.length) return null;
-  const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
-  transforms.forEach((m, i) => mesh.setMatrixAt(i, m));
-  mesh.instanceMatrix.needsUpdate = true;
-  mesh.castShadow = !!opts.cast;
-  mesh.receiveShadow = !!opts.recv;
-  if (opts.name) mesh.userData.studioName = opts.name;
-  parent.add(mesh);
-  return mesh;
-}
-
 import { terrainH } from '../state.js';
 
-// --- Material palette (registered with worldKit via definePalette) --------------------
-const MATS = {
-  // Neon & signage
-  neonPink:     { hex: 0xff00ff, emissive: 0xff00ff, emissiveIntensity: 2.0, transparent: true, opacity: 0.9 },
-  neonBlue:     { hex: 0x00ffff, emissive: 0x00ffff, emissiveIntensity: 2.0, transparent: true, opacity: 0.9 },
-  neonGreen:    { hex: 0x00ff00, emissive: 0x00ff00, emissiveIntensity: 1.8, transparent: true, opacity: 0.9 },
-  neonRed:      { hex: 0xff3300, emissive: 0xff3300, emissiveIntensity: 2.0, transparent: true, opacity: 0.9 },
-  neonYellow:   { hex: 0xffff00, emissive: 0xffff00, emissiveIntensity: 1.5, transparent: true, opacity: 0.9 },
-  neonPurple:   { hex: 0xbf00ff, emissive: 0xbf00ff, emissiveIntensity: 2.0, transparent: true, opacity: 0.9 },
-  neonOrange:   { hex: 0xff8800, emissive: 0xff8800, emissiveIntensity: 1.8, transparent: true, opacity: 0.9 },
-
-  // Building materials
-  concreteDark: { hex: 0x3d3d3d, texType: 'concrete', repeatX: 8, repeatY: 8, roughness: 0.85 },
-  concreteLight:{ hex: 0x9e9e9e, texType: 'concrete', repeatX: 10, repeatY: 10, roughness: 0.8 },
-  glassCurtain: { hex: 0x4488ff, metalness: 0.9, roughness: 0.05, transparent: true, opacity: 0.25 },
-  glassDark:    { hex: 0x1a1a2e, metalness: 0.85, roughness: 0.08, transparent: true, opacity: 0.3 },
-  glassReflect: { hex: 0x88ccff, metalness: 0.95, roughness: 0.02, transparent: true, opacity: 0.15 },
-  metalPanel:   { hex: 0xcccccc, texType: 'brushedsteel', metalness: 0.8, roughness: 0.25 },
-  metalDark:    { hex: 0x444444, texType: 'brushedsteel', metalness: 0.85, roughness: 0.3 },
-  aluminum:     { hex: 0xd0d0d0, texType: 'brushedsteel', metalness: 0.9, roughness: 0.2 },
-  tileWhite:    { hex: 0xf5f5f5, texType: 'tile', repeatX: 20, repeatY: 20, roughness: 0.7 },
-  tileDark:     { hex: 0x2a2a2a, texType: 'tile', repeatX: 20, repeatY: 20, roughness: 0.75 },
-  granite:      { hex: 0x3a3a3a, texType: 'granite', repeatX: 4, repeatY: 4, roughness: 0.6 },
-  marble:       { hex: 0xf0f0f0, texType: 'marble', repeatX: 6, repeatY: 6, roughness: 0.2, clearcoat: 0.5 },
-
-  // Structural
-  steelBeam:    { hex: 0x555555, texType: 'brushedsteel', metalness: 0.9, roughness: 0.2 },
-  steelPainted: { hex: 0xe0e0e0, texType: 'brushedsteel', metalness: 0.7, roughness: 0.35 },
-  rebar:        { hex: 0x666666, metalness: 0.8, roughness: 0.4 },
-
-  // Roofing
-  roofMembrane: { hex: 0x1a1a1a, texType: 'roofing', repeatX: 10, repeatY: 10, roughness: 0.9 },
-  roofTile:     { hex: 0x8b2a1a, texType: 'kawara', repeatX: 5, repeatY: 3, roughness: 0.7 },
-  roofMetal:    { hex: 0x666666, texType: 'corrugated', repeatX: 8, repeatY: 4, metalness: 0.7, roughness: 0.4 },
-
-  // Ground & pavement
-  asphalt:      { hex: 0x2a2a2a, texType: 'asphalt', repeatX: 15, repeatY: 15, roughness: 0.9, bumpScale: 0.02 },
-  crosswalk:    { hex: 0xffffff, texType: 'crosswalk', repeatX: 1, repeatY: 4, roughness: 0.85 },
-  tactilePaving:{ hex: 0xffcc00, texType: 'tactile', repeatX: 4, repeatY: 2, roughness: 0.9 },
-  sidewalk:     { hex: 0xcccccc, texType: 'sidewalk', repeatX: 8, repeatY: 8, roughness: 0.85 },
-
-  // Details
-  vendingBody:  { hex: 0xcc0000, texType: 'metal', roughness: 0.3, metalness: 0.7 },
-  vendingGlass: { hex: 0x88ccff, metalness: 0.9, roughness: 0.05, transparent: true, opacity: 0.3 },
-  signFrame:    { hex: 0x1a1a1a, roughness: 0.4 },
-  signBack:     { hex: 0x0a0a0a, roughness: 0.9 },
-  trafficLight: { hex: 0x1a1a1a, roughness: 0.3 },
-  lightPole:    { hex: 0x333333, texType: 'brushedsteel', metalness: 0.7, roughness: 0.4 },
-  lightHead:    { hex: 0xffffee, emissive: 0xffffcc, emissiveIntensity: 1.5 },
-  railing:      { hex: 0x666666, metalness: 0.8, roughness: 0.3 },
-  chainLink:    { hex: 0x888888, metalness: 0.9, roughness: 0.2 },
-
-  // Airstrip
-  runwayMark:   { hex: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.5 },
-  runwaySurface:{ hex: 0x3a3a3a, texType: 'asphalt', repeatX: 20, repeatY: 100, roughness: 0.85 },
-  taxiwayMark:  { hex: 0xffff00, emissive: 0xffff00, emissiveIntensity: 0.4 },
-  hangarDoor:   { hex: 0xcccccc, texType: 'corrugated', repeatX: 4, repeatY: 2, metalness: 0.6, roughness: 0.4 },
-  helipadMark:  { hex: 0xff0000, emissive: 0xff0000, emissiveIntensity: 0.8 },
-  helipadSurface:{ hex: 0x444444, texType: 'concrete', repeatX: 4, repeatY: 4, roughness: 0.8 },
-
-  // Vegetation
-  ginkgoLeaf:   { hex: 0xffeb3b, roughness: 0.85, flatShading: true },
-  zelkovaLeaf:  { hex: 0x4caf50, roughness: 0.85, flatShading: true },
-  cherryBlossom:{ hex: 0xffb7c5, roughness: 0.9, flatShading: true, transparent: true, opacity: 0.85 },
-};
-
-// Register materials with worldKit palette
-definePalette(MATS);
+// Materials live in worldObjects/index.js (single palette; no per-file overrides).
 
 // --- Helper functions --------------------------------------------------------
 
@@ -164,8 +56,10 @@ function neonText(k, x, y, z, text, color, scale = 1, ry = 0) {
 }
 
 function buildingWindowGrid(k, g, x, y, z, w, h, d, cols, rows, lit = true, ry = 0) {
-  const mLit = k.resolveMat(lit ? 'glassCurtain' : 'glassDark');
-  const mUnlit = k.resolveMat('glassDark');
+  // Opaque emissive/dark panes: transparent glass on thousands of tiny boxes
+  // forced a sorted, blended pass for every window in the district.
+  const mLit = k.resolveMat(lit ? 'jpWindowLit' : 'jpWindowDark');
+  const mUnlit = k.resolveMat('jpWindowDark');
   const mFrame = k.resolveMat('aluminum');
   const cw = w / cols;
   const ch = h / rows;
@@ -238,17 +132,11 @@ function streetLight(k, x, y, z, h = 8, ry = 0, style = 'modern') {
     k.makeBox(g, 3.0, 0.1, 0.1, 1.5, h, 0, k.resolveMat('lightPole'), { cast: true, r: [0, 0, -0.1] });
     k.makeBox(g, 0.4, 0.3, 0.4, 3.0, h - 0.15, 0, k.resolveMat('lightHead'), { cast: false });
     // Light point
-    const L = new k.THREE.PointLight(0xffffee, 3, 20, 2);
-    L.position.set(3.0, h - 0.3, 0);
-    g.add(L);
   } else {
     // Classic Tokyo style
     k.makeBox(g, 0.12, h, 0.12, 0, h/2, 0, k.resolveMat('lightPole'), { cast: true });
     k.makeBox(g, 0.12, 1.5, 0.12, 0.7, h - 0.75, 0, k.resolveMat('lightPole'), { cast: true, r: [0, 0, -0.5] });
     k.makeMesh(g, new k.THREE.CylinderGeometry(0.3, 0.4, 0.5, 8), k.resolveMat('lightHead'), 0.7, h - 0.25, 0, { cast: false });
-    const L = new k.THREE.PointLight(0xfff8e0, 2.5, 18, 2);
-    L.position.set(0.7, h - 0.5, 0);
-    g.add(L);
   }
   return g;
 }
@@ -295,7 +183,7 @@ export function tokyo_tower(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Tokyo Tower';
   k.parent.add(g);
@@ -383,12 +271,12 @@ export function tokyo_tower_block(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Tokyo Tower Block';
   k.parent.add(g);
 
-  const mConcrete = k.resolveMat('concreteDark');
+  const mConcrete = k.resolveMat('jpConcreteDark');
   const mGlass = k.resolveMat('glassCurtain');
   const mMetal = k.resolveMat('metalPanel');
   const mFrame = k.resolveMat('aluminum');
@@ -427,15 +315,15 @@ export function scramble_crossing(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Scramble Crossing';
   k.parent.add(g);
 
-  const mAsphalt = k.resolveMat('asphalt');
+  const mAsphalt = k.resolveMat('jpAsphalt');
   const mCrosswalk = k.resolveMat('crosswalk');
   const mTactile = k.resolveMat('tactilePaving');
-  const mSidewalk = k.resolveMat('sidewalk');
+  const mSidewalk = k.resolveMat('jpSidewalk');
   const mConcrete = k.resolveMat('concreteLight');
   const mLight = k.resolveMat('lightPole');
 
@@ -519,7 +407,7 @@ export function department_store(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Department Store';
   k.parent.add(g);
@@ -575,7 +463,7 @@ export function department_store(row, k) {
   }
 
   // Taxi stand / bus stop at front
-  k.makeBox(g, 15, 0.1, 4, 0, 0.05, d/2 + 6, k.resolveMat('asphalt'), { recv: true });
+  k.makeBox(g, 15, 0.1, 4, 0, 0.05, d/2 + 6, k.resolveMat('jpAsphalt'), { recv: true });
   for (let i = 0; i < 3; i++) {
     streetLight(k, -6 + i * 6, 0, d/2 + 8, 6, 0, 'modern');
   }
@@ -592,12 +480,12 @@ export function train_station(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Train Station';
   k.parent.add(g);
 
-  const mConcrete = k.resolveMat('concreteDark');
+  const mConcrete = k.resolveMat('jpConcreteDark');
   const mConcreteLight = k.resolveMat('concreteLight');
   const mGlass = k.resolveMat('glassCurtain');
   const mFrame = k.resolveMat('aluminum');
@@ -681,7 +569,7 @@ export function airstrip_terminal(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Airstrip Terminal';
   k.parent.add(g);
@@ -735,7 +623,7 @@ export function airstrip_terminal(row, k) {
   }
 
   // Parking lot
-  k.makeBox(g, 80, 0.1, 50, 0, 0.05, -d/2 - 40, k.resolveMat('asphalt'), { recv: true });
+  k.makeBox(g, 80, 0.1, 50, 0, 0.05, -d/2 - 40, k.resolveMat('jpAsphalt'), { recv: true });
   // Parking lines
   for (let i = 0; i < 20; i++) {
     const px = -38 + i * 4;
@@ -758,7 +646,7 @@ export function helipad(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Helipad';
   k.parent.add(g);
@@ -787,9 +675,6 @@ export function helipad(row, k) {
       const lz = Math.sin(angle) * (size/2 + 0.5);
       const color = (i % 4 === 0) ? mBlue : (i % 2 === 0 ? mGreen : mLight);
       k.makeBox(g, 0.4, 0.4, 0.4, lx, 0.2, lz, color, { cast: false });
-      const L = new k.THREE.PointLight(color.emissive || 0xffffff, 1, 10, 2);
-      L.position.set(lx, 0.4, lz);
-      g.add(L);
     }
   }
 
@@ -811,17 +696,17 @@ export function helipad(row, k) {
 }
 
 // Hangar
-export function hangar(row, k) {
+export function tokyo_hangar(row, k) {
   const { at, w = 40, d = 50, h = 15, ry = 0, name, doors = 2, baseY } = row;
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Hangar';
   k.parent.add(g);
 
-  const mConcrete = k.resolveMat('concreteDark');
+  const mConcrete = k.resolveMat('jpConcreteDark');
   const mMetal = k.resolveMat('hangarDoor');
   const mFrame = k.resolveMat('steelBeam');
   const mRoof = k.resolveMat('roofMetal');
@@ -888,9 +773,6 @@ export function hangar(row, k) {
   for (let i = 0; i < 4; i++) {
     const fx = -w/2 + (i + 0.5) * bayW;
     k.makeBox(g, 0.5, 0.5, 0.5, fx, h + 0.5, -d/2 - 1, k.resolveMat('lightHead'), { cast: false });
-    const L = new k.THREE.PointLight(0xffffee, 5, 30, 2);
-    L.position.set(fx, h + 0.5, -d/2 - 1);
-    g.add(L);
   }
 
   const boxes = [
@@ -905,7 +787,7 @@ export function konbini(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Konbini';
   k.parent.add(g);
@@ -952,7 +834,7 @@ export function konbini(row, k) {
   k.makeBox(g, 2.5, 2.2, 0.1, 0, 1.1, d/2 + 1.9, mFrame, { cast: true });
 
   // Parking
-  k.makeBox(g, w + 4, 0.1, 8, 0, 0.05, d/2 + 5, k.resolveMat('asphalt'), { recv: true });
+  k.makeBox(g, w + 4, 0.1, 8, 0, 0.05, d/2 + 5, k.resolveMat('jpAsphalt'), { recv: true });
   // Parking lines
   for (let i = 0; i < 3; i++) {
     const px = -w/2 - 1 + (i + 0.5) * (w + 2) / 3;
@@ -982,7 +864,7 @@ export function prop_neon_sign(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Neon Sign';
   k.parent.add(g);
@@ -1017,7 +899,7 @@ export function prop_traffic_light(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Traffic Light';
   k.parent.add(g);
@@ -1036,7 +918,7 @@ export function prop_street_light(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Street Light';
   k.parent.add(g);
@@ -1055,7 +937,7 @@ export function vending_row(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Vending Row';
   k.parent.add(g);
@@ -1089,7 +971,7 @@ export function pedestrian_bridge(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Pedestrian Bridge';
   k.parent.add(g);
@@ -1162,7 +1044,7 @@ export function elevated_walkway(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Elevated Walkway';
   k.parent.add(g);
@@ -1212,12 +1094,12 @@ export function power_substation(row, k) {
   const x = at[0], z = at[1];
   const groundY = baseY !== undefined ? baseY : terrainH(x, z);
   const g = new k.THREE.Group();
-  g.position.set(x, baseY, z);
+  g.position.set(x, groundY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Power Substation';
   k.parent.add(g);
 
-  const mConcrete = k.resolveMat('concreteDark');
+  const mConcrete = k.resolveMat('jpConcreteDark');
   const mSteel = k.resolveMat('steelBeam');
   const mPainted = k.resolveMat('steelPainted');
   const mFence = k.resolveMat('chainLink');
@@ -1288,7 +1170,7 @@ export const TOKYO_BUILDERS = {
   train_station,
   airstrip_terminal,
   helipad,
-  hangar,
+  tokyo_hangar,
   konbini,
   prop_neon_sign,
   prop_traffic_light,

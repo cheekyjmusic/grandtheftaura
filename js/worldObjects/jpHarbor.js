@@ -11,51 +11,11 @@
 //   k.resolveMat(nameOrSpec) -> Material
 //   k.THREE, k.parent, k.rng
 // =============================================================================
+import * as THREE from 'three';
 import {
   makeMat, makeBox, makeMesh,
   addSolidBox, groundMat
 } from '../worldkit.js';
-
-// Local batching helpers (worldkit.js doesn't export these)
-function makeBoxBatcher(material) {
-  const matrices = [];
-  return {
-    add(x, y, z, w, h, d, ry = 0) {
-      const m = new THREE.Matrix4();
-      m.compose(
-        new THREE.Vector3(x, y, z),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)),
-        new THREE.Vector3(w, h, d)
-      );
-      matrices.push(m);
-    },
-    flush(parent, opts = {}) {
-      if (!matrices.length) return null;
-      const geo = new THREE.BoxGeometry(1, 1, 1);
-      const mesh = new THREE.InstancedMesh(geo, material, matrices.length);
-      matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.castShadow = !!opts.cast;
-      mesh.receiveShadow = !!opts.recv;
-      if (opts.name) mesh.userData.studioName = opts.name;
-      parent.add(mesh);
-      matrices.length = 0;
-      return mesh;
-    }
-  };
-}
-
-function flushInstances(parent, geometry, material, transforms, opts = {}) {
-  if (!transforms.length) return null;
-  const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
-  transforms.forEach((m, i) => mesh.setMatrixAt(i, m));
-  mesh.instanceMatrix.needsUpdate = true;
-  mesh.castShadow = !!opts.cast;
-  mesh.receiveShadow = !!opts.recv;
-  if (opts.name) mesh.userData.studioName = opts.name;
-  parent.add(mesh);
-  return mesh;
-}
 
 import { terrainH } from '../state.js';
 
@@ -215,7 +175,7 @@ function craneBoom(k, x, y, z, length, angle, color = 'craneYellow', ry = 0) {
 export function seawall(row, k) {
   const { at, w = 2, d = 50, h = 4, ry = 0, name, variant = 'vertical' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -298,14 +258,14 @@ export function seawall(row, k) {
 export function retaining_wall(row, k) {
   const { at, w = 1.5, d = 30, h = 5, ry = 0, name, batter = 0.1 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Retaining Wall';
   k.parent.add(g);
 
-  const mConcrete = k.resolveMat('concreteDark');
+  const mConcrete = k.resolveMat('jpConcreteDark');
   const mStone = k.resolveMat('stoneDark');
   const mMoss = k.resolveMat('stoneMoss');
   const mDrain = k.resolveMat('carbon');
@@ -344,7 +304,7 @@ export function retaining_wall(row, k) {
 export function boat_slips(row, k) {
   const { at, w = 40, d = 60, slipCount = 10, slipWidth = 4, ry = 0, name } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -507,7 +467,7 @@ export function shop_marina(row, k) {
 export function prop_harbor_crane(row, k) {
   const { at, h = 40, boomL = 50, ry = 0, name, color = 'craneYellow', type = 'gantry' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -596,7 +556,7 @@ export function prop_harbor_crane(row, k) {
 export function prop_lighthouse(row, k) {
   const { at, h = 25, ry = 0, name, color = 'white', daymark = 'red' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -634,9 +594,6 @@ export function prop_lighthouse(row, k) {
   // Gallery rail
   k.makeMesh(g, new THREE.TorusGeometry(1.6, 0.05, 8, 32), mRail, 0, h - 1.25, 0, { cast: true });
   // Light
-  const L = new THREE.PointLight(0xffffee, 50, 200, 2);
-  L.position.set(0, h - 1.5, 0);
-  g.add(L);
   // Fresnel lens representation
   k.makeMesh(g, new THREE.CylinderGeometry(0.8, 0.8, 1.5, 12), k.resolveMat({ hex: 0xffffee, emissive: 0xffffee, emissiveIntensity: 3 }), 0, h - 2.5, 0, { cast: false });
   // Entry door at base
@@ -657,7 +614,7 @@ export function prop_lighthouse(row, k) {
 export function prop_tidepool(row, k) {
   const { at, w = 8, d = 6, ry = 0, name, poolCount = 3 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -751,7 +708,7 @@ export function prop_tidepool(row, k) {
 export function prop_seaweed(row, k) {
   const { at, w = 10, d = 10, ry = 0, name, density = 1, variant = 'kelp' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -814,14 +771,14 @@ export function prop_seaweed(row, k) {
 export function prop_harbor_warehouse(row, k) {
   const { at, w = 30, d = 50, h = 12, ry = 0, name, doors = 4 } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Harbor Warehouse';
   k.parent.add(g);
 
-  const mConcrete = k.resolveMat('concreteDark');
+  const mConcrete = k.resolveMat('jpConcreteDark');
   const mWall = k.resolveMat('concreteLight');
   const mRoof = k.resolveMat('roofMetal');
   const mFrame = k.resolveMat('steelPainted');
@@ -887,9 +844,6 @@ export function prop_harbor_warehouse(row, k) {
   for (let i = 0; i < 4; i++) {
     const fx = -w/2 + (i + 0.5) * bayW;
     k.makeBox(g, 0.5, 0.5, 0.5, fx, h + 0.5, -d/2 - 1, k.resolveMat('lightHead'), { cast: false });
-    const L = new THREE.PointLight(0xffffee, 5, 30, 2);
-    L.position.set(fx, h + 0.5, -d/2 - 1);
-    g.add(L);
   }
 
   const boxes = [
@@ -986,7 +940,7 @@ export function prop_fish_market(row, k) {
 export function prop_breakwater(row, k) {
   const { at, w = 8, d = 100, h = 6, ry = 0, name, type = 'rubble_mound' } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1060,10 +1014,10 @@ export function prop_breakwater(row, k) {
 }
 
 // Pier (fishing pier / promenade pier)
-export function prop_pier(row, k) {
+export function jp_pier(row, k) {
   const { at, w = 8, d = 60, h = 3, ry = 0, name, hasBuilding = false } = row;
   const x = at[0], z = at[1];
-  const baseY = terrainH(x, z);
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
@@ -1077,6 +1031,7 @@ export function prop_pier(row, k) {
   const mBench = k.resolveMat('woodLight');
   const mLight = k.resolveMat('lightHead');
   const mBait = k.resolveMat('steelPainted');
+  const mTile = k.resolveMat('tileWhite');
 
   const pilingH = h + 2;
   const bentSpacing = 4;
@@ -1127,9 +1082,6 @@ export function prop_pier(row, k) {
     const sz = -d/2 + 10 + i * 20;
     k.makeBox(g, 0.15, 4, 0.15, w/2 - 1, h + 2, sz, mRail, { cast: true });
     k.makeBox(g, 0.4, 0.3, 0.4, w/2 - 1, h + 4, sz, mLight, { cast: false });
-    const L = new THREE.PointLight(0xfff8e0, 3, 20, 2);
-    L.position.set(w/2 - 1, h + 4, sz);
-    g.add(L);
   }
 
   // Bait shop at entrance
@@ -1176,7 +1128,7 @@ export const JP_HARBOR_BUILDERS = {
   prop_harbor_warehouse,
   prop_fish_market,
   prop_breakwater,
-  prop_pier,
+  jp_pier,
 };
 
 export default JP_HARBOR_BUILDERS;

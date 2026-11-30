@@ -97,7 +97,6 @@ function distToSegment(px, pz, ax, az, bx, bz) {
   return Math.hypot(dx, dz);
 }
 
-// Mainland east coast and the Japan island (see wat/tk_sea_* in worldData.js).
 const JAPAN_SHORE = { x0: 1060, x1: 1420, z0: 460, z1: 840 };
 const MAINLAND_EAST_X = 562;
 
@@ -115,10 +114,8 @@ const OCEAN_SHORE_SEGMENTS = [
   [-260, 320, -50, 320, 0.155],
   [-260, 320, -260, 380, 0.155],
   [-260, 380, MAINLAND_EAST_X, 380, 0.155],
-  // eastern ocean: mainland coast
   [MAINLAND_EAST_X, 220, MAINLAND_EAST_X, 320, 0.155],
   [MAINLAND_EAST_X, 380, MAINLAND_EAST_X, 1060, 0.155],
-  // Japan island shoreline (beach slopes into the sea on all four sides)
   [JAPAN_SHORE.x0, JAPAN_SHORE.z0, JAPAN_SHORE.x1, JAPAN_SHORE.z0, 0.155],
   [JAPAN_SHORE.x0, JAPAN_SHORE.z1, JAPAN_SHORE.x1, JAPAN_SHORE.z1, 0.155],
   [JAPAN_SHORE.x0, JAPAN_SHORE.z0, JAPAN_SHORE.x0, JAPAN_SHORE.z1, 0.155],
@@ -608,9 +605,6 @@ export function buildOceanSeabed(parent = worldRoot) {
   buildBedPatch(164, 368, 218.0, 320, 3.5);
   buildBedPatch(-260, MAINLAND_EAST_X, 320, 382.0, 3.5);
 
-  // Eastern ocean floor. Before this the water surface ran to x=800 but the seabed stopped at
-  // x=500, so diving east of that showed the sky through the bottom of the sea. Coarse step:
-  // the bed is flat (-6.8) away from the shelves, and the shelves are 18 m wide.
   buildBedPatch(MAINLAND_EAST_X, 1060, 220, 1060, 7);
   buildBedPatch(1060, 1560, 220, 460, 7);
   buildBedPatch(1060, 1560, 840, 1060, 7);
@@ -695,14 +689,12 @@ function updatePlayerSwimming(dt, elapsed) {
   const surfaceY = wb.surfaceY + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale);
   const bedY = wb.bedFn ? wb.bedFn(player.x, player.z) : wb.bedY;
 
-  // Use true seabed depth (ignoring the dry-land terrainH plane that sits above the seabed)
   const totalWaterDepth = Math.max(0, surfaceY - bedY);
   const submersion = surfaceY - player.y;
 
   swimState.depth = totalWaterDepth;
   swimState.submersion = submersion;
 
-  // Hysteresis prevents flickering between wading and swimming along shorelines
   const enterDepth = 0.85;
   const exitDepth = 0.55;
   const enterSubmersion = 0.72;
@@ -727,7 +719,6 @@ function updatePlayerSwimming(dt, elapsed) {
     return;
   }
 
-  // Enter Minecraft-style 3D swimming
   if (!swimState.active) {
     swimState.active = true;
     swimState.y = Math.max(bedY, Math.min(surfaceY - 0.86, player.y));
@@ -762,7 +753,6 @@ function updatePlayerSwimming(dt, elapsed) {
   const yaw = player.yaw || 0;
   const pitch = player.pitch || 0;
 
-  // 3D look direction matching camera forward (-sin(yaw), sin(pitch), -cos(yaw))
   const cosPitch = Math.cos(pitch);
   const flatFwdX = -Math.sin(yaw);
   const flatFwdZ = -Math.cos(yaw);
@@ -776,7 +766,6 @@ function updatePlayerSwimming(dt, elapsed) {
 
   const baseSpeed = sprinting ? 10.2 : 6.4;
 
-  // At the surface looking level/up, keep full horizontal skim speed; in 3D dive/underwater, follow 3D look pitch
   const horizPitchScale = steering3D ? Math.max(0.28, cosPitch) : 1.0;
   const targetVx = (flatFwdX * moveForward * horizPitchScale + rightX * moveRight) * baseSpeed + wb.currentX * 0.2;
   const targetVz = (flatFwdZ * moveForward * horizPitchScale + rightZ * moveRight) * baseSpeed + wb.currentZ * 0.2;
@@ -788,7 +777,6 @@ function updatePlayerSwimming(dt, elapsed) {
   let targetVy = 0;
 
   if (swimUpHeld && !swimDownHeld) {
-    // Allow effortless hop-out onto docks, piers, boats, and low ledges when pressing Space near the surface
     if (swimState.y >= surfaceY - 1.15) {
       const probeX = player.x + flatFwdX * 0.95;
       const probeZ = player.z + flatFwdZ * 0.95;
@@ -819,16 +807,13 @@ function updatePlayerSwimming(dt, elapsed) {
   } else if (swimDownHeld && !swimUpHeld) {
     targetVy = sprinting ? -7.2 : -5.4;
   } else if (Math.abs(moveForward) > 0.05 && steering3D) {
-    // Swim directly along the vertical angle you're looking
     targetVy = Math.sin(pitch) * moveForward * baseSpeed * 1.15;
     if (!isUnderSurface && targetVy > 0 && swimState.y >= surfaceFloatY) {
       targetVy = (surfaceFloatY - swimState.y) * 9.0;
     }
   } else if (!isUnderSurface || swimState.y > surfaceY - 1.20) {
-    // Buoyant surface float with eyes cleanly above water
     targetVy = (surfaceFloatY - swimState.y) * 9.0;
   } else {
-    // Neutral underwater buoyancy: hold exact depth when releasing controls
     targetVy = 0;
   }
 
@@ -874,7 +859,6 @@ function updatePlayerSwimming(dt, elapsed) {
   swimState.strokePhase += dt * strokeRate;
   swimState.pitch = pitch;
 
-  // Align third-person character yaw smoothly with movement/look direction (-Z forward)
   const horizSpeed = Math.hypot(swimState.vx, swimState.vz);
   if (horizSpeed > 0.25) {
     const targetRigYaw = Math.atan2(-swimState.vx, -swimState.vz);

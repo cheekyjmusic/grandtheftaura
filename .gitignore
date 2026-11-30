@@ -2,4 +2,15 @@
 # This .gitignore file was automatically created by Microsoft(R) Visual Studio.
 ################################################################################
 
-/.vs
+# Visual Studio & local state
+.vs/
+session-state/
+
+# Local scripts and notes
+start-windows.bat
+scriptstojoin.txt
+.qwen/
+
+
+.env
+.aider*

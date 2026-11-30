@@ -106,11 +106,19 @@ export function onTextureUpgrade(tex, fn) {
   tex.userData.onImageUpdate.push(fn);
 }
 
-function notifyUpgrade(tex, image) {
+function notifyUpgrade(tex, image, realloc) {
   const arr = tex.userData?.onImageUpdate;
   if (arr) {
-    for (const fn of arr) fn(image);
+    for (const fn of arr) {
+      if (typeof fn === 'function') fn(image, realloc);
+    }
   }
+}
+
+function imageSize(img) {
+  if (!img) return [0, 0];
+  return [img.naturalWidth || img.videoWidth || img.width || 0,
+          img.naturalHeight || img.videoHeight || img.height || 0];
 }
 
 function applyTextureImage(tex, image) {
@@ -121,18 +129,29 @@ function applyTextureImage(tex, image) {
     return;
   }
   const prev = tex.image;
+
+  // Measure BEFORE swapping/closing: a closed ImageBitmap reports 0x0.
+  const [pw, ph] = imageSize(prev);
+  const [nw, nh] = imageSize(image);
+  // WebGL2 textures are allocated once with immutable storage (texStorage2D) at the size of
+  // the first image uploaded (the 4x4 placeholder). Three only reallocates when the GL texture
+  // is recreated, which happens after dispose(). Without it, a bigger image is silently
+  // rejected by texSubImage2D and the placeholder stays on screen forever.
+  const realloc = pw !== nw || ph !== nh;
+
   tex.image = image;
-  tex.needsUpdate = true;
   // Set flipY based on image type: HTMLImageElement needs flipY=true, ImageBitmap (with flipY decode) needs flipY=false
   if (typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement) {
     tex.flipY = true;
   } else if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) {
     tex.flipY = false;
   }
+  if (realloc) tex.dispose(); // must happen before the next render; releases the old GL storage
+  tex.needsUpdate = true;
   if (typeof ImageBitmap !== 'undefined' && prev instanceof ImageBitmap && prev !== image) {
     prev.close();
   }
-  notifyUpgrade(tex, image);
+  notifyUpgrade(tex, image, realloc);
 }
 
 function enqueueUpgrade(tex, blob) {

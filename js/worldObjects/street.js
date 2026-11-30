@@ -24,7 +24,7 @@ import { loadTexture } from '../assets.js';
 import { sfx } from '../audio.js';
 import { spawnParticles } from '../items.js';
 import { vehicles } from '../vehicles.js';
-import { addSolidBox, dist2, makeBox, signBoxMaterials } from '../worldKit.js';
+import { addSolidBox, dist2, makeBox, signBoxMaterials } from '../worldkit.js';
 import { buildGantry } from '../worldRoads.js';
 import { barkMaterial, leafMaterial } from './foliage.js';
 
@@ -69,6 +69,19 @@ const neon = (parent, text, x, y, z, bg, fg, w = 4.4, h = 1.1) =>
 // =============================================================================
 // KNOCKABLE LAMPPOSTS — runtime state lives in state.lampPosts
 // =============================================================================
+// Pole/flange shapes are identical for every post: build once, share forever
+// (previously 2 fresh CylinderGeometry GPU buffers per lamppost, x140 posts).
+let lampFlangeGeo = null, lampPoleGeo = null;
+function lampGeos() {
+  if (!lampPoleGeo) {
+    lampFlangeGeo = new THREE.CylinderGeometry(0.22, 0.26, 0.14, 10);
+    lampPoleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.4, 8);
+    lampFlangeGeo.userData.shared = true;
+    lampPoleGeo.userData.shared = true;
+  }
+  return { flange: lampFlangeGeo, pole: lampPoleGeo };
+}
+
 export function buildKnockableLamppost(x, z) {
   const poleMat = sm(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.20, flatShading: false });
   // Bulb material is UNIQUE per post — updateLampposts flickers it individually.
@@ -78,9 +91,10 @@ export function buildKnockableLamppost(x, z) {
   const pivot = new THREE.Group();
   pivot.userData.studioName = 'Streetlight';
   pivot.position.set(x, 0.18, z);
-  const baseFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.14, 10), poleMat);
+  const lg = lampGeos();
+  const baseFlange = new THREE.Mesh(lg.flange, poleMat);
   baseFlange.position.y = 0.07;
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 4.4, 8), poleMat);
+  const pole = new THREE.Mesh(lg.pole, poleMat);
   pole.position.y = 2.2;
   pole.castShadow = true;
   const arm = makeBox(pivot, 0.10, 0.10, 0.75, 0, 4.35, 0.32, poleMat);

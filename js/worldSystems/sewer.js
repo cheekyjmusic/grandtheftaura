@@ -8,10 +8,10 @@
 // =============================================================================
 import * as THREE from 'three';
 import {
-  SFY, collidesHorizontally, manholeCovers, manholeHoles, manholeOpen, manholes, sRects
+  SFY, collidesHorizontally, hooks, manholeCovers, manholeHoles, manholeOpen, manholes, sRects
 } from '../state.js';
 import { worldRoot } from '../engine.js';
-import { UNIT_BOX, flushInstances, makeBox, xform } from '../worldKit.js';
+import { UNIT_BOX, flushInstances, makeBox, xform } from '../worldkit.js';
 
 const cache = new Map();
 function mat(key, make) {
@@ -32,10 +32,32 @@ const waterM = () => mat('water',() => new THREE.MeshStandardMaterial({
 }));
 const discM  = () => mat('disc', () => new THREE.MeshBasicMaterial({ color: 0x050505 }));
 
+let sewerRoot = null;
+let deepKids = null;
+let deepShown = true;
+
+/**
+ * Show / hide everything in the sewer network EXCEPT the manhole covers and holes (those sit on
+ * the street). The tunnels are ~100-230 draw calls hidden under the terrain; there is no reason
+ * to submit them unless the player is below ground, climbing, or near an open manhole.
+ */
+export function setSewerDeepVisible(v) {
+  if (!sewerRoot || v === deepShown) return;
+  if (!deepKids) {
+    const keep = new Set([...manholeCovers, ...manholeHoles]);
+    deepKids = sewerRoot.children.filter((c) => !keep.has(c));
+  }
+  for (let i = 0; i < deepKids.length; i++) deepKids[i].visible = v;
+  deepShown = v;
+}
+
+hooks.setSewerDeepVisible = setSewerDeepVisible;
+
 export function buildSewer(row = {}) {
   const root = new THREE.Group();
   root.userData.studioName = 'Sewer network';
   (row.parent || worldRoot).add(root);
+  sewerRoot = root; deepKids = null; deepShown = true;
 
   const SW = row.width ?? 5.4, H2 = SW / 2, WH = row.wallH ?? 4.6, CY = SFY + WH;
   const box = (m, x, y, z, a, b, d) => makeBox(root, a, b, d, x, y, z, m);
@@ -155,5 +177,5 @@ export function update(dt) {
   }
 }
 
-export function reset() { /* state arrays are cleared by resetWorldState() */ }
+export function reset() { sewerRoot = null; deepKids = null; deepShown = true; }
 export default { buildSewer, install, update, reset };

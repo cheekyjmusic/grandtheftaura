@@ -1,10 +1,11 @@
 // =============================================================================
-// worldKit.js — Grand Theft Aura · WORLD COMPILER
+// worldkit.js — Grand Theft Aura · WORLD COMPILER
+//
 // The only module that turns world DATA into world GEOMETRY.
 //
 //   worldData.js      layout rows (what goes where)
 //   worldObjects/     prefab definitions (what a thing is)
-//   worldKit.js       <-- THIS FILE
+//   worldkit.js       <-- THIS FILE
 //   worldRuntime.js   boot order + public API
 //
 // DESIGN RULES
@@ -28,7 +29,8 @@ import {
   manholes, terrainH, worldBoxes
 } from './state.js';
 import { makeMat, worldRoot } from './engine.js';
-import { loadTexture } from './assets.js';
+import { loadTexture, onTextureUpgrade } from './assets.js';
+
 
 // =============================================================================
 // SECTION 1 — BUILD SESSION STATE
@@ -129,6 +131,27 @@ defineGeo('torus',   () => new THREE.TorusGeometry(0.5, 0.07, 8, 20));
 defineGeo('ring',    () => new THREE.RingGeometry(0.36, 0.5, 24));
 defineGeo('capsule', () => new THREE.CapsuleGeometry(0.25, 0.5, 6, 10));
 
+/**
+ * Canonicalise a caller-built BufferGeometry. Identical (type, parameters)
+ * collapse onto ONE kit-owned geometry, so builders that write
+ * `new THREE.SphereGeometry(0.18, 12, 8)` inline no longer mint a fresh GPU
+ * buffer (and a fresh batch key) per call.
+ */
+const canonGeoCache = new Map();
+function canonGeo(g) {
+  if (!g || !g.isBufferGeometry) return null;
+  if (g.userData.shared) return g;
+  const p = g.parameters;
+  if (!p) { g.userData.shared = true; ownedGeos.push(g); return g; }
+  const key = g.type + ':' + JSON.stringify(p);
+  const hit = canonGeoCache.get(key);
+  if (hit) { if (hit !== g) g.dispose(); return hit; }
+  g.userData.shared = true;
+  canonGeoCache.set(key, g);
+  ownedGeos.push(g);
+  return g;
+}
+
 // =============================================================================
 // SECTION 3 — MATERIALS
 // =============================================================================
@@ -136,8 +159,15 @@ const matCache = new Map();
 const ownedMats = [];
 const PALETTE = new Map();
 
-export function definePalette(entries) {
-  for (const [name, spec] of Object.entries(entries)) PALETTE.set(name, spec);
+export function definePalette(entries, { override = false } = {}) {
+  for (const [name, spec] of Object.entries(entries)) {
+    const prev = PALETTE.get(name);
+    if (!override && prev && JSON.stringify(prev) !== JSON.stringify(spec)) {
+      warn(`palette \"${name}\" redefined with different values — later definition wins`);
+    }
+    matCache.delete('p:' + name);   // never keep a material built from a superseded entry
+    PALETTE.set(name, spec);
+  }
 }
 
 /** Named material instances — resolveMat returns these before palette lookup. */
@@ -232,13 +262,26 @@ const groundMatCache = new Map();
 export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, roughness = 0.95, metalness = 0 } = {}) {
   const key = `${kind}|${color}|${repeatX}|${repeatY}|${roughness}|${metalness}`;
   if (groundMatCache.has(key)) return groundMatCache.get(key);
-  const tex = groundTexture(kind).clone();
+  const base = groundTexture(kind);
+  const tex = base.clone();
   tex.needsUpdate = true;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness, metalness });
   m.userData.shared = true;
   groundMatCache.set(key, m);
+
+  // Subscribe to progressive upgrades of the base texture
+  // NOTE: base.clone() shares base's THREE.Source, so `tex.image = img` here only repoints the
+  // shared source. The clones are what actually get rendered, and WebGL storage is only freed
+  // once EVERY texture sharing that source has been disposed -- so each clone must dispose too.
+  onTextureUpgrade(base, (img, realloc) => {
+    tex.image = img;
+    tex.flipY = base.flipY; // clone kept its old flipY; keep it in sync (ImageBitmap => false)
+    if (realloc) tex.dispose();
+    tex.needsUpdate = true;
+  });
+
   return m;
 }
 
@@ -302,6 +345,7 @@ export function makeBox(parent, w, h, d, x, y, z, material, o = {}) {
   if (o.rx) m.rotation.x = o.rx;
   if (o.ry) m.rotation.y = o.ry;
   if (o.rz) m.rotation.z = o.rz;
+  if (o.r) m.rotation.set(o.r[0] || 0, o.r[1] || 0, o.r[2] || 0);
   m.castShadow = !!o.cast;
   m.receiveShadow = !!o.recv;
   if (o.order !== undefined) m.renderOrder = o.order;
@@ -318,10 +362,21 @@ export function makeBox(parent, w, h, d, x, y, z, material, o = {}) {
   return m;
 }
 
-/** Generic shared-geometry mesh with the same explicit-collider contract. */
-export function makeMesh(parent, geoKey, material, o = {}) {
-  const m = new THREE.Mesh(geo(geoKey), material);
-  const p = o.p || [0, 0, 0], s = o.s || [1, 1, 1], r = o.r || [0, 0, 0];
+/**
+ * Generic shared-geometry mesh with the same explicit-collider contract.
+ *   makeMesh(parent, 'sphere' | BufferGeometry, material, { p, s, r, cast, recv, box })
+ *   makeMesh(parent, 'sphere' | BufferGeometry, material, x, y, z, { s, r, cast, recv })
+ * A BufferGeometry argument is canonicalised (see canonGeo) so repeated
+ * identical shapes share one buffer.
+ */
+export function makeMesh(parent, geoSpec, material, a, b, c, d) {
+  let o, pos = null;
+  if (typeof a === 'number') { pos = [a, b || 0, c || 0]; o = d || {}; } else { o = a || {}; }
+  let g;
+  if (typeof geoSpec === 'string') g = geo(geoSpec);
+  else g = canonGeo(geoSpec) || (warn('makeMesh: bad geometry — falling back to box'), UNIT_BOX);
+  const m = new THREE.Mesh(g, material);
+  const p = pos || o.p || [0, 0, 0], s = o.s || [1, 1, 1], r = o.r || [0, 0, 0];
   m.position.set(p[0], p[1], p[2]);
   m.scale.set(s[0], s[1], s[2]);
   m.rotation.set(r[0], r[1], r[2]);
@@ -405,8 +460,8 @@ function chunkGroup(cx, cz, tier) {
   return g;
 }
 
-/** Queue one static instance into the world batch. */
-export function inst(geometry, material, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0, o = {}) {
+/** Append an already-composed world matrix to its (geometry, material, chunk) batch. */
+function pushBatch(geometry, material, matrix, x, z, o = {}) {
   const cast = !!o.cast, recv = !!o.recv, tier = o.tier || 'base';
   const cx = chunkCoord(x), cz = chunkCoord(z);
   const key = `${idOf(geometry)}|${idOf(material)}|${cast ? 1 : 0}${recv ? 1 : 0}|${tier}|${cx}|${cz}`;
@@ -418,24 +473,97 @@ export function inst(geometry, material, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0
     };
     batches.set(key, b);
   }
-  _dm.position.set(x, y, z);
-  _dm.rotation.set(rx, ry, rz);
-  _dm.scale.set(sx, sy, sz);
-  _dm.updateMatrix();
-  b.matrices.push(_dm.matrix.clone());
+  b.matrices.push(matrix.clone());
   if (x < b.minX) b.minX = x;
   if (x > b.maxX) b.maxX = x;
   if (z < b.minZ) b.minZ = z;
   if (z > b.maxZ) b.maxZ = z;
 }
 
-/** Same, but from an already-composed world matrix. */
+/** Queue one static instance into the world batch. */
+export function inst(geometry, material, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0, o = {}) {
+  _dm.position.set(x, y, z);
+  _dm.rotation.set(rx, ry, rz);
+  _dm.scale.set(sx, sy, sz);
+  _dm.updateMatrix();
+  pushBatch(geometry, material, _dm.matrix, x, z, o);
+}
+
+/** Same, but from an already-composed world matrix (no Euler round-trip). */
 export function instMatrix(geometry, material, matrix, o = {}) {
-  _dm.matrix.copy(matrix);
-  _dm.matrix.decompose(_dm.position, _dm.quaternion, _dm.scale);
-  const e = new THREE.Euler().setFromQuaternion(_dm.quaternion, 'YXZ');
-  inst(geometry, material, _dm.position.x, _dm.position.y, _dm.position.z,
-       _dm.scale.x, _dm.scale.y, _dm.scale.z, e.x, e.y, e.z, o);
+  pushBatch(geometry, material, matrix, matrix.elements[12], matrix.elements[14], o);
+}
+
+/**
+ * Box batcher for builders: add() boxes sharing one material, flush() once.
+ * Uses the kit's single UNIT_BOX, so it never allocates geometry.
+ */
+export function makeBoxBatcher(material) {
+  const transforms = [];
+  return {
+    add(x, y, z, w, h, d, ry = 0, rx = 0, rz = 0) { xform(transforms, x, y, z, w, h, d, rx, ry, rz); },
+    get count() { return transforms.length; },
+    flush(parent, o = {}) {
+      const im = flushInstances(parent, UNIT_BOX, material, transforms, o);
+      transforms.length = 0;
+      return im;
+    }
+  };
+}
+
+const _bakeM = new THREE.Matrix4(), _bakeI = new THREE.Matrix4();
+/**
+ * Fold a finished, STATIC builder subtree into the chunked world batches.
+ * Every plain Mesh (and every InstancedMesh instance) becomes one instance in
+ * a (geometry, material, chunk) batch; lights are dropped (a scene-wide light
+ * budget matters more than a decorative point light). The root group is kept
+ * (empty) so placement records and Studio selection still resolve.
+ * Never bake anything animated, skinned, or with per-object runtime handles.
+ */
+export function bakeStatic(root, { stripLights = true } = {}) {
+  const out = { meshes: 0, instances: 0, lights: 0 };
+  if (!root) return out;
+  root.updateMatrixWorld(true);
+  const doomed = [];
+  root.traverse((o) => {
+    if (o.isLight) { if (stripLights) { doomed.push(o); out.lights++; } return; }
+    if (!o.isMesh || o.isSkinnedMesh || o.userData.noBake || Array.isArray(o.material)) return;
+    for (let p = o; p; p = p.parent) if (p.visible === false) { doomed.push(o); return; }
+    const opt = { cast: o.castShadow, recv: o.receiveShadow };
+    if (o.isInstancedMesh) {
+      for (let i = 0; i < o.count; i++) {
+        o.getMatrixAt(i, _bakeI);
+        _bakeM.multiplyMatrices(o.matrixWorld, _bakeI);
+        pushBatch(o.geometry, o.material, _bakeM, _bakeM.elements[12], _bakeM.elements[14], opt);
+        out.instances++;
+      }
+    } else {
+      const e = o.matrixWorld.elements;
+      pushBatch(o.geometry, o.material, o.matrixWorld, e[12], e[14], opt);
+      out.instances++;
+    }
+    out.meshes++;
+    doomed.push(o);
+  });
+  for (const o of doomed) if (o.parent) o.parent.remove(o);
+  return out;
+}
+
+/**
+ * Builder scope. Japan/Tokyo helpers do `k.parent.add(group)` with
+ * BUILDER-LOCAL coordinates. Handing them the real world root parked every
+ * sign, billboard and vending machine near world origin. This proxy sends the
+ * FIRST add (the builder's own root group) to the real parent and every later
+ * add into that root, so helper groups inherit the builder's transform.
+ */
+function scopeCtx(ctx) {
+  const real = ctx.parent;
+  const scope = { root: null, ctx: null };
+  const proxy = {
+    add(o) { if (!scope.root) { scope.root = o; real.add(o); } else scope.root.add(o); return proxy; }
+  };
+  scope.ctx = Object.assign(Object.create(ctx), { parent: proxy });
+  return scope;
 }
 
 /** Materialise every queued batch. Call once at the end of the static pass. */
@@ -917,7 +1045,7 @@ function builderCtx(row, id, xf, rng, parent) {
   return {
     rng, xf, row, id, parent, THREE,
     place, compile: compilePrefab,
-    makeBox, makeMesh, buildCompound, inst, instMatrix, xform, flushInstances,
+    makeBox, makeMesh, makeBoxBatcher, bakeStatic, buildCompound, inst, instMatrix, xform, flushInstances,
     addSolidBox, removeSolidBox, removeSolidBoxes, addRamp, removeRamp,
     reserveFootprint, footprintClear,
     resolveMat, groundMat, geo, signBoxMaterials, signMaterials,
@@ -961,7 +1089,13 @@ export function place(row, parent = worldRoot) {
 
     // --- builder path ------------------------------------------------------
     if (builder) {
-      const result = builder.fn(row, builderCtx(row, id, xf, rng, parent));
+      const ctx = builderCtx(row, id, xf, rng, parent);
+      const scope = builder.scoped ? scopeCtx(ctx) : null;
+      const result = builder.fn(row, scope ? scope.ctx : ctx);
+      if (scope && builder.bake && scope.root) {
+        rec.bake = bakeStatic(scope.root);
+        rec.instances += rec.bake.instances;
+      }
       if (result && result.isObject3D) {
         rec.object = result;
       } else if (result) {
@@ -1101,6 +1235,7 @@ export function disposeKit() {
   for (const g of ownedGeos) if (g !== UNIT_BOX) g.dispose();
   ownedGeos.length = 0;
   geoCache.clear();
+  canonGeoCache.clear();
   defineGeo('box', () => UNIT_BOX);
 
   for (const m of ownedMats) {
@@ -1208,7 +1343,7 @@ export const kit = {
   place, placeAll, anchor, getPlacement, allPlacements,
   definePrefab, definePrefabs, getPrefab, hasPrefab, registerBuilder, getBuilder,
   definePalette, defineGeo, geo,
-  makeBox, makeMesh, buildCompound, xform, flushInstances, inst, instMatrix,
+  makeBox, makeMesh, makeBoxBatcher, bakeStatic, buildCompound, xform, flushInstances, inst, instMatrix,
   addSolidBox, removeSolidBox, removeSolidBoxes, queryBoxes, reindexAll, installColliderIndex,
   reserveFootprint, footprintClear, rngFor, pickFrom, rangeFrom, generateCatalog,
   groundMat, groundTexture, resolveMat, signMaterials, signBoxMaterials, disposeTree,

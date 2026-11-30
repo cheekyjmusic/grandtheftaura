@@ -4,7 +4,7 @@
 // =============================================================================
 import { aura, player, pushFeed } from '../state.js';
 import { sfx } from '../audio.js';
-import { dist2, getPlacement } from '../worldKit.js';
+import { dist2, getPlacement } from '../worldkit.js';
 
 
 const RANGE2 = 2.8 * 2.8;

@@ -12,7 +12,7 @@ import {
 import { camera, worldRoot } from '../engine.js';
 import { sfx } from '../audio.js';
 import { buildPickupMesh, spawnParticles, spawnWorldPickup } from '../items.js';
-import { addSolidBox, dist2, getPlacement, makeBox, removeSolidBox, resolveMat } from '../worldKit.js';
+import { addSolidBox, dist2, getPlacement, makeBox, removeSolidBox, resolveMat } from '../worldkit.js';
 import { makeSledgehammer } from '../worldObjects/street.js';
 
 const A = {
@@ -64,7 +64,7 @@ function buildCase(stock, baseY) {
 }
 
 // Kit sign materials, imported lazily at module scope to keep the header tidy.
-import { signBoxMaterials as signMats } from '../worldKit.js';
+import { signBoxMaterials as signMats } from '../worldkit.js';
 
 function active() {
   return A.built && gameState.screen === 'playing' && !gameState.inCar &&

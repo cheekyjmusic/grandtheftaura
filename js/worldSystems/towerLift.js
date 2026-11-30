@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import * as state from '../state.js';
 import { aura, gameState, player, skyscrapers } from '../state.js';
-import { dist2 } from '../worldKit.js';
+import { dist2 } from '../worldkit.js';
 import { primeCell } from '../worldStream.js';
 
 const PAD_RANGE2 = 2.6 * 2.6;

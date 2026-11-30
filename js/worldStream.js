@@ -1,49 +1,15 @@
-// =============================================================================
-// worldStream.js — ONE distance/height streamer for the whole world.
-//
-// Replaces three separate systems:
-//   • registerBuildingLod / updateBuildingLods   (visibility LOD)
-//   • aura.culls                                (visibility culls)
-//   • updateSkyscraperInteriors                 (lobby load/unload + colliders)
-//
-// Adds:
-//   • LAZY prefab compilation — a cell's geometry does not exist until you
-//     walk near it, and is cached after the first visit.
-//   • VERTICAL bands — a 24-floor tower only pays for the floor you are on
-//     plus its neighbours, no matter how many floors exist.
-//   • Bucketed cell index for loads, an ACTIVE SET for unloads. Both are
-//     required: a cell you walked away from is no longer in your bucket, so
-//     scanning only the bucket would never unload it.
-//   • Load/unload budget with urgent bypass, so streaming never hitches and
-//     never drops the floor out from under the player.
-//   • BOOT PRE-WARM — prewarmLods() temporarily reveals every cached cell
-//     group, compiles all shader programs and uploads all textures BEFORE
-//     the loading screen hides, so first approach never hitches.
-//
-// CELL MODES
-//   'stream'  group parented on load, detached on unload; colliders follow.
-//   'lod'     group stays parented; only .visible toggles (cheap).
-//   'inverse' visible when FAR (distant shell tier). Swept separately, because
-//             a far cell is by definition never in the player's bucket.
-//
-// COLLIDER OWNERSHIP
-//   A 'stream' cell handed `boxes` TAKES OWNERSHIP of them. They are removed
-//   from worldBoxes at registration and re-added on every activate(). This is
-//   what prevents the double-registration bug when worldKit hands over an
-//   interior it already built.
-// =============================================================================
 import * as THREE from 'three';
 import { aura, buildingLods, hooks, player, skyscrapers } from './state.js';
 import { worldRoot } from './engine.js';
 import {
   addSolidBox, compilePrefab, dist2, getStreamCells, removeSolidBoxes, rngFor
-} from './worldKit.js';
+} from './worldkit.js';
 
-const CELL = 96;                        // spatial bucket size (metres)
-const buckets = new Map();              // bucketKey -> cell[]
-const cells = new Map();                // id -> cell
-const active = new Set();               // every loaded cell (unload sweep)
-const inverse = new Set();              // far-tier cells (distance toggle)
+const CELL = 96;                            
+const buckets = new Map();                 
+const cells = new Map();                   
+const active = new Set();                    
+const inverse = new Set();                  
 
 let opts = {
   loadPerFrame: 3,
@@ -85,23 +51,64 @@ function unindexCell(c) {
   c._keys = null;
 }
 
-// -----------------------------------------------------------------------------
-// Registration
-// -----------------------------------------------------------------------------
+let lightHolder = null;
+function getLightHolder() {
+  if (!lightHolder) {
+    lightHolder = new THREE.Group();
+    lightHolder.name = 'stream-light-holder';
+    lightHolder.userData.studioSelectable = false;
+    lightHolder.userData.persistentFX = true;
+  }
+  const parent = opts.parent || worldRoot;
+  if (lightHolder.parent !== parent) parent.add(lightHolder);
+  return lightHolder;
+}
+function cellLights(c) {
+  if (!c.group) return null;
+  if (!c._lights) {
+    const list = [];
+    c.group.traverse((o) => { if (o.isPointLight) list.push(o); });
+    c._lights = list;
+  }
+  return c._lights;
+}
+function parkLights(c) {
+  const list = cellLights(c);
+  if (!list || !list.length) return;
+  const holder = getLightHolder();
+  for (const l of list) {
+    if (l.parent === holder) continue;
+    l.userData._parkHome = l.parent;
+    l.userData._parkIntensity = l.intensity;
+    l.userData._parkLocal = [l.position.x, l.position.y, l.position.z];
+    holder.attach(l);
+    l.intensity = 0;
+    l.visible = true;
+  }
+}
+function unparkLights(c) {
+  const list = c._lights;
+  if (!list || !list.length) return;
+  for (const l of list) {
+    const home = l.userData._parkHome;
+    if (!home || l.parent === home) continue;
+    home.add(l);
+    const pl = l.userData._parkLocal;
+    if (pl) l.position.set(pl[0], pl[1], pl[2]);
+    l.intensity = l.userData._parkIntensity ?? l.intensity;
+  }
+}
+function destroyCellLights(c) {
+  if (c._lights) for (const l of c._lights) l.removeFromParent();
+  c._lights = null;
+}
+
 export function initWorldStream(o = {}) {
   opts = { ...opts, ...o };
   hooks.worldStreamRegister = registerCell;
   return opts;
 }
 
-/**
- * cell = {
- *   id, x, y, z, r, off?, band?, mode?, tier?, priority?,
- *   group?, boxes?,                 // already-built content
- *   prefab?, w?, d?, ry?, s?,       // lazy-compiled content
- *   legacy?: 'skyscraper', sk?, makeInterior?
- * }
- */
 export function registerCell(cell) {
   if (!cell || !cell.id) return null;
   if (cells.has(cell.id)) unregisterCell(cell.id);
@@ -114,12 +121,12 @@ export function registerCell(cell) {
   c.r = Number.isFinite(c.r) ? c.r : opts.defaultOn;
   c.off = Number.isFinite(c.off) && c.off > c.r ? c.off : Math.max(c.r * 1.22, c.r + 12);
 
-  // Take ownership of handed-over colliders so activate() never double-adds.
   if (c.mode === 'stream' && c.boxes.length) {
     c._pendingSolids = c.boxes.map((b) => ({
       b: [b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ], tag: b.tag, climb: b.climbable
     }));
     removeSolidBoxes(c.boxes);
+    if (c.group) parkLights(c);
     if (c.group && c.group.parent) c.group.parent.remove(c.group);
   }
 
@@ -138,20 +145,19 @@ export function unregisterCell(id) {
   const c = cells.get(id);
   if (!c) return;
   if (c.active) deactivate(c, true);
+  destroyCellLights(c);
   unindexCell(c);
   inverse.delete(c);
   active.delete(c);
   cells.delete(id);
 }
 
-/** Pull in everything worldKit queued during the static build. */
 export function adoptKitCells() {
   let n = 0;
   for (const c of getStreamCells()) if (registerCell(c)) n++;
   return n;
 }
 
-/** Legacy: registerBuildingLod() entries -> 'lod' cells (height-aware radius). */
 export function adoptBuildingLods() {
   let n = 0;
   for (let i = 0; i < buildingLods.length; i++) {
@@ -166,7 +172,6 @@ export function adoptBuildingLods() {
   return n;
 }
 
-/** Legacy: aura.culls entries -> 'lod' cells. */
 export function adoptAuraCulls() {
   let n = 0;
   const list = aura.culls || [];
@@ -180,7 +185,6 @@ export function adoptAuraCulls() {
   return n;
 }
 
-/** Legacy: skyscraper lobbies keep their maker fn, but stream through here. */
 export function adoptSkyscraperInteriors(makeInterior) {
   let n = 0;
   for (let i = 0; i < skyscrapers.length; i++) {
@@ -194,7 +198,6 @@ export function adoptSkyscraperInteriors(makeInterior) {
   return n;
 }
 
-/** Register the furnished floors produced by expandTowerFloors(). */
 export function registerTowerFloors(rec, row, meta, expand) {
   const list = expand(rec, row, meta);
   for (const c of list) registerCell(c);
@@ -202,13 +205,9 @@ export function registerTowerFloors(rec, row, meta, expand) {
   return list.length;
 }
 
-// -----------------------------------------------------------------------------
-// Activation
-// -----------------------------------------------------------------------------
 function buildFromPrefab(c) {
   const out = { parts: [], solids: [], anchors: {}, nested: [] };
   const xf = { x: c.x, y: c.y, z: c.z, ry: c.ry || 0, s: c.s || 1 };
-  // Parametric prefabs (tower floors) receive their dimensions through the row.
   compilePrefab(c.prefab, xf, out, rngFor(c.id), 0, true,
     { w: c.w, d: c.d, ry: c.ry, s: c.s });
   const g = new THREE.Group();
@@ -235,7 +234,7 @@ function buildFromPrefab(c) {
 function activate(c) {
   if (c.active) return;
   if (c.mode === 'lod' || c.mode === 'inverse') {
-    if (c.group) c.group.visible = true;
+    if (c.group) { c.group.visible = true; unparkLights(c); }
     if (c.legacyRef) c.legacyRef.active = true;
     c.active = true;
     active.add(c);
@@ -243,7 +242,6 @@ function activate(c) {
     return;
   }
 
-  // --- legacy skyscraper lobby --------------------------------------------
   if (c.legacy === 'skyscraper') {
     const sk = c.sk;
     const baseY = sk.baseY ?? 0.18;
@@ -261,6 +259,7 @@ function activate(c) {
       addSolidBox(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, b.tag, b.climbable));
     sk.interiorLoaded = true;
     c.group = ig;
+    unparkLights(c);
     c.boxes = sk.interiorBoxes;
     c.cached = true;
     c.active = true;
@@ -269,16 +268,15 @@ function activate(c) {
     return;
   }
 
-  // --- lazily compiled / cached prefab content -----------------------------
   if (!c.group) buildFromPrefab(c);
   if (c.group && !c.group.parent) opts.parent.add(c.group);
   if (c.group) c.group.visible = true;
+  unparkLights(c);
   if (c._pendingSolids) {
     c.boxes = c._pendingSolids.map((s) =>
       addSolidBox(s.b[0], s.b[1], s.b[2], s.b[3], s.b[4], s.b[5], s.tag, s.climb));
     c._pendingSolids = null;
   } else if (c.boxes.length) {
-    // Re-register cached colliders (they were spliced on unload).
     c.boxes = c.boxes.map((b) =>
       addSolidBox(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, b.tag, b.climbable));
   }
@@ -291,7 +289,7 @@ function activate(c) {
 function deactivate(c, destroy = false) {
   if (!c.active && !destroy) return;
   if (c.mode === 'lod' || c.mode === 'inverse') {
-    if (c.group) c.group.visible = false;
+    if (c.group) { parkLights(c); c.group.visible = false; }
     if (c.legacyRef) c.legacyRef.active = false;
     c.active = false;
     active.delete(c);
@@ -300,25 +298,24 @@ function deactivate(c, destroy = false) {
   }
   if (c.legacy === 'skyscraper') {
     const sk = c.sk;
+    parkLights(c);
     if (sk.interiorGroup) { opts.parent.remove(sk.interiorGroup); sk.interiorGroup = null; }
     removeSolidBoxes(sk.interiorBoxes);
     sk.interiorBoxes = [];
     sk.interiorLoaded = false;
     c.boxes = [];
-    if (destroy) { sk.interiorCache = null; sk.interiorSpecs = null; c.group = null; c.cached = false; }
+    if (destroy) { destroyCellLights(c); sk.interiorCache = null; sk.interiorSpecs = null; c.group = null; c.cached = false; }
   } else {
+    parkLights(c);
     if (c.group && c.group.parent) c.group.parent.remove(c.group);
     removeSolidBoxes(c.boxes);
-    if (destroy && c.group) { c.group = null; c.cached = false; c._pendingSolids = null; }
+    if (destroy && c.group) { destroyCellLights(c); c.group = null; c.cached = false; c._pendingSolids = null; }
   }
   c.active = false;
   active.delete(c);
   stats.unloads++;
 }
 
-// -----------------------------------------------------------------------------
-// Per-frame update
-// -----------------------------------------------------------------------------
 function wantsActive(c, d2) {
   if (revealAll) return true;
   let inRange = c.active ? d2 < c.off * c.off : d2 < c.r * c.r;
@@ -334,28 +331,26 @@ function wantsActive(c, d2) {
 export function updateWorldStream() {
   const px = player.x, pz = player.z;
 
-  // 1. UNLOAD SWEEP — O(active), independent of bucket membership. Without
-  //    this, anything you walk away from stays resident forever.
   let unloaded = 0;
   for (const c of active) {
     const d2 = dist2(px, pz, c.x, c.z);
     if (wantsActive(c, d2)) continue;
-    // Budget, with a hard override for cells that are already far outside.
     if (unloaded >= opts.unloadPerFrame && d2 < c.off * c.off * 4) continue;
     deactivate(c);
     unloaded++;
   }
 
-  // 2. FAR-TIER SHELLS — visible when distant, hidden when you approach.
   for (const c of inverse) {
     const want = revealAll || dist2(px, pz, c.x, c.z) >= c.r * c.r;
     if (want === c.active) continue;
     c.active = want;
-    if (c.group) c.group.visible = want;
+    if (c.group) {
+      if (want) unparkLights(c); else parkLights(c);
+      c.group.visible = want;
+    }
     if (c.legacyRef) c.legacyRef.active = want;
   }
 
-  // 3. LOAD CANDIDATES — only the player's bucket.
   const arr = buckets.get(bucketKey(Math.floor(px / CELL), Math.floor(pz / CELL)));
   if (arr && arr.length) {
     const toLoad = [];
@@ -365,7 +360,6 @@ export function updateWorldStream() {
       if (c.active) continue;
       const d2 = dist2(px, pz, c.x, c.z);
       if (!wantsActive(c, d2)) continue;
-      // Urgent bypass: never make the player wait for the floor they're on.
       if (d2 < urgent2 && (c.band === 0 || Math.abs((player.y || 0) - c.y) <= c.band)) {
         activate(c);
       } else {
@@ -384,27 +378,17 @@ export function updateWorldStream() {
   return stats;
 }
 
-/** Force-load a cell NOW. Call before teleporting the player onto it. */
 export function primeCell(id) {
   const c = cells.get(id);
   if (c && !c.active) activate(c);
   return c || null;
 }
 
-// -----------------------------------------------------------------------------
-// Boot pre-warm — compile every shader permutation & upload every texture
-// BEFORE the loading screen hides. Visibility / parenting are restored exactly,
-// and NO colliders or activation state are touched, so gameplay is unaffected.
-// -----------------------------------------------------------------------------
 export function prewarmLods(renderer, scene, camera) {
   if (!renderer || !scene || !camera) return { groups: 0, textures: 0 };
   const touched = [];
   const parent = opts.parent || worldRoot;
 
-  // Reveal (and temporarily re-parent) every cached cell group so
-  // renderer.compile() sees its materials. Unbuilt lazy cells are skipped:
-  // they reuse the same cached palette materials, which are compiled here
-  // anyway via the already-built world — no new programs appear on approach.
   for (const c of cells.values()) {
     const g = c.group;
     if (!g) continue;
@@ -427,14 +411,12 @@ export function prewarmLods(renderer, scene, camera) {
           const t = m[s];
           if (t && t.isTexture && !t.isRenderTargetTexture && !seen.has(t) && t.image) {
             seen.add(t);
-            try { renderer.initTexture(t); textures++; } catch (e) { /* upload best-effort */ }
+            try { renderer.initTexture(t); textures++; } catch (e) {     }
           }
         }
       }
     });
   } finally {
-    // Restore EXACT prior state — detached groups detach again, hidden groups
-    // hide again. The streamer's active set / colliders were never modified.
     for (const r of touched) {
       if (!r.parent && r.g.parent) r.g.parent.remove(r.g);
       r.g.visible = r.visible;
@@ -443,9 +425,6 @@ export function prewarmLods(renderer, scene, camera) {
   return { groups: touched.length, textures };
 }
 
-// -----------------------------------------------------------------------------
-// Studio / debug / teardown
-// -----------------------------------------------------------------------------
 export function revealAllCells() {
   revealAll = true;
   for (const c of cells.values()) if (!c.active) activate(c);
@@ -483,14 +462,12 @@ export function resetWorldStream() {
   inverse.clear();
   stats = { loads: 0, unloads: 0, compiled: 0, active: 0 };
   revealAll = false;
+  if (lightHolder) { lightHolder.removeFromParent(); lightHolder = null; }
 }
 
-// -----------------------------------------------------------------------------
-// Back-compatible entry points — old callers keep working, one system runs.
-// -----------------------------------------------------------------------------
-export function updateBuildingLods() { /* handled by updateWorldStream() */ }
-export function updateSkyscraperInteriors() { /* handled by updateWorldStream() */ }
-export function updateAuraCulls() { /* handled by updateWorldStream() */ }
+export function updateBuildingLods() {      }
+export function updateSkyscraperInteriors() {      }
+export function updateAuraCulls() {      }
 
 export default {
   initWorldStream, registerCell, unregisterCell, updateWorldStream, primeCell,

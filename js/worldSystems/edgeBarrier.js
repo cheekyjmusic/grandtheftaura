@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { WORLD_BOUNDS, player, sstep } from '../state.js';
 import { worldRoot } from '../engine.js';
-import { dist2, makeBox, signBoxMaterials } from '../worldKit.js';
+import { dist2, makeBox, signBoxMaterials } from '../worldkit.js';
 
 const chunks = [];
 let cfg = { chunk: 46, near: 46, far: 96 };
@@ -13,6 +13,7 @@ let cfg = { chunk: 46, near: 46, far: 96 };
 const themeAt = (x, z) => {
   if (z < -170) return { body: 0x6b6257, cap: 0x8a8175, label: 'AVALANCHE ZONE' };
   if (x < -196) return { body: 0x57534e, cap: 0x78716c, label: 'BACKCOUNTRY CLOSED' };
+  if (x > 566) return { body: 0x155e75, cap: 0x22d3ee, label: 'OPEN OCEAN — TURN BACK' };
   if (x > 424) return { body: 0x4d7c0f, cap: 0x65a30d, label: 'JUNGLE RESERVE' };
   return { body: 0xd1d5db, cap: 0xef4444, label: 'END OF AURA COUNTY' };
 };

@@ -1,31 +1,3 @@
-// =============================================================================
-// worldTerrain.js — Grand Theft Aura · TERRAIN, WATER & GROUND INTEGRITY
-//
-// Owns everything that is a FUNCTION OF POSITION rather than a thing placed at
-// a coordinate:
-//   • heightfields + the seamless grass/dirt/rock/sand/concrete splat shader
-//   • the Studio sculpt registry (base-height snapshot + partial refresh)
-//   • the ribbon primitive (shared with worldRoads.js — do not duplicate it)
-//   • river systems, water surfaces, seabed, flow animation
-//   • river bridges and water-coupled floating props
-//   • ground integrity: range panels, shore patches, lips, backstops
-//
-// DOES NOT OWN: road grids / I-88 / loops (worldRoads.js), buildings and props
-// (worldObjects/), the compiler (worldkit.js), streaming (worldStream.js).
-//
-// GEOMETRY CONVENTION
-//   Heightfields use CENTRED geometry + mesh.position, so `at:[x,y,z]` in the
-//   layout is the patch CENTRE. World coords for sampling = local + centre.
-//
-// HEIGHT MODES
-//   sample:true  → y = terrainBaseH(x,z) - sink   (mountains, alpine, hills)
-//   sample:false → flat; the mesh's at[1] carries the level (jungle, woods…)
-//
-// KEEP-OUTS
-//   Rivers publish scatter exclusion volumes through hooks.addScatterKeepout,
-//   which worldObjects/index.js installs at load. This avoids a static import
-//   cycle (index → towers → shell → worldTerrain) and works if it is absent.
-// =============================================================================
 import * as THREE from 'three';
 import { terrainHeightOffset } from './levelData.js';
 import {
@@ -43,10 +15,6 @@ import {
 
 import { barkMaterial } from './worldObjects/foliage.js';
 
-// =============================================================================
-// SECTION 1 — PATHS & COORDINATE EXPRESSIONS
-// =============================================================================
-/** Frostpine creek centreline. Terrain, splat, bridges and scatter all use it. */
 export const frostCreekX = (z) =>
   -420 + Math.sin(z * 0.05) * 30 + Math.sin(z * 0.017 + 1.3) * 18;
 
@@ -60,15 +28,6 @@ const PATHS = {
 
 const coordWarned = new Set();
 
-/**
- * Resolve a layout coordinate that may be a path expression.
- *   240                -> 240
- *   'riverX'           -> riverX(z)
- *   'frostCreekX+0.6'  -> frostCreekX(z) + 0.6
- *   'ahRz-43'          -> ahRz(x) - 43
- *   'I88.x-30'         -> I88.x - 30
- * No eval. Unknown names fall back to Number(spec) || 0 and warn once.
- */
 export function coord(spec, x = 0, z = 0) {
   if (typeof spec === 'number') return Number.isFinite(spec) ? spec : 0;
   const s = String(spec ?? '').trim();
@@ -83,7 +42,6 @@ export function coord(spec, x = 0, z = 0) {
   return 0;
 }
 
-/** Resolve a row's `at:[x,z]` where either axis may be an expression. */
 export function resolveRowXZ(row) {
   const a = row.at || [0, 0];
   const xNum = typeof a[0] === 'number' ? a[0] : null;
@@ -93,7 +51,6 @@ export function resolveRowXZ(row) {
   return { x, z };
 }
 
-/** Highest natural ground over a rectangular footprint (founding buildings). */
 export function maxTerrainOver(x0, x1, z0, z1) {
   let m = -Infinity;
   for (const x of [x0, (x0 + x1) / 2, x1]) {
@@ -102,14 +59,10 @@ export function maxTerrainOver(x0, x1, z0, z1) {
   return m;
 }
 
-/** Publish a scatter keep-out if worldObjects has installed the publisher. */
 function keepout(x, z, r, tag) {
   if (typeof hooks.addScatterKeepout === 'function') hooks.addScatterKeepout(x, z, r, tag);
 }
 
-// =============================================================================
-// SECTION 2 — STUDIO SCULPT REGISTRY
-// =============================================================================
 export const sculptableTerrainMeshes = [];
 
 export function registerSculptableTerrain(mesh) {
@@ -128,7 +81,6 @@ export function registerSculptableTerrain(mesh) {
   return mesh;
 }
 
-/** Update visible terrain after a sculpt stroke or undo/redo. */
 export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = Infinity, onlyMesh = null) {
   const meshes = onlyMesh ? [onlyMesh] : sculptableTerrainMeshes;
   const partial = Number.isFinite(radius);
@@ -162,9 +114,6 @@ export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = In
   }
 }
 
-// =============================================================================
-// SECTION 3 — SEAMLESS TERRAIN BLEND (splat shader)
-// =============================================================================
 const blendCache = new Map();
 
 export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) {
@@ -221,7 +170,6 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
   return mat;
 }
 
-/** Paint per-vertex grass/dirt/rock/sand/concrete weights onto a geometry. */
 export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0) {
   const pos = geometry.attributes.position;
   const count = pos.count;
@@ -296,17 +244,10 @@ export function paintMeshTerrainSplat(mesh, mode) {
   mesh.userData.terrainSplatMode = mode;
 }
 
-// =============================================================================
-// SECTION 4 — HEIGHTFIELD MODES (vertex colouring)
-// =============================================================================
 const _c = new THREE.Color();
 const _c2 = new THREE.Color();
 const SCREE = new THREE.Color(0x8a8175);
 
-/**
- * Each mode: { sample, sink, splat, blend, sculpt, color(c, ctx) }
- * ctx = { x, z, h, sl } — sl is the grid-neighbour slope (0 when unused).
- */
 const MODES = {
   mountains: {
     sample: true, sink: 0.1, splat: 'mountains', blend: true, sculpt: true,
@@ -356,7 +297,6 @@ const MODES = {
   desert: { sample: false, sink: 0, splat: 'desert', blend: true, sculpt: true },
   north:  { sample: false, sink: 0, splat: 'north',  blend: true, sculpt: true },
 
-  /** Ground-integrity range panels: plain vertex colour, no splat, not sculptable. */
   range: {
     sample: true, sink: 0.1, splat: null, blend: false, sculpt: false,
     color(c, { x, z, h }) {
@@ -380,7 +320,6 @@ function vertexOnlyMat() {
   return plainVertexMat;
 }
 
-/** Guarantee a colour attribute exists whenever the material reads one. */
 function ensureVertexColors(geo) {
   if (geo.attributes.color) return;
   const white = new Float32Array(geo.attributes.position.count * 3);
@@ -388,10 +327,6 @@ function ensureVertexColors(geo) {
   geo.setAttribute('color', new THREE.BufferAttribute(white, 3));
 }
 
-// =============================================================================
-// SECTION 5 — TERRAIN BUILDERS
-// =============================================================================
-/** Flat tiled ground patch, sculptable. (city ground, desert, north land…) */
 export function buildTerrainPlane(row) {
   const [x, y, z] = row.at;
   const w = row.w, d = row.d;
@@ -415,7 +350,6 @@ export function buildTerrainPlane(row) {
   mesh.userData.studioName = row.name || row.id || 'Ground';
   (row.parent || worldRoot).add(mesh);
 
-  // Add collision box so vehicles/player don't fall through flat terrain
   const thick = row.colliderThick ?? 1.0;
   addSolidBox(x - w / 2, x + w / 2, y - thick, y, z - d / 2, z + d / 2,
     row.colliderTag || 'terrain_plane', true);
@@ -425,7 +359,6 @@ export function buildTerrainPlane(row) {
   return mesh;
 }
 
-/** Sampled heightfield with mode-specific vertex colouring. */
 export function buildHeightfield(row) {
   const [cx, cy, cz] = row.at;
   const w = row.w, d = row.d;
@@ -438,21 +371,16 @@ export function buildHeightfield(row) {
   const pos = geo.attributes.position;
   const count = pos.count;
 
-  // Pass 1 — heights.
   const H = new Float32Array(count);
   for (let i = 0; i < count; i++) {
     const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
     let h = mode.sample ? terrainBaseH(x, z) : 0;
-    // SEAM FIX: terrainBaseH's hills test is exclusive (x < -196), so the hills mesh's own
-    // east-edge vertex column (x === -196) fell through to the -99 "no terrain" sentinel,
-    // cutting a ~99 m-deep V crack along the whole city/hills border. Use the hills height.
     if (row.mode === 'hills' && h < -90 && Math.abs(x + 196) < 0.01 && z > -172 && z < 108) h = hillsH(x, z);
     H[i] = h;
     pos.setY(i, h - (mode.sink || 0));
   }
   pos.needsUpdate = true;
 
-  // Pass 2 — colours, with grid-neighbour slope (matches the original exactly).
   if (mode.color) {
     const col = new Float32Array(count * 3);
     const stride = sx + 1;
@@ -489,7 +417,6 @@ export function buildHeightfield(row) {
   return mesh;
 }
 
-/** Carved channel bed (parabolic across the narrow axis). */
 export function buildTerrainBed(row) {
   const { x: cx, z: cz } = resolveRowXZ(row);
   const w = row.w, d = row.d;
@@ -520,7 +447,6 @@ export function buildTerrainBed(row) {
   return mesh;
 }
 
-/** Retaining face so you can never see under a raised terrain shelf. */
 export function buildTerrainSkirt(row) {
   const { x, z } = resolveRowXZ(row);
   const top = row.top ?? 0, bottom = row.bottom ?? -0.6;
@@ -530,7 +456,6 @@ export function buildTerrainSkirt(row) {
     { cast: true, recv: true, name: row.name || 'Terrain skirt' });
 }
 
-/** Solid shore / gap patch. bounds are [x0, x1, z0, z1]. */
 export function buildGroundPatch(row) {
   const [x0, x1, z0, z1] = row.bounds;
   const y = row.y ?? 0.17, thick = row.thick ?? 0.4;
@@ -548,7 +473,6 @@ export function buildGroundPatch(row) {
   return { object: m, boxes: [box] };
 }
 
-/** Visual-only backstop under land — the last guarantee against the void. */
 export function buildBackstop(row) {
   const [x0, x1, z0, z1] = row.bounds;
   const mat = new THREE.MeshStandardMaterial({ color: row.color ?? 0x2b3129, roughness: 1 });
@@ -562,15 +486,6 @@ export function buildBackstop(row) {
   return m;
 }
 
-// =============================================================================
-// SECTION 6 — RIBBON PRIMITIVE  (shared with worldRoads.js)
-// =============================================================================
-/**
- * Build a ribbon along a polyline.
- *   pts      [{x,y,z}]
- *   yAt(p,s) world Y at station p, lateral sign s
- *   opts     { cols=[-1,1], offset=0, uvScale=8, colorAt(c,s,p) }
- */
 export function ribbonGeometry(pts, halfWidth, yAt,
   { cols = [-1, 1], offset = 0, uvScale = 8, colorAt = null } = {}) {
   const pos = [], uv = [], col = [], idx = [];
@@ -608,7 +523,6 @@ export function ribbonGeometry(pts, halfWidth, yAt,
   return g;
 }
 
-/** Station normals for a closed loop — used by roads for rails and pullouts. */
 export function loopNormals(pts) {
   return (i) => {
     const n = pts.length;
@@ -618,9 +532,6 @@ export function loopNormals(pts) {
   };
 }
 
-// =============================================================================
-// SECTION 7 — RIVER SYSTEMS
-// =============================================================================
 const riverFlowMats = [];
 const riverById = new Map();
 let lastRiver = null;
@@ -630,17 +541,12 @@ export function riverSurfaceAt(id, z) {
   return r ? r.surfAt(z) : 0.26;
 }
 
-/** Animate every river's flow texture. Call once per frame. */
 export function updateRiverFlow(dt) {
   for (const r of riverFlowMats) {
     if (r.mat.map) r.mat.map.offset.y = (r.mat.map.offset.y - dt * r.speed) % 1;
   }
 }
 
-/**
- * Ribbon river with a smoothed profile, shallow→deep vertex tint, a scrolling
- * flow map, and per-segment water bodies + zones for the swim system.
- */
 export function buildRiverSystem({
   id, parent = worldRoot, centerX, z0, z1, halfWidth = 5, step = 3, lift = 0.24,
   waveScale = 0.14, currentX = 0, currentZ = 0.8,
@@ -652,7 +558,6 @@ export function buildRiverSystem({
     const cx = centerX(z);
     pts.push(new THREE.Vector3(cx, Math.max(terrainH(cx, z), 0.26) + lift, z));
   }
-  // 1-2-1 smoothing so the surface never stair-steps over the heightfield.
   const sm = pts.map((p, i) =>
     (pts[Math.max(0, i - 1)].y + p.y * 2 + pts[Math.min(pts.length - 1, i + 1)].y) / 4);
   pts.forEach((p, i) => { p.y = sm[i]; });
@@ -690,7 +595,6 @@ export function buildRiverSystem({
   mesh.userData.studioName = `River: ${id}`;
   parent.add(mesh);
 
-  // Swim volumes, segmented so the water system can cull and query cheaply.
   for (let za = z0, n = 0; za < z1 - 0.5; za += segment, n++) {
     const zb = Math.min(z1, za + segment);
     let minX = Infinity, maxX = -Infinity;
@@ -708,7 +612,6 @@ export function buildRiverSystem({
     waterZones.push({ minX: bx0, maxX: bx1, minZ: za, maxZ: zb });
   }
 
-  // Scatter keep-outs: forests must not grow in the channel.
   if (keepoutStep > 0) {
     for (let z = z0; z <= z1; z += keepoutStep) keepout(centerX(z), z, halfWidth + 3.8, 'river');
   }
@@ -729,9 +632,6 @@ export function buildRiverSystem({
   return rec;
 }
 
-// =============================================================================
-// SECTION 8 — WATER BUILDERS (row adapters)
-// =============================================================================
 const BED_PRESETS = {
   ocean: () => getOceanBedY,
   woods: () => (x, z) => 0.17 - 0.58 * Math.max(0, 1 - ((z - 150) / 3.1) ** 2),
@@ -785,9 +685,6 @@ export function buildRiverRow(row) {
   });
 }
 
-// =============================================================================
-// SECTION 9 — RIVER BRIDGES & FLOATING PROPS
-// =============================================================================
 export function buildRiverBridge(parent, cx, z, deckY, span, { stone = false, deckW = 4.4 } = {}) {
   const mat = stone
     ? makeMat(0x9aa0a6, { texType: 'cobblestone', repeatX: 5, repeatY: 2, roughness: 0.9 })
@@ -831,7 +728,6 @@ export function buildRiverBridge(parent, cx, z, deckY, span, { stone = false, de
   return { cx, z, deckY, span, deckW };
 }
 
-/** Approach ramps for a stone bridge — real driveable surfaces. */
 export function buildBridgeApproaches(parent, cx, z, deckY, span, deckW, roadDY = 0.12) {
   const run = 3.2;
   const mat = makeMat(0x8a8f94, { texType: 'cobblestone', repeatX: 1, repeatY: 2, roughness: 0.9 });
@@ -918,15 +814,6 @@ export function buildSailboat(parent, x, z, ry = 0) {
   return g;
 }
 
-// =============================================================================
-// SECTION 10 — GROUND INTEGRITY
-// =============================================================================
-/**
- * The collision heightfield runs the mountain formula for ANY x north of
- * z = -170. These panels give that invisible ground a visible surface, close
- * shore gaps, and back every edge so no ray ever reaches the void.
- * All bounds here are [x0, x1, z0, z1].
- */
 export function buildGroundIntegrity(spec = {}, parent = worldRoot) {
   const grp = new THREE.Group();
   grp.userData.studioName = 'Ground integrity';
@@ -954,13 +841,6 @@ export function buildGroundIntegrity(spec = {}, parent = worldRoot) {
   return grp;
 }
 
-// =============================================================================
-// SECTION 11 — PREFAB REGISTRATION
-// =============================================================================
-/**
- * Expose every terrain/water builder as a prefab id the layout already uses.
- * worldRuntime calls this once at boot, before placing TERRAIN / WATER rows.
- */
 export function registerTerrainPrefabs() {
   const P = (row) => row.parent || worldRoot;
 
@@ -1032,10 +912,6 @@ export function registerTerrainPrefabs() {
   return 14;
 }
 
-// =============================================================================
-// SECTION 12 — RESET / DISPOSAL
-// =============================================================================
-/** Per-rebuild reset. GPU resources go with disposeTree() in worldRuntime. */
 export function resetTerrain() {
   sculptableTerrainMeshes.length = 0;
   riverFlowMats.length = 0;
@@ -1044,10 +920,6 @@ export function resetTerrain() {
   coordWarned.clear();
 }
 
-/**
- * Full teardown of module-owned caches. Call alongside kit.disposeKit(),
- * because the blend materials reference the kit's ground textures.
- */
 export function disposeTerrain() {
   resetTerrain();
   for (const m of blendCache.values()) m.dispose();

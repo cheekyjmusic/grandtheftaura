@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { player } from '../state.js';
 import { worldRoot } from '../engine.js';
-import { dist2, getPlacement } from '../worldKit.js';
+import { dist2, getPlacement } from '../worldkit.js';
 
 let board = null;
 let carousel = null;

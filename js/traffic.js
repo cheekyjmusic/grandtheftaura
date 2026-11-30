@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { computeSupportFloor, gameState, hooks, player, pushFeed } from './state.js';
 import { scene } from './engine.js';
 import { freeGeo } from './items.js';
-import { getPlacement } from './worldKit.js';
+import { getPlacement } from './worldkit.js';
 import { buildNpcMeshRaw } from './npcs.js';
 import { buildSportsCar, vehicles } from './vehicles.js';
 
@@ -73,7 +73,6 @@ function decorateTaxi(vehicle) {
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.35 });
   const mirrorGlass = new THREE.MeshStandardMaterial({ color: 0xbae6fd, metalness: 0.95, roughness: 0.05 });
 
-  // Illuminated TAXI roof sign
   const signBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.22, 0.32), trimMat);
   signBase.position.set(0, 1.46, -0.05);
   const signGlow = new THREE.Mesh(
@@ -83,7 +82,6 @@ function decorateTaxi(vehicle) {
   signBase.add(signGlow);
   vehicle.root.add(signBase);
 
-  // Side-view mirrors framing the front door windows
   for (const sx of [-1, 1]) {
     const housing = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.16), trimMat);
     housing.position.set(sx * 1.04, 0.96, 0.56);
@@ -124,19 +122,16 @@ function decorateShuttleBus(vehicle) {
     return mesh;
   };
 
-  // Coach bounds: width 2.24m (x = -1.12..+1.12), length 5.30m (z = -2.90..+2.40)
-  // Window beltline at y = 1.36, roof header at y = 2.18 (open hollow interior between!)
   const W = 2.24;
   const Z_FRONT = 2.40;
   const Z_REAR = -2.90;
-  const L = Z_FRONT - Z_REAR; // 5.30m
-  const Z_MID = (Z_FRONT + Z_REAR) / 2; // -0.25m
+  const L = Z_FRONT - Z_REAR;  
+  const Z_MID = (Z_FRONT + Z_REAR) / 2;  
   const SILL_Y = 1.36;
   const HEAD_Y = 2.18;
-  const WIN_H = HEAD_Y - SILL_Y; // 0.82m tall windows
-  const WIN_CY = (SILL_Y + HEAD_Y) / 2; // 1.77m
+  const WIN_H = HEAD_Y - SILL_Y;    
+  const WIN_CY = (SILL_Y + HEAD_Y) / 2;  
 
-  // 1. Lower Coach Side & End Skirts (below window sill y = 1.36)
   for (const sx of [-1, 1]) {
     addPart(0.12, 0.48, L, sx * (W / 2 - 0.06), 1.12, Z_MID, shellMat, { cast: true });
     addPart(0.14, 0.20, L + 0.04, sx * (W / 2 - 0.05), 1.24, Z_MID, stripeMat);
@@ -146,47 +141,34 @@ function decorateShuttleBus(vehicle) {
   addPart(W, 0.48, 0.14, 0, 1.12, Z_REAR + 0.07, shellMat, { cast: true });
   addPart(W + 0.04, 0.20, 0.16, 0, 1.24, Z_REAR + 0.06, stripeMat);
 
-  // 2. Vertical Structural Window Pillars (framing real open glass bays)
   const pillarZs = [Z_FRONT - 0.07, 1.25, 0.15, -0.95, -2.05, Z_REAR + 0.07];
   for (const sx of [-1, 1]) {
     for (const pz of pillarZs) {
       addPart(0.11, WIN_H, 0.13, sx * (W / 2 - 0.06), WIN_CY, pz, pillarMat, { cast: true });
     }
   }
-  // Center windshield mullion & rear window corner pillars
   addPart(0.08, WIN_H, 0.10, 0, WIN_CY, Z_FRONT - 0.06, pillarMat);
 
-  // 3. Real Transparent Glass Windows (Front Windshield, Rear Window & Left/Right Side Bays)
-  // Front panoramic windshield
   addPart(W - 0.22, WIN_H - 0.04, 0.04, 0, WIN_CY, Z_FRONT - 0.06, glassMat, { order: 3 });
-  // Rear window
   addPart(W - 0.22, WIN_H - 0.04, 0.04, 0, WIN_CY, Z_REAR + 0.06, glassMat, { order: 3 });
-  // Left & Right side window panes spanning between pillars
   for (const sx of [-1, 1]) {
     addPart(0.04, WIN_H - 0.04, L - 0.24, sx * (W / 2 - 0.06), WIN_CY, Z_MID, glassMat, { order: 3 });
   }
 
-  // 4. Coach Roof Cap, Illuminated Destination Sign & Roof AC Units (y = 2.18..2.36)
   addPart(W + 0.06, 0.16, L + 0.08, 0, HEAD_Y + 0.08, Z_MID, shellMat, { cast: true });
   addPart(W + 0.10, 0.06, L + 0.12, 0, HEAD_Y + 0.03, Z_MID, stripeMat);
-  // Front LED Destination Board ("LAX SHUTTLE")
   addPart(1.56, 0.22, 0.10, 0, HEAD_Y + 0.11, Z_FRONT + 0.02, pillarMat);
   addPart(1.44, 0.14, 0.12, 0, HEAD_Y + 0.11, Z_FRONT + 0.03, new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
-  // Roof HVAC pods
   addPart(1.15, 0.14, 1.10, 0, HEAD_Y + 0.22, 0.45, shellMat, { cast: true });
   addPart(1.15, 0.14, 1.10, 0, HEAD_Y + 0.22, -1.35, shellMat, { cast: true });
 
-  // 5. Bus Interior Details (clearly visible through the real glass windows)
-  // Warm interior ceiling light strip
   addPart(0.32, 0.04, L - 0.6, 0, HEAD_Y - 0.02, Z_MID, ceilingGlowMat);
-  // Passenger transit seats along left and right sides
   for (const sz of [0.55, -0.35, -1.25, -2.15]) {
     for (const sx of [-1, 1]) {
       addPart(0.56, 0.12, 0.46, sx * 0.68, 1.24, sz, seatMat);
       addPart(0.54, 0.48, 0.10, sx * 0.68, 1.48, sz - 0.20, seatMat);
     }
   }
-  // Front passenger luggage rack & stainless grab poles
   addPart(0.62, 0.56, 0.72, 0.66, 1.38, 1.45, pillarMat);
   for (const gz of [0.95, -0.65, -2.15]) {
     addPart(0.05, 0.96, 0.05, -0.34, 1.70, gz, poleMat);
@@ -200,7 +182,6 @@ export function buildCityTraffic() {
   if (initialized) return trafficCars;
   initialized = true;
 
-  // 1. Sunnyvale City Loop Cars
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8]];
   [32, 272, 512, 752].forEach((progress, index) => {
     const point = routePoint(cityRoute, progress);
@@ -227,7 +208,6 @@ export function buildCityTraffic() {
     trafficCars.push(vehicle);
   });
 
-  // 2. LAX Airport Horseshoe Loop — Taxis & Shuttle Buses (all hijackable & drivable)
   const laxRec = getPlacement('lax/terminal');
   const tx = laxRec?.row?.at?.[0] ?? 248;
   const tz = laxRec?.row?.at?.[1] ?? 565;
@@ -285,7 +265,6 @@ export function buildCityTraffic() {
       skin: [0xf1c27d, 0xb77955, 0xd99b72, 0x8d5524, 0xe0ac69][i % 5]
     });
     driverMesh.scale.setScalar(0.52);
-    // Position bus driver right behind the panoramic front windshield & side cab window
     driverMesh.position.set(-0.48, isBus ? 0.42 : 0.08, isBus ? 1.55 : 0.12);
     driverMesh.userData.armL.rotation.x = -0.95;
     driverMesh.userData.armR.rotation.x = -0.95;
