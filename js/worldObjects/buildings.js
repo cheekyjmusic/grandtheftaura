@@ -245,33 +245,105 @@ export function buildHotdogStore(x, z) {
 }
 
 export function buildCarDealership(x, z) {
-  const w = 15.6, d = 12.6, h = 4.8, y = 0.18;
+  const w = 64, d = 28, h = 6.5, y = 0.18;
   const dark = M(0x1e293b, { texType: 'concrete', repeatX: 5, repeatY: 2, roughness: 0.45 });
   const trim = M(0xf59e0b, { metalness: 0.85, roughness: 0.2 });
+  const glass = M(0x88ccff, { texType: 'glass', metalness: 0.95, roughness: 0.05, opacity: 0.18, transparent: true });
   const S = shell({
-    x, z, y, w, d, h, t: 0.38, doorW: 4.8, doorH: 3.5, wallMat: dark,
+    x, z, y, w, d, h, t: 0.45, doorW: 7, doorH: 4.2, wallMat: dark,
     name: 'AURA EXOTIC MOTORS', mullions: false,
-    side: [d - 3.2, 2.75, 1.95], front: 'auto',
-    floorMat: M(0xf8fafc, { texType: 'marble', repeatX: 6, repeatY: 5, roughness: 0.16, clearcoat: 0.9, flatShading: false })
+    side: [d - 4, 3.0, 2.2], front: 'auto',
+    floorMat: M(0xf8fafc, { texType: 'marble', repeatX: 12, repeatY: 8, roughness: 0.12, clearcoat: 0.95, flatShading: false })
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
-  flatRoof(S, dark, { over: 0.8, thick: 0.38 });
-  makeBox(g, w + 0.9, 0.28, d + 0.9, 0, h + 0.04, 0, trim);
+  flatRoof(S, dark, { over: 1.0, thick: 0.45 });
+  makeBox(g, w + 1.2, 0.35, d + 1.2, 0, h + 0.05, 0, trim);
 
-  const ring = new THREE.Mesh(new THREE.RingGeometry(2.5, 2.85, 32),
+  // Main showcase room - two elevated turntables
+  const turntable1 = new THREE.Group();
+  turntable1.position.set(-16, 0.6, -2);
+  const ttBase1 = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 0.3, 32),
+    M(0x0f172a, { metalness: 0.8, roughness: 0.2 }));
+  ttBase1.position.y = 0.15;
+  const ttRing1 = new THREE.Mesh(new THREE.RingGeometry(4.5, 4.8, 32),
     new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }));
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.set(0, 0.10, -0.4);
-  g.add(ring);
-  makeBox(g, 2.4, 0.95, 0.95, -5.6, 0.52, -4.4, M(0x0f172a));
-  makeBox(g, 2.5, 0.08, 1.05, -5.6, 1.02, -4.4, trim);
-  solid(x - 6.85, x - 4.35, y, 1.18, z - 4.9, z - 3.9, 'dealer_desk', true);
-  solid(minX + 0.38, maxX - 0.38, y, 0.26, minZ + 0.38, maxZ - 0.38, 'dealer_floor', true);
-  neon(g, 'AURA EXOTIC MOTORS', 0, 4.15, d / 2 + 0.12, '#090d14', '#f59e0b', 8.2, 1.15);
+  ttRing1.rotation.x = -Math.PI / 2;
+  ttRing1.position.y = 0.31;
+  turntable1.add(ttBase1, ttRing1);
+  g.add(turntable1);
+  solid(x - 20.5, x - 11.5, y, y + 0.6, z - 6.5, z + 2.5, 'turntable_1', true);
 
-  zone('AURA EXOTIC MOTORS', minX + 0.3, maxX - 0.3, minZ + 0.3, maxZ - 0.2);
+  const turntable2 = new THREE.Group();
+  turntable2.position.set(16, 0.6, -2);
+  const ttBase2 = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 0.3, 32),
+    M(0x0f172a, { metalness: 0.8, roughness: 0.2 }));
+  ttBase2.position.y = 0.15;
+  const ttRing2 = new THREE.Mesh(new THREE.RingGeometry(4.5, 4.8, 32),
+    new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }));
+  ttRing2.rotation.x = -Math.PI / 2;
+  ttRing2.position.y = 0.31;
+  turntable2.add(ttBase2, ttRing2);
+  g.add(turntable2);
+  solid(x + 11.5, x + 20.5, y, y + 0.6, z - 6.5, z + 2.5, 'turntable_2', true);
+
+  // Ceiling chandelier
+  const chandelier = new THREE.Group();
+  chandelier.position.set(0, h - 0.8, -2);
+  for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2;
+    const arm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.03, 1.8, 6),
+      M(0xf59e0b, { metalness: 0.9, roughness: 0.15 })
+    );
+    arm.position.set(Math.cos(angle) * 1.2, -0.9, Math.sin(angle) * 1.2);
+    arm.rotation.z = Math.PI / 2;
+    const light = new THREE.PointLight(0xfff8e7, 1.2, 12, 2);
+    light.position.copy(arm.position);
+    light.position.y -= 0.9;
+    chandelier.add(arm, light);
+  }
+  const centerGlow = new THREE.Mesh(
+    new THREE.SphereGeometry(0.4, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfff8e7, transparent: true, opacity: 0.6 })
+  );
+  centerGlow.position.y = -1.8;
+  chandelier.add(centerGlow);
+  g.add(chandelier);
+
+  // Glass-walled sales office (back right)
+  const officeX = w / 2 - 6;
+  const officeZ = -d / 2 + 6;
+  makeBox(g, 10, h - 1.2, 0.1, officeX, y + (h - 1.2) / 2, officeZ - 5.5, glass);
+  makeBox(g, 0.1, h - 1.2, 11, officeX + 5, y + (h - 1.2) / 2, officeZ, glass);
+  makeBox(g, 10, h - 1.2, 0.1, officeX, y + (h - 1.2) / 2, officeZ + 5.5, glass);
+  makeBox(g, 0.1, h - 1.2, 11, officeX - 5, y + (h - 1.2) / 2, officeZ, glass);
+  makeBox(g, 10, 0.2, 11, officeX, y + h - 0.1, officeZ, dark);
+  solid(x + officeX - 5, x + officeX + 5, y, y + h - 1, z + officeZ - 5.5, z + officeZ + 5.5, 'sales_office', true);
+
+  // Waiting lounge (back left)
+  const loungeX = -w / 2 + 7;
+  const loungeZ = -d / 2 + 6;
+  makeBox(g, 12, 0.8, 10, loungeX, 0.4, loungeZ, M(0x1e293b, { texType: 'fabric', repeatX: 4, repeatY: 3, roughness: 0.9 }));
+  makeBox(g, 12, 0.4, 10, loungeX, 1.0, loungeZ, M(0x0f172a, { texType: 'leather', repeatX: 4, repeatY: 3, roughness: 0.3 }));
+  for (let i = 0; i < 3; i++) {
+    makeBox(g, 2.5, 0.9, 2.2, loungeX - 4.5 + i * 4.5, 0.45, loungeZ - 3.5, M(0x1e293b, { texType: 'leather', roughness: 0.3 }));
+    makeBox(g, 2.5, 1.2, 0.3, loungeX - 4.5 + i * 4.5, 1.1, loungeZ - 4.5, M(0x1e293b, { texType: 'leather', roughness: 0.3 }));
+  }
+  makeBox(g, 4, 0.5, 2.5, loungeX, 0.4, loungeZ + 3.5, M(0x334155, { texType: 'brushedsteel', metalness: 0.8 }));
+  solid(x + loungeX - 6, x + loungeX + 6, y, y + 1.5, z + loungeZ - 5, z + loungeZ + 5, 'waiting_lounge', true);
+
+  // Reception desk (front center)
+  makeBox(g, 3.5, 1.1, 1.2, 0, 0.55, d / 2 - 2.5, M(0x0f172a));
+  makeBox(g, 3.6, 0.1, 1.3, 0, 1.15, d / 2 - 2.5, trim);
+  solid(x - 1.8, x + 1.8, y, y + 1.25, z + d / 2 - 3.1, z + d / 2 - 1.9, 'dealer_desk', true);
+
+  // Showroom floor
+  solid(minX + 0.5, maxX - 0.5, y, 0.3, minZ + 0.5, maxZ - 0.5, 'dealer_floor', true);
+  neon(g, 'AURA EXOTIC MOTORS', 0, 5.5, d / 2 + 0.15, '#090d14', '#f59e0b', 10, 1.4);
+
+  zone('AURA EXOTIC MOTORS', minX + 0.5, maxX - 0.5, minZ + 0.5, maxZ - 0.3);
   mapRect(x, z, w, d, '#1e293b', '#f59e0b', true);
-  return { object: g, boxes: S.boxes, anchors: { turntable: [x, y + 0.1, z - 0.4] } };
+  return { object: g, boxes: S.boxes, anchors: { turntable: [x, y + 0.1, z - 0.4], turntable2: [x + 16, y + 0.1, z - 2] } };
 }
 
 export function buildReserveBank(x, z) {

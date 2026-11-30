@@ -534,7 +534,7 @@ export const PLACEMENTS = [
   { id: 'sv/tree_4', prefab: 'prop_tree', at: [10.5, 10.5], s: 1.1 },
   { id: 'sv/cart', prefab: 'prop_cart', at: [11.8, 12.2] },
   { id: 'sv/hotdog', prefab: 'shop_hotdog', at: [-39.5, -39.5] },
-  { id: 'sv/dealer', prefab: 'shop_dealer', at: [0, -48] },
+  { id: 'sv/dealer', prefab: 'shop_dealer', at: [24, -48] },
   { id: 'sv/dealer_plaza', prefab: 'slab', at: [-48, -48], w: 30.6, d: 30.6, y: 0.21, h: 0.21,
     mat: { hex: 0x94a3b8, texType: 'cobblestone', repeatX: 12, repeatY: 12, bumpScale: 0.02 },
     solid: false, reserve: false },
