@@ -72,8 +72,8 @@ export const BOOT = [
 export const TERRAIN = [
   { id: 'gnd/city', prefab: 'terrain_plane', at: [-16, 0, -30], w: 360, d: 440,
     surface: 'grass', repeat: [52, 64], roughness: 0.94, name: 'City ground' },
-  { id: 'gnd/desert', prefab: 'terrain_plane', at: [294, 0.02, -10], w: 260, d: 460,
-    surface: 'sand', repeat: [38, 64], roughness: 0.95, name: 'Redrock desert ground' },
+  { id: 'gnd/desert', prefab: 'terrain_plane', at: [120, 0.02, -10], w: 520, d: 460,
+    surface: 'sand', repeat: [76, 64], roughness: 0.95, name: 'Redrock desert ground' },
 
   // Frostpine alpine — 650×210, 5 m grid.
   { id: 'gnd/frostpine', prefab: 'terrain_heightfield', at: [-375, 0, 214],
@@ -97,27 +97,27 @@ export const TERRAIN = [
   { id: 'gnd/cove_woods_bridge', prefab: 'terrain_plane', at: [255, 0.17, 138], w: 50, d: 60,
     surface: 'sand', repeat: [6, 14], roughness: 0.96 },
 
-  // Verdant jungle — raised 1.5 m shelf, river carve, retaining skirts.
-  { id: 'gnd/jungle_w', prefab: 'terrain_heightfield', at: [390, 1.5, 30],
+  // Verdant jungle — raised 1.5 m shelf, river carve, retaining skirts. Moved west.
+  { id: 'gnd/jungle_w', prefab: 'terrain_heightfield', at: [280, 1.5, 30],
     w: 44, d: 420, seg: [22, 210], mode: 'jungle', roughness: 0.96 },
-  { id: 'gnd/jungle_e', prefab: 'terrain_heightfield', at: [478.5, 1.5, 30],
+  { id: 'gnd/jungle_e', prefab: 'terrain_heightfield', at: [368.5, 1.5, 30],
     w: 109, d: 420, seg: [54, 210], mode: 'jungle', roughness: 0.96 },
-  { id: 'gnd/jungle_bed', prefab: 'terrain_bed', at: [418, 30], w: 12, d: 420,
+  { id: 'gnd/jungle_bed', prefab: 'terrain_bed', at: [308, 30], w: 12, d: 420,
     seg: [8, 140], top: 1.5, depth: 1.48, surface: 'dirt', color: 0x6b5b3e,
     repeat: [2, 40], name: 'Jungle river bed' },
-  { id: 'gnd/jungle_skirt_w1', prefab: 'terrain_skirt', at: [368, -73], w: 0.5, d: 214,
+  { id: 'gnd/jungle_skirt_w1', prefab: 'terrain_skirt', at: [258, -73], w: 0.5, d: 214,
     top: 1.5, bottom: -0.6, mat: { hex: 0x4a3f2c, texType: 'redrock', repeatX: 20, repeatY: 1, roughness: 0.95 } },
-  { id: 'gnd/jungle_skirt_w2', prefab: 'terrain_skirt', at: [368, 143], w: 0.5, d: 194,
+  { id: 'gnd/jungle_skirt_w2', prefab: 'terrain_skirt', at: [258, 143], w: 0.5, d: 194,
     top: 1.5, bottom: -0.6, mat: { hex: 0x4a3f2c, texType: 'redrock', repeatX: 20, repeatY: 1, roughness: 0.95 } },
-  { id: 'gnd/jungle_skirt_e', prefab: 'terrain_skirt', at: [533, 30], w: 0.5, d: 420,
+  { id: 'gnd/jungle_skirt_e', prefab: 'terrain_skirt', at: [423, 30], w: 0.5, d: 420,
     top: 1.5, bottom: -0.6, mat: { hex: 0x4a3f2c, texType: 'redrock', repeatX: 20, repeatY: 1, roughness: 0.95 } },
-  { id: 'gnd/jungle_skirt_n', prefab: 'terrain_skirt', at: [450.5, -180], w: 165, d: 0.5,
+  { id: 'gnd/jungle_skirt_n', prefab: 'terrain_skirt', at: [340.5, -180], w: 165, d: 0.5,
     top: 1.5, bottom: -0.6, mat: { hex: 0x4a3f2c, texType: 'redrock', repeatX: 20, repeatY: 1, roughness: 0.95 } },
-  { id: 'gnd/jungle_skirt_s', prefab: 'terrain_skirt', at: [450.5, 240], w: 165, d: 0.5,
+  { id: 'gnd/jungle_skirt_s', prefab: 'terrain_skirt', at: [340.5, 240], w: 165, d: 0.5,
     top: 1.5, bottom: -0.6, mat: { hex: 0x4a3f2c, texType: 'redrock', repeatX: 20, repeatY: 1, roughness: 0.95 } },
-  { id: 'gnd/jungle_trail_w', prefab: 'terrain_plane', at: [390, 1.52, 40], w: 44, d: 10,
+  { id: 'gnd/jungle_trail_w', prefab: 'terrain_plane', at: [280, 1.52, 40], w: 44, d: 10,
     surface: 'sand', color: 0x5c4033, repeat: [10, 2], roughness: 0.95 },
-  { id: 'gnd/jungle_trail_e', prefab: 'terrain_plane', at: [449, 1.52, 40], w: 50, d: 10,
+  { id: 'gnd/jungle_trail_e', prefab: 'terrain_plane', at: [339, 1.52, 40], w: 50, d: 10,
     surface: 'sand', color: 0x5c4033, repeat: [10, 2], roughness: 0.95 },
 
   // Northern range — collision-domain heightfield.
@@ -155,7 +155,7 @@ export const WATER = [
   { id: 'wat/sunset_cove', prefab: 'water_surface', bounds: [28, 138, 168, 208],
     y: 0.15, bed: 'ocean', wave: 0.5, current: [0.15, 0], ocean: true, seg: 3,
     shallow: 0x22d3ee, deep: 0x054f7a, foam: 0xf0f9ff },
-  { id: 'wat/verdant_river', prefab: 'water_surface', bounds: [412, 424, -180, 240],
+  { id: 'wat/verdant_river', prefab: 'water_surface', bounds: [302, 314, -180, 240],
     y: 1.53, bed: 'jungle', wave: 0.2, current: [0, 1.1], seg: 4,
     shallow: 0x2dd4bf, deep: 0x0f766e, foam: 0xccfbf1 },
   // Original built these inside the jungle pass; 'wat/' fallback routes them to
@@ -215,13 +215,13 @@ export const ROADS = [
       { z: 730, y: 'north', text: 'MOTOR SPEEDWAY   EXIT 18' }
     ] },
 
-  { id: 'rd/desert_link_s', prefab: 'road_run', at: [141, -24], w: 46, d: 12,
+  { id: 'rd/desert_link_s', prefab: 'road_run', at: [0, -24], w: 46, d: 12,
     top: 0.09, thick: 0.09, solid: false, map: false },
-  { id: 'rd/desert_link_n', prefab: 'road_run', at: [141, 72], w: 46, d: 12,
+  { id: 'rd/desert_link_n', prefab: 'road_run', at: [0, 72], w: 46, d: 12,
     top: 0.09, thick: 0.09, solid: false, map: false },
-  { id: 'rd/desert_hwy', prefab: 'road_run', at: [261, 40], w: 198, d: 12,
+  { id: 'rd/desert_hwy', prefab: 'road_run', at: [120, 40], w: 480, d: 12,
     top: 0.10, thick: 0.09, solid: false, map: ['#334155', '#facc15'],
-    dash: { axis: 'x', from: 168, to: 354, step: 7, y: 0.065, len: 3.2, wide: 0.26, thick: 0.10 } },
+    dash: { axis: 'x', from: -120, to: 360, step: 7, y: 0.065, len: 3.2, wide: 0.26, thick: 0.10 } },
 
   // --- Frostpine loop + spur + lodge drive ---------------------------------
   { id: 'rd/frost_loop', prefab: 'road_loop', at: [0, 0], samples: 420, halfW: 4.5, dy: 0.12,
@@ -261,9 +261,9 @@ export const ROADS = [
     dash: { from: 80, to: 206, step: 6, y: 0.19, len: 2.5, wide: 0.26, thick: 0.02 } },
 
   // --- Jungle entry ----------------------------------------------------------
-  { id: 'rd/jungle_ramp', prefab: 'ramp_driveable', bounds: [360, 368, 34, 46],
-    axis: 'x', dir: 1, startY: 0.05, endY: 1.5, visual: { w: 8.2, d: 12, at: [364, 40] } },
-  { id: 'br/jungle', prefab: 'bridge_deck', at: [418, 40], w: 14, d: 11.5, y: 1.71,
+  { id: 'rd/jungle_ramp', prefab: 'ramp_driveable', bounds: [250, 258, 34, 46],
+    axis: 'x', dir: 1, startY: 0.05, endY: 1.5, visual: { w: 8.2, d: 12, at: [254, 40] } },
+  { id: 'br/jungle', prefab: 'bridge_deck', at: [308, 40], w: 14, d: 11.5, y: 1.71,
     rails: 0.85, tag: 'jungle_bridge' },
 
   // --- Mountain highway (NEEDS PATCHES 6+7: prefix + path:'mountain') -------
@@ -386,10 +386,10 @@ export const SCATTERS = [
     count: 10, tries: 80, s: [0.9, 1.3], y: 0.17, keepout: 2,
     filter: { avoid: [{ x: 72, r: 8 }] } },
 
-  { id: 'sc/jungle_kapok', prefab: 'prop_kapok', bounds: [374, -174, 527, 234],
+  { id: 'sc/jungle_kapok', prefab: 'prop_kapok', bounds: [264, -174, 417, 234],
     count: 80, tries: 400, s: [0.9, 1.6], y: 1.5, pad: 3,
     filter: { avoid: 'jungleClear' } },
-  { id: 'sc/jungle_ferns', prefab: 'prop_fern', bounds: [374, -174, 527, 234],
+  { id: 'sc/jungle_ferns', prefab: 'prop_fern', bounds: [264, -174, 417, 234],
     count: 120, tries: 120, y: 1.5, pad: 1,
     every: { 3: 'prop_bloom', 4: 'prop_boulder' },
     filter: { avoid: 'jungleClear' } },
@@ -452,6 +452,10 @@ export const PLACEMENTS = [
       at: [x, z], y: 0.4, r: 1.45, mat: 'redrock' })),
   walk('rr/outpost', [254, 84], 10.4, 8.6, 0xfde68a, 0x9a3412, 'REDROCK DESERT OUTPOST'),
 
+  // Gas station in expanded desert (west of original desert)
+  { id: 'rr/gas_station', prefab: 'gas_station', at: [80, 20], yaw: 0,
+    name: 'AURA FUEL', martColor: 0xf5f0e1, roofColor: 0x9a3412, canopyColor: 0xdc2626, pumps: 2 },
+
   // ---- biome:frostpine+woods+cove -------------------------------------------
   // fp/lodge, rd/lodge_*, br/frost are STEP_FIRST — order handled by runtime.
   walk('fp/lodge', [-70, 139], 11, 9, 0x92400e, 0xf8fafc, 'FROSTPINE SKI LODGE',
@@ -501,16 +505,16 @@ export const PLACEMENTS = [
     solid: false, reserve: false },
 
   // ---- biome:jungle -----------------------------------------------------------
-  { id: 'jg/temple', prefab: 'temple', at: [456, -70], platW: 60, platD: 60, platH: 3,
+  { id: 'jg/temple', prefab: 'temple', at: [346, -70], platW: 60, platD: 60, platH: 3,
     baseY: 1.5, ramp: { run: 12, w: 12 }, relic: true },
-  walk('jg/research', [454, 96], 10.6, 8.8, 0x4d7c0f, 0x78350f, 'JUNGLE RESEARCH STATION', { baseY: 1.5 }),
-  { id: 'jg/cliff', prefab: 'prop_cliff', at: [418, -137], baseY: 1.5,
+  walk('jg/research', [344, 96], 10.6, 8.8, 0x4d7c0f, 0x78350f, 'JUNGLE RESEARCH STATION', { baseY: 1.5 }),
+  { id: 'jg/cliff', prefab: 'prop_cliff', at: [308, -137], baseY: 1.5,
     w: 22, h: 14, d: 7, waterfall: true },
-  { id: 'jg/river_rock_1', prefab: 'prop_boulder', at: [419.6, -60], y: 1.0, r: 0.9, mat: 'riverrock' },
-  { id: 'jg/river_rock_2', prefab: 'prop_boulder', at: [416.2, 10], y: 1.0, r: 0.9, mat: 'riverrock' },
-  { id: 'jg/river_rock_3', prefab: 'prop_boulder', at: [419.2, 80], y: 1.0, r: 0.9, mat: 'riverrock' },
-  { id: 'jg/river_rock_4', prefab: 'prop_boulder', at: [416.5, 150], y: 1.0, r: 0.9, mat: 'riverrock' },
-  { id: 'jg/log', prefab: 'prop_log', at: [419.5, 120] },
+  { id: 'jg/river_rock_1', prefab: 'prop_boulder', at: [309.6, -60], y: 1.0, r: 0.9, mat: 'riverrock' },
+  { id: 'jg/river_rock_2', prefab: 'prop_boulder', at: [306.2, 10], y: 1.0, r: 0.9, mat: 'riverrock' },
+  { id: 'jg/river_rock_3', prefab: 'prop_boulder', at: [309.2, 80], y: 1.0, r: 0.9, mat: 'riverrock' },
+  { id: 'jg/river_rock_4', prefab: 'prop_boulder', at: [306.5, 150], y: 1.0, r: 0.9, mat: 'riverrock' },
+  { id: 'jg/log', prefab: 'prop_log', at: [309.5, 120] },
 
   // ---- district:sunnyvale (order matches original buildCityLandmarks) ---------
   { id: 'sv/plaza_ns', prefab: 'slab', at: [0, 0], w: 4.6, d: 36, y: 0.235, h: 0.05,
