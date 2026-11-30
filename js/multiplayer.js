@@ -2363,6 +2363,16 @@ export function initMultiplayer() {
   closePanelBtn?.addEventListener('click', handleCloseLobby);
   legacyClosePanelBtn?.addEventListener('click', handleCloseLobby);
 
+  // Also close panel when clicking outside (on the backdrop)
+  const panel = document.getElementById('mp-lobby-panel');
+  if (panel) {
+    panel.addEventListener('click', (e) => {
+      if (e.target === panel) {
+        showLobbyPanel(false);
+      }
+    });
+  }
+
   const handleUsernameUpdate = () => {
     multiplayer.username = sanitizeUsername(usernameInput?.value, 'PLAYER');
     updateLobbyPlayersUI();

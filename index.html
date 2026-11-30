@@ -120,9 +120,9 @@
     </style>
 </head>
 <body class="menu-active">
-    <div id="loading-screen" class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950" role="status" aria-live="polite">
-        <div class="w-full max-w-sm px-8 text-center">
-            <img src="assets/images/title.png" alt="Grand Theft Aura" class="w-full h-auto object-contain mb-10" />
+    <div id="loading-screen" class="fixed inset-0 z-[80] flex items-center justify-center bg-gradient-to-r from-slate-950/88 via-slate-950/55 to-transparent" role="status" aria-live="polite">
+        <div class="w-full max-w-lg px-8 text-center">
+            <img src="assets/images/title.png" alt="Grand Theft Aura" class="w-full max-w-[520px] h-auto object-contain mx-auto mb-10" />
             <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-amber-300">Preparing game</div>
             <div class="mt-4 h-1 overflow-hidden bg-white/10"><div id="loading-progress" class="h-full bg-amber-400" style="width:0%"></div></div>
             <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
@@ -390,24 +390,24 @@
                 </h1>
             </div>
 
-            <div class="flex flex-col gap-3 w-full max-w-xs my-6">
-                <button id="btn-start-play" class="menu-btn-primary py-3.5 px-6 text-left flex items-center justify-between font-display text-xl uppercase cursor-pointer">
+            <div class="flex flex-col gap-3 w-full max-w-xs my-6" id="start-menu-buttons">
+                <button id="btn-start-play" class="menu-btn-glass py-3.5 px-6 text-left flex items-center justify-between font-display text-xl uppercase cursor-pointer">
                     <span>SINGLEPLAYER</span>
                     <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
                 </button>
-                <button id="btn-open-mp-panel" class="menu-btn py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer"><span>MULTIPLAYER</span><span class="text-xs text-slate-400">LOBBY</span></button>
-                <button id="btn-start-settings" class="menu-btn py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-white cursor-pointer">
+                <button id="btn-open-mp-panel" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer"><span>MULTIPLAYER</span><span class="text-xs text-slate-400">LOBBY</span></button>
+                <button id="btn-start-settings" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-white cursor-pointer">
                     <span>SETTINGS</span>
                     <span class="text-xs text-amber-400">GFX / SENS</span>
                 </button>
-                <button id="btn-start-import" class="menu-btn py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer">
+                <button id="btn-start-import" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer">
                     <span>IMPORT SAVE (.JSON)</span>
                     <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
                 </button>
             </div>
 
             <!-- Multiplayer Lobby Panel (Right Side) -->
-            <div id="mp-lobby-panel" class="hidden lg:block fixed right-6 top-1/2 -translate-y-1/2 z-35 w-[320px] max-h-[80vh] glass-panel-amber p-4 flex flex-col gap-4 overflow-y-auto">
+            <div id="mp-lobby-panel" class="hidden fixed right-6 top-1/2 -translate-y-1/2 z-35 w-[320px] max-h-[80vh] glass-panel-amber p-4 flex flex-col gap-4 overflow-y-auto">
                 <div class="flex items-center justify-between border-b border-white/15 pb-3">
                     <div>
                         <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">MULTIPLAYER LOBBY</div>
@@ -642,5 +642,43 @@
     <div id="multiplayer-hud" class="fixed top-4 left-1/2 -translate-x-1/2 z-28 hidden px-3 py-1.5 glass-panel text-[10px] font-tactical font-bold uppercase text-slate-200 pointer-events-none"><span class="text-amber-400">ROOM</span> <span id="mp-room-label">----</span> &bull; <span id="mp-player-count">1 PLAYER</span></div>
 
     <script type="module" src="js/main.js"></script>
+    <script>
+        // Loading screen controller - hides loading overlay when game is ready
+        (function() {
+            const loadingScreen = document.getElementById('loading-screen');
+            const startMenuButtons = document.getElementById('start-menu-buttons');
+            
+            // Initially hide buttons during loading
+            if (startMenuButtons) {
+                startMenuButtons.style.opacity = '0';
+                startMenuButtons.style.pointerEvents = 'none';
+                startMenuButtons.style.transition = 'opacity 0.4s ease';
+            }
+            
+            // Listen for game ready signal from main.js
+            window.addEventListener('game-ready', function() {
+                // Fade out loading screen
+                if (loadingScreen) {
+                    loadingScreen.classList.add('is-hidden');
+                }
+                // Fade in buttons
+                if (startMenuButtons) {
+                    startMenuButtons.style.opacity = '1';
+                    startMenuButtons.style.pointerEvents = 'auto';
+                }
+            });
+            
+            // Fallback: if game-ready doesn't fire within 10 seconds, show buttons anyway
+            setTimeout(function() {
+                if (loadingScreen && !loadingScreen.classList.contains('is-hidden')) {
+                    loadingScreen.classList.add('is-hidden');
+                    if (startMenuButtons) {
+                        startMenuButtons.style.opacity = '1';
+                        startMenuButtons.style.pointerEvents = 'auto';
+                    }
+                }
+            }, 10000);
+        })();
+    </script>
 </body>
 </html>
