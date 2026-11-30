@@ -406,11 +406,12 @@ export const SCATTERS = [
     count: 420, tries: 46000, s: [0.6, 2.8], yScale: [0.7, 0.7],
     filter: { slopeMin: 0.3, avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
 
-  { id: 'sc/hills_trees', prefab: 'prop_tree', bounds: [-554, -165, -216, 165],
+    { id: 'sc/hills_trees', prefab: 'prop_tree', bounds: [-554, -165, -216, 165],
     count: 500, tries: 5000, s: [0.8, 1.7], y: 'hillsH',
     filter: { hMin: 3, slopeMax: 0.7,
       avoid: [{ path: 'ahRz', r: 12, maxDist: 300 }, { at: 'AHC', r: 72 },
-              { bounds: [-360, -125, -205, 125] }] } }
+              { bounds: [-420, -142, -195, -70] }] } }
+
 ];
 
 // =============================================================================
