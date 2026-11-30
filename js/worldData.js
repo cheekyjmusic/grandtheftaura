@@ -80,18 +80,22 @@ export const TERRAIN = [
     w: 650, d: 210, seg: [130, 42], mode: 'alpine', cast: true, roughness: 0.9,
     name: 'Frostpine mountains' },
 
-  // Emerald woods — two flats split by the carved stream (moved east to connect with cove).
-  { id: 'gnd/woods_w', prefab: 'terrain_plane', at: [188, 0.17, 127.45], w: 80, d: 38.9,
+  // Emerald woods — moved further east, connected to extended cove beach.
+  { id: 'gnd/woods_w', prefab: 'terrain_plane', at: [280, 0.17, 127.45], w: 80, d: 38.9,
     surface: 'grass', color: 0x4f8f46, repeat: [12, 16], roughness: 0.95 },
-  { id: 'gnd/woods_e', prefab: 'terrain_plane', at: [188, 0.17, 180.55], w: 80, d: 54.9,
+  { id: 'gnd/woods_e', prefab: 'terrain_plane', at: [280, 0.17, 180.55], w: 80, d: 54.9,
     surface: 'grass', color: 0x4f8f46, repeat: [12, 16], roughness: 0.95 },
-  { id: 'gnd/woods_bed', prefab: 'terrain_bed', at: [188, 150], w: 80, d: 6.2,
+  { id: 'gnd/woods_bed', prefab: 'terrain_bed', at: [280, 150], w: 80, d: 6.2,
     seg: [40, 6], top: 0.17, depth: 0.58, surface: 'dirt', color: 0x8a7a58,
     repeat: [10, 1], name: 'Emerald stream bed' },
 
-  // Sunset cove — extended eastward to connect with Emerald Woods.
-  { id: 'gnd/cove', prefab: 'terrain_plane', at: [83, 0.17, 138], w: 250, d: 60,
-    surface: 'sand', repeat: [32, 14], roughness: 0.96 },
+  // Sunset cove — extended further east to connect with Emerald Woods.
+  { id: 'gnd/cove', prefab: 'terrain_plane', at: [83, 0.17, 138], w: 350, d: 60,
+    surface: 'sand', repeat: [44, 14], roughness: 0.96 },
+
+  // Connecting sand bridge — fills void between cove and woods.
+  { id: 'gnd/cove_woods_bridge', prefab: 'terrain_plane', at: [255, 0.17, 138], w: 50, d: 60,
+    surface: 'sand', repeat: [6, 14], roughness: 0.96 },
 
   // Verdant jungle — raised 1.5 m shelf, river carve, retaining skirts.
   { id: 'gnd/jungle_w', prefab: 'terrain_heightfield', at: [390, 1.5, 30],
@@ -142,10 +146,10 @@ export const WATER = [
   { id: 'wat/frostpine_creek', prefab: 'river_system', center: 'frostCreekX',
     z: [136, 312], halfW: 3.2, lift: 0.24, wave: 0.12, current: [0, 0.7], flow: 0.55,
     shallow: 0x7dd3fc, deep: 0x0369a1, foam: 0xe0f2fe, keepoutStep: 12 },
-  { id: 'wat/emerald_w', prefab: 'water_surface', bounds: [148, 169, 147.5, 152.5],
+  { id: 'wat/emerald_w', prefab: 'water_surface', bounds: [240, 261, 147.5, 152.5],
     y: 0.19, bed: 'woods', wave: 0.12, current: [0.7, 0], seg: 3,
     shallow: 0x67e8f9, deep: 0x0e7490, foam: 0xe0f2fe },
-  { id: 'wat/emerald_e', prefab: 'water_surface', bounds: [183, 228, 147.5, 152.5],
+  { id: 'wat/emerald_e', prefab: 'water_surface', bounds: [275, 320, 147.5, 152.5],
     y: 0.19, bed: 'woods', wave: 0.12, current: [0.7, 0], seg: 3,
     shallow: 0x67e8f9, deep: 0x0e7490, foam: 0xe0f2fe },
   { id: 'wat/sunset_cove', prefab: 'water_surface', bounds: [28, 138, 168, 208],
@@ -245,11 +249,11 @@ export const ROADS = [
     span: 12.4, deckW: 5.2, stone: true, approachRamps: true },
 
   // --- Emerald woods / cove boulevards --------------------------------------
-  { id: 'rd/forest', prefab: 'road_run', at: [176, 141], w: 12, d: 134,
+  { id: 'rd/forest', prefab: 'road_run', at: [268, 141], w: 12, d: 134,
     top: 0.18, thick: 0.12, tag: 'biome_road', gap: [146.9, 153.1],
     map: ['#334155', '#475569'], name: 'Forest Road',
     dash: { from: 80, to: 206, step: 6, y: 0.19, len: 2.5, wide: 0.26, thick: 0.02 } },
-  { id: 'br/woods', prefab: 'bridge_deck', at: [176, 150], w: 14, d: 6, y: 0.29,
+  { id: 'br/woods', prefab: 'bridge_deck', at: [268, 150], w: 14, d: 6, y: 0.29,
     rails: 0.9, tag: 'footbridge' },
   { id: 'rd/cove', prefab: 'road_run', at: [72, 141], w: 12, d: 134,
     top: 0.18, thick: 0.12, tag: 'biome_road', map: ['#334155', '#475569'],
@@ -370,13 +374,13 @@ export const SCATTERS = [
     count: 12, tries: 12, s: [7, 12], aspect: 0.6, keepout: 'r',
     filter: { avoid: 'keepouts' } },
 
-  { id: 'sc/woods_trees', prefab: 'prop_tree', bounds: [150, 114, 226, 202],
+  { id: 'sc/woods_trees', prefab: 'prop_tree', bounds: [240, 114, 316, 202],
     count: 34, tries: 130, s: [0.8, 1.35], y: 0.17, keepout: 1.5,
     variant: ['oak', 'oak', 'birch', 'pine', 'pine'],
-    filter: { avoid: [{ x: 176, r: 8 }, { z: 150, r: 5 }] } },
-  { id: 'sc/woods_mushrooms', prefab: 'prop_mushroom', bounds: [150, 114, 226, 202],
+    filter: { avoid: [{ x: 268, r: 8 }, { z: 150, r: 5 }] } },
+  { id: 'sc/woods_mushrooms', prefab: 'prop_mushroom', bounds: [240, 114, 316, 202],
     count: 10, tries: 10, y: 0.17,
-    filter: { avoid: [{ x: 176, r: 8 }, { z: 150, r: 4 }] } },
+    filter: { avoid: [{ x: 268, r: 8 }, { z: 150, r: 4 }] } },
 
   { id: 'sc/cove_palms', prefab: 'prop_palm', bounds: [32, 114, 132, 164],
     count: 10, tries: 80, s: [0.9, 1.3], y: 0.17, keepout: 2,
@@ -466,15 +470,15 @@ export const PLACEMENTS = [
   { id: 'fp/creek_falls', prefab: 'prop_boulder', at: ['frostCreekX', 313.5], y: 'terrain',
     cluster: 3, spacing: 1.6, r: 1.1, foam: true, foamY: 0.3 },
 
-  walk('ew/ranger', [204, 128], 10.4, 8.6, 0x854d0e, 0x166534, 'EMERALD RANGER STATION'),
-  { id: 'ew/log_1', prefab: 'prop_boulder', at: [160, 128], y: 0.17, kind: 'log', ry: 0.3 },
-  { id: 'ew/log_2', prefab: 'prop_boulder', at: [192, 190], y: 0.17, kind: 'log', ry: 1.2 },
-  { id: 'ew/log_3', prefab: 'prop_boulder', at: [214, 138], y: 0.17, kind: 'log', ry: 0.8 },
+  walk('ew/ranger', [296, 128], 10.4, 8.6, 0x854d0e, 0x166534, 'EMERALD RANGER STATION'),
+  { id: 'ew/log_1', prefab: 'prop_boulder', at: [252, 128], y: 0.17, kind: 'log', ry: 0.3 },
+  { id: 'ew/log_2', prefab: 'prop_boulder', at: [284, 190], y: 0.17, kind: 'log', ry: 1.2 },
+  { id: 'ew/log_3', prefab: 'prop_boulder', at: [306, 138], y: 0.17, kind: 'log', ry: 0.8 },
   { id: 'ew/stream_pebbles', prefab: 'prop_boulder', at: [0, 0],
-    scatterAlong: { from: [152, 149], to: [232, 151], count: 6, r: [0.22, 0.37] } },
-  { id: 'ew/campfire', prefab: 'prop_campfire', at: [208, 176] },
-  { id: 'ew/tent_1', prefab: 'prop_tent', at: [205, 179], color: 0x2563eb, ry: 0.4 + PI / 4 },
-  { id: 'ew/tent_2', prefab: 'prop_tent', at: [211, 180], color: 0xdc2626, ry: -0.5 + PI / 4 },
+    scatterAlong: { from: [244, 149], to: [324, 151], count: 6, r: [0.22, 0.37] } },
+  { id: 'ew/campfire', prefab: 'prop_campfire', at: [300, 176] },
+  { id: 'ew/tent_1', prefab: 'prop_tent', at: [297, 179], color: 0x2563eb, ry: 0.4 + PI / 4 },
+  { id: 'ew/tent_2', prefab: 'prop_tent', at: [303, 180], color: 0xdc2626, ry: -0.5 + PI / 4 },
 
   walk('sc/surf_shack', [118, 138], 10.4, 8.6, 0x67e8f9, 0xea580c, 'SUNSET COVE SURF SHACK'),
   { id: 'sc/pier', prefab: 'prop_pier', at: [100, 172], w: 4, d: 40, y: 0.55,
@@ -848,6 +852,7 @@ export const SYSTEMS = {
     ],
     patches: [
       { bounds: [138, 208, 190, 208], y: 0.17, surface: 'sand', name: 'Cove east shore' },
+      { bounds: [208, 330, 108, 208], y: 0.17, surface: 'sand', name: 'Cove-woods connecting shore' },
       { bounds: [368, 533, 240, 320], y: 0.17, surface: 'sand', name: 'North jungle shore' }
     ],
     lips: [
@@ -871,6 +876,7 @@ export const SYSTEMS = {
       { bounds: [-250, -226, 382, 408], y: 0.12, color: 0x4a5d3a, name: 'Strait west-end apron' },
       { bounds: [136, 502, 382, 408], y: 0.12, color: 0xb89f6a, name: 'Strait-to-northland apron' },
       { bounds: [208, 334, 108, 208], y: 0.12, color: 0x4a5d3a, name: 'Cove-woods connecting apron' },
+      { bounds: [330, 360, 108, 208], y: 0.12, color: 0xb89f6a, name: 'Woods east apron' },
       { bounds: [490, 534, 406, 958], y: -0.04, color: 0xb89f6a, name: 'Northland east apron' },
       { bounds: [500, 534, 320, 408], y: -0.04, color: 0xb89f6a, name: 'East strait apron' },
       { bounds: [532, 562, -166, 958], y: -0.04, color: 0xb89f6a, name: 'East edge apron' }
