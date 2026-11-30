@@ -123,6 +123,12 @@ function applyTextureImage(tex, image) {
   const prev = tex.image;
   tex.image = image;
   tex.needsUpdate = true;
+  // Set flipY based on image type: HTMLImageElement needs flipY=true, ImageBitmap (with flipY decode) needs flipY=false
+  if (typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement) {
+    tex.flipY = true;
+  } else if (typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) {
+    tex.flipY = false;
+  }
   if (typeof ImageBitmap !== 'undefined' && prev instanceof ImageBitmap && prev !== image) {
     prev.close();
   }
@@ -185,12 +191,7 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
     const { tex, blob, stage } = item;
     if (!tex || tex.userData.failed || tex.userData.disposed) continue;
 
-    const opts =
-      stage === 1
-        ? { resizeWidth: 64, resizeQuality: 'low', imageOrientation: 'flipY' }
-        : stage === 2
-          ? { resizeWidth: 256, resizeQuality: 'medium', imageOrientation: 'flipY' }
-          : { imageOrientation: 'flipY' };
+    const opts = { imageOrientation: 'flipY' };
 
     started++;
     inFlightDecodes++;
