@@ -23,25 +23,121 @@ export function getAssetSource(path) { return assetOverrides.get(path) || path; 
 export function hasAssetOverride(path) { return assetOverrides.has(path); }
 
 const textureLoader = new THREE.TextureLoader();
-const textureCache = new Map();    
+const textureCache = new Map();
+
+// --- Progressive texture loading -------------------------------------------
+const upgradeQueue = []; // { tex, blob, stage: 1|2|3 }
+const TYPE_TINT = {
+  grass: 0x2d6a2d, foliage: 0x2d6a2d,
+  sand: 0xd4b88a,
+  dirt: 0x8b6b47, bark: 0x8b6b47,
+  rock: 0x7a7a7a, concrete: 0x9a9a9a, asphalt: 0x4a4a4a,
+  metal: 0xaaaaaa, steel: 0xaaaaaa, chrome: 0xcccccc,
+  default: 0x888888
+};
+
+function tintForPath(path) {
+  const p = (path || '').toLowerCase();
+  for (const [k, v] of Object.entries(TYPE_TINT)) if (p.includes(k)) return v;
+  return TYPE_TINT.default;
+}
+
+function makePlaceholderTint(hex) {
+  const c = document.createElement('canvas');
+  c.width = 4; c.height = 4;
+  const ctx = c.getContext('2d');
+  const r = (hex >> 16) & 255, g = (hex >> 8) & 255, b = hex & 255;
+  const img = ctx.createImageData(4, 4);
+  for (let i = 0; i < img.data.length; i += 4) {
+    img.data[i] = r; img.data[i+1] = g; img.data[i+2] = b; img.data[i+3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+export function onTextureUpgrade(tex, fn) {
+  if (!tex) return;
+  if (!tex.userData.onImageUpdate) tex.userData.onImageUpdate = [];
+  tex.userData.onImageUpdate.push(fn);
+}
+
+function notifyUpgrade(tex, image) {
+  const arr = tex.userData?.onImageUpdate;
+  if (arr) for (const fn of arr) fn(image);
+}
+
+function enqueueUpgrade(tex, blob) {
+  if (!blob) return;
+  upgradeQueue.push({ tex, blob, stage: 1 });
+}
+
+async function fetchBlob(url) {
+  if (url.startsWith('data:')) return null;
+  try {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    return await res.blob();
+  } catch (_) { return null; }
+}
 
 export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1 } = {}) {
   if (!pathOrDataUrl) return null;
   const key = `${pathOrDataUrl.length > 256 ? pathOrDataUrl.slice(0, 64) + pathOrDataUrl.length : pathOrDataUrl}|${repeatX}|${repeatY}`;
   const cached = textureCache.get(key);
   if (cached) return cached;
-  const tex = textureLoader.load(
-    getAssetSource(pathOrDataUrl),
-    () => { tex.needsUpdate = true; },
-    undefined,
-    () => { console.warn('[assets] texture failed to load:', pathOrDataUrl.slice(0, 80)); tex.userData.failed = true; }
-  );
+
+  const src = getAssetSource(pathOrDataUrl);
+  const tint = tintForPath(src);
+  const placeholder = makePlaceholderTint(tint);
+
+  const tex = new THREE.Texture(placeholder);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
+  tex.needsUpdate = true;
   textureCache.set(key, tex);
+
+  // Kick off progressive loading (non-blocking)
+  fetchBlob(src).then(blob => {
+    if (blob) enqueueUpgrade(tex, blob);
+    else {
+      // Fallback for data: URLs or fetch failure — load full image once
+      textureLoader.load(src, img => {
+        tex.image = img;
+        tex.needsUpdate = true;
+        notifyUpgrade(tex, img);
+      });
+    }
+  });
+
   return tex;
+}
+
+export function stepProgressiveTextures(maxPerFrame = 1) {
+  let processed = 0;
+  while (upgradeQueue.length && processed < maxPerFrame) {
+    const item = upgradeQueue.shift();
+    const { tex, blob, stage } = item;
+    if (!tex || tex.userData.failed) continue;
+    const opts = stage === 1 ? { resizeWidth: 64, resizeHeight: 64, resizeQuality: 'low' as const }
+              : stage === 2 ? { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'medium' as const }
+              : {};
+    try {
+      const bitmap = await createImageBitmap(blob, opts);
+      tex.image = bitmap;
+      tex.needsUpdate = true;
+      notifyUpgrade(tex, bitmap);
+      if (stage < 3) upgradeQueue.push({ tex, blob, stage: stage + 1 });
+    } catch (_) {
+      tex.userData.failed = true;
+      console.warn('[assets] progressive decode failed, falling back to full load');
+      textureLoader.load(getAssetSource(tex.userData?.src || ''), img => {
+        tex.image = img; tex.needsUpdate = true; notifyUpgrade(tex, img);
+      });
+    }
+    processed++;
+  }
 }
 
 export function invalidateTexture(pathOrDataUrl) {

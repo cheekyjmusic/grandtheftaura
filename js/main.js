@@ -5,7 +5,7 @@ import {
   animatedWaterTex, updateSunLensFlare, updateWorldWobble,
   sunLight, hemiLight, uLight, fxFlashLight, AT
 } from './engine.js';
-import { preloadBoundAudio, preloadRegisteredTextures } from './assets.js';
+import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures } from './assets.js';
 import { sfx } from './audio.js';
 import { gameState, hooks, player, sewerLights, biomeAt } from './state.js';
 import { buildWorld } from './world.js';
@@ -274,6 +274,9 @@ function animate(now) {
   if (scene.fog && scene.fog.isFogExp2) {
     updateHeightFog(camera, scene.fog, { baseDensity: 0.0042 });
   }
+
+  // Progressive texture streaming: decode/upload one bitmap per frame
+  stepProgressiveTextures(1);
 
   const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low';
   if (useComposer) {
