@@ -65,6 +65,7 @@ export const multiplayer = {
   lastHostHeard: 0, heartbeatTimer: null, connectTimer: null,
   migrating: false, grantBypass: -1, worldVersion: 0, lastDigestReq: 0,
   remoteJet: null, remoteJetBuf: null,
+  username: 'PLAYER',
 };
 
 const npcBuf = new Map();
