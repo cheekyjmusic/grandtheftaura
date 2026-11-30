@@ -175,7 +175,12 @@ export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1 } = {}) {
     if (blob) {
       enqueueUpgrade(tex, blob);
     } else {
-      textureLoader.load(src, (loadedTex) => { if (loadedTex?.image) applyTextureImage(tex, loadedTex.image); });
+      textureLoader.load(
+        src,
+        (loadedTex) => { if (loadedTex?.image) applyTextureImage(tex, loadedTex.image); },
+        undefined,
+        (err) => { console.error('[assets] TextureLoader failed for', src, err); }
+      );
     }
   });
 
@@ -209,40 +214,40 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
       })
       .catch(() => {
         if (tex.userData.disposed) return;
-        // If resizeWidth failed, try without resize before falling back to TextureLoader
-        if (opts.resizeWidth) {
-          const fallbackOpts = { imageOrientation: 'flipY' };
-          createImageBitmap(blob, fallbackOpts)
-            .then((bitmap) => {
-              if (tex.userData.disposed) {
-                bitmap.close();
-                return;
-              }
-              applyTextureImage(tex, bitmap);
-              if (stage < 3 && !tex.userData.disposed) {
-                upgradeQueue.push({ tex, blob, stage: stage + 1 });
-              }
-            })
-            .catch(() => {
-              if (tex.userData.disposed) return;
-              tex.userData.failed = true;
-              console.warn('[assets] progressive decode failed, falling back to full load');
-              const fallbackSrc = tex.userData?.src;
-              if (fallbackSrc) {
-                textureLoader.load(fallbackSrc, (loadedTex) => { if (loadedTex?.image) applyTextureImage(tex, loadedTex.image); });
-              }
-            })
-            .finally(() => {
-              inFlightDecodes--;
-            });
-          return;
-        }
-        tex.userData.failed = true;
-        console.warn('[assets] progressive decode failed, falling back to full load');
-        const fallbackSrc = tex.userData?.src;
-        if (fallbackSrc) {
-          textureLoader.load(fallbackSrc, (loadedTex) => { if (loadedTex?.image) applyTextureImage(tex, loadedTex.image); });
-        }
+        // Try createImageBitmap without imageOrientation as fallback
+        return createImageBitmap(blob)
+          .then((bitmap) => {
+            if (tex.userData.disposed) {
+              bitmap.close();
+              return;
+            }
+            applyTextureImage(tex, bitmap);
+            if (stage < 3 && !tex.userData.disposed) {
+              upgradeQueue.push({ tex, blob, stage: stage + 1 });
+            }
+          })
+          .catch(() => {
+            if (tex.userData.disposed) return;
+            tex.userData.failed = true;
+            console.warn('[assets] progressive decode failed, falling back to TextureLoader');
+            const fallbackSrc = tex.userData?.src;
+            if (fallbackSrc) {
+              return new Promise((resolve) => {
+                textureLoader.load(
+                  fallbackSrc,
+                  (loadedTex) => {
+                    if (loadedTex?.image) applyTextureImage(tex, loadedTex.image);
+                    resolve();
+                  },
+                  undefined,
+                  (err) => {
+                    console.error('[assets] TextureLoader failed:', err);
+                    resolve();
+                  }
+                );
+              });
+            }
+          });
       })
       .finally(() => {
         inFlightDecodes--;
