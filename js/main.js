@@ -372,6 +372,8 @@ async function boot() {
   }
   await updateLoadingProgress(100, 'Ready');
   if (loadingScreen) loadingScreen.classList.add('is-hidden');
+  // Dispatch game-ready event for loading screen controller
+  window.dispatchEvent(new Event('game-ready'));
 }
 
 boot().catch((err) => {
