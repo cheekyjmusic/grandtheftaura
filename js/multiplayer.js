@@ -277,7 +277,7 @@ function currentState() {
     hp: Math.round(player.hp ?? gameState.hp ?? 100),
     bodyColor: levelData.params.player.bodyColor,
     accentColor: levelData.params.player.accentColor,
-    name: isHost() ? 'HOST' : multiplayer.localId,
+    name: multiplayer.username || (isHost() ? 'HOST' : multiplayer.localId),
   };
 }
 
@@ -513,6 +513,20 @@ function feedRemoteState(id, s) {
   }
 
   Object.assign(remote, s);
+
+  // Update nametag with username if provided
+  if (s.name && remote.tag) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'rgba(8,11,17,.72)'; ctx.fillRect(28, 10, 200, 44);
+    ctx.strokeStyle = 'rgba(245,158,11,.8)'; ctx.lineWidth = 3; ctx.strokeRect(28, 10, 200, 44);
+    ctx.fillStyle = '#fcd34d'; ctx.font = 'bold 28px Rajdhani, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(s.name, 128, 33);
+    const tex = new THREE.CanvasTexture(c);
+    if (remote.tag.material.map) remote.tag.material.map.dispose();
+    remote.tag.material.map = tex;
+    remote.tag.material.needsUpdate = true;
+  }
 }
 
 export function updateRemotePlayers(dt) {
@@ -1690,6 +1704,7 @@ function attachHostConnection(conn) {
     broadcast({ type: 'roster', order: multiplayer.playerOrder.slice(), hostId: multiplayer.localId, playerCount: multiplayer.playerCount }, id);
     pushFeed(`PLAYER ${id} JOINED THE CITY`, 'border-l-emerald-400');
     updateHud();
+    updateLobbyPlayerList();
   });
 }
 function setupHostPeer(peer, onOpen) {
@@ -1765,6 +1780,7 @@ function guestDisconnected(id) {
   broadcastLocks();
   pushFeed(`PLAYER ${id} LEFT THE CITY`, 'border-l-slate-400');
   updateHud();
+  updateLobbyPlayerList();
 }
 function hostData(id, data) {
   if (!data || typeof data !== 'object') return;
@@ -1987,6 +2003,7 @@ function guestData(data) {
       applyDigest(data.digest);
       pushFeed('SYNCED WITH HOST — SAME CITY, SAME TIME', 'border-l-emerald-400');
       updateHud();
+      updateLobbyPlayerList();
       break;
     case 'roster':
       if (Array.isArray(data.order)) multiplayer.playerOrder = data.order;
@@ -1999,6 +2016,7 @@ function guestData(data) {
         }
       }
       updateHud();
+      updateLobbyPlayerList();
       break;
     case 'pstate':
       feedRemoteState(data.id, data.s);
@@ -2116,6 +2134,44 @@ function mpDrawMap(ctx, X, Y) {
   }
 }
 
+function updateLobbyPlayerList() {
+  const container = document.getElementById('mp-lobby-players');
+  if (!container) return;
+  container.innerHTML = '';
+  for (const id of multiplayer.playerOrder) {
+    const remote = multiplayer.remotePlayers.get(id);
+    const isLocal = id === multiplayer.localId;
+    const name = isLocal ? multiplayer.username : (remote?.name || (id === multiplayer.hostId ? 'HOST' : id));
+    const div = document.createElement('div');
+    div.className = 'flex items-center gap-2 px-2 py-1.5 glass-panel text-sm font-tactical uppercase';
+    div.innerHTML = `
+      <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+      <span class="text-white">${name}</span>
+      ${isLocal ? '<span class="text-[10px] text-amber-400 ml-auto">(YOU)</span>' : ''}
+      ${id === multiplayer.hostId ? '<span class="text-[10px] text-sky-400 ml-1">★</span>' : ''}
+    `;
+    container.appendChild(div);
+  }
+}
+
+function showLobbyPanel(show) {
+  const panel = document.getElementById('mp-lobby-panel');
+  if (!panel) return;
+  if (show) {
+    panel.classList.remove('hidden');
+    panel.classList.add('block');
+  } else {
+    panel.classList.add('hidden');
+    panel.classList.remove('block');
+  }
+}
+
+function showLobbyStep(step) {
+  document.getElementById('mp-username-step')?.classList.toggle('hidden', step !== 'username');
+  document.getElementById('mp-join-step')?.classList.toggle('hidden', step !== 'join');
+  document.getElementById('mp-lobby-connected')?.classList.toggle('hidden', step !== 'connected');
+}
+
 export function initMultiplayer() {
   const hostBtn = document.getElementById('btn-host-multiplayer');
   const joinBtn = document.getElementById('btn-join-multiplayer');
@@ -2126,6 +2182,72 @@ export function initMultiplayer() {
     const code = document.getElementById('host-room-code')?.textContent || '';
     if (code) navigator.clipboard?.writeText(code).catch(() => {});
   });
+
+  // New lobby panel wiring
+  const openPanelBtn = document.getElementById('btn-open-mp-panel');
+  const closePanelBtn = document.getElementById('btn-mp-panel-close');
+  const hostLobbyBtn = document.getElementById('btn-mp-host');
+  const joinLobbyBtn = document.getElementById('btn-mp-join');
+  const connectBtn = document.getElementById('btn-mp-connect');
+  const backBtn = document.getElementById('btn-mp-back-to-hostjoin');
+  const usernameInput = document.getElementById('mp-username-input');
+  const joinCodeInput = document.getElementById('mp-join-code-input');
+  const playBtn = document.getElementById('btn-mp-lobby-play');
+  const leaveBtn = document.getElementById('btn-mp-leave-lobby');
+
+  openPanelBtn?.addEventListener('click', () => {
+    showLobbyPanel(true);
+    showLobbyStep('username');
+    usernameInput?.focus();
+  });
+
+  closePanelBtn?.addEventListener('click', () => showLobbyPanel(false));
+
+  hostLobbyBtn?.addEventListener('click', () => {
+    const name = usernameInput?.value?.trim().toUpperCase() || 'PLAYER';
+    multiplayer.username = name.slice(0, 16);
+    mpStartHost();
+    showLobbyStep('connected');
+    document.getElementById('mp-lobby-room-code')!.textContent = multiplayer.roomCode;
+    updateLobbyPlayerList();
+  });
+
+  joinLobbyBtn?.addEventListener('click', () => {
+    showLobbyStep('join');
+    joinCodeInput?.focus();
+  });
+
+  backBtn?.addEventListener('click', () => showLobbyStep('username'));
+
+  connectBtn?.addEventListener('click', () => {
+    const name = usernameInput?.value?.trim().toUpperCase() || 'PLAYER';
+    multiplayer.username = name.slice(0, 16);
+    const code = joinCodeInput?.value?.trim().toUpperCase() || '';
+    if (/^[A-Z2-9]{4}$/.test(code)) {
+      mpStartGuest(code);
+      showLobbyStep('connected');
+    }
+  });
+
+  playBtn?.addEventListener('click', () => {
+    showLobbyPanel(false);
+    if (typeof startGame === 'function') startGame();
+  });
+
+  leaveBtn?.addEventListener('click', () => {
+    mpShutdown();
+    showLobbyStep('username');
+    showLobbyPanel(false);
+  });
+
+  usernameInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') hostLobbyBtn?.click();
+  });
+
+  joinCodeInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') connectBtn?.click();
+  });
+
   window.addEventListener('beforeunload', () => mpShutdown());
   updateHud();
 }
