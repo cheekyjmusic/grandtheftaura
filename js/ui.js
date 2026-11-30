@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, riverX, roadC, sausageRefillZones, under } from './state.js';
-import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene } from './engine.js';
+import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
+import { withoutDetailCull } from './perfCull.js';
 import { sfx } from './audio.js';
 import { LEFT_ITEMS, RIGHT_WEAPONS, dropLeftSlot, useLeftHandItem } from './items.js';
 import { GEAR_CAPS_MPH, GEAR_LABELS, exitCurrentCar, vehicles } from './vehicles.js';
@@ -17,28 +18,39 @@ function setAttr(el, k, v) { const m = _attr.get(el) || {}; if (m[k] !== v) { m[
 function setWidth(el, v) { if (el && el.__w !== v) { el.__w = v; el.style.width = v; } }
 
 let satelliteMapCanvas = null;
-const MAP_WORLD = { minX: -720, maxX: 560, minZ: -600, maxZ: 340 };
+// Whole map incl. Los Aura, LAX and the Japan island (the old box ended at z = 340, so the
+// whole southern half of the world was a black void on the minimap).
+const MAP_WORLD = { minX: -720, maxX: 1560, minZ: -600, maxZ: 1060 };
 
 export function captureSatelliteSnapshot() {
   if (satelliteMapCanvas || !renderer || !scene) return;
+  // Snapshot state is restored in `finally`: this used to set scene.fog = null and only put it
+  // back on the success path. Any failure (lost context, read-back error, mobile GPUs) left the
+  // fog null for the rest of the session, which made worldSystems/atmosphere.js throw — and log a
+  // stack trace — every single frame.
+  const oldFog = scene.fog;
+  const oldBg = scene.background;
+  const hideList = [];
+  let renderTarget = null;
+  let canvasOut = null;
   try {
-    const w = 2048;
-    const h = 2048;
-    satelliteMapCanvas = document.createElement('canvas');
-    satelliteMapCanvas.width = w;
-    satelliteMapCanvas.height = h;
-    const ctx = satelliteMapCanvas.getContext('2d');
-
-    const oldFog = scene.fog;
-    scene.fog = null;
-
-    const hideList = [];
-    if (meteorGroup) { hideList.push({ obj: meteorGroup, vis: meteorGroup.visible }); meteorGroup.visible = false; }
-    if (meteorReticle) { hideList.push({ obj: meteorReticle, vis: meteorReticle.visible }); meteorReticle.visible = false; }
-
     const bounds = MAP_WORLD;
-    const halfW = (bounds.maxX - bounds.minX) / 2;
-    const halfH = (bounds.maxZ - bounds.minZ) / 2;
+    const spanX = bounds.maxX - bounds.minX;
+    const spanZ = bounds.maxZ - bounds.minZ;
+    const w = 2048;
+    const h = Math.max(512, Math.round(w * spanZ / spanX));
+    canvasOut = document.createElement('canvas');
+    canvasOut.width = w;
+    canvasOut.height = h;
+    const ctx = canvasOut.getContext('2d');
+
+    scene.fog = null;
+    for (const o of [meteorGroup, meteorReticle, skyGroup]) {
+      if (o) { hideList.push({ obj: o, vis: o.visible }); o.visible = false; }
+    }
+
+    const halfW = spanX / 2;
+    const halfH = spanZ / 2;
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerZ = (bounds.minZ + bounds.maxZ) / 2;
 
@@ -48,15 +60,16 @@ export function captureSatelliteSnapshot() {
     orthoCam.lookAt(centerX, 0, centerZ);
     orthoCam.updateProjectionMatrix();
 
-    const renderTarget = new THREE.WebGLRenderTarget(w, h);
+    renderTarget = new THREE.WebGLRenderTarget(w, h);
     const currentTarget = renderer.getRenderTarget();
-    renderer.setRenderTarget(renderTarget);
-    renderer.render(scene, orthoCam);
-    renderer.setRenderTarget(currentTarget);
+    withoutDetailCull(() => {
+      renderer.setRenderTarget(renderTarget);
+      renderer.render(scene, orthoCam);
+      renderer.setRenderTarget(currentTarget);
+    });
 
     const pixels = new Uint8Array(w * h * 4);
     renderer.readRenderTargetPixels(renderTarget, 0, 0, w, h, pixels);
-    renderTarget.dispose();
 
     const imgData = ctx.createImageData(w, h);
     for (let y = 0; y < h; y++) {
@@ -65,11 +78,14 @@ export function captureSatelliteSnapshot() {
       imgData.data.set(pixels.subarray(srcRow, srcRow + w * 4), destRow);
     }
     ctx.putImageData(imgData, 0, 0);
-
-    scene.fog = oldFog;
-    hideList.forEach((item) => { item.obj.visible = item.vis; });
+    satelliteMapCanvas = canvasOut;
   } catch (err) {
-    console.warn('Satellite snapshot capture deferred/failed:', err);
+    console.warn('Satellite snapshot capture failed (minimap falls back to flat shapes):', err);
+  } finally {
+    if (renderTarget) renderTarget.dispose();
+    scene.fog = oldFog;
+    scene.background = oldBg;
+    for (const item of hideList) item.obj.visible = item.vis;
   }
 }
 
