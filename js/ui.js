@@ -18,6 +18,8 @@ function setAttr(el, k, v) { const m = _attr.get(el) || {}; if (m[k] !== v) { m[
 function setWidth(el, v) { if (el && el.__w !== v) { el.__w = v; el.style.width = v; } }
 
 let satelliteMapCanvas = null;
+let weaponWheelOpen = false;
+let weaponWheelSelectedIndex = 0;
 // Whole map incl. Los Aura, LAX and the Japan island (the old box ended at z = 340, so the
 // whole southern half of the world was a black void on the minimap).
 const MAP_WORLD = { minX: -720, maxX: 1560, minZ: -600, maxZ: 1060 };
@@ -398,124 +400,144 @@ function updateWheelCenterReadout(w, owned) {
   }
 }
 
+function getWeaponWheelBadge(w, owned) {
+  if (!owned) return 'LOCKED';
+  if (w.id === 'ak47') {
+    const mag = Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30;
+    const res = Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270;
+    return `${mag}/${res}`;
+  }
+  if (w.id === 'hotdog_shooter') {
+    return `${gameState.hotdogAmmo}/${MAX_HOTDOG_AMMO}`;
+  }
+  return `DMG ${w.damage}`;
+}
+
+function updateWeaponWheelStats(w, owned) {
+  const statsEl = document.getElementById('weapon-wheel-stats');
+  if (!statsEl) return;
+  
+  if (!owned) {
+    statsEl.innerHTML = `
+      <div class="text-center text-slate-500 py-8">
+        <div class="font-display text-lg uppercase text-rose-400 mb-2">NOT IN ARSENAL</div>
+        <div class="text-sm">Find or unlock this weapon to equip it</div>
+      </div>
+    `;
+    return;
+  }
+
+  const dmgPct = Math.min(100, Math.round((w.damage / 75) * 100));
+  const ratePct = Math.min(100, Math.round((0.1 / Math.max(0.095, w.cooldown)) * 100));
+  const rangePct = Math.min(100, Math.round((w.range || 50) / 100 * 100));
+  
+  let ammoInfo = '';
+  if (w.id === 'hotdog_shooter') {
+    ammoInfo = `<div class="flex items-center gap-2 text-sm text-amber-300 mb-2">
+      <span class="font-tactical">AMMO:</span>
+      <span class="font-display">${gameState.hotdogAmmo}/${MAX_HOTDOG_AMMO}</span>
+      <div class="w-32 h-1.5 bg-slate-800 rounded overflow-hidden">
+        <div class="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-yellow-300" style="width: ${(gameState.hotdogAmmo/MAX_HOTDOG_AMMO)*100}%"></div>
+      </div>
+    </div>`;
+  } else if (w.id === 'ak47') {
+    const mag = Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30;
+    const res = Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270;
+    ammoInfo = `<div class="flex items-center gap-2 text-sm text-sky-300 mb-2">
+      <span class="font-tactical">7.62MM:</span>
+      <span class="font-display">${mag}/${res}</span>
+    </div>`;
+  }
+
+  statsEl.innerHTML = `
+    <div class="font-tactical text-xs uppercase text-amber-400 mb-3">${w.name} STATS</div>
+    ${ammoInfo}
+    <div class="grid grid-cols-3 gap-4 text-center">
+      <div>
+        <div class="text-[10px] font-tactical uppercase text-slate-400">DAMAGE</div>
+        <div class="font-display text-lg text-white">${w.damage}</div>
+        <div class="h-1.5 bg-slate-800 mt-1 overflow-hidden">
+          <div class="h-full bg-emerald-400" style="width: ${dmgPct}%"></div>
+        </div>
+      </div>
+      <div>
+        <div class="text-[10px] font-tactical uppercase text-slate-400">FIRE RATE</div>
+        <div class="font-display text-lg text-white">${(1000/w.cooldown).toFixed(0)} RPM</div>
+        <div class="h-1.5 bg-slate-800 mt-1 overflow-hidden">
+          <div class="h-full bg-cyan-400" style="width: ${ratePct}%"></div>
+        </div>
+      </div>
+      <div>
+        <div class="text-[10px] font-tactical uppercase text-slate-400">RANGE</div>
+        <div class="font-display text-lg text-white">${w.range || 50}M</div>
+        <div class="h-1.5 bg-slate-800 mt-1 overflow-hidden">
+          <div class="h-full bg-amber-400" style="width: ${rangePct}%"></div>
+        </div>
+      </div>
+    </div>
+    <div class="mt-3 text-xs text-slate-300">${w.desc}</div>
+    ${w.cleave ? '<div class="mt-2 text-xs font-tactical text-emerald-400">CLEAVE: Hits multiple targets</div>' : ''}
+    ${w.pellets ? `<div class="mt-2 text-xs font-tactical text-rose-400">SHOTGUN: ${w.pellets} pellets per shot</div>` : ''}
+  `;
+}
+
 export function showWeaponWheel() {
   const wheel = document.getElementById('radial-menu');
-  const nodes = document.getElementById('wheel-nodes');
-  if (!wheel || !nodes) return;
+  const list = document.getElementById('weapon-wheel-list');
+  const panel = document.getElementById('weapon-wheel-panel');
+  const backdrop = document.getElementById('weapon-wheel-backdrop');
+  const closeBtn = document.getElementById('weapon-wheel-close');
+  if (!wheel || !list || !panel) return;
 
-  const wasHidden = wheel.style.display === 'none' || !wheel.style.display;
-  const activeW = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
-  updateWheelCenterReadout(activeW, true);
-
-  const size = 380;
-  const cx = size / 2;
-  const cy = size / 2;
-  const outerR = 184;
-  const innerR = 72;
-  const itemR = 128;
-
-  wheel.style.width = `${size}px`;
-  wheel.style.height = `${size}px`;
-
+  weaponWheelOpen = true;
   const allWeapons = Object.values(RIGHT_WEAPONS);
-  const count = allWeapons.length;
-  const step = (Math.PI * 2) / count;
-  const gap = 0.032;
+  const ownedWeapons = allWeapons.filter(w => gameState.rightWeapons.includes(w.id));
+  const activeIndex = allWeapons.findIndex(w => w.id === gameState.activeRightWeapon);
+  weaponWheelSelectedIndex = Math.max(0, activeIndex);
 
-  let svgSectors = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="position:absolute;inset:0;pointer-events:none;overflow:visible;">`;
-  svgSectors += `<defs>
-    <radialGradient id="gtaWheelGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="35%" stop-color="rgba(10,12,18,0.92)"/>
-      <stop offset="100%" stop-color="rgba(8,10,16,0.84)"/>
-    </radialGradient>
-  </defs>`;
-  svgSectors += `<circle cx="${cx}" cy="${cy}" r="${outerR}" fill="url(#gtaWheelGlow)" stroke="rgba(255,255,255,0.16)" stroke-width="1.5"/>`;
-
+  // Build list
+  list.innerHTML = '';
   allWeapons.forEach((w, idx) => {
     const owned = gameState.rightWeapons.includes(w.id);
-    const isAct = w.id === gameState.activeRightWeapon;
-    const midAng = -Math.PI / 2 + idx * step;
-    const a0 = midAng - step / 2 + gap;
-    const a1 = midAng + step / 2 - gap;
+    const isActive = w.id === gameState.activeRightWeapon;
+    const isSelected = idx === weaponWheelSelectedIndex;
 
-    const x0Out = cx + Math.cos(a0) * outerR;
-    const y0Out = cy + Math.sin(a0) * outerR;
-    const x1Out = cx + Math.cos(a1) * outerR;
-    const y1Out = cy + Math.sin(a1) * outerR;
-    const x1In = cx + Math.cos(a1) * innerR;
-    const y1In = cy + Math.sin(a1) * innerR;
-    const x0In = cx + Math.cos(a0) * innerR;
-    const y0In = cy + Math.sin(a0) * innerR;
-
-    const d = `M ${x0Out.toFixed(1)} ${y0Out.toFixed(1)} A ${outerR} ${outerR} 0 0 1 ${x1Out.toFixed(1)} ${y1Out.toFixed(1)} L ${x1In.toFixed(1)} ${y1In.toFixed(1)} A ${innerR} ${innerR} 0 0 0 ${x0In.toFixed(1)} ${y0In.toFixed(1)} Z`;
-    const fill = isAct
-      ? 'rgba(245, 158, 11, 0.28)'
-      : owned
-        ? 'rgba(30, 41, 59, 0.58)'
-        : 'rgba(15, 23, 42, 0.35)';
-    const stroke = isAct
-      ? '#f59e0b'
-      : owned
-        ? 'rgba(255,255,255,0.12)'
-        : 'rgba(255,255,255,0.05)';
-
-    svgSectors += `<path data-sector="${w.id}" d="${d}" fill="${fill}" stroke="${stroke}" stroke-width="${isAct ? 2 : 1}"/>`;
-    if (isAct) {
-      svgSectors += `<path d="M ${x0Out.toFixed(1)} ${y0Out.toFixed(1)} A ${outerR} ${outerR} 0 0 1 ${x1Out.toFixed(1)} ${y1Out.toFixed(1)}" fill="none" stroke="#fbbf24" stroke-width="3.5"/>`;
-    }
-  });
-
-  svgSectors += `<circle cx="${cx}" cy="${cy}" r="${innerR}" fill="rgba(7,9,14,0.96)" stroke="rgba(245,158,11,0.55)" stroke-width="1.5"/>`;
-  svgSectors += `</svg>`;
-
-  nodes.innerHTML = svgSectors;
-
-  allWeapons.forEach((w, idx) => {
-    const owned = gameState.rightWeapons.includes(w.id);
-    const isAct = w.id === gameState.activeRightWeapon;
-    const ang = -Math.PI / 2 + idx * step;
-    const nx = cx + Math.cos(ang) * itemR;
-    const ny = cy + Math.sin(ang) * itemR;
-
-    const node = document.createElement('button');
-    node.type = 'button';
-    node.className = `gta-wheel-node absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center px-2 py-1.5 transition-transform duration-100 ${
-      isAct
-        ? 'text-amber-300 scale-110'
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = `weapon-wheel-item w-full flex items-center gap-4 p-3 rounded-0 transition-all duration-100 ${
+      isSelected
+        ? 'bg-amber-500/20 border-l-4 border-l-amber-400'
         : owned
-          ? 'text-slate-100 hover:scale-105 cursor-pointer'
-          : 'text-slate-500 opacity-50 cursor-not-allowed'
+          ? 'bg-white/5 hover:bg-white/10 cursor-pointer'
+          : 'bg-white/3 opacity-50 cursor-not-allowed'
     }`;
-    node.style.left = `${nx}px`;
-    node.style.top = `${ny}px`;
-    node.style.background = 'transparent';
-    node.style.border = 'none';
-    node.style.pointerEvents = 'auto';
-
+    item.style.borderLeft = isSelected ? '4px solid #f59e0b' : '4px solid transparent';
+    
     const badge = getWeaponWheelBadge(w, owned);
-    node.innerHTML = `
-      <div class="w-8 h-8 flex items-center justify-center ${isAct ? 'text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.75)]' : owned ? 'text-white' : 'text-slate-500'}">${w.svg}</div>
-      <span class="text-[10px] font-display font-bold uppercase tracking-wider leading-tight mt-0.5 whitespace-nowrap">${w.name}</span>
-      <span class="text-[8px] font-tactical font-bold uppercase px-1.5 py-0.2 mt-0.5 ${
-        isAct
-          ? 'bg-amber-400 text-slate-950'
-          : owned
-            ? 'bg-slate-900/90 text-cyan-300 border border-white/10'
-            : 'bg-slate-950/80 text-slate-500'
-      }">${badge}</span>
+    item.innerHTML = `
+      <div class="w-10 h-10 flex items-center justify-center flex-shrink-0 ${isActive ? 'text-amber-400' : owned ? 'text-white' : 'text-slate-500'}">${w.svg}</div>
+      <div class="flex-1 min-w-0">
+        <div class="font-display text-sm uppercase text-white truncate">${w.name}</div>
+        <div class="text-[10px] font-tactical uppercase text-slate-400">${w.desc}</div>
+      </div>
+      <div class="text-right flex-shrink-0">
+        <span class="text-xs font-tactical font-bold uppercase px-2 py-0.5 rounded ${
+          isActive
+            ? 'bg-emerald-500/30 text-emerald-300 border border-emerald-500/50'
+            : owned
+              ? 'bg-slate-800 text-cyan-300 border border-white/10'
+              : 'bg-slate-900 text-slate-500'
+        }">${badge}</span>
+        ${isActive ? '<div class="text-[9px] font-tactical text-emerald-400 mt-1">EQUIPPED</div>' : ''}
+      </div>
     `;
 
-    node.onmouseenter = () => {
-      updateWheelCenterReadout(w, owned);
-      const sec = nodes.querySelector(`[data-sector="${w.id}"]`);
-      if (sec && !isAct && owned) sec.setAttribute('fill', 'rgba(34, 211, 238, 0.22)');
+    item.onmouseenter = () => {
+      weaponWheelSelectedIndex = idx;
+      updateWeaponWheelSelection();
+      updateWeaponWheelStats(w, owned);
     };
-    node.onmouseleave = () => {
-      updateWheelCenterReadout(activeW, true);
-      const sec = nodes.querySelector(`[data-sector="${w.id}"]`);
-      if (sec && !isAct && owned) sec.setAttribute('fill', 'rgba(30, 41, 59, 0.58)');
-    };
-    node.onclick = () => {
+    item.onclick = () => {
       if (!owned) return;
       gameState.activeRightWeapon = w.id;
       if (w.id !== 'hotdog_shooter') gameState.isAiming = false;
@@ -524,17 +546,133 @@ export function showWeaponWheel() {
       updateHUD();
       showWeaponWheel();
     };
-
-    nodes.appendChild(node);
+    list.appendChild(item);
   });
 
+  // Initial stats
+  const activeW = allWeapons[weaponWheelSelectedIndex] || RIGHT_WEAPONS.fists;
+  const activeOwned = gameState.rightWeapons.includes(activeW.id);
+  updateWeaponWheelStats(activeW, activeOwned);
+  updateWeaponWheelCenter(activeW, activeOwned);
+
+  // Show with animation
   wheel.style.display = 'flex';
-  if (wasHidden) {
-    wheel.classList.remove('gta-wheel-open');
-    void wheel.offsetWidth;
-    wheel.classList.add('gta-wheel-open');
-  }
+  wheel.style.pointerEvents = 'auto';
+  requestAnimationFrame(() => {
+    backdrop.style.opacity = '1';
+    panel.style.opacity = '1';
+    panel.style.transform = 'scale(1)';
+  });
+
+  // Scroll selected into view
+  requestAnimationFrame(() => {
+    const selectedEl = list.querySelector('.weapon-wheel-item[style*="border-l-4"]') || list.children[weaponWheelSelectedIndex];
+    if (selectedEl) {
+      selectedEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+
+  // Close button
+  closeBtn.onclick = () => hideWeaponWheel();
+
+  // Keyboard navigation
+  document.addEventListener('keydown', onWeaponWheelKeydown);
   gameState.wheelTimer = 1.65;
+}
+
+function updateWeaponWheelSelection() {
+  const list = document.getElementById('weapon-wheel-list');
+  if (!list) return;
+  const items = list.querySelectorAll('.weapon-wheel-item');
+  items.forEach((item, idx) => {
+    const isSelected = idx === weaponWheelSelectedIndex;
+    item.style.borderLeft = isSelected ? '4px solid #f59e0b' : '4px solid transparent';
+    item.classList.toggle('bg-amber-500/20', isSelected);
+    item.classList.toggle('border-l-4', isSelected);
+    item.classList.toggle('border-l-amber-400', isSelected);
+    if (isSelected) {
+      item.classList.remove('bg-white/5', 'hover:bg-white/10');
+    } else {
+      const w = Object.values(RIGHT_WEAPONS)[idx];
+      const owned = gameState.rightWeapons.includes(w.id);
+      if (owned) {
+        item.classList.add('bg-white/5', 'hover:bg-white/10');
+      }
+    }
+  });
+  
+  // Update center name
+  const w = Object.values(RIGHT_WEAPONS)[weaponWheelSelectedIndex];
+  const owned = gameState.rightWeapons.includes(w.id);
+  updateWeaponWheelCenter(w, owned);
+  updateWeaponWheelStats(w, owned);
+  
+  // Scroll into view
+  const selectedEl = items[weaponWheelSelectedIndex];
+  if (selectedEl) {
+    selectedEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+function updateWeaponWheelCenter(w, owned) {
+  const nameEl = document.getElementById('wheel-center-name');
+  if (nameEl) nameEl.textContent = w.name;
+}
+
+function onWeaponWheelKeydown(e) {
+  if (!weaponWheelOpen) return;
+  const allWeapons = Object.values(RIGHT_WEAPONS);
+  const count = allWeapons.length;
+  
+  if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+    e.preventDefault();
+    weaponWheelSelectedIndex = (weaponWheelSelectedIndex + 1) % count;
+    updateWeaponWheelSelection();
+    sfx.uiClick();
+  } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+    e.preventDefault();
+    weaponWheelSelectedIndex = (weaponWheelSelectedIndex - 1 + count) % count;
+    updateWeaponWheelSelection();
+    sfx.uiClick();
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    const w = allWeapons[weaponWheelSelectedIndex];
+    if (gameState.rightWeapons.includes(w.id)) {
+      gameState.activeRightWeapon = w.id;
+      if (w.id !== 'hotdog_shooter') gameState.isAiming = false;
+      sfx.uiClick();
+      syncEquippedMeshes();
+      updateHUD();
+      showWeaponWheel();
+    }
+  } else if (e.key === 'Escape' || e.key === 'q' || e.key === 'Q') {
+    e.preventDefault();
+    hideWeaponWheel();
+  }
+}
+
+export function hideWeaponWheel() {
+  if (!weaponWheelOpen) return;
+  weaponWheelOpen = false;
+  
+  const wheel = document.getElementById('radial-menu');
+  const panel = document.getElementById('weapon-wheel-panel');
+  const backdrop = document.getElementById('weapon-wheel-backdrop');
+  
+  if (panel) {
+    panel.style.opacity = '0';
+    panel.style.transform = 'scale(0.95)';
+  }
+  if (backdrop) {
+    backdrop.style.opacity = '0';
+  }
+  
+  setTimeout(() => {
+    if (wheel) wheel.style.display = 'none';
+    wheel.style.pointerEvents = 'none';
+  }, 200);
+  
+  document.removeEventListener('keydown', onWeaponWheelKeydown);
 }
 
 export function cycleRightWeapon(dir = 1) {
@@ -778,18 +916,26 @@ export function renderInventoryModal() {
     const selected = i === gameState.inspectedLeftSlot;
     const equipped = i === gameState.activeLeftSlot;
     const btn = document.createElement('button');
-    btn.className = `p-2 border text-center flex flex-col items-center justify-between h-20 cursor-pointer ${selected ? 'border-sky-400 bg-sky-950/60' : 'border-white/15 bg-slate-900/80'}`;
+    btn.className = `p-3 border-2 text-center flex flex-col items-center justify-between h-24 cursor-pointer transition-all duration-100 ${
+      selected ? 'border-sky-400 bg-sky-950/60 shadow-lg shadow-sky-500/10' : 
+      equipped ? 'border-emerald-400/50 bg-emerald-500/10' : 
+      'border-white/15 bg-slate-900/80 hover:border-white/30 hover:bg-white/5'
+    }`;
     btn.innerHTML = `
       <div class="w-full flex justify-between text-[9px] font-tactical">
         <span class="text-slate-400">${i + 1}</span>
-        <span class="text-sky-300 font-bold">${equipped ? 'EQ' : ''}</span>
+        <span class="text-sky-300 font-bold">${equipped ? 'EQUIPPED' : ''}</span>
       </div>
-      <div style="color:${item ? item.color : '#475569'}">${item ? item.svg : '-'}</div>
-      <div class="text-[9px] font-tactical uppercase text-slate-200 truncate w-full">${item ? item.name.split(' ')[0] : 'EMPTY'}</div>
+      <div class="flex-1 flex items-center justify-center" style="color:${item ? item.color : '#475569'}">${item ? item.svg : '<span class="text-slate-500 text-xl">—</span>'}</div>
+      <div class="w-full flex items-center justify-between text-[9px] font-tactical uppercase">
+        <span class="text-slate-200 truncate pr-1">${item ? item.name : 'EMPTY'}</span>
+        ${slot && slot.count > 1 ? `<span class="text-amber-300 font-display">x${slot.count}</span>` : ''}
+      </div>
     `;
     btn.onclick = () => {
       gameState.inspectedLeftSlot = i;
       gameState.activeLeftSlot = i;
+      sfx.uiClick();
       syncEquippedMeshes();
       updateHUD();
       renderInventoryModal();
@@ -801,17 +947,40 @@ export function renderInventoryModal() {
   const inspItem = inspSlot ? LEFT_ITEMS[inspSlot.id] : null;
   const inspBox = document.getElementById('inv-left-inspector');
   if (inspItem) {
+    const effectColor = inspItem.id === 'medkit' ? 'text-emerald-400' : 
+                        inspItem.id === 'energy_drink' ? 'text-sky-400' :
+                        inspItem.id === 'burger' ? 'text-amber-400' : 'text-rose-400';
     inspBox.innerHTML = `
-      <div class="flex items-center justify-between">
-        <span class="font-display text-lg uppercase text-white">${inspItem.name} <span class="text-xs text-slate-400">(x${inspSlot.count})</span></span>
-        <span class="text-xs font-tactical font-bold text-sky-400">${inspItem.stat}</span>
+      <div class="flex items-start justify-between gap-4">
+        <div class="flex-1 min-w-0">
+          <div class="font-display text-lg uppercase text-white flex items-center gap-2">
+            ${inspItem.name}
+            <span class="text-xs text-slate-400 font-normal">(x${inspSlot.count})</span>
+          </div>
+          <div class="text-xs font-tactical font-bold ${effectColor} mt-1">${inspItem.stat}</div>
+        </div>
+        <div class="w-12 h-12 flex items-center justify-center flex-shrink-0" style="color:${inspItem.color}">${inspItem.svg}</div>
       </div>
-      <p class="text-xs text-slate-300 mt-1">${inspItem.desc}</p>
+      <p class="text-xs text-slate-300 mt-2 leading-relaxed">${inspItem.desc}</p>
+      <div class="mt-3 pt-3 border-t border-white/10 flex items-center gap-2">
+        <span class="text-[9px] font-tactical uppercase text-slate-400">EFFECT:</span>
+        <span class="text-xs text-white">${getItemEffectText(inspItem)}</span>
+      </div>
+      ${inspItem.id === 'cash_bundle' ? `
+        <div class="mt-3 pt-3 border-t border-white/10 text-xs text-amber-300">
+          Instantly adds $${inspItem.value || 500} to your wallet.
+        </div>
+      ` : ''}
     `;
   } else {
     inspBox.innerHTML = `
-      <div class="font-display text-base uppercase text-slate-500">EMPTY UTILITY SLOT</div>
-      <p class="text-xs text-slate-400 mt-1">Smash crates or explore walk-in buildings to collect Medkits, Energy Drinks, Burgers, and Cash.</p>
+      <div class="flex flex-col items-center justify-center h-full text-center">
+        <div class="w-16 h-16 flex items-center justify-center bg-white/5 rounded-lg mb-3">
+          <span class="text-2xl">🎒</span>
+        </div>
+        <div class="font-display text-base uppercase text-slate-500">EMPTY UTILITY SLOT</div>
+        <p class="text-xs text-slate-400 mt-1 max-w-xs">Smash crates or explore walk-in buildings to collect Medkits, Energy Drinks, Burgers, and Cash Bundles.</p>
+      </div>
     `;
   }
 
@@ -821,22 +990,55 @@ export function renderInventoryModal() {
     const w = RIGHT_WEAPONS[wId];
     if (!w) return;
     const isEq = wId === gameState.activeRightWeapon;
-    const row = document.createElement('div');
-    row.className = `p-3 border flex items-center justify-between cursor-pointer ${isEq ? 'border-amber-400 bg-amber-500/15' : 'border-white/10 bg-slate-900/75 hover:border-white/30'}`;
-    const statBadge = w.id === 'hotdog_shooter'
-      ? `AMMO ${gameState.hotdogAmmo}/${MAX_HOTDOG_AMMO}`
-      : `DMG ${w.damage}`;
+    const row = document.createElement('button');
+    row.className = `p-4 border-2 flex items-center gap-4 cursor-pointer transition-all duration-100 w-full text-left ${
+      isEq ? 'border-amber-400 bg-amber-500/15 shadow-lg shadow-amber-500/10' : 'border-white/10 bg-slate-900/75 hover:border-white/30 hover:bg-white/5'
+    }`;
+    
+    let statContent = '';
+    if (w.id === 'hotdog_shooter') {
+      const pct = Math.round((gameState.hotdogAmmo / MAX_HOTDOG_AMMO) * 100);
+      statContent = `
+        <div class="flex items-center gap-2 w-40">
+          <span class="text-xs font-tactical text-amber-300">AMMO</span>
+          <div class="flex-1 h-1.5 bg-slate-800 rounded overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-yellow-300" style="width: ${pct}%"></div>
+          </div>
+          <span class="text-xs font-display text-white w-14 text-right">${gameState.hotdogAmmo}/${MAX_HOTDOG_AMMO}</span>
+        </div>
+      `;
+    } else if (w.id === 'ak47') {
+      const mag = Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30;
+      const res = Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270;
+      statContent = `
+        <div class="text-right">
+          <div class="text-xs font-tactical text-sky-300">7.62MM</div>
+          <div class="font-display text-lg text-white">${mag}/${res}</div>
+        </div>
+      `;
+    } else {
+      statContent = `
+        <div class="text-right">
+          <div class="text-xs font-tactical text-slate-400">DAMAGE</div>
+          <div class="font-display text-xl text-white">${w.damage}</div>
+        </div>
+      `;
+    }
+
     row.innerHTML = `
-      <div class="flex items-center gap-3">
-        <div class="w-8 h-8 bg-amber-500/20 text-amber-400 flex items-center justify-center">${w.svg}</div>
-        <div>
-          <div class="font-display text-sm uppercase text-white">${w.name}</div>
-          <div class="text-[11px] text-slate-400">${w.desc}</div>
+      <div class="w-12 h-12 flex items-center justify-center flex-shrink-0 ${isEq ? 'bg-amber-500/20' : 'bg-white/5'}">${w.svg}</div>
+      <div class="flex-1 min-w-0">
+        <div class="font-display text-sm uppercase text-white">${w.name}</div>
+        <div class="text-[11px] text-slate-400">${w.desc}</div>
+        <div class="flex items-center gap-2 mt-1">
+          ${w.cleave ? '<span class="text-[9px] font-tactical text-emerald-400 px-1.5 py-0.5 bg-emerald-500/10 border border-emerald-500/20">CLEAVE</span>' : ''}
+          ${w.pellets ? `<span class="text-[9px] font-tactical text-rose-400 px-1.5 py-0.5 bg-rose-500/10 border border-rose-500/20">${w.pellets}x PELLETS</span>` : ''}
+          ${w.id === 'hotdog_shooter' ? '<span class="text-[9px] font-tactical text-amber-400 px-1.5 py-0.5 bg-amber-500/10 border border-amber-500/20">RAPID FIRE</span>' : ''}
         </div>
       </div>
-      <div class="text-right shrink-0 ml-2">
-        <div class="text-xs font-tactical font-bold text-amber-400">${statBadge}</div>
-        <div class="text-[10px] font-tactical uppercase ${isEq ? 'text-emerald-400' : 'text-slate-400'}">${isEq ? 'EQUIPPED' : 'CLICK TO EQUIP'}</div>
+      <div class="flex-shrink-0">
+        ${statContent}
+        <div class="text-[10px] font-tactical uppercase mt-1 ${isEq ? 'text-emerald-400' : 'text-slate-400'}">${isEq ? 'EQUIPPED' : 'CLICK TO EQUIP'}</div>
       </div>
     `;
     row.onclick = () => {
@@ -849,6 +1051,16 @@ export function renderInventoryModal() {
     };
     rList.appendChild(row);
   });
+}
+
+function getItemEffectText(item) {
+  switch (item.id) {
+    case 'medkit': return 'Restores 50 HP instantly';
+    case 'energy_drink': return 'Restores 60 Stamina instantly';
+    case 'burger': return 'Restores 35 HP over 5 seconds';
+    case 'cash_bundle': return `Grants $${item.value || 500} cash`;
+    default: return 'Unknown effect';
+  }
 }
 
 export function openSettingsModal() {
@@ -1190,4 +1402,4 @@ export function initUI() {
   };
 }
 
-Object.assign(hooks, { updateHUD, cycleRightWeapon, setScreen, openInventoryModal, closeInventoryModal, renderInventoryModal, closeSettingsModal, openMapModal, closeMapModal, triggerHitmarker });
+Object.assign(hooks, { updateHUD, cycleRightWeapon, setScreen, openInventoryModal, closeInventoryModal, renderInventoryModal, closeSettingsModal, openMapModal, closeMapModal, triggerHitmarker, showWeaponWheel, hideWeaponWheel });
