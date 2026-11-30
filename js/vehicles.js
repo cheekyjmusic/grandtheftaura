@@ -313,17 +313,25 @@ function localPlayerId() {
   return (hooks.mpLocalId && hooks.mpLocalId()) || 'local';
 }
 
-function seatLocalPos(v, seatIndex) {
+// Scratch vectors: seatLocalPos() is hit every frame in first-person driving and
+// during enter/exit animations, so it fills a caller-supplied (or shared) vector
+// instead of allocating. Callers that KEEP the result must pass their own `out`.
+const _seatTmp = new THREE.Vector3();
+const _eaAnchor = new THREE.Vector3(), _eaSeatW = new THREE.Vector3(), _eaFloorW = new THREE.Vector3(),
+  _eaCur = new THREE.Vector3(), _eaTgt = new THREE.Vector3(), _eaLook = new THREE.Vector3(),
+  _eaEnd = new THREE.Vector3(), _eaExit = new THREE.Vector3(), _eaMid = new THREE.Vector3(),
+  _eaUp = new THREE.Vector3(0, 1, 0), _eaMat = new THREE.Matrix4(), _eaQuat = new THREE.Quaternion();
+function seatLocalPos(v, seatIndex, out = _seatTmp) {
   if (v.isBus) {
     const a = BUS_SEAT_ANCHORS[Math.max(0, Math.min(BUS_SEAT_ANCHORS.length - 1, seatIndex))];
-    return new THREE.Vector3(a[0], a[1], a[2]);
+    return out.set(a[0], a[1], a[2]);
   }
   const y = v.isSupercar ? 1.02 : 1.30;
   switch (seatIndex) {
-    case 0: return new THREE.Vector3(-0.38, y, 0.12);            
-    case 1: return new THREE.Vector3(0.38, y, 0.12);             
-    case 2: return new THREE.Vector3(-0.38, y - 0.06, -0.78);    
-    default: return new THREE.Vector3(0.38, y - 0.06, -0.78);    
+    case 0: return out.set(-0.38, y, 0.12);
+    case 1: return out.set(0.38, y, 0.12);
+    case 2: return out.set(-0.38, y - 0.06, -0.78);
+    default: return out.set(0.38, y - 0.06, -0.78);
   }
 }
 
@@ -1469,7 +1477,7 @@ export function exitCurrentCar(silent = false) {
   }
   v.doorAutoCloseTimer = 0;
 
-  const seatWorld = v.root.localToWorld(seatLocalPos(v, seat).setY(0.25));
+  const seatWorld = v.root.localToWorld(seatLocalPos(v, seat, new THREE.Vector3()).setY(0.25));
   const proxy = buildEntryProxyMesh();
   proxy.rig.position.copy(seatWorld);
   proxy.rig.rotation.y = v.yaw;
@@ -1501,9 +1509,9 @@ function stepVehicleEntryExitAnim(v, dt) {
   const ease = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
   const duckDip = Math.sin(rawT * Math.PI) * 0.22;
 
-  const seatAnchor = seatLocalPos(v, anim.seat || 0);
-  const seatWorld = v.root.localToWorld(seatAnchor.clone());
-  const seatFloorWorld = v.root.localToWorld(seatAnchor.clone().setY(0.24));
+  const seatAnchor = seatLocalPos(v, anim.seat || 0, _eaAnchor);
+  const seatWorld = v.root.localToWorld(_eaSeatW.copy(seatAnchor));
+  const seatFloorWorld = v.root.localToWorld(_eaFloorW.copy(seatAnchor).setY(0.24));
 
   if (anim.type === 'enter') {
     if (rawT >= 0.62) {
@@ -1523,7 +1531,7 @@ function stepVehicleEntryExitAnim(v, dt) {
       anim.proxy.rig.visible = Boolean(gameState.thirdPerson);
       const stepT = Math.min(1, ease / 0.42);
       const sitT = Math.max(0, (ease - 0.35) / 0.65);
-      const curPos = new THREE.Vector3().lerpVectors(anim.startPlayerPos, anim.outsidePos, stepT);
+      const curPos = _eaCur.lerpVectors(anim.startPlayerPos, anim.outsidePos, stepT);
       curPos.lerp(seatFloorWorld, sitT);
       curPos.y -= duckDip * 0.6;
       anim.proxy.rig.position.copy(curPos);
@@ -1535,29 +1543,29 @@ function stepVehicleEntryExitAnim(v, dt) {
     }
 
     if (!gameState.thirdPerson) {
-      const targetCamPos = seatWorld.clone();
+      const targetCamPos = _eaTgt.copy(seatWorld);
       targetCamPos.y -= duckDip;
       camera.position.lerpVectors(anim.startCamPos, targetCamPos, ease);
-      const lookTarget = v.root.localToWorld(new THREE.Vector3(
+      const lookTarget = v.root.localToWorld(_eaLook.set(
         seatAnchor.x * (1 - ease),
         seatAnchor.y + 0.05,
         seatAnchor.z + 4.5
       ));
-      const endMat = new THREE.Matrix4().lookAt(camera.position, lookTarget, new THREE.Vector3(0, 1, 0));
-      const endQuat = new THREE.Quaternion().setFromRotationMatrix(endMat);
+      const endMat = _eaMat.lookAt(camera.position, lookTarget, _eaUp);
+      const endQuat = _eaQuat.setFromRotationMatrix(endMat);
       camera.quaternion.slerpQuaternions(anim.startCamQuat, endQuat, ease);
     } else {
       const aerialDist = chaseDistance(v);
       const horizontalDist = aerialDist * Math.cos(v.cameraPitch);
-      const endCamPos = new THREE.Vector3(
+      const endCamPos = _eaEnd.set(
         v.x + Math.sin(v.cameraYaw) * horizontalDist,
         Math.max(v.y + 1.15 + Math.sin(v.cameraPitch) * aerialDist, terrainH(v.x, v.z) + 3.0, 2.4),
         v.z + Math.cos(v.cameraYaw) * horizontalDist
       );
       camera.position.lerpVectors(anim.startCamPos, endCamPos, ease);
-      const lookAtPos = new THREE.Vector3(v.x, v.y + chaseLookHeight(v), v.z);
-      const endMat = new THREE.Matrix4().lookAt(camera.position, lookAtPos, new THREE.Vector3(0, 1, 0));
-      const endQuat = new THREE.Quaternion().setFromRotationMatrix(endMat);
+      const lookAtPos = _eaLook.set(v.x, v.y + chaseLookHeight(v), v.z);
+      const endMat = _eaMat.lookAt(camera.position, lookAtPos, _eaUp);
+      const endQuat = _eaQuat.setFromRotationMatrix(endMat);
       camera.quaternion.slerpQuaternions(anim.startCamQuat, endQuat, ease);
     }
 
@@ -1569,7 +1577,7 @@ function stepVehicleEntryExitAnim(v, dt) {
       v.lastCameraYaw = v.yaw;
     }
   } else if (anim.type === 'exit') {
-    const exitPos = new THREE.Vector3(anim.exitSpot.x, anim.exitSpot.y, anim.exitSpot.z);
+    const exitPos = _eaExit.set(anim.exitSpot.x, anim.exitSpot.y, anim.exitSpot.z);
     if (rawT >= 0.72) {
       v.doorTargetL = 0;
       v.doorTargetR = 0;
@@ -1581,7 +1589,7 @@ function stepVehicleEntryExitAnim(v, dt) {
     if (anim.proxy) {
       anim.proxy.rig.visible = Boolean(gameState.thirdPerson);
       const standT = Math.min(1, ease / 0.75);
-      const curPos = new THREE.Vector3().lerpVectors(seatFloorWorld, exitPos, ease);
+      const curPos = _eaCur.lerpVectors(seatFloorWorld, exitPos, ease);
       curPos.y -= duckDip * 0.5;
       anim.proxy.rig.position.copy(curPos);
       const outYaw = v.yaw + (anim.sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
@@ -1593,32 +1601,32 @@ function stepVehicleEntryExitAnim(v, dt) {
 
     const eyeH = player.eyeHeight || 1.62;
     if (!gameState.thirdPerson) {
-      const endCamPos = new THREE.Vector3(exitPos.x, exitPos.y + eyeH, exitPos.z);
-      const midCamPos = new THREE.Vector3().lerpVectors(seatWorld, endCamPos, ease);
+      const endCamPos = _eaEnd.set(exitPos.x, exitPos.y + eyeH, exitPos.z);
+      const midCamPos = _eaMid.lerpVectors(seatWorld, endCamPos, ease);
       midCamPos.y -= duckDip;
       camera.position.copy(midCamPos);
       const exitYaw = v.yaw + Math.PI;
-      const lookTarget = new THREE.Vector3(
+      const lookTarget = _eaLook.set(
         camera.position.x - Math.sin(exitYaw) * 4,
         camera.position.y,
         camera.position.z - Math.cos(exitYaw) * 4
       );
-      const endMat = new THREE.Matrix4().lookAt(camera.position, lookTarget, new THREE.Vector3(0, 1, 0));
-      const endQuat = new THREE.Quaternion().setFromRotationMatrix(endMat);
+      const endMat = _eaMat.lookAt(camera.position, lookTarget, _eaUp);
+      const endQuat = _eaQuat.setFromRotationMatrix(endMat);
       camera.quaternion.slerpQuaternions(anim.startCamQuat, endQuat, ease);
     } else {
       const exitYaw = v.yaw + Math.PI;
       const pivotY = exitPos.y + 1.56;
       const camDist = 3.65;
-      const endCamPos = new THREE.Vector3(
+      const endCamPos = _eaEnd.set(
         exitPos.x + Math.sin(exitYaw) * camDist,
         Math.max(terrainH(exitPos.x, exitPos.z) + 0.7, pivotY + 0.35),
         exitPos.z + Math.cos(exitYaw) * camDist
       );
       camera.position.lerpVectors(anim.startCamPos, endCamPos, ease);
-      const lookAtPos = new THREE.Vector3(exitPos.x, pivotY, exitPos.z);
-      const endMat = new THREE.Matrix4().lookAt(camera.position, lookAtPos, new THREE.Vector3(0, 1, 0));
-      const endQuat = new THREE.Quaternion().setFromRotationMatrix(endMat);
+      const lookAtPos = _eaLook.set(exitPos.x, pivotY, exitPos.z);
+      const endMat = _eaMat.lookAt(camera.position, lookAtPos, _eaUp);
+      const endQuat = _eaQuat.setFromRotationMatrix(endMat);
       camera.quaternion.slerpQuaternions(anim.startCamQuat, endQuat, ease);
     }
 
