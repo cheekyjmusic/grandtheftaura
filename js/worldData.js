@@ -541,11 +541,6 @@ export const PLACEMENTS = [
   { id: 'sv/diner', prefab: 'shop_diner', at: [-54.5, -53.5], w: 9.6, d: 9.2, h: 4.4,
     wall: 0xfde68a, name: 'SUNNYVALE DINER', sign: { bg: '#7f1d1d', fg: '#fef08a' } },
   { id: 'sv/bank', prefab: 'shop_bank', at: [0, -96] },
-  { id: 'sv/apt_plaza', prefab: 'slab', at: [48, -48], w: 30.6, d: 30.6, y: 0.21, h: 0.21,
-    mat: { hex: 0x94a3b8, texType: 'concrete', repeatX: 10, repeatY: 10 }, solid: false, reserve: false },
-  { id: 'sv/apartment', prefab: 'apartment_block', at: [43, -48], w: 11, d: 16, h: 8.4, wall: 0xb45309,
-    fireEscape: { x: 49.6, steps: [
-      { y: 1.85, z: -54.0 }, { y: 3.70, z: -50.2 }, { y: 5.55, z: -46.4 }, { y: 7.40, z: -42.6 }] } },
   { id: 'sv/containers', prefab: 'container_stack', at: [0, 0],
     rows: [
       [3.2, 2.3, 6.8, 44, 1.33, 45, 0xdc2626],
