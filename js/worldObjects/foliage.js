@@ -239,23 +239,24 @@ function applyFoliageShader(material) {
 }
 
 export function registerFoliage() {
-  if (barkM) return;
-  barkTex = loadTexture('assets/textures/bark.png', { repeatX: 1, repeatY: 4 });
-  leafTex = loadTexture('assets/textures/lushfoliage.png', { repeatX: 2, repeatY: 2 });
+  if (!barkM) {
+    barkTex = loadTexture('assets/textures/bark.png', { repeatX: 1, repeatY: 4 });
+    leafTex = loadTexture('assets/textures/lushfoliage.png', { repeatX: 2, repeatY: 2 });
 
-  barkM = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: barkTex, roughness: 0.92, flatShading: true
-  });
-  leafM = new THREE.MeshStandardMaterial({
-    color: 0xffffff, map: leafTex, roughness: 0.88, flatShading: true,
-    side: THREE.DoubleSide, alphaTest: 0.35
-  });
-  birchM = new THREE.MeshStandardMaterial({
-    color: 0xf1f5f9, map: barkTex, roughness: 0.92, flatShading: true
-  });
+    barkM = new THREE.MeshStandardMaterial({
+      color: 0xffffff, map: barkTex, roughness: 0.92, flatShading: true
+    });
+    leafM = new THREE.MeshStandardMaterial({
+      color: 0xffffff, map: leafTex, roughness: 0.88, flatShading: true,
+      side: THREE.DoubleSide, alphaTest: 0.35
+    });
+    birchM = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9, map: barkTex, roughness: 0.92, flatShading: true
+    });
 
-  applyFoliageShader(leafM);
-  startWindLoop();
+    applyFoliageShader(leafM);
+    startWindLoop();
+  }
 
   defineMaterial('bark', barkM);
   defineMaterial('barkBirch', birchM);

@@ -169,7 +169,7 @@ export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1 } = {}) {
     if (blob) {
       enqueueUpgrade(tex, blob);
     } else {
-      textureLoader.load(src, (img) => applyTextureImage(tex, img));
+      textureLoader.load(src, (loadedTex) => { if (loadedTex?.image) applyTextureImage(tex, loadedTex.image); });
     }
   });
 
@@ -208,11 +208,39 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
       })
       .catch(() => {
         if (tex.userData.disposed) return;
+        // If resizeWidth failed, try without resize before falling back to TextureLoader
+        if (opts.resizeWidth) {
+          const fallbackOpts = { imageOrientation: 'flipY' };
+          createImageBitmap(blob, fallbackOpts)
+            .then((bitmap) => {
+              if (tex.userData.disposed) {
+                bitmap.close();
+                return;
+              }
+              applyTextureImage(tex, bitmap);
+              if (stage < 3 && !tex.userData.disposed) {
+                upgradeQueue.push({ tex, blob, stage: stage + 1 });
+              }
+            })
+            .catch(() => {
+              if (tex.userData.disposed) return;
+              tex.userData.failed = true;
+              console.warn('[assets] progressive decode failed, falling back to full load');
+              const fallbackSrc = tex.userData?.src;
+              if (fallbackSrc) {
+                textureLoader.load(fallbackSrc, (loadedTex) => { if (loadedTex?.image) applyTextureImage(tex, loadedTex.image); });
+              }
+            })
+            .finally(() => {
+              inFlightDecodes--;
+            });
+          return;
+        }
         tex.userData.failed = true;
         console.warn('[assets] progressive decode failed, falling back to full load');
         const fallbackSrc = tex.userData?.src;
         if (fallbackSrc) {
-          textureLoader.load(fallbackSrc, (img) => applyTextureImage(tex, img));
+          textureLoader.load(fallbackSrc, (loadedTex) => { if (loadedTex?.image) applyTextureImage(tex, loadedTex.image); });
         }
       })
       .finally(() => {
