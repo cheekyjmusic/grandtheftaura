@@ -92,12 +92,8 @@ function initComposer() {
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.5, 0.92);
     composer.addPass(bloomPass);
-    // OutputPass applies the renderer's tone mapping + sRGB conversion, so the
-    // composer path and the direct-render fallback look identical.
-    composer.addPass(new OutputPass());
-    
-    // Add subtle vignette via a custom shader pass (very cheap)
-    // This is applied after bloom for cinematic framing
+
+    // Subtle vignette in linear space before OutputPass tone mapping / sRGB conversion
     const vignetteShader = {
       uniforms: {
         tDiffuse: { value: null },
@@ -120,17 +116,20 @@ function initComposer() {
           vec4 color = texture2D(tDiffuse, vUv);
           vec2 center = vUv - 0.5;
           float dist = length(center * 2.0);
-          float vignette = smoothstep(0.5, 1.0, dist) * intensity;
-          vignette = pow(vignette, smoothness);
+          float falloff = pow(max(smoothstep(0.5, 1.0, dist), 1e-5), smoothness);
+          float vignette = falloff * intensity;
           color.rgb = mix(color.rgb, color.rgb * 0.3, vignette);
           gl_FragColor = color;
         }
       `
     };
-    const vignettePass = new THREE.ShaderPass(vignetteShader);
-    vignettePass.renderToScreen = false;
+    const vignettePass = new ShaderPass(vignetteShader);
     composer.addPass(vignettePass);
-    
+
+    // OutputPass applies the renderer's tone mapping + sRGB conversion as the final pass,
+    // so the composer path and the direct-render fallback look identical.
+    composer.addPass(new OutputPass());
+
     syncComposerSize();
   } catch (e) {
     console.warn('[boot] Bloom post-processing unavailable; using direct render.', e);
@@ -154,6 +153,16 @@ function syncComposerSize() {
   }
 }
 
+function updateSunDirection() {
+  if (sunLight && sunLight.target) {
+    _sunDir.subVectors(sunLight.position, sunLight.target.position);
+  } else {
+    _sunDir.set(0, 0, 0);
+  }
+  if (_sunDir.lengthSq() < 1e-6) _sunDir.set(78, 130, 52);
+  _sunDir.normalize();
+}
+
 /** Throttled (2.5s) environment + fog maintenance. NEVER per-frame PMREM work.
  *  Regenerates the sky env-map only when the horizon colour shifts materially;
  *  gently matches city fog to the sky horizon (biome/sewer fog left untouched). */
@@ -169,14 +178,12 @@ function updateEnvironment(dt) {
     if (!envReady || drift > 0.05) {
       envLast.copy(bg);
       envReady = true;
-      _sunDir.subVectors(sunLight.position, sunLight.target.position);
-      if (_sunDir.lengthSq() < 1e-6) _sunDir.set(78, 130, 52);
-      _sunDir.normalize();
+      updateSunDirection();
       skyEnv.refresh({
         horizon: bg,
         sunDir: _sunDir,
-        sunTint: sunLight.color,
-        sunStrength: sunLight.intensity || 1.45
+        sunTint: sunLight ? sunLight.color : undefined,
+        sunStrength: sunLight?.intensity || 1.45
       });
     }
   }
@@ -187,10 +194,14 @@ function updateEnvironment(dt) {
 
 function animate(now) {
   requestAnimationFrame(animate);
+  if (document.hidden) {
+    lastTime = now;
+    return;
+  }
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
   const elapsed = now * 0.001;
-  hooks.syncMobileControls();
+  hooks.syncMobileControls?.();
   updateFoliage(dt);   // single wind clock (also stops foliage.js's private rAF loop)
   if (animatedWaterTex) {
     animatedWaterTex.offset.x = (elapsed * 0.08) % 1;
@@ -201,7 +212,7 @@ function animate(now) {
     camera.position.set(Math.cos(ang) * 76, 36 + Math.sin(elapsed * 0.4) * 3, Math.sin(ang) * 76 - 24);
     camera.lookAt(0, 6, -32);
     updateEnvironment(dt);
-  } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single') && !document.hidden) {
+  } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
     updateAircraft(dt, elapsed);
     updateCityTraffic(dt);
     updateGuatemalanFestival(dt, elapsed);
@@ -246,21 +257,21 @@ function animate(now) {
   }
   updateGrass(elapsed);
   updateSunLensFlare();
-  updateWorldWobble(elapsed, 1.0);
   if (!isAircraftFlying() && camera.far > FAR_GROUND) {
     camera.far = FAR_GROUND;
     camera.updateProjectionMatrix();
-    updateWorldWobble(elapsed, 1.0);   // re-apply the wobble to the rebuilt projection
   }
+  updateWorldWobble(elapsed, 1.0);
   updateDetailCull(camera);
-  
+
   // Height-based fog for atmospheric depth (negligible cost)
   if (scene.fog && scene.fog.isFogExp2) {
     updateHeightFog(camera, scene.fog, { baseDensity: 0.0042 });
   }
-  
-  syncComposerSize();
-  if (composer && gameState.settings.graphics !== 'low') {
+
+  const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low';
+  if (useComposer) {
+    syncComposerSize();
     composer.render();
   } else {
     renderer.render(scene, camera);
@@ -289,7 +300,11 @@ async function boot() {
       const sample = 'ÁÉÍÓÚÑ¡¿•–—°·';
       const loads = ['700 16px "Chakra Petch"', '600 16px "Chakra Petch"', '700 16px "Archivo Narrow"']
         .map((f) => document.fonts.load(f, sample));
-      await Promise.race([Promise.all(loads).then(() => document.fonts.ready), new Promise((r) => setTimeout(r, 2500))]);
+      let timeoutId;
+      await Promise.race([
+        Promise.all(loads).then(() => document.fonts.ready),
+        new Promise((r) => { timeoutId = setTimeout(r, 2500); })
+      ]).finally(() => clearTimeout(timeoutId));
     }
   } catch (e) { /* offline / blocked fonts: proceed with fallbacks */ }
   await initEngine();
@@ -302,7 +317,7 @@ async function boot() {
   await updateLoadingProgress(30, 'Building Sunnyvale');
   buildWorld(levelData, {
     register: true,
-    afterStatic: () => applyGraphicsTier('medium')
+    afterStatic: () => applyGraphicsTier(gameState.settings?.graphics || 'medium')
   });
   initGrass();
   await updateLoadingProgress(72, 'Sunnyvale built');
@@ -320,7 +335,7 @@ async function boot() {
   updateHUD();
 
   // --- Graphics & lighting overlay (Part 2) --------------------------------
-  // Re-assert after buildWorld's applyGraphicsTier('medium') so shadow type,
+  // Re-assert after buildWorld's applyGraphicsTier so shadow type,
   // bias and light balance survive any tier-driven renderer reconfiguration.
   configureRendererAndLighting();
   stabilizeUtilityLights();
@@ -329,14 +344,12 @@ async function boot() {
   scene.environmentIntensity = 0.45;
   {
     const bg0 = (AT && AT.bg && AT.bg.isColor) ? AT.bg : new THREE.Color(0x1a3680);
-    _sunDir.subVectors(sunLight.position, sunLight.target.position);
-    if (_sunDir.lengthSq() < 1e-6) _sunDir.set(78, 130, 52);
-    _sunDir.normalize();
+    updateSunDirection();
     skyEnv.refresh({
       horizon: bg0,
       sunDir: _sunDir,
-      sunTint: sunLight.color,
-      sunStrength: sunLight.intensity || 1.45
+      sunTint: sunLight ? sunLight.color : undefined,
+      sunStrength: sunLight?.intensity || 1.45
     });
     envLast.copy(bg0);
     envReady = true;
@@ -376,7 +389,11 @@ async function boot() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     resizeRenderer();
-    syncComposerSize();
+    if (gameState.settings?.graphics !== 'low') syncComposerSize();
+  });
+  window.addEventListener('pagehide', () => {
+    composer?.dispose?.();
+    skyEnv?.dispose?.();
   });
   requestAnimationFrame(animate);
   const minimumLoadingTime = 500;
@@ -385,7 +402,7 @@ async function boot() {
     await new Promise((resolve) => setTimeout(resolve, remainingLoadingTime));
   }
   await updateLoadingProgress(100, 'Ready');
-  loadingScreen.classList.add('is-hidden');
+  if (loadingScreen) loadingScreen.classList.add('is-hidden');
 }
 
 boot().catch((err) => {

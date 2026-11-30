@@ -97,6 +97,10 @@ function distToSegment(px, pz, ax, az, bx, bz) {
   return Math.hypot(dx, dz);
 }
 
+// Mainland east coast and the Japan island (see wat/tk_sea_* in worldData.js).
+const JAPAN_SHORE = { x0: 1060, x1: 1420, z0: 460, z1: 840 };
+const MAINLAND_EAST_X = 562;
+
 const OCEAN_SHORE_SEGMENTS = [
   [28, 168, 138, 168, 0.155],
   [28, 168, 28, 208, 0.155],
@@ -107,11 +111,18 @@ const OCEAN_SHORE_SEGMENTS = [
   [164, 208, 164, 220, -0.01],
   [164, 220, 368, 220, -0.01],
   [368, 220, 368, 320, 0.155],
-  [368, 320, 500, 320, 0.155],
+  [368, 320, MAINLAND_EAST_X, 320, 0.155],
   [-260, 320, -50, 320, 0.155],
   [-260, 320, -260, 380, 0.155],
-  [500, 320, 500, 380, 0.155],
-  [-260, 380, 500, 380, 0.155]
+  [-260, 380, MAINLAND_EAST_X, 380, 0.155],
+  // eastern ocean: mainland coast
+  [MAINLAND_EAST_X, 220, MAINLAND_EAST_X, 320, 0.155],
+  [MAINLAND_EAST_X, 380, MAINLAND_EAST_X, 1060, 0.155],
+  // Japan island shoreline (beach slopes into the sea on all four sides)
+  [JAPAN_SHORE.x0, JAPAN_SHORE.z0, JAPAN_SHORE.x1, JAPAN_SHORE.z0, 0.155],
+  [JAPAN_SHORE.x0, JAPAN_SHORE.z1, JAPAN_SHORE.x1, JAPAN_SHORE.z1, 0.155],
+  [JAPAN_SHORE.x0, JAPAN_SHORE.z0, JAPAN_SHORE.x0, JAPAN_SHORE.z1, 0.155],
+  [JAPAN_SHORE.x1, JAPAN_SHORE.z0, JAPAN_SHORE.x1, JAPAN_SHORE.z1, 0.155]
 ];
 
 export function getOceanBedY(x, z) {
@@ -589,7 +600,15 @@ export function buildOceanSeabed(parent = worldRoot) {
   buildBedPatch(26, 140, 166.0, 208, 2.5);
   buildBedPatch(-50, 164, 206.0, 320, 3.5);
   buildBedPatch(164, 368, 218.0, 320, 3.5);
-  buildBedPatch(-260, 500, 320, 382.0, 3.5);
+  buildBedPatch(-260, MAINLAND_EAST_X, 320, 382.0, 3.5);
+
+  // Eastern ocean floor. Before this the water surface ran to x=800 but the seabed stopped at
+  // x=500, so diving east of that showed the sky through the bottom of the sea. Coarse step:
+  // the bed is flat (-6.8) away from the shelves, and the shelves are 18 m wide.
+  buildBedPatch(MAINLAND_EAST_X, 1060, 220, 1060, 7);
+  buildBedPatch(1060, 1560, 220, 460, 7);
+  buildBedPatch(1060, 1560, 840, 1060, 7);
+  buildBedPatch(1420, 1560, 460, 840, 7);
 
   return grp;
 }
