@@ -86,12 +86,6 @@ function initComposer() {
   try {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
-    // UnrealBloomPass(resolution, strength, radius, threshold)
-    // Higher threshold (0.92) prevents road lines & mid-bright surfaces from blooming
-    // Slightly lower strength for more natural PS3-era glow
-    bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.5, 0.92);
-    composer.addPass(bloomPass);
 
     // Subtle vignette in linear space before OutputPass tone mapping / sRGB conversion
     // Also sanitizes NaN/Inf and clamps extreme HDR radiance so UnrealBloomPass never
