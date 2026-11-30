@@ -16,7 +16,7 @@ import { aura, aviationBeacons, enterableZones, mapShapes, registerBuildingLod }
 import { makeMat, regHigh, worldRoot } from '../engine.js';
 import {
   UNIT_BOX, addRamp, addSolidBox, flushInstances, makeBox, resolveMat, xform
-} from '../worldKit.js';
+} from '../worldkit.js';
 import {
   flatRoof, foundY, gableRoof, hexStr, mapRect, neon, shell, wallMat, wallWithWindow, zone
 } from './shell.js';
