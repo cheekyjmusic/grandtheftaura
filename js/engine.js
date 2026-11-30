@@ -109,7 +109,8 @@ sunLight.shadow.mapSize.height = 1024;
 sunLight.shadow.camera.near = 10;
 sunLight.shadow.camera.far = 280;
 
-export const sb = 90;
+// 70 m half-extent: ~40% fewer shadow casters than 90 and ~30% more texels per metre.
+export const sb = 70;
 sunLight.shadow.camera.left = -sb;
 sunLight.shadow.camera.right = sb;
 sunLight.shadow.camera.top = sb;
@@ -615,6 +616,8 @@ export function buildTexture(type) {
     ctx.strokeStyle = 'rgba(69, 26, 3, 0.35)';
     ctx.lineWidth = 6;
     ctx.strokeRect(3, 3, 122, 122);
+  } else {
+    buildExtraTexture(type, ctx);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -623,10 +626,143 @@ export function buildTexture(type) {
   return tex;
 }
 
+/**
+ * Extra procedural surfaces (Tokyo / Japan palette). Light, low-contrast bases so
+ * the material colour tints them rather than being swamped by them.
+ */
+function buildExtraTexture(type, ctx) {
+  const R = Math.random;
+  const fill = (col) => { ctx.fillStyle = col; ctx.fillRect(0, 0, 128, 128); };
+  const speckle = (cols, n, min, max) => {
+    for (let i = 0; i < n; i++) {
+      ctx.fillStyle = cols[i % cols.length];
+      const s = min + R() * (max - min);
+      ctx.fillRect(R() * 128, R() * 128, s, s);
+    }
+  };
+  switch (type) {
+    case 'tile': {
+      fill('#f1f5f9');
+      ctx.fillStyle = '#94a3b8';
+      for (let i = 0; i <= 128; i += 32) { ctx.fillRect(i - 1, 0, 2, 128); ctx.fillRect(0, i - 1, 128, 2); }
+      break;
+    }
+    case 'crosswalk': {
+      fill('#cbd5e1');
+      ctx.fillStyle = '#ffffff';
+      for (let x = 0; x < 128; x += 32) ctx.fillRect(x, 0, 16, 128);
+      speckle(['rgba(0,0,0,0.08)'], 120, 1, 3);
+      break;
+    }
+    case 'tactile': {
+      fill('#e2e8f0');
+      for (let y = 8; y < 128; y += 16) for (let x = 8; x < 128; x += 16) {
+        ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.beginPath(); ctx.arc(x + 1.2, y + 1.2, 3, 0, 6.2832); ctx.fill();
+      }
+      break;
+    }
+    case 'metal': {
+      fill('#cbd5e1');
+      for (let y = 0; y < 128; y += 2) { ctx.fillStyle = y % 4 ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.08)'; ctx.fillRect(0, y, 128, 1); }
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(0, 63, 128, 2); ctx.fillRect(63, 0, 2, 128);
+      break;
+    }
+    case 'kawara': case 'roofing': {
+      fill(type === 'kawara' ? '#9ca3af' : '#cbd5e1');
+      if (type === 'kawara') {
+        for (let row = 0; row < 8; row++) for (let col = -1; col < 9; col++) {
+          const x = col * 16 + (row % 2 ? 8 : 0), y = row * 16;
+          ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.beginPath(); ctx.arc(x + 8, y + 3, 9, 0, Math.PI); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.beginPath(); ctx.arc(x + 8, y, 8, 0, Math.PI); ctx.fill();
+        }
+      } else {
+        for (let x = 0; x < 128; x += 16) { ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(x, 0, 2, 128); ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fillRect(x + 2, 0, 2, 128); }
+      }
+      break;
+    }
+    case 'hiwada': case 'thatch': {
+      fill(type === 'hiwada' ? '#d6c7a8' : '#d9c68a');
+      ctx.lineWidth = 1;
+      for (let i = 0; i < (type === 'thatch' ? 420 : 220); i++) {
+        ctx.strokeStyle = R() > 0.5 ? 'rgba(80,55,20,0.25)' : 'rgba(255,240,190,0.28)';
+        const x = R() * 128, y = R() * 128, l = 10 + R() * 22;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (type === 'thatch' ? (R() - 0.5) * 8 : 0), y + l); ctx.stroke();
+      }
+      if (type === 'hiwada') { ctx.fillStyle = 'rgba(60,40,15,0.3)'; for (let y = 0; y < 128; y += 16) ctx.fillRect(0, y, 128, 2); }
+      break;
+    }
+    case 'tatami': {
+      fill('#d8d28a');
+      ctx.strokeStyle = 'rgba(90,85,30,0.28)'; ctx.lineWidth = 1;
+      for (let y = 0; y < 128; y += 3) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(128, y); ctx.stroke(); }
+      ctx.fillStyle = '#2f3a2a'; ctx.fillRect(0, 0, 128, 4); ctx.fillRect(0, 124, 128, 4);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(63, 0, 2, 128);
+      break;
+    }
+    case 'shoji': {
+      fill('#fbf7ea');
+      ctx.fillStyle = '#7a5a36';
+      for (let i = 0; i <= 128; i += 32) { ctx.fillRect(i - 2, 0, 4, 128); ctx.fillRect(0, i - 2, 128, 4); }
+      ctx.fillRect(0, 62, 128, 2); ctx.fillRect(0, 94, 128, 2);
+      break;
+    }
+    case 'plaster': case 'earth': case 'dirt': {
+      const base = { plaster: '#ece7dc', earth: '#9a7b57', dirt: '#8a6c4a' }[type];
+      fill(base);
+      speckle(type === 'plaster' ? ['rgba(0,0,0,0.05)', 'rgba(255,255,255,0.25)'] : ['rgba(40,25,10,0.22)', 'rgba(255,230,190,0.14)'], 700, 1, 4);
+      break;
+    }
+    case 'namako': {
+      fill('#1f2937');
+      ctx.fillStyle = '#f8fafc';
+      for (let i = -128; i <= 256; i += 32) {
+        ctx.save(); ctx.translate(i, 0); ctx.rotate(Math.PI / 4); ctx.fillRect(-2, -128, 4, 512); ctx.restore();
+        ctx.save(); ctx.translate(i, 0); ctx.rotate(-Math.PI / 4); ctx.fillRect(-2, -128, 4, 512); ctx.restore();
+      }
+      break;
+    }
+    case 'stone': {
+      fill('#a8a29e');
+      for (let row = 0; row < 4; row++) {
+        let x = -R() * 20;
+        while (x < 128) {
+          const w = 24 + R() * 26, shade = 150 + Math.floor(R() * 60);
+          ctx.fillStyle = `rgb(${shade},${shade - 4},${shade - 10})`; ctx.fillRect(x + 1, row * 32 + 1, w - 2, 30);
+          x += w;
+        }
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; for (let y = 0; y < 128; y += 32) ctx.fillRect(0, y, 128, 1.5);
+      break;
+    }
+    case 'gravel': {
+      fill('#9ca3af');
+      speckle(['#d1d5db', '#6b7280', '#e5e7eb', '#4b5563', '#a8a29e'], 520, 2, 6);
+      break;
+    }
+    case 'rubber': {
+      fill('#3f3f46');
+      speckle(['rgba(255,255,255,0.07)', 'rgba(0,0,0,0.2)'], 500, 1, 2);
+      break;
+    }
+    case 'bamboo': {
+      fill('#c9d98a');
+      for (let x = 0; x < 128; x += 32) { ctx.fillStyle = 'rgba(40,70,20,0.2)'; ctx.fillRect(x, 0, 3, 128); ctx.fillStyle = 'rgba(255,255,220,0.22)'; ctx.fillRect(x + 6, 0, 4, 128); }
+      ctx.fillStyle = 'rgba(50,80,20,0.45)'; for (let y = 20; y < 128; y += 42) ctx.fillRect(0, y, 128, 3);
+      break;
+    }
+    default: fill('#cbd5e1');
+  }
+}
+
 const PROC_TEXTURE_TYPES = [
   'asphalt', 'sidewalk', 'cobblestone', 'marble', 'granite', 'concrete',
   'diamondplate', 'brushedsteel', 'corrugated', 'fabric', 'water', 'sand',
-  'redrock', 'metallicflake', 'grass', 'siding', 'shingles', 'brick', 'wood'
+  'redrock', 'metallicflake', 'grass', 'siding', 'shingles', 'brick', 'wood',
+  // Japan / Tokyo surfaces
+  'tile', 'crosswalk', 'tactile', 'metal', 'kawara', 'hiwada', 'thatch', 'tatami',
+  'shoji', 'plaster', 'earth', 'namako', 'stone', 'gravel', 'dirt', 'rubber',
+  'bamboo', 'roofing'
 ];
 
 export const procTextures = {};
@@ -866,6 +1002,13 @@ export const AT = { sun: sunLight.intensity, hemi: hemiLight.intensity, bg: scen
 export const uLight = new THREE.PointLight(0xffe2b0, 22, 18, 2);
 uLight.visible = false;
 scene.add(uLight);
+
+// Resident one-shot flash light (explosions). Adding/removing a light at runtime
+// changes the scene light count and recompiles every lit material, so this one
+// lives in the scene permanently at intensity 0 and is only ever re-aimed/pulsed.
+export const fxFlashLight = new THREE.PointLight(0xff7b1c, 0, 140, 2);
+fxFlashLight.userData.baseIntensity = 950;
+scene.add(fxFlashLight);
 
 export const worldRoot = new THREE.Group();
 worldRoot.name = 'WorldRoot';

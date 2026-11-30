@@ -3,22 +3,25 @@ import { levelData } from './levelData.js';
 import {
   initEngine, scene, camera, renderer, skyGroup, applyGraphicsTier, resizeRenderer,
   animatedWaterTex, updateSunLensFlare, updateWorldWobble,
-  sunLight, hemiLight, uLight, AT
+  sunLight, hemiLight, uLight, fxFlashLight, AT
 } from './engine.js';
 import { preloadBoundAudio, preloadRegisteredTextures } from './assets.js';
 import { sfx } from './audio.js';
 import { gameState, hooks, player, sewerLights, biomeAt } from './state.js';
 import { buildWorld } from './world.js';
 import { initGrass, updateGrass } from './grass.js';
-import { buildSewerRats } from './npcs.js';
+import { buildSewerRats, prewarmWildlife } from './npcs.js';
 import { syncEquippedMeshes, applyLevelParams } from './player.js';
 import { initInput } from './input.js';
-import { initUI, updateHUD, renderMapCanvas } from './ui.js';
-import { initMultiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
+import { initUI, updateHUD, renderMapCanvas, captureSatelliteSnapshot } from './ui.js';
+import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
+import { warmMuzzleRig } from './items.js';
+import { updateFoliage } from './worldObjects/foliage.js';
 import { initMobileControls } from './mobile.js';
 import { buildGuatemalanFestival, updateGuatemalanFestival } from './guatemala.js';
 import { buildCityTraffic, updateCityTraffic } from './traffic.js';
-import { initAircraft, updateAircraft } from './aircraft.js';
+import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
+import { installDetailCull, updateDetailCull, sceneAddCount } from './perfCull.js';
 import { prewarmLods } from './worldStream.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, upgradeSceneFog, tuneBaseLighting
@@ -42,6 +45,10 @@ let envTimer = 0;
 let envReady = false;
 const envLast = new THREE.Color();
 let pbrTimer = 0;
+let pbrLastAdds = -1;
+// On foot / in a car nothing past ~fog-out distance is visible; the engine default of 1150 only
+// matters from the air. Cutting the far plane drops hundreds of draw calls in the big city views.
+const FAR_GROUND = 760;
 const _sizeV = new THREE.Vector2();
 const _sunDir = new THREE.Vector3();
 
@@ -68,6 +75,10 @@ function stabilizeUtilityLights() {
     uLight.visible = true;
     uLight.intensity = 0;
   }
+  // Explosion flash + muzzle flash lights are resident too (created now, BEFORE the
+  // shader pre-warm) so the first crash / first shot never changes the light count.
+  if (fxFlashLight) { fxFlashLight.visible = true; fxFlashLight.intensity = 0; }
+  warmMuzzleRig();
 }
 
 function initComposer() {
@@ -141,6 +152,7 @@ function animate(now) {
   lastTime = now;
   const elapsed = now * 0.001;
   hooks.syncMobileControls();
+  updateFoliage(dt);   // single wind clock (also stops foliage.js's private rAF loop)
   if (animatedWaterTex) {
     animatedWaterTex.offset.x = (elapsed * 0.08) % 1;
     animatedWaterTex.offset.y = (elapsed * 0.05) % 1;
@@ -150,7 +162,7 @@ function animate(now) {
     camera.position.set(Math.cos(ang) * 76, 36 + Math.sin(elapsed * 0.4) * 3, Math.sin(ang) * 76 - 24);
     camera.lookAt(0, 6, -32);
     updateEnvironment(dt);
-  } else if (gameState.screen === 'playing' && windowFocused && !document.hidden) {
+  } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single') && !document.hidden) {
     updateAircraft(dt, elapsed);
     updateCityTraffic(dt);
     updateGuatemalanFestival(dt, elapsed);
@@ -170,10 +182,16 @@ function animate(now) {
     updateEnvironment(dt);
     // Uniform-only PBR pass for materials created by lazy streaming. No map
     // attachment here (allowMaps=false), so it can never recompile a shader.
+    // The pass walks every object in the scene (tens of ms on a big map), so it only runs when
+    // something was actually added since the last pass.
     pbrTimer += dt;
     if (pbrTimer >= 4.0) {
       pbrTimer = 0;
-      applySurfacePBRDetail(scene, { allowMaps: false });
+      const adds = sceneAddCount();
+      if (adds !== pbrLastAdds) {
+        pbrLastAdds = adds;
+        applySurfacePBRDetail(scene, { allowMaps: false });
+      }
     }
   }
   sfx.updateMusic();
@@ -190,6 +208,12 @@ function animate(now) {
   updateGrass(elapsed);
   updateSunLensFlare();
   updateWorldWobble(elapsed, 1.0);
+  if (!isAircraftFlying() && camera.far > FAR_GROUND) {
+    camera.far = FAR_GROUND;
+    camera.updateProjectionMatrix();
+    updateWorldWobble(elapsed, 1.0);   // re-apply the wobble to the rebuilt projection
+  }
+  updateDetailCull(camera);
   syncComposerSize();
   if (composer && gameState.settings.graphics !== 'low') {
     composer.render();
@@ -213,7 +237,18 @@ async function boot() {
   const loadingStarted = performance.now();
   const loadingScreen = document.getElementById('loading-screen');
   await updateLoadingProgress(5, 'Initializing graphics');
+  // Canvas signs/textures are baked once at build time. Wait (bounded) for the web fonts WITH the
+  // accented/symbol glyphs the signs use, otherwise fallback glyphs get baked in permanently.
+  try {
+    if (document.fonts && typeof document.fonts.load === 'function') {
+      const sample = 'ÁÉÍÓÚÑ¡¿•–—°·';
+      const loads = ['700 16px "Chakra Petch"', '600 16px "Chakra Petch"', '700 16px "Archivo Narrow"']
+        .map((f) => document.fonts.load(f, sample));
+      await Promise.race([Promise.all(loads).then(() => document.fonts.ready), new Promise((r) => setTimeout(r, 2500))]);
+    }
+  } catch (e) { /* offline / blocked fonts: proceed with fallbacks */ }
   await initEngine();
+  installDetailCull(renderer);
   configureRendererAndLighting();
   await updateLoadingProgress(18, 'Loading game data');
   applyLevelParams(levelData);
@@ -230,6 +265,7 @@ async function boot() {
   buildCityTraffic();
   initAircraft();
   buildSewerRats();
+  prewarmWildlife();
   await updateLoadingProgress(84, 'Preparing game systems');
   syncEquippedMeshes();
   initUI();
@@ -274,6 +310,10 @@ async function boot() {
   } catch (e) {
     console.warn('[boot] Shader pre-warm skipped:', e);
   }
+  // Bake the satellite map now, under the loading screen. It used to run on the first minimap
+  // frame of gameplay: a full-scene render at 2048² plus a synchronous 16 MB GPU read-back.
+  await updateLoadingProgress(98, 'Surveying the map');
+  try { captureSatelliteSnapshot(); } catch (e) { console.warn('[boot] Map snapshot skipped:', e); }
 
   window.addEventListener('blur', () => {
     windowFocused = false;

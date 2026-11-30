@@ -17,7 +17,7 @@
 import * as THREE from 'three';
 import { enterableZones, mapShapes, terrainH } from '../state.js';
 import { makeMat, realWindowGlassMat, worldRoot } from '../engine.js';
-import { addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldKit.js';
+import { addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
 import { maxTerrainOver } from '../worldTerrain.js';
 
 export const hexStr = (c) => '#' + new THREE.Color(c).getHexString();
