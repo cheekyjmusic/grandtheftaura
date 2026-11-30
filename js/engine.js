@@ -685,7 +685,7 @@ function buildExtraTexture(type, ctx) {
     }
     case 'crosswalk': {
       fill('#cbd5e1');
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = '#e8eef4';
       for (let x = 0; x < 128; x += 32) ctx.fillRect(x, 0, 16, 128);
       speckle(['rgba(0,0,0,0.08)'], 120, 1, 3);
       break;
