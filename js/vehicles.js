@@ -188,9 +188,10 @@ function getVehicleSupportY(x, z, footY, radius) {
   const rawSupport = computeSupportFloor(x, z, footY, radius);
   if (surf === null) return rawSupport;
 
-  // Over water, only treat structures elevated above the waterline (bridges, piers, docks) as solid decks
+  // Over water, treat ground within 0.3 units of the water surface as solid (beaches, shallows)
+  // Only fall back to water bed for genuinely deep water
   const bed = waterBedY(x, z, surf);
-  if (rawSupport > surf + 0.14) {
+  if (rawSupport > surf - 0.3) {
     return rawSupport;
   }
   return bed;
