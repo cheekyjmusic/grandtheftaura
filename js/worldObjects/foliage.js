@@ -1,9 +1,11 @@
 // =============================================================================
-// worldObjects/foliage.js — TREE MATERIALS WITH PER-TREE VARIATION & WIND
+// worldObjects/foliage.js — VOLUMETRIC TREE MATERIALS WITH PER-TREE VARIATION & WIND
 //
 // bark.png + lushfoliage.png, extended via onBeforeCompile so the shared 'leaf'
 // material varies UV rotation/scale/offset and subtle color tint per tree,
-// while adding multi-frequency leaf rustling without extra draw calls.
+// renders parallax-offset interior leaf layers + core self-occlusion so tree
+// crowns look dense and volumetric instead of hollow, and adds gentle breeze
+// motion without extra draw calls.
 //
 // Registered as NAMED kit materials so data prefabs resolve them by name:
 //   'bark'      trunk material        (prop_tree/pine/palm/kapok, logs)
@@ -19,7 +21,7 @@
 // =============================================================================
 import * as THREE from 'three';
 import { loadTexture } from '../assets.js';
-import { defineMaterial } from '../worldKit.js';
+import { defineMaterial } from '../worldkit.js';
 
 let barkTex = null, leafTex = null;
 let barkM = null, leafM = null, birchM = null;
@@ -63,7 +65,7 @@ export function updateFoliage(dt) {
 }
 
 function applyFoliageShader(material) {
-  material.customProgramCacheKey = () => 'gta-leaf-variation-wind-v1';
+  material.customProgramCacheKey = () => 'gta-leaf-volumetric-wind-v2';
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = windUniforms.uTime;
@@ -75,6 +77,8 @@ function applyFoliageShader(material) {
         uniform float uTime;
         varying vec2 vLeafUv;
         varying vec3 vLeafTint;
+        varying vec3 vLeafWorldPos;
+        varying vec3 vLeafWorldNormal;
 
         float leafHash13(vec3 p3) {
           p3 = fract(p3 * 0.1031);
@@ -91,11 +95,11 @@ function applyFoliageShader(material) {
       .replace(
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
-        // Subtle normal shimmer so sunlight catches individual leaf clusters as they flutter
-        float nFlutterPhase = dot(position, vec3(7.3, 9.1, 6.7)) + (uv.x + uv.y) * 12.0;
-        float nFlutterA = sin(uTime * 8.5 + nFlutterPhase);
-        float nFlutterB = cos(uTime * 12.3 + nFlutterPhase * 1.37);
-        objectNormal = normalize(objectNormal + vec3(nFlutterA * 0.08, nFlutterB * 0.05, -nFlutterA * 0.08));`
+        // Gentle normal shimmer as sunlight moves across swaying leaf clusters
+        float nFlutterPhase = dot(position, vec3(5.1, 6.3, 4.7)) + (uv.x + uv.y) * 8.0;
+        float nFlutterA = sin(uTime * 2.2 + nFlutterPhase);
+        float nFlutterB = cos(uTime * 3.1 + nFlutterPhase * 1.29);
+        objectNormal = normalize(objectNormal + vec3(nFlutterA * 0.025, nFlutterB * 0.015, -nFlutterA * 0.025));`
       )
       .replace(
         '#include <begin_vertex>',
@@ -139,22 +143,30 @@ function applyFoliageShader(material) {
         float shadeRand = leafHash13(treeSeed + 19.8);
         vec3 warmTint = vec3(1.06, 1.03, 0.88);
         vec3 coolTint = vec3(0.88, 1.02, 0.96);
-        float canopyVar = sin(leafWorldPos.x * 1.6 + leafWorldPos.y * 2.1 + leafWorldPos.z * 1.4) * 0.05;
-        vLeafTint = mix(coolTint, warmTint, tintRand) * mix(0.86, 1.12, shadeRand) + canopyVar;
+        float canopyVar = sin(leafWorldPos.x * 1.6 + leafWorldPos.y * 2.1 + leafWorldPos.z * 1.4) * 0.045;
+        vLeafTint = mix(coolTint, warmTint, tintRand) * mix(0.88, 1.10, shadeRand) + canopyVar;
 
-        // 3. Two-layer wind: slow macro branch sway + rapid leaf-cluster flutter
-        float windGust = sin(uTime * 1.2 + leafWorldPos.x * 0.18 + leafWorldPos.z * 0.15) * 0.5 + 0.5;
-        float gustStrength = 0.45 + 0.55 * windGust;
+        // 3. Tamed two-layer breeze: slow branch sway + soft leaf-cluster rustle
+        float windGust = sin(uTime * 0.65 + leafWorldPos.x * 0.08 + leafWorldPos.z * 0.07) * 0.5 + 0.5;
+        float gustStrength = 0.35 + 0.65 * windGust;
 
-        float swayX = sin(uTime * 1.9 + leafWorldPos.x * 0.35 + randAngle) * 0.032 * gustStrength;
-        float swayZ = cos(uTime * 1.6 + leafWorldPos.z * 0.35 + randAngle * 1.3) * 0.028 * gustStrength;
+        float swayX = sin(uTime * 1.05 + leafWorldPos.x * 0.22 + randAngle) * 0.015 * gustStrength;
+        float swayZ = cos(uTime * 0.90 + leafWorldPos.z * 0.22 + randAngle * 1.3) * 0.013 * gustStrength;
 
-        float flutterPhase = dot(position, vec3(7.3, 9.1, 6.7)) + (uv.x + uv.y) * 12.0;
-        float flutterX = sin(uTime * 8.5 + flutterPhase) * 0.013 * gustStrength;
-        float flutterY = sin(uTime * 10.2 + flutterPhase * 1.21) * 0.009 * gustStrength;
-        float flutterZ = cos(uTime * 9.3 + flutterPhase * 0.87) * 0.013 * gustStrength;
+        float flutterPhase = dot(position, vec3(5.1, 6.3, 4.7)) + (uv.x + uv.y) * 8.0;
+        float flutterX = sin(uTime * 3.2 + flutterPhase) * 0.0045 * gustStrength;
+        float flutterY = sin(uTime * 3.8 + flutterPhase * 1.19) * 0.0030 * gustStrength;
+        float flutterZ = cos(uTime * 3.5 + flutterPhase * 0.87) * 0.0045 * gustStrength;
 
-        transformed += vec3(swayX + flutterX, flutterY, swayZ + flutterZ);`
+        vec3 windOffset = vec3(swayX + flutterX, flutterY, swayZ + flutterZ);
+        transformed += windOffset;
+        vLeafWorldPos = leafWorldPos + windOffset;
+
+        vec3 worldNorm = objectNormal;
+        #ifdef USE_INSTANCING
+          worldNorm = mat3(instanceMatrix) * worldNorm;
+        #endif
+        vLeafWorldNormal = normalize(mat3(modelMatrix) * worldNorm);`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -162,15 +174,66 @@ function applyFoliageShader(material) {
         '#include <common>',
         `#include <common>
         varying vec2 vLeafUv;
-        varying vec3 vLeafTint;`
+        varying vec3 vLeafTint;
+        varying vec3 vLeafWorldPos;
+        varying vec3 vLeafWorldNormal;`
       )
       .replace(
         '#include <map_fragment>',
         `#ifdef USE_MAP
-          vec4 sampledDiffuseColor = texture2D( map, vLeafUv );
-          diffuseColor *= sampledDiffuseColor;
-        #endif
-        diffuseColor.rgb *= vLeafTint;`
+          vec3 N = normalize(vLeafWorldNormal);
+          vec3 V = normalize(vLeafWorldPos - cameraPosition);
+
+          // Build tangent frame on the canopy shell for 3D interior leaf parallax
+          vec3 upRef = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+          vec3 T = normalize(cross(upRef, N));
+          vec3 B = cross(N, T);
+          float NdotV = max(abs(dot(N, -V)), 0.38);
+          vec2 parallaxDir = vec2(dot(V, T), dot(V, B)) / NdotV;
+
+          // Subtle hemisphere canopy occlusion (brighter crown top, shaded underside)
+          float crownLight = mix(0.78, 1.06, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
+          vec3 deepCoreTint = vec3(0.76, 0.94, 0.82);
+
+          vec4 finalLeafSample;
+          float layerDepthShade = 1.0;
+
+          if (gl_FrontFacing) {
+            // Layer 0: outer sunlit foliage shell
+            vec4 tex0 = texture2D(map, vLeafUv);
+            if (tex0.a >= 0.36) {
+              finalLeafSample = tex0;
+              layerDepthShade = crownLight;
+            } else {
+              // Layer 1: mid-canopy interior leaves seen through outer gaps
+              vec2 uvInner1 = vLeafUv * 1.12 + parallaxDir * 0.14 + vec2(0.37, 0.61);
+              vec4 tex1 = texture2D(map, uvInner1);
+              if (tex1.a >= 0.38) {
+                finalLeafSample = vec4(tex1.rgb * deepCoreTint, tex1.a);
+                layerDepthShade = 0.62 * crownLight;
+              } else {
+                // Layer 2: deep interior foliage core (keeps outer silhouette leafy while filling interior voids)
+                vec2 uvInner2 = vLeafUv * 1.24 + parallaxDir * 0.28 + vec2(0.73, 0.19);
+                vec4 tex2 = texture2D(map, uvInner2);
+                finalLeafSample = vec4(tex2.rgb * deepCoreTint * 0.9, tex2.a * 0.85);
+                layerDepthShade = 0.42 * crownLight;
+              }
+            }
+          } else {
+            // Back faces (far interior wall of the canopy): dense, shaded inner leaf core
+            vec4 back0 = texture2D(map, vLeafUv * 1.15 + vec2(0.23, 0.47));
+            vec4 back1 = texture2D(map, vLeafUv * 1.28 + vec2(0.64, 0.82));
+            vec4 mergedBack = back0.a >= back1.a ? back0 : back1;
+            float combinedAlpha = max(back0.a, back1.a) * 1.35;
+            finalLeafSample = vec4(mergedBack.rgb * deepCoreTint * 0.85, combinedAlpha);
+            layerDepthShade = 0.38;
+          }
+
+          diffuseColor *= finalLeafSample;
+          diffuseColor.rgb *= vLeafTint * layerDepthShade;
+        #else
+          diffuseColor.rgb *= vLeafTint;
+        #endif`
       );
   };
 }
