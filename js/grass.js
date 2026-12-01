@@ -167,11 +167,12 @@ function isBlockedByObstacle(x, y, z) {
   return false;
 }
 
+const GRASS_BIOMES = new Set(['woods', 'hills', 'mountains', 'north', 'plain', 'jungle', 'alpine', 'range']);
+
 function sampleForestGrassPoint(wx, wz, out) {
   if (wx <= WORLD_BOUNDS.minX + 1.5 || wx >= WORLD_BOUNDS.maxX - 1.5) return false;
   if (wz <= WORLD_BOUNDS.minZ + 1.5 || wz >= WORLD_BOUNDS.maxZ - 1.5) return false;
-  if (wx >= 164) return false;
-  if (biomeAt(wx, wz) !== 'woods') return false;
+  if (!GRASS_BIOMES.has(biomeAt(wx, wz))) return false;
   if (isInWater(wx, wz)) return false;
 
   const y = terrainH(wx, wz);
@@ -194,7 +195,7 @@ function createGrassMaterial() {
     flatShading: false
   });
   mat.map = tuftTex;
-  mat.alphaTest = 0.42;
+  mat.alphaTest = 0.15;
   mat.side = THREE.DoubleSide;
 
   mat.onBeforeCompile = (shader) => {
@@ -396,9 +397,10 @@ export function initGrass() {
       chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.subarray(0, count), 1));
 
       const pad = 1.6;
+      const maxGrassHeight = 1.5;
       chunkGeo.boundingBox = new THREE.Box3(
         new THREE.Vector3(bMinX - pad, bMinY - 0.2, bMinZ - pad),
-        new THREE.Vector3(bMaxX + pad, bMaxY + 0.5, bMaxZ + pad)
+        new THREE.Vector3(bMaxX + pad, bMaxY + maxGrassHeight, bMaxZ + pad)
       );
       chunkGeo.boundingSphere = new THREE.Sphere();
       chunkGeo.boundingBox.getBoundingSphere(chunkGeo.boundingSphere);
