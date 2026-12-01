@@ -121,7 +121,7 @@
 </head>
 <body class="menu-active">
     <!-- Loading bar integrated into start menu (shown while game initializes) -->
-    <div id="loading-screen" class="fixed inset-0 z-[80] flex items-center justify-center bg-gradient-to-r from-slate-950/88 via-slate-950/55 to-transparent" role="status" aria-live="polite">
+    <div id="loading-screen" class="fixed inset-0 z-[80] flex items-center justify-center glass-panel-glossy-amber" role="status" aria-live="polite">
         <div class="w-full max-w-lg px-8 text-center">
             <img src="assets/images/title.png" alt="Grand Theft Aura" class="w-full max-w-[520px] h-auto object-contain mx-auto mb-10" />
             <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-amber-300">Preparing game</div>
@@ -129,7 +129,7 @@
             <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
         </div>
     </div>
-    <div id="orientation-lock" aria-live="polite"><div><div class="rotate-icon" aria-hidden="true">&#8635;</div><div class="font-display text-3xl uppercase text-amber-300 mt-4">Rotate to Play</div><p class="text-sm text-slate-300 mt-2">Grand Theft Aura is designed for landscape mode.</p></div></div>
+    <div id="orientation-lock" aria-live="polite" class="glass-panel-glossy-amber"><div><div class="rotate-icon" aria-hidden="true">&#8635;</div><div class="font-display text-3xl uppercase text-amber-300 mt-4">Rotate to Play</div><p class="text-sm text-slate-300 mt-2">Grand Theft Aura is designed for landscape mode.</p></div></div>
     <canvas id="game-canvas"></canvas>
     <div id="ps3-filter" aria-hidden="true"></div>
     <div id="sun-lens-flare" aria-hidden="true"><i class="flare flare-source"></i><i class="flare flare-ghost ghost-a"></i><i class="flare flare-ghost ghost-b"></i><i class="flare flare-ghost ghost-c"></i></div>
@@ -137,93 +137,95 @@
     <input type="file" id="save-file-input" accept=".json,application/json" class="hidden" />
 
     <div id="screen-flash" class="fixed inset-0 opacity-0 z-10"></div>
-    <div id="wasted-screen" class="fixed inset-0 z-30 items-center justify-center text-center" role="alert" aria-live="assertive"><div class="px-6"><div class="font-display text-7xl sm:text-9xl uppercase italic tracking-wider text-rose-600">WASTED</div><div id="wasted-cause" class="mt-3 font-tactical text-sm sm:text-lg uppercase tracking-[.28em] text-slate-200"></div><div class="mt-8 font-tactical text-xs uppercase tracking-[.22em] text-slate-400">MEDICAL RESPONSE IN PROGRESS</div></div></div>
+    <div id="wasted-screen" class="fixed inset-0 z-30 items-center justify-center text-center glass-panel-glossy-amber" role="alert" aria-live="assertive"><div class="px-6"><div class="font-display text-7xl sm:text-9xl uppercase italic tracking-widest text-rose-600">WASTED</div><div id="wasted-cause" class="mt-3 font-tactical text-sm sm:text-lg uppercase tracking-[.28em] text-slate-200"></div><div class="mt-8 font-tactical text-xs uppercase tracking-[.22em] text-slate-400">MEDICAL RESPONSE IN PROGRESS</div></div></div>
 
-    <div id="error-banner" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 glass-panel-amber px-5 py-3 text-xs text-rose-300 max-w-md text-center"></div>
+    <div id="error-banner" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 glass-panel-glossy-amber px-5 py-3 text-xs text-rose-300 max-w-md text-center"></div>
 
     <div id="hud" class="fixed inset-0 z-20 pointer-events-none">
         <div class="fixed top-4 left-4 flex flex-col items-start gap-2">
             <div id="top-status-row" class="flex items-stretch gap-2">
-                <div class="glass-panel px-3.5 py-2 flex items-center gap-3">
-                    <div class="flex items-baseline gap-0.5 text-emerald-400 font-display text-2xl leading-none">
+                <div class="glass-panel-glossy px-3.5 py-2 flex items-center gap-3">
+                    <div class="glass-panel-glossy flex items-baseline gap-0.5 text-emerald-400 font-display text-2xl leading-none p-1.5">
                         <span>$</span><span id="hud-cash">150</span>
                     </div>
                     <div class="h-6 w-px bg-white/15"></div>
-                    <div class="flex flex-col">
+                    <div class="glass-panel-glossy flex flex-col p-2">
                         <span class="text-[9px] font-tactical uppercase text-slate-400 leading-none">SECTOR</span>
                         <span id="hud-zone" class="text-xs font-bold uppercase tracking-wider text-white mt-0.5">CENTRAL PLAZA</span>
                     </div>
                     <div class="h-6 w-px bg-white/15"></div>
-                    <div class="flex flex-col">
+                    <div class="glass-panel-glossy flex flex-col p-2">
                         <span class="text-[9px] font-tactical uppercase text-slate-400 leading-none">POV [V]</span>
                         <span id="hud-pov" class="text-xs font-bold uppercase tracking-wider text-sky-400 mt-0.5">1ST PERSON</span>
                     </div>
                 </div>
             </div>
 
-            <div id="lock-hint" class="glass-panel px-3 py-1.5 text-[11px] font-tactical uppercase text-amber-300 border-l-2 border-l-amber-400">
+            <div id="lock-hint" class="glass-panel-glossy-amber px-3 py-1.5 text-[11px] font-tactical uppercase text-amber-300 border-l-2 border-l-amber-400">
                 CLICK VIEWPORT TO LOCK AIM &bull; OR DRAG TO LOOK
             </div>
 
-            <div id="interact-prompt" class="hidden glass-panel-amber px-3.5 py-2 flex items-center gap-2.5">
-                <span id="interact-key" class="px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">E</span>
+            <div id="interact-prompt" class="hidden glass-panel-glossy-amber px-3.5 py-2 flex items-center gap-2.5">
+                <span id="interact-key" class="glass-panel-glossy px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">E</span>
                 <span id="interact-text" class="font-tactical text-sm font-bold uppercase text-white">INTERACT</span>
             </div>
 
-            <div id="mantle-prompt" class="hidden glass-panel px-3 py-1.5 flex items-center gap-2 border-l-2 border-l-sky-400">
-                <span class="px-1.5 py-0.5 bg-sky-400 text-slate-950 font-display text-[11px] font-bold">SPACE</span>
+            <div id="mantle-prompt" class="hidden glass-panel-glossy px-3 py-1.5 flex items-center gap-2 border-l-2 border-l-sky-400">
+                <span class="glass-panel-glossy px-1.5 py-0.5 bg-sky-400 text-slate-950 font-display text-[11px] font-bold">SPACE</span>
                 <span class="font-tactical text-xs font-bold uppercase text-sky-200">MANTLE LEDGE</span>
             </div>
 
             <div id="feed-container" class="flex flex-col gap-1 mt-1"></div>
 
-            <div id="clan-alert-badge" class="hidden glass-panel px-3 py-1.5 text-[11px] font-tactical font-bold uppercase border-l-2 border-l-rose-500 text-rose-300">
+            <div id="clan-alert-badge" class="hidden glass-panel-glossy px-3 py-1.5 text-[11px] font-tactical font-bold uppercase border-l-2 border-l-rose-500 text-rose-300">
                 CLAN TERRITORY
             </div>
         </div>
 
-        <div id="meteor-aim-banner" class="hidden fixed top-5 left-1/2 -translate-x-1/2 glass-panel-amber px-5 py-2.5 text-center z-30">
+        <div id="meteor-aim-banner" class="hidden fixed top-5 left-1/2 -translate-x-1/2 glass-panel-glossy-amber px-5 py-2.5 text-center z-30">
             <div class="text-[10px] font-tactical font-bold uppercase tracking-widest text-amber-400">ORBITAL METEOR DESCENT &bull; STEER LANDING ZONE</div>
             <div class="text-xs font-bold uppercase text-white mt-0.5">AIM WITH MOUSE OR [WASD] &bull; HOLD [SHIFT] TO DIVE FASTER</div>
             <div id="meteor-target-label" class="text-[11px] font-tactical text-sky-300 mt-0.5">TARGET: CENTRAL PLAZA</div>
         </div>
 
         <div class="fixed top-4 right-4 flex flex-col items-end gap-2">
-            <div id="minimap-box" title="Click or press [M] for Full City Map" class="relative w-[178px] h-[178px] glass-panel p-1.5 rounded-full cursor-pointer pointer-events-auto">
-                <canvas id="minimap-canvas" width="164" height="164" class="w-full h-full rounded-full block"></canvas>
+            <div id="minimap-box" title="Click or press [M] for Full City Map" class="relative w-[178px] h-[178px] glass-panel-glossy p-1.5 rounded-full cursor-pointer pointer-events-auto">
+                <div class="glass-panel-glossy w-full h-full rounded-full p-1.5">
+                    <canvas id="minimap-canvas" width="164" height="164" class="w-full h-full rounded-full block"></canvas>
+                </div>
                 <div id="minimap-north" class="absolute w-5 h-5 -ml-2.5 -mt-2.5 rounded-full bg-rose-600 text-white font-display text-[10px] flex items-center justify-center border border-white/80 shadow pointer-events-none" style="left: 89px; top: 9px;">
                     N
                 </div>
-                <div class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 bg-slate-950/90 px-2 py-0.5 text-[9px] font-tactical font-bold text-slate-300 border border-white/15">
+                <div class="glass-panel-glossy absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 text-[9px] font-tactical font-bold text-slate-300">
                     MAP [M]
                 </div>
             </div>
 
             <!-- Health & Stamina Bars under Minimap -->
             <div class="mt-3 w-[178px] flex flex-col gap-2">
-                <div id="hud-hp-card" class="glass-panel px-3 py-2 flex flex-col justify-between">
+                <div id="hud-hp-card" class="glass-panel-glossy px-3 py-2 flex flex-col justify-between">
                     <div class="flex items-baseline justify-between gap-2">
                         <span class="text-[9px] font-tactical font-bold uppercase tracking-wider text-emerald-400 leading-none">HEALTH</span>
                         <span id="hud-hp-val" class="font-display text-sm font-bold text-white leading-none">100</span>
                     </div>
-                    <div class="w-full h-2.5 bg-slate-950 border border-white/20 overflow-hidden mt-1.5">
+                    <div class="glass-panel-glossy w-full h-2.5 bg-slate-950 border border-white/20 overflow-hidden mt-1.5 p-0.5">
                         <div id="hud-hp-bar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 100%;"></div>
                     </div>
                 </div>
 
-                <div id="hud-stam-card" class="glass-panel px-3 py-2 flex flex-col justify-between">
+                <div id="hud-stam-card" class="glass-panel-glossy px-3 py-2 flex flex-col justify-between">
                     <div class="flex items-baseline justify-between gap-2">
                         <span class="text-[9px] font-tactical font-bold uppercase tracking-wider text-sky-400 leading-none">STAMINA</span>
                         <span id="hud-stam-val" class="font-display text-sm font-bold text-sky-300 leading-none">100%</span>
                     </div>
-                    <div class="w-full h-2.5 bg-slate-950 border border-white/20 overflow-hidden mt-1.5">
+                    <div class="glass-panel-glossy w-full h-2.5 bg-slate-950 border border-white/20 overflow-hidden mt-1.5 p-0.5">
                         <div id="hud-stam-bar" class="h-full bg-sky-400 transition-all duration-100" style="width: 100%;"></div>
                     </div>
                 </div>
             </div>
 
-            <div id="dual-hand-card" class="w-[196px] glass-panel p-2.5 flex flex-col gap-1.5 mt-3">
-                <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
+            <div id="dual-hand-card" class="w-[196px] glass-panel-glossy p-2.5 flex flex-col gap-1.5 mt-3">
+                <div class="glass-panel-glossy flex items-center justify-between border-b border-white/10 pb-1.5 p-2">
                     <div class="flex items-center gap-2 min-w-0">
                         <div id="hud-rhand-icon" class="w-6 h-6 bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0 text-amber-400"></div>
                         <div class="min-w-0">
@@ -233,7 +235,7 @@
                     </div>
                     <span class="text-[10px] font-tactical text-slate-400 shrink-0">[Q]</span>
                 </div>
-                <div class="flex items-center justify-between">
+                <div class="glass-panel-glossy flex items-center justify-between p-2">
                     <div class="flex items-center gap-2 min-w-0">
                         <div id="hud-lhand-icon" class="w-6 h-6 bg-sky-500/15 border border-sky-400/40 flex items-center justify-center shrink-0 text-sky-300"></div>
                         <div class="min-w-0">
@@ -245,15 +247,15 @@
                 </div>
             </div>
 
-            <div id="ammo-hud-card" class="w-[196px] glass-panel-amber px-2.5 py-2 flex-col gap-1">
-                <div class="flex items-center justify-between">
+            <div id="ammo-hud-card" class="w-[196px] glass-panel-glossy-amber px-2.5 py-2 flex-col gap-1">
+                <div class="glass-panel-glossy flex items-center justify-between p-2">
                     <span class="text-[10px] font-tactical font-bold uppercase text-amber-300">SAUSAGE AMMO</span>
                     <span id="hud-ammo-count" class="font-display text-sm text-white">60 / 60</span>
                 </div>
-                <div class="w-full h-2 bg-slate-950/90 border border-white/15 overflow-hidden">
+                <div class="glass-panel-glossy w-full h-2 bg-slate-950/90 border border-white/15 overflow-hidden p-0.5">
                     <div id="hud-sausage-bar" class="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-yellow-300 transition-all duration-75" style="width: 100%;"></div>
                 </div>
-                <div id="hud-ammo-hint" class="text-[9px] font-tactical uppercase text-slate-300 flex justify-between">
+                <div id="hud-ammo-hint" class="glass-panel-glossy text-[9px] font-tactical uppercase text-slate-300 flex justify-between p-1.5">
                     <span>[RMB] AIM</span>
                     <span class="text-amber-400">[LMB] FIRE</span>
                 </div>
@@ -290,7 +292,7 @@
 
             <div id="radial-menu" class="fixed inset-0 z-35 flex items-center justify-center pointer-events-none">
                 <div id="weapon-wheel-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm opacity-0 transition-opacity duration-200"></div>
-                <div id="weapon-wheel-panel" class="relative glass-panel-amber p-6 w-full max-w-md mx-4 transform scale-95 opacity-0 transition-all duration-200 ease-out">
+                <div id="weapon-wheel-panel" class="relative glass-panel-glossy-amber p-6 w-full max-w-md mx-4 transform scale-95 opacity-0 transition-all duration-200 ease-out">
                     <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-4">
                         <div>
                             <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">WEAPON SELECT</div>
@@ -298,23 +300,23 @@
                         </div>
                         <button id="weapon-wheel-close" class="menu-btn px-3 py-1.5 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white" aria-label="Close weapon wheel">CLOSE [Q]</button>
                     </div>
-                    <div id="weapon-wheel-list" class="max-h-[60vh] overflow-y-auto overflow-x-hidden pr-1 scrollbar-hide">
+                    <div id="weapon-wheel-list" class="glass-panel-glossy max-h-[60vh] overflow-y-auto overflow-x-hidden pr-1 scrollbar-hide p-4">
                         <!-- Weapon items will be injected here -->
                     </div>
-                    <div id="weapon-wheel-stats" class="mt-4 pt-3 border-t border-white/10 min-h-[80px]">
+                    <div id="weapon-wheel-stats" class="glass-panel-glossy mt-4 pt-3 border-t border-white/10 min-h-[80px] p-4">
                         <!-- Weapon stats will be injected here -->
                     </div>
                 </div>
             </div>
         </div>
 
-        <div id="npc-dialogue" class="fixed bottom-24 left-1/2 -translate-x-1/2 glass-panel-amber px-5 py-3 max-w-md text-center">
+        <div id="npc-dialogue" class="fixed bottom-24 left-1/2 -translate-x-1/2 glass-panel-glossy-amber px-5 py-3 max-w-md text-center">
             <div id="npc-dialogue-name" class="text-[10px] font-tactical font-bold uppercase text-amber-400">CITIZEN</div>
             <div id="npc-dialogue-text" class="text-xs sm:text-sm text-white mt-0.5">"Beautiful day in Sunnyvale!"</div>
         </div>
 
         <div class="fixed bottom-4 left-4 flex flex-col items-start gap-1.5">
-            <div id="watch-keybind-strip" class="glass-panel px-3 py-1 flex items-center gap-2 text-[9px] font-tactical font-bold uppercase text-slate-300">
+            <div id="watch-keybind-strip" class="glass-panel-glossy px-3 py-1 flex items-center gap-2 text-[9px] font-tactical font-bold uppercase text-slate-300">
                 <span>[C] CROUCH</span>
                 <span>[G] PICKPOCKET</span>
                 <span class="text-white/25">&bull;</span>
@@ -328,7 +330,7 @@
             <div id="hotbar-container" class="flex items-center gap-1.5"></div>
         </div>
 
-        <div id="vehicle-hud" class="fixed bottom-4 right-4 glass-panel-amber p-3.5 flex-col gap-2 w-[326px]">
+        <div id="vehicle-hud" class="fixed bottom-4 right-4 glass-panel-glossy-amber p-3.5 flex-col gap-2 w-[326px]">
             <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
                 <span id="veh-name" class="font-display text-xs uppercase text-amber-400 tracking-wider">CRIMSON SPORTS COUPE</span>
                 <div id="veh-shift-light" class="px-2 py-0.5 text-[9px] font-tactical font-bold uppercase bg-slate-800 text-slate-400">
@@ -337,7 +339,7 @@
             </div>
 
             <div class="flex items-center justify-between gap-2 my-0.5">
-                <div class="relative w-[112px] h-[112px] flex items-center justify-center">
+                <div class="glass-panel-glossy relative w-[112px] h-[112px] flex items-center justify-center p-2">
                     <svg viewBox="0 0 120 120" class="w-full h-full">
                         <circle cx="60" cy="60" r="54" fill="#090d14" stroke="rgba(255,255,255,0.16)" stroke-width="2" />
                         <path d="M 96 34 A 44 44 0 0 1 96 86" fill="none" stroke="#ef4444" stroke-width="5" stroke-linecap="round" />
@@ -351,7 +353,7 @@
                     </svg>
                 </div>
 
-                <div class="flex flex-col items-center justify-center bg-slate-950/90 border border-white/15 px-2.5 py-2 min-w-[66px]">
+                <div class="glass-panel-glossy flex flex-col items-center justify-center px-2.5 py-2 min-w-[66px]">
                     <span class="text-[9px] font-tactical uppercase text-slate-400">GEAR</span>
                     <span id="veh-gear" class="font-display text-3xl text-amber-400 leading-none my-0.5">1</span>
                     <span id="veh-gear-cap" class="text-[9px] font-tactical font-bold uppercase text-sky-400">MAX 39</span>
@@ -360,7 +362,7 @@
                     </div>
                 </div>
 
-                <div class="relative w-[112px] h-[112px] flex items-center justify-center">
+                <div class="glass-panel-glossy relative w-[112px] h-[112px] flex items-center justify-center p-2">
                     <svg viewBox="0 0 120 120" class="w-full h-full">
                         <circle cx="60" cy="60" r="54" fill="#090d14" stroke="rgba(255,255,255,0.16)" stroke-width="2" />
                         <circle cx="60" cy="60" r="44" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="3" stroke-dasharray="195 90" transform="rotate(135 60 60)" />
@@ -375,7 +377,7 @@
                 </div>
             </div>
 
-            <div class="pt-1.5 border-t border-white/10 flex justify-between text-[9px] font-tactical uppercase text-slate-300">
+            <div class="glass-panel-glossy pt-1.5 border-t border-white/10 flex justify-between text-[9px] font-tactical uppercase text-slate-300 p-2">
                 <span>[I] UP [K] DN</span>
                 <span>[SPACE] DRIFT</span>
                 <span>[V] AERIAL [F] EXIT</span>
@@ -384,7 +386,7 @@
     </div>
 
     <div id="start-menu" class="fixed inset-0 z-30 flex items-center justify-between bg-gradient-to-r from-slate-950/88 via-slate-950/55 to-transparent p-6 sm:p-14" style="display: none;">
-        <div class="max-w-lg w-full flex flex-col justify-between h-full max-h-[640px]">
+        <div class="max-w-lg w-full flex flex-col justify-between h-full max-h-[640px] glass-panel-glossy p-6">
             <div>
                 <h1 class="drop-shadow-lg">
                     <img src="assets/images/title.png" alt="Grand Theft Aura" class="w-full max-w-[520px] h-auto object-contain" />
@@ -408,14 +410,14 @@
             </div>
 
             <!-- Loading bar overlay on start menu (shown during initial load) -->
-            <div id="start-menu-loading" class="absolute bottom-8 left-1/2 -translate-x-1/2 w-full max-w-xs text-center pointer-events-none">
+            <div id="start-menu-loading" class="absolute bottom-8 left-1/2 -translate-x-1/2 w-full max-w-xs text-center pointer-events-none glass-panel-glossy p-4">
                 <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-amber-300 mb-2">Preparing game</div>
                 <div class="h-1.5 overflow-hidden bg-white/10"><div id="loading-progress" class="h-full bg-amber-400 transition-all duration-200" style="width:0%"></div></div>
                 <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
             </div>
 
             <!-- Multiplayer Lobby Panel (Right Side) -->
-            <div id="mp-lobby-panel" class="hidden fixed right-6 top-1/2 -translate-y-1/2 z-35 w-[320px] max-h-[80vh] glass-panel-amber p-4 flex flex-col gap-4 overflow-y-auto">
+            <div id="mp-lobby-panel" class="hidden fixed right-6 top-1/2 -translate-y-1/2 z-35 w-[320px] max-h-[80vh] glass-panel-glossy-amber p-4 flex flex-col gap-4 overflow-y-auto">
                 <div class="flex items-center justify-between border-b border-white/15 pb-3">
                     <div>
                         <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">MULTIPLAYER LOBBY</div>
@@ -425,7 +427,7 @@
                 </div>
 
                 <!-- Username Entry -->
-                <div id="mp-username-step" class="flex flex-col gap-3">
+                <div id="mp-username-step" class="glass-panel-glossy flex flex-col gap-3 p-4">
                     <label class="text-[10px] font-tactical uppercase text-slate-400">ENTER USERNAME</label>
                     <input id="mp-username-input" type="text" maxlength="16" placeholder="ENTER USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
                     <div class="flex gap-2">
@@ -435,7 +437,7 @@
                 </div>
 
                 <!-- Join Code Entry (hidden initially) -->
-                <div id="mp-join-step" class="hidden flex flex-col gap-3">
+                <div id="mp-join-step" class="hidden glass-panel-glossy flex flex-col gap-3 p-4">
                     <label class="text-[10px] font-tactical uppercase text-slate-400">ROOM CODE</label>
                     <input id="mp-join-code-input" type="text" maxlength="4" placeholder="CODE" class="menu-btn px-3 py-2 text-center font-display text-xl uppercase tracking-[0.35em] text-white outline-none" autocomplete="off" />
                     <button id="btn-mp-connect" class="menu-btn-primary py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">CONNECT</button>
@@ -443,7 +445,7 @@
                 </div>
 
                 <!-- Lobby Connected State (hidden initially) -->
-                <div id="mp-lobby-connected" class="hidden flex flex-col gap-3 flex-1">
+                <div id="mp-lobby-connected" class="hidden glass-panel-glossy flex flex-col gap-3 flex-1 p-4">
                     <div class="flex items-center justify-between border-b border-white/15 pb-2">
                         <div class="text-[10px] font-tactical uppercase text-slate-400">ROOM</div>
                         <div id="mp-lobby-room-code" class="font-display text-lg tracking-[0.35em] text-amber-300">----</div>
@@ -465,7 +467,7 @@
     </div>
 
     <div id="pause-menu" class="fixed inset-0 z-40 items-center justify-center bg-black/75 backdrop-blur-xs p-4">
-        <div class="glass-panel-amber w-full max-w-md p-6">
+        <div class="glass-panel-glossy-amber w-full max-w-md p-6">
             <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-5">
                 <div>
                     <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">SIMULATION PAUSED</div>
@@ -474,7 +476,7 @@
                 <span id="pause-key-hint" class="text-xs font-tactical text-slate-400 border border-white/15 px-2 py-0.5">[TAB]</span>
             </div>
 
-            <div class="flex flex-col gap-2.5">
+            <div class="glass-panel-glossy flex flex-col gap-2.5 p-4">
                 <button id="btn-pause-resume" class="menu-btn-primary py-3 px-5 text-left flex items-center justify-between font-display text-lg uppercase cursor-pointer">
                     <span>RESUME GAME</span>
                     <span>&rarr;</span>
@@ -501,7 +503,7 @@
     </div>
 
     <div id="settings-menu" class="fixed inset-0 z-50 items-center justify-center bg-black/80 p-4">
-        <div class="glass-panel-amber w-full max-w-lg p-6">
+        <div class="glass-panel-glossy-amber w-full max-w-lg p-6">
             <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-5">
                 <div>
                     <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">SYSTEM CONFIGURATION</div>
@@ -512,7 +514,7 @@
                 </button>
             </div>
 
-            <div class="mb-6">
+            <div class="glass-panel-glossy mb-6 p-4">
                 <div class="flex justify-between items-center mb-2">
                     <label for="setting-sens" class="font-tactical text-sm font-bold uppercase text-slate-200">
                         MOUSE LOOK SENSITIVITY
@@ -527,7 +529,7 @@
                 </div>
             </div>
 
-            <div class="mb-6">
+            <div class="glass-panel-glossy mb-6 p-4">
                 <div class="flex justify-between items-center mb-2">
                     <span class="font-tactical text-sm font-bold uppercase text-slate-200">GRAPHICS QUALITY</span>
                     <span id="setting-gfx-desc" class="text-[11px] font-tactical text-sky-400 uppercase">MEDIUM &bull; PBR TEXTURES</span>
@@ -548,7 +550,7 @@
                 </p>
             </div>
 
-            <div class="flex items-center justify-between mb-6 pt-4 border-t border-white/15">
+            <div class="glass-panel-glossy flex items-center justify-between mb-6 p-4">
                 <div>
                     <div class="font-tactical text-sm font-bold uppercase text-slate-200">MOBILE CONTROLS</div>
                     <div class="text-xs text-slate-400">Touch joystick, buttons, and drag-to-look</div>
@@ -556,7 +558,7 @@
                 <button id="btn-setting-mobile" class="menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer">DISABLED</button>
             </div>
 
-            <div id="desktop-controls-overview" class="mb-6 pt-4 border-t border-white/15">
+            <div id="desktop-controls-overview" class="glass-panel-glossy mb-6 p-4">
                 <div class="font-tactical text-sm font-bold uppercase text-slate-200 mb-3">COMPUTER CONTROLS</div>
                 <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-slate-300">
                     <div><span class="text-amber-300 font-bold">WASD</span> MOVE</div><div><span class="text-amber-300 font-bold">SHIFT</span> SPRINT</div>
@@ -567,7 +569,7 @@
                 </div>
             </div>
 
-            <div class="flex items-center justify-between pt-4 border-t border-white/15">
+            <div class="glass-panel-glossy flex items-center justify-between p-4">
                 <div>
                     <div class="font-tactical text-sm font-bold uppercase text-slate-200">SYNTHESIZED AUDIO SFX</div>
                     <div class="text-xs text-slate-400">Meteor crash, rapid-fire wiener pop, engine RPM, tire skid &amp; UI</div>
@@ -580,7 +582,7 @@
     </div>
 
     <div id="inventory-menu" class="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
-        <div class="glass-panel-amber w-full max-w-4xl p-0 overflow-hidden" style="max-height: 90vh;">
+        <div class="glass-panel-glossy-amber w-full max-w-4xl p-0 overflow-hidden" style="max-height: 90vh;">
             <div class="flex items-center justify-between border-b border-white/15 px-6 py-4">
                 <div>
                     <div class="text-[10px] font-tactical uppercase text-sky-400 font-bold">DUAL-HAND EQUIPMENT</div>
@@ -593,14 +595,14 @@
 
             <div class="grid grid-cols-1 lg:grid-cols-2 p-6 gap-6 overflow-y-auto overflow-x-hidden max-h-[calc(90vh-80px)] scrollbar-hide">
                 <!-- LEFT HAND / UTILITY -->
-                <div class="bg-black/40 border border-white/10 p-5 flex flex-col">
+                <div class="glass-panel-glossy p-5 flex flex-col">
                     <div class="flex items-center justify-between mb-4">
                         <span class="font-tactical text-xs font-bold uppercase text-sky-400">LEFT HAND &bull; UTILITY BAG [U]</span>
                         <span class="text-[10px] font-tactical text-slate-400">5 SLOTS</span>
                     </div>
                     <div id="inv-left-grid" class="grid grid-cols-5 gap-3 mb-5"></div>
-                    <div id="inv-left-inspector" class="border-t border-white/10 pt-4 min-h-[120px] flex-1"></div>
-                    <div class="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-white/10">
+                    <div id="inv-left-inspector" class="glass-panel-glossy border-t border-white/10 pt-4 min-h-[120px] flex-1"></div>
+                    <div class="glass-panel-glossy grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-white/10 p-4">
                         <button id="btn-inv-use" class="menu-btn-primary py-3 px-4 font-tactical text-sm font-bold uppercase cursor-pointer w-full">
                             USE / EQUIP [U]
                         </button>
@@ -611,13 +613,13 @@
                 </div>
 
                 <!-- RIGHT HAND / WEAPONS -->
-                <div class="bg-black/40 border border-white/10 p-5 flex flex-col">
+                <div class="glass-panel-glossy p-5 flex flex-col">
                     <div class="flex items-center justify-between mb-4">
                         <span class="font-tactical text-xs font-bold uppercase text-amber-400">RIGHT HAND &bull; COMBAT [LMB]</span>
                         <span class="text-[10px] font-tactical text-slate-400">CYCLE [Q]</span>
                     </div>
-                    <div id="inv-right-list" class="flex flex-col gap-2 flex-1 overflow-y-auto overflow-x-hidden pr-1 scrollbar-hide"></div>
-                    <div class="mt-4 pt-3 border-t border-white/10 text-[11px] text-slate-400">
+                    <div id="inv-right-list" class="glass-panel-glossy flex flex-col gap-2 flex-1 overflow-y-auto overflow-x-hidden pr-1 scrollbar-hide p-3"></div>
+                    <div class="glass-panel-glossy mt-4 pt-3 border-t border-white/10 text-[11px] text-slate-400 p-4">
                         Grab the rapid-fire Ballistic Hotdog Shooter inside Aura Hotdogs and refill sausages at the hotdog vat or Plaza Hotdog Cart!
                     </div>
                 </div>
@@ -626,7 +628,7 @@
     </div>
 
     <div id="map-modal" class="fixed inset-0 z-40 items-center justify-center bg-black/80 p-4">
-        <div class="glass-panel-amber w-full max-w-xl p-5 flex flex-col items-center">
+        <div class="glass-panel-glossy-amber w-full max-w-xl p-5 flex flex-col items-center">
             <div class="w-full flex items-center justify-between border-b border-white/15 pb-3 mb-4">
                 <div>
                     <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">SUNNYVALE &amp; REDROCK SURVEY</div>
@@ -636,18 +638,22 @@
                     CLOSE [M]
                 </button>
             </div>
-            <canvas id="fullmap-canvas" width="440" height="440" class="w-full max-w-[420px] aspect-square border border-white/20 bg-slate-950"></canvas>
-            <div class="flex flex-wrap justify-center gap-3.5 mt-3 text-[11px] font-tactical uppercase text-slate-300">
-                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span> PLAYER</span>
-                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 border border-amber-400 bg-red-500/70 inline-block"></span> HOTDOG STORE / WALK-IN</span>
-                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-slate-500 border border-amber-400/60 inline-block"></span> I-88 FREEWAY</span>
-                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-amber-600 inline-block"></span> REDROCK DESERT</span>
-                <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-rose-500 inline-block"></span> VEHICLE</span>
+            <div class="glass-panel-glossy w-full max-w-[420px] aspect-square p-2">
+                <canvas id="fullmap-canvas" width="440" height="440" class="w-full h-full"></canvas>
+            </div>
+            <div class="glass-panel-glossy w-full max-w-[420px] p-4 mt-3">
+                <div class="flex flex-wrap justify-center gap-3.5 text-[11px] font-tactical uppercase text-slate-300">
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span> PLAYER</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 border border-amber-400 bg-red-500/70 inline-block"></span> HOTDOG STORE / WALK-IN</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-slate-500 border border-amber-400/60 inline-block"></span> I-88 FREEWAY</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-amber-600 inline-block"></span> REDROCK DESERT</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-rose-500 inline-block"></span> VEHICLE</span>
+                </div>
             </div>
         </div>
     </div>
 
-    <div id="multiplayer-hud" class="fixed top-4 left-1/2 -translate-x-1/2 z-28 hidden px-3 py-1.5 glass-panel text-[10px] font-tactical font-bold uppercase text-slate-200 pointer-events-none"><span class="text-amber-400">ROOM</span> <span id="mp-room-label">----</span> &bull; <span id="mp-player-count">1 PLAYER</span></div>
+    <div id="multiplayer-hud" class="fixed top-4 left-1/2 -translate-x-1/2 z-28 hidden px-3 py-1.5 glass-panel-glossy text-[10px] font-tactical font-bold uppercase text-slate-200 pointer-events-none"><span class="text-amber-400">ROOM</span> <span id="mp-room-label">----</span> &bull; <span id="mp-player-count">1 PLAYER</span></div>
 
     <script type="module" src="js/main.js"></script>
     <script>
