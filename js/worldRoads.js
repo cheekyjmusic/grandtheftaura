@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   I88, ahRy, ahRz, aviationBeacons, mapShapes, terrainH
 } from './state.js';
-import { makeMat, worldRoot } from './engine.js';
+import { makeMat, worldRoot, procTextures } from './engine.js';
 import {
   UNIT_BOX, addRamp, addSolidBox, dist2, geo, groundMat, inst, makeBox,
   reserveFootprint, rngFor, signBoxMaterials
@@ -22,6 +22,13 @@ const asphalt = (rx, ry, hex = 0x313946) => cached(`as|${hex}|${rx}|${ry}`,
 const concrete = (rx, ry, hex = 0xd1d5db) => cached(`co|${hex}|${rx}|${ry}`,
   () => makeMat(hex, { texType: 'concrete', repeatX: rx, repeatY: ry, roughness: 0.88 }));
 const paint = (hex) => cached(`pt|${hex}`, () => new THREE.MeshBasicMaterial({ color: hex }));
+
+// Textured road line materials using new procedural textures
+const yellowLineMat = () => cached('yellow_line_tex',
+  () => makeMat(0xe8b400, { texType: 'road_line_yellow', repeatX: 1, repeatY: 1, roughness: 0.7, metalness: 0.1, transparent: true, opacity: 0.95 }));
+const whiteLineMat = () => cached('white_line_tex',
+  () => makeMat(0xe8eef4, { texType: 'road_line_white', repeatX: 1, repeatY: 1, roughness: 0.65, metalness: 0.05, transparent: true, opacity: 0.95 }));
+
 const steelMat = () => cached('steel',
   () => makeMat(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.18, flatShading: false }));
 const railMat = () => cached('rail',
@@ -59,8 +66,8 @@ function resolveY(spec, x, z, fallback = 0.18) {
 }
 
 function dashLine({ axis = 'z', from, to, step = 6, y = 0.05, at = 0, color = 0xfacc15,
-                    len = 2.5, wide = 0.26, thick = 0.09, skip = null }) {
-  const m = paint(color);
+                    len = 2.5, wide = 0.26, thick = 0.09, skip = null, useTexture = true }) {
+  const m = useTexture && color === 0xfacc15 ? yellowLineMat() : (useTexture && color === 0xf8fafc ? whiteLineMat() : paint(color));
   for (let t = from; t <= to + 1e-6; t += step) {
     if (skip && t > skip[0] - 2 && t < skip[1] + 2) continue;
     if (axis === 'z') inst(UNIT_BOX, m, at, y, t, wide, thick, len);
@@ -68,7 +75,7 @@ function dashLine({ axis = 'z', from, to, step = 6, y = 0.05, at = 0, color = 0x
   }
 }
 function zebraCross(z, cx, halfW, y, color = 0xf8fafc) {
-  const m = paint(color);
+  const m = color === 0xf8fafc ? whiteLineMat() : paint(color);
   for (let s = -halfW + 1; s <= halfW - 1; s += 2) inst(UNIT_BOX, m, cx + s, y, z, 1.2, 0.03, 5.0);
 }
 function mapRect(x, z, w, d, color = '#334155', border = '#475569') {
@@ -109,7 +116,8 @@ export function buildRoadGrid(row) {
       addKeepout(x, z, Math.max(w, d) * 0.5 + 1, 'road');
       if (row.map) mapRect(x, z, w, d, row.map[0], row.map[1]);
       if (dash) {
-        const pm = paint(dash.color ?? 0xfacc15);
+        const useTex = dash.useTexture !== false && (dash.color ?? 0xfacc15) === 0xfacc15;
+        const pm = useTex ? yellowLineMat() : paint(dash.color ?? 0xfacc15);
         for (let t = -dash.span; t <= dash.span; t += dash.step) {
           const p = a.c + t;
           if (other && other.at.some((o) => Math.abs(p - o) < 7.5)) continue;
@@ -123,7 +131,8 @@ export function buildRoadGrid(row) {
   run(row.ew, row.ns, false);
 
   if (cross && row.ns && row.ew) {
-    const cm = paint(cross.color ?? 0xf1f5f9);
+    const useTex = cross.useTexture !== false && (cross.color ?? 0xf1f5f9) === 0xf8fafc;
+    const cm = useTex ? whiteLineMat() : paint(cross.color ?? 0xf1f5f9);
     for (const ix of row.ns.at) for (const iz of row.ew.at) {
       for (let s = -4; s <= 4; s += 2) {
         inst(UNIT_BOX, cm, ix + s, cross.y, iz - cross.off, 0.85, 0.095, 2.1);
@@ -168,7 +177,8 @@ export function buildRoadRun(row) {
       to: row.dash.to ?? (d >= w ? z1 - 6 : x + w / 2 - 6),
       step: row.dash.step ?? 6, y: row.dash.y ?? top + 0.01,
       at: row.dash.axis === 'x' ? z : x,
-      color: row.dash.color ?? 0xfacc15, skip: row.gap
+      color: row.dash.color ?? 0xfacc15, skip: row.gap,
+      useTexture: row.dash.useTexture !== false
     });
   }
   for (const zz of row.zebra || []) zebraCross(zz, x, w / 2, top + 0.01);
@@ -244,7 +254,8 @@ export function buildRoadRibbon(row) {
   const mat = surfaceMat({ ...row, surface: row.surface || 'asphalt' }, halfW * 2, 40);
   ribbonMesh(g, pts, halfW, dy, mat, row.name || 'Scenic road', { uvScale: row.uvScale ?? 8 });
   if (row.center !== undefined) {
-    ribbonMesh(g, pts, 0.12, dy + 0.04, paint(row.center), 'Centre line');
+    const centerMat = row.center === 0xfacc15 ? yellowLineMat() : (row.center === 0xf8fafc ? whiteLineMat() : paint(row.center));
+    ribbonMesh(g, pts, 0.12, dy + 0.04, centerMat, 'Centre line');
   }
   addKeepoutPath(pts, halfW + 2.5, 'road', 2);
   for (let i = 0; i < pts.length; i += 24) {
@@ -320,7 +331,7 @@ export function buildRoadLoop(row) {
     m.material.side = THREE.DoubleSide;
     g.add(m);
   }
-  const dm = paint(0xfacc15);
+  const dm = yellowLineMat();
   for (let i = 0; i < pts.length - 1; i += 2) {
     const p = pts[i], { nx, nz, yaw } = normalAt(i);
     for (const off of [-0.28, 0.28]) {
@@ -407,7 +418,7 @@ export function buildFreeway(row) {
   const box = (w, h, d, m, x, y, z, cast = false) => makeBox(g, w, h, d, x, y, z, m, { cast, recv: true });
   const S = (x0, x1, y0, y1, z0, z1, tag, climb) => boxes.push(addSolidBox(x0, x1, y0, y1, z0, z1, tag, climb));
 
-  const yellow = paint(0xfacc15), white = paint(0xf8fafc), stud = paint(0xffb020);
+  const yellow = yellowLineMat(), white = whiteLineMat(), stud = paint(0xffb020);
   const markings = (z0, z1, yAt, angle = 0) => {
     const mid = (z0 + z1) / 2, len = z1 - z0, ym = yAt(mid), lift = 0.035;
     for (const off of [-0.3, 0.3]) inst(UNIT_BOX, yellow, X + off, ym + lift, mid, 0.22, 0.05, len - 0.4, angle);
@@ -649,7 +660,7 @@ export function buildRunway(row) {
   reserve(x, z, w, d);
   addKeepout(x, z, d / 2 + 2, 'runway');
 
-  const wm = paint(0xf8fafc), em = paint(0x38bdf8);
+  const wm = whiteLineMat(), em = paint(0x38bdf8);
   for (const tz of [z - d / 2 + 13, z + d / 2 - 13]) {
     for (let s = -8; s <= 8; s += 3.2) inst(UNIT_BOX, wm, x + s, y + 0.005, tz, 1.4, 0.09, 7.5);
   }
@@ -675,7 +686,7 @@ export function buildSpeedwayTrack(row) {
   const track = asphalt(6, 40, 0x1e293b);
   const kerb = concrete(18, 2, 0xd1d5db);
   const red = cached('spRed', () => makeMat(0xef4444, { roughness: 0.6 }));
-  const white = paint(0xf8fafc);
+  const white = whiteLineMat();
 
   const paved = (w, d, x, z, tag) => {
     makeBox(g, w, 0.08, d, x, 0.23, z, track, { recv: true });
@@ -735,6 +746,7 @@ export function buildSpeedwayPit(row) {
   const boxes = [];
   const kerb = concrete(18, 2, 0xd1d5db);
   const garage = cached('garage', () => makeMat(0x334155, { texType: 'corrugated', metalness: 0.7 }));
+  const pitWhite = whiteLineMat();
 
   makeBox(g, w, 0.08, d, x, 0.22, z, asphalt(30, 2), { recv: true });
   boxes.push(addSolidBox(x - w / 2, x + w / 2, 0.18, 0.26, z - d / 2, z + d / 2, 'pit_lane', true));
