@@ -429,29 +429,284 @@ export function buildTexture(type) {
   const ctx = c.getContext('2d');
 
   if (type === 'asphalt') {
-    ctx.fillStyle = '#1e2430';
+    // Base asphalt color - slightly warmer dark gray
+    ctx.fillStyle = '#1a1f26';
     ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 1200; i++) {
-      const v = 25 + Math.floor(Math.random() * 40);
-      const isGlint = Math.random() > 0.97;
-      ctx.fillStyle = isGlint ? '#d0d8e0' : `rgb(${v},${v + 3},${v + 8})`;
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, isGlint ? 1 : 2, isGlint ? 1 : 2);
-    }
-    for (let i = 0; i < 80; i++) {
-      const v = 45 + Math.floor(Math.random() * 25);
-      const size = 2 + Math.floor(Math.random() * 3);
-      ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+
+    // Aggregate noise - fine mineral texture
+    for (let i = 0; i < 2000; i++) {
+      const v = 22 + Math.floor(Math.random() * 35);
+      const variation = Math.random();
+      ctx.fillStyle = variation > 0.98
+        ? `rgba(${180 + Math.random() * 40},${180 + Math.random() * 40},${200 + Math.random() * 30},${0.15 + Math.random() * 0.1})` // occasional bright aggregate
+        : `rgb(${v},${v + 2},${v + 6})`;
+      const size = variation > 0.95 ? 2 : 1;
       ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
     }
-    ctx.strokeStyle = 'rgba(60,70,85,0.15)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i < 6; i++) {
-      const y = 15 + i * 20 + Math.random() * 8;
+
+    // Medium aggregate clusters
+    for (let i = 0; i < 120; i++) {
+      const v = 35 + Math.floor(Math.random() * 30);
+      const size = 2 + Math.floor(Math.random() * 3);
+      ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
+      const x = Math.random() * 128;
+      const y = Math.random() * 128;
+      ctx.fillRect(x, y, size, size);
+      // Cluster a few nearby
+      if (Math.random() > 0.7) {
+        ctx.fillRect(x + (Math.random() - 0.5) * 4, y + (Math.random() - 0.5) * 4, 1, 1);
+      }
+    }
+
+    // Subtle tire wear marks - long dark streaks
+    ctx.strokeStyle = 'rgba(10,12,15,0.18)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) {
+      const y = 20 + i * 28 + Math.random() * 12;
       ctx.beginPath();
       ctx.moveTo(0, y);
-      ctx.lineTo(128, y + (Math.random() - 0.5) * 4);
+      for (let x = 0; x <= 128; x += 8) {
+        ctx.lineTo(x, y + Math.sin(x * 0.15) * 1.5 + (Math.random() - 0.5) * 1.2);
+      }
       ctx.stroke();
     }
+
+    // Crack network - subtle branching cracks
+    ctx.strokeStyle = 'rgba(8,10,12,0.22)';
+    ctx.lineWidth = 0.7;
+    for (let i = 0; i < 8; i++) {
+      const startX = Math.random() * 128;
+      const startY = Math.random() * 128;
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      let cx = startX, cy = startY;
+      const segments = 3 + Math.floor(Math.random() * 5);
+      for (let s = 0; s < segments; s++) {
+        const angle = (Math.random() - 0.5) * Math.PI * 1.5;
+        const len = 4 + Math.random() * 12;
+        cx += Math.cos(angle) * len;
+        cy += Math.sin(angle) * len;
+        if (cx < 0 || cx > 128 || cy < 0 || cy > 128) break;
+        ctx.lineTo(cx, cy);
+        // Branch occasionally
+        if (Math.random() > 0.8 && s > 0) {
+          const bx = cx, by = cy;
+          const bang = angle + (Math.random() - 0.5) * Math.PI;
+          const blen = 3 + Math.random() * 8;
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + Math.cos(bang) * blen, by + Math.sin(bang) * blen);
+          ctx.moveTo(cx, cy);
+        }
+      }
+      ctx.stroke();
+    }
+
+    // Potholes - irregular dark patches with rough edges (subtle, 1-2 per texture)
+    const potholeCount = 1 + Math.floor(Math.random() * 2);
+    for (let p = 0; p < potholeCount; p++) {
+      const cx = 15 + Math.random() * 98;
+      const cy = 15 + Math.random() * 98;
+      const radius = 3 + Math.random() * 5;
+      const lobes = 5 + Math.floor(Math.random() * 4);
+
+      // Pothole interior - darker, desaturated
+      ctx.fillStyle = 'rgba(6,8,10,0.45)';
+      ctx.beginPath();
+      for (let l = 0; l <= lobes; l++) {
+        const angle = (l / lobes) * Math.PI * 2;
+        const r = radius * (0.6 + Math.random() * 0.4);
+        const x = cx + Math.cos(angle) * r;
+        const y = cy + Math.sin(angle) * r;
+        if (l === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Pothole rim - slightly lighter edge (aggregate exposure)
+      ctx.strokeStyle = 'rgba(35,40,50,0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let l = 0; l <= lobes; l++) {
+        const angle = (l / lobes) * Math.PI * 2;
+        const r = radius * (0.85 + Math.random() * 0.15);
+        const x = cx + Math.cos(angle) * r;
+        const y = cy + Math.sin(angle) * r;
+        if (l === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+
+      // Inner shadow/depth suggestion
+      ctx.fillStyle = 'rgba(4,5,6,0.25)';
+      ctx.beginPath();
+      for (let l = 0; l <= lobes; l++) {
+        const angle = (l / lobes) * Math.PI * 2;
+        const r = radius * (0.35 + Math.random() * 0.2);
+        const x = cx + Math.cos(angle) * r;
+        const y = cy + Math.sin(angle) * r;
+        if (l === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Oil/stain patches - very subtle dark irregular spots
+    for (let i = 0; i < 3; i++) {
+      const cx = Math.random() * 128;
+      const cy = Math.random() * 128;
+      const radius = 4 + Math.random() * 8;
+      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      gradient.addColorStop(0, 'rgba(8,10,12,0.18)');
+      gradient.addColorStop(0.5, 'rgba(8,10,12,0.08)');
+      gradient.addColorStop(1, 'rgba(8,10,12,0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, radius, radius * (0.5 + Math.random() * 0.5), Math.random() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Repair patches - rectangular lighter/darker areas
+    if (Math.random() > 0.7) {
+      const patchCount = 1 + Math.floor(Math.random() * 2);
+      for (let p = 0; p < patchCount; p++) {
+        const px = 10 + Math.random() * 108;
+        const py = 10 + Math.random() * 108;
+        const pw = 8 + Math.random() * 20;
+        const ph = 6 + Math.random() * 15;
+        const isLighter = Math.random() > 0.5;
+        ctx.fillStyle = isLighter ? 'rgba(45,50,60,0.25)' : 'rgba(12,15,18,0.3)';
+        ctx.fillRect(px, py, pw, ph);
+        // Patch border
+        ctx.strokeStyle = isLighter ? 'rgba(55,60,70,0.2)' : 'rgba(20,25,30,0.2)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px, py, pw, ph);
+      }
+    }
+
+  } else if (type === 'road_line_yellow') {
+    // Yellow road line with paint texture - worn, slightly rough edges
+    ctx.fillStyle = '#1a1f26';
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Base yellow paint
+    const yellowBase = '#e8b400';
+    ctx.fillStyle = yellowBase;
+    ctx.fillRect(10, 10, 108, 108);
+
+    // Paint texture - aggregate in paint
+    for (let i = 0; i < 300; i++) {
+      const v = 180 + Math.floor(Math.random() * 60);
+      const variation = Math.random();
+      ctx.fillStyle = variation > 0.95
+        ? `rgba(255,255,200,${0.3 + Math.random() * 0.3})` // reflective glass beads
+        : `rgb(${v},${Math.max(0, v - 40)},${Math.max(0, v - 120)})`;
+      ctx.fillRect(10 + Math.random() * 108, 10 + Math.random() * 108, 1, 1);
+    }
+
+    // Wear marks - tire erosion
+    ctx.strokeStyle = 'rgba(20,25,30,0.25)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 3; i++) {
+      const y = 25 + i * 35 + Math.random() * 10;
+      ctx.beginPath();
+      ctx.moveTo(15, y);
+      for (let x = 15; x <= 113; x += 6) {
+        ctx.lineTo(x, y + Math.sin(x * 0.2) * 1.2 + (Math.random() - 0.5) * 1);
+      }
+      ctx.stroke();
+    }
+
+    // Edge wear - paint chipping at edges
+    ctx.strokeStyle = 'rgba(26,31,38,0.4)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 20; i++) {
+      const x = 10 + Math.random() * 108;
+      const y = 10 + Math.random() * 108;
+      const len = 2 + Math.random() * 5;
+      const angle = Math.random() * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
+      ctx.stroke();
+    }
+
+    // Fading - subtle vertical gradient
+    const fadeGrad = ctx.createLinearGradient(0, 10, 0, 118);
+    fadeGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    fadeGrad.addColorStop(0.5, 'rgba(255,255,255,0.02)');
+    fadeGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = fadeGrad;
+    ctx.fillRect(10, 10, 108, 108);
+
+  } else if (type === 'road_line_white') {
+    // White road line with paint texture
+    ctx.fillStyle = '#1a1f26';
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Base white paint
+    ctx.fillStyle = '#e8eef4';
+    ctx.fillRect(10, 10, 108, 108);
+
+    // Paint texture - aggregate and glass beads
+    for (let i = 0; i < 400; i++) {
+      const variation = Math.random();
+      ctx.fillStyle = variation > 0.93
+        ? `rgba(255,255,255,${0.4 + Math.random() * 0.4})` // bright glass beads
+        : `rgba(${200 + Math.random() * 55},${200 + Math.random() * 55},${210 + Math.random() * 45},${0.3 + Math.random() * 0.4})`;
+      ctx.fillRect(10 + Math.random() * 108, 10 + Math.random() * 108, 1, 1);
+    }
+
+    // Wear marks
+    ctx.strokeStyle = 'rgba(20,25,30,0.2)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 3; i++) {
+      const y = 25 + i * 35 + Math.random() * 10;
+      ctx.beginPath();
+      ctx.moveTo(15, y);
+      for (let x = 15; x <= 113; x += 6) {
+        ctx.lineTo(x, y + Math.sin(x * 0.2) * 1.2 + (Math.random() - 0.5) * 1);
+      }
+      ctx.stroke();
+    }
+
+    // Edge wear
+    ctx.strokeStyle = 'rgba(26,31,38,0.35)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 15; i++) {
+      const x = 10 + Math.random() * 108;
+      const y = 10 + Math.random() * 108;
+      const len = 2 + Math.random() * 5;
+      const angle = Math.random() * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
+      ctx.stroke();
+    }
+
+    // Tire rubber deposits - dark streaks
+    ctx.strokeStyle = 'rgba(10,12,15,0.15)';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 2; i++) {
+      const y = 30 + i * 45 + Math.random() * 15;
+      ctx.beginPath();
+      ctx.moveTo(20, y);
+      for (let x = 20; x <= 108; x += 10) {
+        ctx.lineTo(x, y + (Math.random() - 0.5) * 2);
+      }
+      ctx.stroke();
+    }
+
+    // Fading
+    const fadeGrad = ctx.createLinearGradient(0, 10, 0, 118);
+    fadeGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    fadeGrad.addColorStop(0.5, 'rgba(0,0,0,0.03)');
+    fadeGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fadeGrad;
+    ctx.fillRect(10, 10, 108, 108);
+
   } else if (type === 'sidewalk') {
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(0, 0, 128, 128);
@@ -785,7 +1040,8 @@ const PROC_TEXTURE_TYPES = [
   'redrock', 'metallicflake', 'grass', 'siding', 'shingles', 'brick', 'wood',
   'tile', 'crosswalk', 'tactile', 'metal', 'kawara', 'hiwada', 'thatch', 'tatami',
   'shoji', 'plaster', 'earth', 'namako', 'stone', 'gravel', 'dirt', 'rubber',
-  'bamboo', 'roofing'
+  'bamboo', 'roofing',
+  'road_line_yellow', 'road_line_white'
 ];
 
 export const procTextures = {};
@@ -901,7 +1157,9 @@ export function makeMat(hex, opts = {}) {
       stone: 0.04,
       gravel: 0.03,
       rubber: 0.01,
-      bamboo: 0.02
+      bamboo: 0.02,
+      road_line_yellow: 0.02,
+      road_line_white: 0.02
     };
     trackMaterial(mat, opts, defaultBumpScales);
   }
