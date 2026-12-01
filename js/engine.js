@@ -586,6 +586,22 @@ export function buildTexture(type) {
       }
     }
 
+    // Subtle surface height variation suggestion (for normal map baking)
+    // Darker areas = lower, lighter = higher
+    for (let i = 0; i < 50; i++) {
+      const cx = Math.random() * 128;
+      const cy = Math.random() * 128;
+      const radius = 8 + Math.random() * 16;
+      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      const isBump = Math.random() > 0.5;
+      gradient.addColorStop(0, isBump ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
   } else if (type === 'road_line_yellow') {
     // Yellow road line with paint texture - worn, slightly rough edges
     ctx.fillStyle = '#1a1f26';
@@ -706,6 +722,162 @@ export function buildTexture(type) {
     fadeGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = fadeGrad;
     ctx.fillRect(10, 10, 108, 108);
+
+    // Subtle height variation for normal map
+    for (let i = 0; i < 20; i++) {
+      const cx = 10 + Math.random() * 108;
+      const cy = 10 + Math.random() * 108;
+      const radius = 4 + Math.random() * 8;
+      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      gradient.addColorStop(0, 'rgba(255,255,255,0.02)');
+      gradient.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gradient;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+  } else if (type === 'traffic_light') {
+    // Traffic light texture - vertical signal housing
+    ctx.fillStyle = '#1a1f26';
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Housing background
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(44, 4, 40, 120);
+
+    // Three signal lenses
+    const signals = [
+      { y: 14, color: '#ef4444', glow: '#fecaca' },   // Red
+      { y: 64, color: '#facc15', glow: '#fef08a' },   // Yellow
+      { y: 114, color: '#22c55e', glow: '#bbf7d0' }   // Green
+    ];
+
+    for (const s of signals) {
+      // Lens housing
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(64, s.y, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lens glass
+      const grad = ctx.createRadialGradient(64, s.y, 0, 64, s.y, 14);
+      grad.addColorStop(0, s.glow);
+      grad.addColorStop(0.5, s.color);
+      grad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(64, s.y, 12, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Lens reflection
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.beginPath();
+      ctx.arc(58, s.y - 4, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Housing bolts
+    ctx.fillStyle = '#334155';
+    for (const bx of [48, 80]) {
+      for (const by of [8, 120]) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Visor hoods
+    ctx.fillStyle = '#0f172a';
+    for (const s of signals) {
+      ctx.fillRect(44, s.y - 18, 40, 6);
+    }
+
+  } else if (type === 'stop_sign') {
+    // Stop sign texture - octagonal red sign with white text
+    ctx.fillStyle = '#1a1f26';
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Octagon shape
+    const cx = 64, cy = 64, r = 48;
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2 - Math.PI / 8;
+      const x = cx + Math.cos(angle) * r;
+      const y = cy + Math.sin(angle) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // White border
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2 - Math.PI / 8;
+      const x = cx + Math.cos(angle) * (r - 2);
+      const y = cy + Math.sin(angle) * (r - 2);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // Inner white border
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2 - Math.PI / 8;
+      const x = cx + Math.cos(angle) * (r - 8);
+      const y = cy + Math.sin(angle) * (r - 8);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    // "STOP" text
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 28px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('STOP', cx, cy + 2);
+
+    // Text stroke for readability
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 2;
+    ctx.strokeText('STOP', cx, cy + 2);
+
+    // Mounting bolt holes
+    ctx.fillStyle = '#1e293b';
+    for (const bx of [30, 98]) {
+      for (const by of [30, 98]) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Reflective strips on edges
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2 - Math.PI / 8;
+      const x1 = cx + Math.cos(angle) * (r - 4);
+      const y1 = cy + Math.sin(angle) * (r - 4);
+      const x2 = cx + Math.cos(angle) * (r - 10);
+      const y2 = cy + Math.sin(angle) * (r - 10);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x1, y2);
+      ctx.closePath();
+      ctx.fill();
+    }
 
   } else if (type === 'sidewalk') {
     ctx.fillStyle = '#cbd5e1';
@@ -1041,7 +1213,8 @@ const PROC_TEXTURE_TYPES = [
   'tile', 'crosswalk', 'tactile', 'metal', 'kawara', 'hiwada', 'thatch', 'tatami',
   'shoji', 'plaster', 'earth', 'namako', 'stone', 'gravel', 'dirt', 'rubber',
   'bamboo', 'roofing',
-  'road_line_yellow', 'road_line_white'
+  'road_line_yellow', 'road_line_white',
+  'traffic_light', 'stop_sign'
 ];
 
 export const procTextures = {};
@@ -1159,7 +1332,9 @@ export function makeMat(hex, opts = {}) {
       rubber: 0.01,
       bamboo: 0.02,
       road_line_yellow: 0.02,
-      road_line_white: 0.02
+      road_line_white: 0.02,
+      traffic_light: 0.01,
+      stop_sign: 0.015
     };
     trackMaterial(mat, opts, defaultBumpScales);
   }
