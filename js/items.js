@@ -1169,6 +1169,41 @@ export function fireBallisticWiener() {
   hooks.updateHUD();
 }
 
+export function throwGrenade(cookTime = 0) {
+  if ((gameState.grenadeAmmo || 0) <= 0) {
+    sfx.uiClick();
+    pushFeed('OUT OF GRENADES!', 'border-l-rose-500');
+    return;
+  }
+  gameState.grenadeAmmo--;
+  const w = RIGHT_WEAPONS.grenade;
+  sfx.throw();
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+  const muzzlePos = new THREE.Vector3();
+  if (gameState.thirdPerson || gameState.isAiming) {
+    muzzlePos.set(player.x, player.y + 1.48, player.z).addScaledVector(dir, 0.9);
+  } else {
+    hooks.getRightMountWorldPosition(muzzlePos);
+    muzzlePos.addScaledVector(dir, 0.45);
+  }
+  const gMesh = makeGrenadeMesh();
+  gMesh.position.copy(muzzlePos);
+  worldRoot.add(gMesh);
+  const baseSpeed = 18.0;
+  const vx = dir.x * baseSpeed;
+  const vy = dir.y * baseSpeed + 6.5;
+  const vz = dir.z * baseSpeed;
+  const fuseTime = Math.max(0.5, 4.0 - cookTime);
+  projectileWieners.push({
+    mesh: gMesh, kind: 'grenade',
+    x: muzzlePos.x, y: muzzlePos.y, z: muzzlePos.z,
+    vx, vy, vz, life: fuseTime, by: hooks.mpLocalId(),
+    fuse: fuseTime, cooked: cookTime > 0
+  });
+  hooks.mpWorldEvent({ t: 'wiener', kind: 'grenade', x: muzzlePos.x, y: muzzlePos.y, z: muzzlePos.z, vx, vy, vz, fuse: fuseTime });
+  hooks.updateHUD();
+}
+
 export function updateProjectileWieners(dt) {
   stepWeaponSystems(dt);
 
