@@ -1685,4 +1685,4 @@ export function applyLevelParams(data = levelData) {
   (p.vehicles.gearCapsMph || []).forEach((mph, i) => { if (i < GEAR_CAPS_MPH.length && Number.isFinite(mph)) GEAR_CAPS_MPH[i] = mph; });
 }
 
-Object.assign(hooks, { syncEquippedMeshes, applyPlayerDamage });
+Object.assign(hooks, { syncEquippedMeshes, applyPlayerDamage, triggerMeteorLanding, triggerCinematicRespawn });
