@@ -370,8 +370,9 @@ export const PLACEMENTS = [
       at: [x, z], y: 0.4, r: 1.45, mat: 'redrock' })),
   walk('rr/outpost', [254, 84], 10.4, 8.6, 0xfde68a, 0x9a3412, 'REDROCK DESERT OUTPOST'),
 
-  { id: 'rr/gas_station', prefab: 'gas_station', at: [80, 20], yaw: 0,
+   { id: 'rr/gas_station', prefab: 'gas_station', at: [228, 58], yaw: 0,
     name: 'AURA FUEL', martColor: 0xf5f0e1, roofColor: 0x9a3412, canopyColor: 0xdc2626, pumps: 2 },
+
 
   walk('fp/lodge', [-70, 139], 11, 9, 0x92400e, 0xf8fafc, 'FROSTPINE SKI LODGE',
     { baseY: 'maxTerrain+0.12', foundation: { w: 12.6, d: 10.6, h: 2.4 } }),

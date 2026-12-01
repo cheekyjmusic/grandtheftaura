@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { camera, scene, worldRoot } from './engine.js';
+import { camera, scene, skyGroup, worldRoot } from './engine.js';
 import {
   collidesHorizontally, computeSupportFloor, gameState, hooks, keys, player, pushFeed, waterZones
 } from './state.js';
@@ -26,12 +26,14 @@ export const swimState = {
   pitch: 0,
   strokePhase: 0,
   lastBodyId: null,
-  drownTick: 0
+  drownTick: 0,
+  drownWarned: false
 };
 
 let waterElapsed = 0;
 let savedSurfaceFog = null;
 let savedSurfaceBg = null;
+let savedSkyVisible = null;
 let underwaterActive = false;
 let forcedQuality = null;
 
@@ -40,6 +42,12 @@ const UNDERWATER_FOG_DENSITY = 0.046;
 
 const DEFAULT_SKY_COLOR = new THREE.Color(0x60a5fa);
 const DEFAULT_HORIZON_COLOR = new THREE.Color(0xbbe6fb);
+const _playerWakeVec = new THREE.Vector4(0, 0, 0, 0);
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
 
 function resolveGraphicsTier() {
   const raw =
@@ -76,25 +84,28 @@ export function setWaterQuality(tier) {
   }
 }
 
-export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0) {
+// 5-octave directional Stokes wave matching GPU vertex displacement
+export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 99.0) {
   if (scale <= 0.001) return 0;
-  const w1 = Math.sin(x * 0.14 + z * 0.09 + time * 1.85) * 0.14;
-  const w2 = Math.cos(x * 0.07 - z * 0.17 + time * 1.45) * 0.11;
-  const w3 = Math.sin((x + z) * 0.28 - time * 2.45) * 0.055;
-  const w4 = Math.cos(x * 0.42 - z * 0.36 + time * 3.10) * 0.025;
-  return (w1 + w2 + w3 + w4) * scale;
-}
+  const shoreAtten = depth < 0.85 ? smoothstep(0.0, 0.85, Math.max(0, depth)) : 1.0;
+  if (shoreAtten <= 0.0001) return 0;
 
-function distToSegment(px, pz, ax, az, bx, bz) {
-  const vx = bx - ax;
-  const vz = bz - az;
-  const wx = px - ax;
-  const wz = pz - az;
-  const lenSq = vx * vx + vz * vz;
-  const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, (wx * vx + wz * vz) / lenSq)) : 0;
-  const dx = px - (ax + t * vx);
-  const dz = pz - (az + t * vz);
-  return Math.hypot(dx, dz);
+  const s1 = Math.sin(x * 0.115 + z * 0.075 + time * 1.65);
+  const w1 = (s1 + 0.36 * s1 * s1 - 0.18) * 0.145;
+
+  const s2 = Math.sin(-x * 0.065 + z * 0.155 + time * 1.32);
+  const w2 = (s2 + 0.36 * s2 * s2 - 0.18) * 0.110;
+
+  const s3 = Math.sin(x * 0.21 - z * 0.18 - time * 2.15);
+  const w3 = (s3 + 0.32 * s3 * s3 - 0.16) * 0.058;
+
+  const s4 = Math.sin(x * 0.34 + z * 0.29 + time * 2.85);
+  const w4 = (s4 + 0.28 * s4 * s4 - 0.14) * 0.028;
+
+  const s5 = Math.sin(-x * 0.52 + z * 0.44 - time * 3.60);
+  const w5 = s5 * 0.013;
+
+  return (w1 + w2 + w3 + w4 + w5) * scale * shoreAtten;
 }
 
 const JAPAN_SHORE = { x0: 1060, x1: 1420, z0: 460, z1: 840 };
@@ -122,34 +133,64 @@ const OCEAN_SHORE_SEGMENTS = [
   [JAPAN_SHORE.x1, JAPAN_SHORE.z0, JAPAN_SHORE.x1, JAPAN_SHORE.z1, 0.155]
 ];
 
+const PRECOMPUTED_SHORE_SEGS = OCEAN_SHORE_SEGMENTS.map(([ax, az, bx, bz, topY]) => {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const lenSq = vx * vx + vz * vz;
+  return {
+    ax,
+    az,
+    vx,
+    vz,
+    invLenSq: lenSq > 1e-6 ? 1.0 / lenSq : 0,
+    topY
+  };
+});
+
 export function getOceanBedY(x, z) {
-  let minDist = 999;
+  let minDistSq = 999999;
   let weightedTopY = 0;
   let totalWeight = 0;
 
-  for (let i = 0; i < OCEAN_SHORE_SEGMENTS.length; i++) {
-    const seg = OCEAN_SHORE_SEGMENTS[i];
-    const d = distToSegment(x, z, seg[0], seg[1], seg[2], seg[3]);
-    if (d < minDist) {
-      minDist = d;
+  for (let i = 0; i < PRECOMPUTED_SHORE_SEGS.length; i++) {
+    const seg = PRECOMPUTED_SHORE_SEGS[i];
+    const wx = x - seg.ax;
+    const wz = z - seg.az;
+    const rawT = (wx * seg.vx + wz * seg.vz) * seg.invLenSq;
+    const t = rawT <= 0 ? 0 : rawT >= 1 ? 1 : rawT;
+    const dx = x - (seg.ax + t * seg.vx);
+    const dz = z - (seg.az + t * seg.vz);
+    const dSq = dx * dx + dz * dz;
+
+    if (dSq < minDistSq) {
+      minDistSq = dSq;
     }
-    if (d < 36.0) {
-      const w = 1.0 / (d * d + 0.25);
-      weightedTopY += seg[4] * w;
+    if (dSq < 1296.0) {
+      const w = 1.0 / (dSq + 0.25);
+      weightedTopY += seg.topY * w;
       totalWeight += w;
     }
   }
 
-  const shoreStartY = totalWeight > 0 ? weightedTopY / totalWeight : 0.155;
-  const clampedDist = Math.max(0, minDist);
-  const t = Math.min(1, clampedDist / 18.0);
-  const smooth = t * t * (3 - 2 * t);
+  let baseDepthY;
+  let smooth;
+  if (minDistSq >= 1296.0) {
+    baseDepthY = -6.80;
+    smooth = 1.0;
+  } else {
+    const shoreStartY = totalWeight > 0 ? weightedTopY / totalWeight : 0.155;
+    const minDist = Math.sqrt(Math.max(0, minDistSq));
+    const t = Math.min(1, minDist / 18.0);
+    smooth = t * t * (3 - 2 * t);
+    baseDepthY = THREE.MathUtils.lerp(shoreStartY, -6.80, smooth);
+  }
+
   const microUndulation =
     (Math.sin(x * 0.08) * Math.cos(z * 0.08) * 0.18 +
       Math.sin(x * 0.19 + z * 0.15) * 0.05) *
     smooth;
 
-  return THREE.MathUtils.lerp(shoreStartY, -6.80, smooth) + microUndulation;
+  return baseDepthY + microUndulation;
 }
 
 export function getWaterBodyAt(x, z) {
@@ -165,7 +206,9 @@ export function getWaterBodyAt(x, z) {
 export function getWaterHeightAt(x, z, time = waterElapsed) {
   const wb = getWaterBodyAt(x, z);
   if (!wb) return null;
-  return wb.surfaceY + sampleOceanWave(x, z, time, wb.waveScale);
+  const bed = wb.bedFn ? wb.bedFn(x, z) : wb.bedY;
+  const stillDepth = Math.max(0, wb.surfaceY - bed);
+  return wb.surfaceY + sampleOceanWave(x, z, time, wb.waveScale, stillDepth);
 }
 
 export function getWaterBedAt(x, z) {
@@ -177,8 +220,9 @@ export function getWaterBedAt(x, z) {
 export function getWaterDepthAt(x, z, time = waterElapsed) {
   const wb = getWaterBodyAt(x, z);
   if (!wb) return 0;
-  const surf = wb.surfaceY + sampleOceanWave(x, z, time, wb.waveScale);
   const bed = wb.bedFn ? wb.bedFn(x, z) : wb.bedY;
+  const stillDepth = Math.max(0, wb.surfaceY - bed);
+  const surf = wb.surfaceY + sampleOceanWave(x, z, time, wb.waveScale, stillDepth);
   return Math.max(0, surf - bed);
 }
 
@@ -197,10 +241,10 @@ function createOceanWaterMaterial({
 } = {}) {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.12,
-    metalness: 0.18,
+    roughness: 0.10,
+    metalness: 0.16,
     transparent: true,
-    opacity: 0.90,
+    opacity: 0.92,
     side: THREE.DoubleSide,
     depthWrite: false
   });
@@ -213,11 +257,12 @@ function createOceanWaterMaterial({
     uDeepColor: { value: new THREE.Color(deepColor) },
     uFoamColor: { value: new THREE.Color(foamColor) },
     uSkyColor: { value: DEFAULT_SKY_COLOR.clone() },
-    uHorizonColor: { value: DEFAULT_HORIZON_COLOR.clone() }
+    uHorizonColor: { value: DEFAULT_HORIZON_COLOR.clone() },
+    uPlayerWake: { value: _playerWakeVec.clone() }
   };
   waterShaderUniforms.push(uniforms);
 
-  mat.customProgramCacheKey = () => 'aura-ocean-water-v2';
+  mat.customProgramCacheKey = () => 'aura-ocean-water-v3';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
 
@@ -229,41 +274,70 @@ function createOceanWaterMaterial({
         uniform float uWaveScale;
         attribute float aDepth;
         varying float vDepth;
+        varying float vShoreAtten;
         varying float vWaveCrest;
         varying vec3 vWorldPosW;
+        varying vec3 vWorldMacroNormal;
         varying vec3 vToCam;
 
-        float evalOceanMacroWave(vec2 p, float t, float s) {
-          if (s <= 0.001) return 0.0;
-          float w1 = sin(p.x * 0.14 + p.y * 0.09 + t * 1.85) * 0.14;
-          float w2 = cos(p.x * 0.07 - p.y * 0.17 + t * 1.45) * 0.11;
-          float w3 = sin((p.x + p.y) * 0.28 - t * 2.45) * 0.055;
-          float w4 = cos(p.x * 0.42 - p.y * 0.36 + t * 3.10) * 0.025;
-          return (w1 + w2 + w3 + w4) * s;
+        // Returns vec3(dh/dx, height, dh/dz) in a single pass
+        vec3 evalOceanWaveAndGrad(vec2 p, float t, float s) {
+          if (s <= 0.001) return vec3(0.0);
+          float h = 0.0;
+          vec2 g = vec2(0.0);
+
+          float ph1 = p.x * 0.115 + p.y * 0.075 + t * 1.65;
+          float s1 = sin(ph1);
+          float c1 = cos(ph1);
+          h += (s1 + 0.36 * s1 * s1 - 0.18) * 0.145;
+          g += vec2(0.115, 0.075) * (c1 * (1.0 + 0.72 * s1) * 0.145);
+
+          float ph2 = -p.x * 0.065 + p.y * 0.155 + t * 1.32;
+          float s2 = sin(ph2);
+          float c2 = cos(ph2);
+          h += (s2 + 0.36 * s2 * s2 - 0.18) * 0.110;
+          g += vec2(-0.065, 0.155) * (c2 * (1.0 + 0.72 * s2) * 0.110);
+
+          float ph3 = p.x * 0.21 - p.y * 0.18 - t * 2.15;
+          float s3 = sin(ph3);
+          float c3 = cos(ph3);
+          h += (s3 + 0.32 * s3 * s3 - 0.16) * 0.058;
+          g += vec2(0.21, -0.18) * (c3 * (1.0 + 0.64 * s3) * 0.058);
+
+          float ph4 = p.x * 0.34 + p.y * 0.29 + t * 2.85;
+          float s4 = sin(ph4);
+          float c4 = cos(ph4);
+          h += (s4 + 0.28 * s4 * s4 - 0.14) * 0.028;
+          g += vec2(0.34, 0.29) * (c4 * (1.0 + 0.56 * s4) * 0.028);
+
+          float ph5 = -p.x * 0.52 + p.y * 0.44 - t * 3.60;
+          float s5 = sin(ph5);
+          float c5 = cos(ph5);
+          h += s5 * 0.013;
+          g += vec2(-0.52, 0.44) * (c5 * 0.013);
+
+          return vec3(g.x * s, h * s, g.y * s);
         }`
       )
       .replace(
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
         vec4 wpN = modelMatrix * vec4(position, 1.0);
-        float shoreAttenN = smoothstep(0.0, 0.80, aDepth);
-        float epsW = 0.35;
-        float hC = evalOceanMacroWave(wpN.xz, uTime, uWaveScale) * shoreAttenN;
-        float hX = evalOceanMacroWave(wpN.xz + vec2(epsW, 0.0), uTime, uWaveScale) * shoreAttenN;
-        float hZ = evalOceanMacroWave(wpN.xz + vec2(0.0, epsW), uTime, uWaveScale) * shoreAttenN;
-        objectNormal = normalize(vec3(-(hX - hC) / epsW, 1.0, -(hZ - hC) / epsW));`
+        float shoreAtten = smoothstep(0.0, 0.85, aDepth);
+        vec3 waveData = evalOceanWaveAndGrad(wpN.xz, uTime, uWaveScale) * shoreAtten;
+        float waveDispY = waveData.y;
+        objectNormal = normalize(vec3(-waveData.x, 1.0, -waveData.z));`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vec4 wpV = modelMatrix * vec4(transformed, 1.0);
-        float shoreAttenV = smoothstep(0.0, 0.80, aDepth);
-        float wDisp = evalOceanMacroWave(wpV.xz, uTime, uWaveScale) * shoreAttenV;
-        transformed.y += wDisp;
+        transformed.y += waveDispY;
         vec4 finalWorldW = modelMatrix * vec4(transformed, 1.0);
         vDepth = aDepth;
-        vWaveCrest = wDisp;
+        vShoreAtten = shoreAtten;
+        vWaveCrest = waveDispY;
         vWorldPosW = finalWorldW.xyz;
+        vWorldMacroNormal = normalize(mat3(modelMatrix) * objectNormal);
         vToCam = cameraPosition - finalWorldW.xyz;`
       );
 
@@ -279,33 +353,35 @@ function createOceanWaterMaterial({
         uniform vec3 uFoamColor;
         uniform vec3 uSkyColor;
         uniform vec3 uHorizonColor;
+        uniform vec4 uPlayerWake;
         varying float vDepth;
+        varying float vShoreAtten;
         varying float vWaveCrest;
         varying vec3 vWorldPosW;
+        varying vec3 vWorldMacroNormal;
         varying vec3 vToCam;
 
         vec2 evalCapillaryGrad(vec2 p, float t, float strength, float q) {
           if (strength <= 0.001) return vec2(0.0);
           vec2 g = vec2(0.0);
 
-          float ph1 = p.x * 1.15 + p.y * 0.82 + t * 2.25;
-          float c1 = cos(ph1) * 0.045;
-          g += vec2(1.15, 0.82) * c1;
+          float ph1 = p.x * 1.18 + p.y * 0.84 + t * 2.35;
+          g += vec2(1.18, 0.84) * (cos(ph1) * 0.048);
 
           if (q > 0.5) {
-            float ph2 = -p.x * 0.92 + p.y * 1.48 - t * 1.95;
-            float c2 = cos(ph2) * 0.038;
-            g += vec2(-0.92, 1.48) * c2;
+            float ph2 = -p.x * 0.94 + p.y * 1.52 - t * 2.05;
+            g += vec2(-0.94, 1.52) * (cos(ph2) * 0.040);
+
+            float ph3 = p.x * 2.45 - p.y * 1.95 + t * 3.15;
+            g += vec2(2.45, -1.95) * (cos(ph3) * 0.024);
           }
 
           if (q > 1.5) {
-            float ph3 = p.x * 2.75 - p.y * 2.15 + t * 3.40;
-            float c3 = cos(ph3) * 0.022;
-            g += vec2(2.75, -2.15) * c3;
+            float ph4 = p.x * 4.15 + p.y * 3.65 - t * 4.25;
+            g += vec2(4.15, 3.65) * (cos(ph4) * 0.015);
 
-            float ph4 = p.x * 4.30 + p.y * 3.85 - t * 4.15;
-            float c4 = cos(ph4) * 0.013;
-            g += vec2(4.30, 3.85) * c4;
+            float ph5 = -p.x * 6.40 + p.y * 5.80 + t * 5.10;
+            g += vec2(-6.40, 5.80) * (cos(ph5) * 0.009);
           }
 
           return g * strength;
@@ -315,54 +391,83 @@ function createOceanWaterMaterial({
         '#include <color_fragment>',
         `#include <color_fragment>
         float viewDistC = length(vToCam);
-        float detailFadeC = smoothstep(220.0, 20.0, viewDistC);
+        float detailFadeC = smoothstep(230.0, 18.0, viewDistC);
 
-        vec2 uvA = vWorldPosW.xz * 0.24 + vec2(uTime * 0.09, uTime * 0.06);
-        vec2 uvB = vWorldPosW.xz * 0.41 - vec2(uTime * 0.07, -uTime * 0.10);
-        float rippleA = sin(uvA.x * 6.2831 + sin(uvA.y * 4.6)) * 0.5 + 0.5;
-        float rippleB = cos(uvB.y * 6.2831 + cos(uvB.x * 4.6)) * 0.5 + 0.5;
-        float shimmer = pow(rippleA * rippleB, 1.55) * detailFadeC;
+        // Refracted dual-layer caustics in shallow water
+        vec2 uvA = vWorldPosW.xz * 0.28 + vec2(uTime * 0.095, uTime * 0.065);
+        vec2 uvB = vWorldPosW.xz * 0.46 - vec2(uTime * 0.075, -uTime * 0.105);
+        float cWebA = 1.0 - abs(sin(uvA.x * 5.2 + sin(uvA.y * 4.3)));
+        float cWebB = 1.0 - abs(cos(uvB.y * 5.2 + cos(uvB.x * 4.3)));
+        float shimmer = pow(max(cWebA * cWebB, 0.0), 2.4) * detailFadeC;
 
-        vec3 warmSandTint = mix(vec3(0.76, 0.85, 0.78), uShallowColor, 0.55);
-        float shoreBlend = smoothstep(0.02, 0.55, vDepth);
-        float deepBlend = smoothstep(0.45, 4.60, vDepth);
+        // Beer-Lambert exponential depth absorption
+        vec3 warmSandTint = mix(vec3(0.82, 0.86, 0.76), uShallowColor, 0.48);
+        float shoreBlend = smoothstep(0.015, 0.48, vDepth);
+        float beerFactor = 1.0 - exp(-max(vDepth - 0.15, 0.0) * 0.62);
         vec3 baseWater = mix(warmSandTint, uShallowColor, shoreBlend);
-        baseWater = mix(baseWater, uDeepColor, deepBlend);
+        baseWater = mix(baseWater, uDeepColor, clamp(beerFactor, 0.0, 1.0));
 
-        float causticWeight = (1.0 - smoothstep(0.6, 4.8, vDepth)) * (0.45 + 0.55 * step(0.5, uQuality));
-        baseWater += vec3(0.11, 0.21, 0.25) * shimmer * causticWeight;
+        float causticWeight = (1.0 - smoothstep(0.45, 4.6, vDepth)) * (0.45 + 0.55 * step(0.5, uQuality));
+        baseWater += vec3(0.14, 0.25, 0.28) * shimmer * causticWeight;
 
-        baseWater *= 1.0 + clamp(vWaveCrest * 0.45, -0.10, 0.14);
+        // Subtle crest brightening and trough shading
+        baseWater *= 1.0 + clamp(vWaveCrest * 0.42, -0.09, 0.14);
 
-        float foamNoise = sin(vWorldPosW.x * 0.55 + uTime * 1.4) * cos(vWorldPosW.z * 0.55 - uTime * 1.1) * 0.5 + 0.5;
-        float surfWave1 = sin(vDepth * 11.5 - uTime * 3.0 + foamNoise * 2.2) * 0.5 + 0.5;
-        float surfWave2 = sin(vDepth * 19.0 - uTime * 4.2 - foamNoise * 1.8) * 0.5 + 0.5;
-        float shoreMask = 1.0 - smoothstep(0.02, 1.15, vDepth);
-        float edgeLap = 1.0 - smoothstep(0.0, 0.22, vDepth);
-        float surfPattern = mix(surfWave1, surfWave1 * 0.65 + surfWave2 * 0.45, step(0.5, uQuality));
+        // Cellular domain-warped shoreline surf & crest whitecaps
+        vec2 fUv = vWorldPosW.xz;
+        float warp = sin(fUv.x * 0.42 + uTime * 1.1) * cos(fUv.y * 0.42 - uTime * 0.9);
+        float cell1 = sin((fUv.x + warp * 1.4) * 1.35 + uTime * 1.6) * cos((fUv.y - warp * 1.4) * 1.35 - uTime * 1.3) * 0.5 + 0.5;
+        float cell2 = sin(fUv.x * 2.9 - uTime * 2.2) * cos(fUv.y * 2.9 + uTime * 1.9) * 0.5 + 0.5;
+        float lacePattern = mix(cell1, cell1 * 0.65 + cell2 * 0.45, step(0.5, uQuality));
+
+        float swashPhase = sin(uTime * 2.2 + warp * 1.2) * 0.06;
+        float effDepth = max(0.0, vDepth + swashPhase);
+        float surfWave1 = sin(effDepth * 12.0 - uTime * 3.1 + warp * 2.0) * 0.5 + 0.5;
+        float shoreMask = 1.0 - smoothstep(0.02, 1.25, effDepth);
+        float edgeLap = 1.0 - smoothstep(0.0, 0.18, effDepth);
         float shoreFoam = clamp(
-          shoreMask * smoothstep(0.46, 0.90, surfPattern + shoreMask * 0.34) + edgeLap * 0.55,
+          shoreMask * smoothstep(0.42, 0.88, surfWave1 * 0.65 + lacePattern * 0.55 + shoreMask * 0.30) + edgeLap * 0.62,
           0.0,
           1.0
         );
 
-        float crestFoam = smoothstep(0.13, 0.28, vWaveCrest) * smoothstep(0.5, 2.0, vDepth) * (0.35 + 0.20 * foamNoise);
-        float totalFoam = clamp(shoreFoam * 0.88 + crestFoam, 0.0, 1.0);
+        float crestFoam = smoothstep(0.14, 0.30, vWaveCrest) * smoothstep(0.6, 2.2, vDepth) * smoothstep(0.32, 0.85, lacePattern);
 
+        // Player swimming/wading wake ring foam
+        float wakeFoam = 0.0;
+        if (uPlayerWake.z > 0.01) {
+          float pDist = length(vWorldPosW.xz - uPlayerWake.xy);
+          if (pDist < 7.5) {
+            float ringEnv = exp(-pDist * 0.55) * smoothstep(0.12, 0.55, pDist);
+            float rings = sin(pDist * 6.5 - uTime * 7.5) * 0.5 + 0.5;
+            wakeFoam = ringEnv * pow(rings, 2.0) * uPlayerWake.z * 0.72;
+          }
+        }
+
+        float totalFoam = clamp(shoreFoam * 0.90 + crestFoam + wakeFoam, 0.0, 1.0);
         diffuseColor.rgb = mix(baseWater, uFoamColor, totalFoam);
 
-        float edgeAlpha = smoothstep(0.005, 0.28, vDepth);
-        float depthAlpha = mix(0.52, 0.93, smoothstep(0.05, 2.8, vDepth));
-        diffuseColor.a = max(depthAlpha, totalFoam * 0.94) * edgeAlpha;`
+        float edgeAlpha = smoothstep(0.004, 0.24, effDepth);
+        float depthAlpha = mix(0.48, 0.94, 1.0 - exp(-max(effDepth, 0.0) * 1.15));
+        diffuseColor.a = max(depthAlpha, totalFoam * 0.95) * edgeAlpha;`
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         float viewDistN = length(vToCam);
-        float detailFadeN = smoothstep(240.0, 16.0, viewDistN);
-        float shoreFadeN = smoothstep(0.02, 0.55, vDepth);
-        float capStrength = clamp(uWaveScale, 0.25, 1.25) * detailFadeN * shoreFadeN;
+        float detailFadeN = smoothstep(240.0, 14.0, viewDistN);
+        float capStrength = clamp(uWaveScale, 0.25, 1.25) * detailFadeN * (0.25 + 0.75 * vShoreAtten);
         vec2 capGrad = evalCapillaryGrad(vWorldPosW.xz, uTime, capStrength, uQuality);
+
+        if (uPlayerWake.z > 0.01) {
+          vec2 toP = vWorldPosW.xz - uPlayerWake.xy;
+          float pDistN = length(toP);
+          if (pDistN > 0.08 && pDistN < 7.5) {
+            float wSlope = cos(pDistN * 6.5 - uTime * 7.5) * exp(-pDistN * 0.55) * uPlayerWake.z * 0.14;
+            capGrad += (toP / pDistN) * wSlope;
+          }
+        }
+
         vec3 viewPerturb = (viewMatrix * vec4(-capGrad.x, 0.0, -capGrad.y, 0.0)).xyz;
         normal = normalize(normal + viewPerturb);`
       )
@@ -371,31 +476,47 @@ function createOceanWaterMaterial({
         `
         vec3 V_w = normalize(vToCam);
         float viewDistO = length(vToCam);
-        float detailFadeO = smoothstep(240.0, 16.0, viewDistO);
-        float shoreFadeO = smoothstep(0.02, 0.55, vDepth);
-        vec2 capGradO = evalCapillaryGrad(vWorldPosW.xz, uTime, clamp(uWaveScale, 0.25, 1.25) * detailFadeO * shoreFadeO, uQuality);
-        vec3 worldMacroN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
-        vec3 wNorm = normalize(vec3(worldMacroN.x - capGradO.x * 0.55, max(0.35, worldMacroN.y), worldMacroN.z - capGradO.y * 0.55));
+        float faceSign = gl_FrontFacing ? 1.0 : -1.0;
+        vec3 macroN = normalize(vWorldMacroNormal) * faceSign;
+        vec3 wNorm = normalize(vec3(
+          macroN.x - capGrad.x * 0.55 * faceSign,
+          macroN.y,
+          macroN.z - capGrad.y * 0.55 * faceSign
+        ));
 
         float NdotV = max(dot(wNorm, V_w), 0.0);
-        float fresnel = 0.025 + 0.975 * pow(max(1.0 - NdotV, 0.0), 4.5);
-        vec3 R_w = reflect(-V_w, wNorm);
-        float reflUp = clamp(R_w.y, 0.0, 1.0);
-        vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(max(reflUp, 0.0), 0.58));
-
+        float fresnel = 0.025 + 0.975 * pow(max(1.0 - NdotV, 0.0), 4.6);
         vec3 sunDir = normalize(vec3(0.44, 0.66, -0.61));
-        float RdotL = max(dot(R_w, sunDir), 0.0);
-        float specTight = pow(max(RdotL, 0.0), mix(140.0, 320.0, step(1.5, uQuality))) * mix(1.1, 1.85, step(1.5, uQuality));
-        float specBroad = pow(max(RdotL, 0.0), 34.0) * 0.22;
-        vec3 sunGlint = vec3(1.0, 0.97, 0.90) * (specTight + specBroad);
 
-        float sssTerm = pow(max(clamp(dot(V_w, -sunDir + wNorm * 0.55), 0.0, 1.0), 0.0), 4.0);
-        float crestMask = smoothstep(-0.02, 0.22, vWaveCrest) * smoothstep(0.25, 2.2, vDepth);
-        vec3 sssGlow = vec3(0.08, 0.78, 0.74) * sssTerm * crestMask * 0.52 * step(0.5, uQuality);
+        if (gl_FrontFacing) {
+          vec3 R_w = reflect(-V_w, wNorm);
+          float reflUp = clamp(R_w.y, 0.0, 1.0);
+          vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(max(reflUp, 0.0), 0.55));
 
-        float reflStrength = fresnel * mix(0.48, 0.72, step(1.5, uQuality)) * smoothstep(0.02, 0.45, vDepth);
-        outgoingLight = mix(outgoingLight, skyRefl, reflStrength);
-        outgoingLight += sssGlow + sunGlint;
+          float RdotL = max(dot(R_w, sunDir), 0.0);
+          float specTight = pow(max(RdotL, 0.0), mix(160.0, 360.0, step(1.5, uQuality))) * mix(1.2, 2.0, step(1.5, uQuality));
+          float specBroad = pow(max(RdotL, 0.0), 32.0) * 0.24;
+          vec3 sunGlint = vec3(1.0, 0.97, 0.90) * (specTight + specBroad);
+
+          // Wave-crest subsurface scattering (emerald-turquoise backlit glow)
+          float sssTerm = pow(max(clamp(dot(V_w, -sunDir + wNorm * 0.58), 0.0, 1.0), 0.0), 3.6);
+          float crestMask = smoothstep(-0.01, 0.22, vWaveCrest) * smoothstep(0.25, 2.2, vDepth);
+          vec3 sssGlow = vec3(0.06, 0.84, 0.78) * sssTerm * crestMask * 0.58 * step(0.5, uQuality);
+
+          float reflStrength = fresnel * mix(0.50, 0.76, step(1.5, uQuality)) * smoothstep(0.02, 0.42, vDepth);
+          outgoingLight = mix(outgoingLight, skyRefl, reflStrength);
+          outgoingLight += sssGlow + sunGlint;
+
+          // Smooth distant horizon atmospheric blend
+          float horizonHaze = smoothstep(220.0, 680.0, viewDistO);
+          outgoingLight = mix(outgoingLight, uHorizonColor, horizonHaze * 0.78);
+        } else {
+          // Underwater Snell's window & internal reflection when looking up from below
+          float snellWindow = smoothstep(0.32, 0.78, NdotV);
+          vec3 underwaterTint = vec3(0.03, 0.26, 0.38);
+          vec3 snellSky = mix(uShallowColor, uSkyColor, 0.55) * 1.15;
+          outgoingLight = mix(underwaterTint, snellSky, snellWindow * 0.72);
+        }
 
         // Sanitize NaN/Inf and clamp HDR spikes before output
         vec3 col = outgoingLight.rgb;
@@ -498,7 +619,7 @@ function createSeabedMaterial() {
   };
   seabedShaderUniforms.push(uniforms);
 
-  mat.customProgramCacheKey = () => 'aura-ocean-seabed-v1';
+  mat.customProgramCacheKey = () => 'aura-ocean-seabed-v2';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
 
@@ -525,18 +646,18 @@ function createSeabedMaterial() {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        float sandRipple = sin(vBedWorldPos.x * 1.6 + sin(vBedWorldPos.z * 0.7) * 1.5) * 0.035;
+        float sandRipple = sin(vBedWorldPos.x * 1.7 + sin(vBedWorldPos.z * 0.75) * 1.6) * 0.04;
         diffuseColor.rgb *= 1.0 + sandRipple;
 
-        if (uQuality > 0.5 && vBedWorldPos.y < 0.14) {
+        if (uQuality > 0.5 && vBedWorldPos.y < 0.16) {
           float depthSub = max(0.0, 0.20 - vBedWorldPos.y);
-          float causticFade = smoothstep(0.02, 0.45, depthSub) * (1.0 - smoothstep(2.2, 6.2, depthSub));
-          vec2 cUv1 = vBedWorldPos.xz * 0.34 + vec2(uTime * 0.11, uTime * 0.07);
-          vec2 cUv2 = vBedWorldPos.xz * 0.52 - vec2(uTime * 0.08, -uTime * 0.12);
-          float cA = abs(sin(cUv1.x * 4.5 + cos(cUv1.y * 4.0)));
-          float cB = abs(cos(cUv2.y * 4.5 + sin(cUv2.x * 4.0)));
-          float causticNet = pow(1.0 - min(cA, cB), 4.0);
-          diffuseColor.rgb += vec3(0.20, 0.34, 0.36) * causticNet * causticFade;
+          float causticFade = smoothstep(0.02, 0.42, depthSub) * (1.0 - smoothstep(2.4, 6.4, depthSub));
+          vec2 cUv1 = vBedWorldPos.xz * 0.36 + vec2(uTime * 0.11, uTime * 0.075);
+          vec2 cUv2 = vBedWorldPos.xz * 0.54 - vec2(uTime * 0.085, -uTime * 0.12);
+          float cA = abs(sin(cUv1.x * 4.6 + cos(cUv1.y * 4.1)));
+          float cB = abs(cos(cUv2.y * 4.6 + sin(cUv2.x * 4.1)));
+          float causticNet = pow(max(1.0 - min(cA, cB), 0.0), 4.2);
+          diffuseColor.rgb += vec3(0.22, 0.36, 0.38) * causticNet * causticFade;
         }`
       );
   };
@@ -617,36 +738,65 @@ export function registerFloatingProp(object, x, z, baseOffset = 0, pitchScale = 
   floatingProps.push({ object, x, z, baseOffset, pitchScale });
 }
 
-function updateUnderwaterAtmosphere(dt, elapsed) {
-  const camWaterY = getWaterHeightAt(camera.position.x, camera.position.z, elapsed);
-  const cameraUnderwater = camWaterY !== null && camera.position.y < camWaterY - 0.04;
-
-  if (cameraUnderwater && !underwaterActive) {
-    underwaterActive = true;
+function setUnderwaterFogState(active) {
+  if (active) {
     if (scene.fog) {
-      savedSurfaceFog = {
-        color: scene.fog.color.clone(),
-        density: scene.fog.density
-      };
+      if (!savedSurfaceFog) {
+        savedSurfaceFog = {
+          color: scene.fog.color.clone(),
+          density: scene.fog.density,
+          near: scene.fog.near,
+          far: scene.fog.far
+        };
+      }
       scene.fog.color.copy(UNDERWATER_FOG_COLOR);
-      scene.fog.density = UNDERWATER_FOG_DENSITY;
+      if ('density' in scene.fog) scene.fog.density = UNDERWATER_FOG_DENSITY;
+      if ('near' in scene.fog) scene.fog.near = 1.5;
+      if ('far' in scene.fog) scene.fog.far = 42.0;
     }
     if (scene.background && scene.background.isColor) {
-      savedSurfaceBg = scene.background.clone();
+      if (!savedSurfaceBg) savedSurfaceBg = scene.background.clone();
       scene.background.copy(UNDERWATER_FOG_COLOR);
     }
-  } else if (!cameraUnderwater && underwaterActive) {
-    underwaterActive = false;
+    if (skyGroup && savedSkyVisible === null) {
+      savedSkyVisible = skyGroup.visible;
+      skyGroup.visible = false;
+    }
+  } else {
     if (scene.fog && savedSurfaceFog) {
       scene.fog.color.copy(savedSurfaceFog.color);
-      scene.fog.density = savedSurfaceFog.density;
+      if ('density' in scene.fog && savedSurfaceFog.density !== undefined) {
+        scene.fog.density = savedSurfaceFog.density;
+      }
+      if ('near' in scene.fog && savedSurfaceFog.near !== undefined) {
+        scene.fog.near = savedSurfaceFog.near;
+      }
+      if ('far' in scene.fog && savedSurfaceFog.far !== undefined) {
+        scene.fog.far = savedSurfaceFog.far;
+      }
     }
     if (scene.background && scene.background.isColor && savedSurfaceBg) {
       scene.background.copy(savedSurfaceBg);
     }
-  } else if (cameraUnderwater && scene.fog) {
-    scene.fog.color.copy(UNDERWATER_FOG_COLOR);
-    scene.fog.density = UNDERWATER_FOG_DENSITY;
+    if (skyGroup && savedSkyVisible !== null) {
+      skyGroup.visible = savedSkyVisible;
+    }
+    savedSurfaceFog = null;
+    savedSurfaceBg = null;
+    savedSkyVisible = null;
+  }
+}
+
+function updateUnderwaterAtmosphere(dt, elapsed) {
+  const camWaterY = getWaterHeightAt(camera.position.x, camera.position.z, elapsed);
+  const cameraUnderwater = camWaterY !== null && camera.position.y < camWaterY - 0.04;
+
+  if (cameraUnderwater) {
+    underwaterActive = true;
+    setUnderwaterFogState(true);
+  } else if (underwaterActive) {
+    underwaterActive = false;
+    setUnderwaterFogState(false);
   }
 
   if (swimState.submerged && Math.random() < dt * 7) {
@@ -670,6 +820,8 @@ function exitSwimmingState() {
   swimState.vy = 0;
   swimState.vz = 0;
   swimState.lastBodyId = null;
+  swimState.drownTick = 0;
+  swimState.drownWarned = false;
 }
 
 function updatePlayerSwimming(dt, elapsed) {
@@ -686,8 +838,9 @@ function updatePlayerSwimming(dt, elapsed) {
     return;
   }
 
-  const surfaceY = wb.surfaceY + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale);
   const bedY = wb.bedFn ? wb.bedFn(player.x, player.z) : wb.bedY;
+  const stillDepth = Math.max(0, wb.surfaceY - bedY);
+  const surfaceY = wb.surfaceY + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale, stillDepth);
 
   const totalWaterDepth = Math.max(0, surfaceY - bedY);
   const submersion = surfaceY - player.y;
@@ -710,6 +863,8 @@ function updatePlayerSwimming(dt, elapsed) {
     }
     swimState.wading = submersion > 0.12 && totalWaterDepth > 0.12;
     swimState.oxygen = Math.min(swimState.maxOxygen, swimState.oxygen + dt * 28);
+    swimState.drownTick = 0;
+    swimState.drownWarned = false;
 
     const moving = keys['KeyW'] || keys['KeyA'] || keys['KeyS'] || keys['KeyD'] ||
       keys['ArrowUp'] || keys['ArrowDown'] || keys['ArrowLeft'] || keys['ArrowRight'];
@@ -838,8 +993,9 @@ function updatePlayerSwimming(dt, elapsed) {
 
   swimState.y += swimState.vy * dt;
 
-  const newSurfaceY = wb.surfaceY + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale);
   const newBedY = wb.bedFn ? wb.bedFn(player.x, player.z) : wb.bedY;
+  const newStillDepth = Math.max(0, wb.surfaceY - newBedY);
+  const newSurfaceY = wb.surfaceY + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale, newStillDepth);
 
   if (swimState.y < newBedY) {
     swimState.y = newBedY;
@@ -873,9 +1029,26 @@ function updatePlayerSwimming(dt, elapsed) {
   swimState.submerged = (swimState.y + 1.18) < newSurfaceY - 0.04;
   if (swimState.submerged) {
     swimState.oxygen = Math.max(0, swimState.oxygen - dt * 6.5);
+    if (swimState.oxygen <= 0) {
+      if (!swimState.drownWarned) {
+        swimState.drownWarned = true;
+        pushFeed('OUT OF OXYGEN — SURFACE IMMEDIATELY!', 'border-l-rose-500');
+      }
+      swimState.drownTick += dt;
+      if (swimState.drownTick >= 0.85) {
+        swimState.drownTick -= 0.85;
+        if (typeof gameState.hp === 'number' && gameState.hp > 0) {
+          gameState.hp = Math.max(0, gameState.hp - 8);
+          if (hooks.updateHUD) hooks.updateHUD(true);
+        }
+        if (sfx && typeof sfx.hit === 'function') sfx.hit();
+        spawnParticles(player.x, player.y + 1.25, player.z, 0xe0f2fe, 5, 2.4);
+      }
+    }
   } else {
     swimState.oxygen = Math.min(swimState.maxOxygen, swimState.oxygen + dt * 26);
     swimState.drownTick = 0;
+    swimState.drownWarned = false;
   }
 
   if (!swimState.submerged && inputLen > 0.05) {
@@ -898,16 +1071,25 @@ function updateVehicleWaterPhysics(dt, elapsed) {
     const v = vehicles[i];
     const wb = getWaterBodyAt(v.x, v.z);
     if (!wb) {
-      v._inWater = false;
+      if (v._inWater) {
+        v._inWater = false;
+        v._flood = 0;
+        if (v.root) { v.root.rotation.x = 0; v.root.rotation.z = 0; }
+      }
       continue;
     }
 
-    const surfaceY = wb.surfaceY + sampleOceanWave(v.x, v.z, elapsed, wb.waveScale);
     const bedY = wb.bedFn ? wb.bedFn(v.x, v.z) : wb.bedY;
+    const stillDepth = Math.max(0, wb.surfaceY - bedY);
+    const surfaceY = wb.surfaceY + sampleOceanWave(v.x, v.z, elapsed, wb.waveScale, stillDepth);
     const submersion = surfaceY - v.y;
 
     if (submersion <= 0.15) {
-      v._inWater = false;
+      if (v._inWater) {
+        v._inWater = false;
+        v._flood = 0;
+        if (v.root) { v.root.rotation.x = 0; v.root.rotation.z = 0; }
+      }
       continue;
     }
 
@@ -940,6 +1122,7 @@ function updateVehicleWaterPhysics(dt, elapsed) {
     if (v.root) {
       v.root.position.set(v.x, v.y, v.z);
       v.root.rotation.order = 'YXZ';
+      if (typeof v.yaw === 'number') v.root.rotation.y = v.yaw;
       const waveRoll = Math.sin(elapsed * 2.1 + i) * 0.06 * (1 - v._flood);
       const floodPitch = v._flood * 0.18;
       v.root.rotation.z = waveRoll;
@@ -960,9 +1143,15 @@ function updateVehicleWaterPhysics(dt, elapsed) {
 }
 
 function updateFloatingProps(elapsed) {
+  const camX = camera.position.x;
+  const camZ = camera.position.z;
   for (let i = 0; i < floatingProps.length; i++) {
     const fp = floatingProps[i];
     if (!fp.object) continue;
+    const dx = fp.x - camX;
+    const dz = fp.z - camZ;
+    if (dx * dx + dz * dz > 25600) continue;
+
     const wb = getWaterBodyAt(fp.x, fp.z);
     const baseY = wb ? wb.surfaceY : 0.20;
     const scale = wb ? wb.waveScale : 1.0;
@@ -987,12 +1176,21 @@ export function updateWater(dt, elapsed) {
     ? scene.fog.color
     : DEFAULT_HORIZON_COLOR;
 
+  const wakeActive = swimState.active || swimState.wading;
+  const speed = Math.hypot(swimState.vx, swimState.vz);
+  const targetWake = wakeActive ? Math.min(1.0, 0.32 + speed * 0.12) : 0.0;
+  _playerWakeVec.x = player.x;
+  _playerWakeVec.y = player.z;
+  _playerWakeVec.z += (targetWake - _playerWakeVec.z) * Math.min(1, dt * 6.0);
+  _playerWakeVec.w = speed;
+
   for (let i = 0; i < waterShaderUniforms.length; i++) {
     const u = waterShaderUniforms[i];
     u.uTime.value = elapsed;
     u.uQuality.value = quality;
     u.uSkyColor.value.copy(skyCol);
     u.uHorizonColor.value.copy(horizonCol);
+    u.uPlayerWake.value.copy(_playerWakeVec);
   }
 
   for (let i = 0; i < seabedShaderUniforms.length; i++) {
@@ -1008,26 +1206,26 @@ export function updateWater(dt, elapsed) {
 }
 
 export function resetWaterSystem() {
+  for (let i = 0; i < waterBodies.length; i++) {
+    const mesh = waterBodies[i].mesh;
+    if (mesh) {
+      if (mesh.parent) mesh.parent.remove(mesh);
+      if (mesh.geometry) mesh.geometry.dispose();
+      if (mesh.material) mesh.material.dispose();
+    }
+  }
   waterBodies.length = 0;
   floatingProps.length = 0;
   waterShaderUniforms.length = 0;
   seabedShaderUniforms.length = 0;
   exitSwimmingState();
   swimState.oxygen = swimState.maxOxygen;
-  swimState.drownTick = 0;
+  _playerWakeVec.set(0, 0, 0, 0);
 
   if (underwaterActive) {
     underwaterActive = false;
-    if (scene.fog && savedSurfaceFog) {
-      scene.fog.color.copy(savedSurfaceFog.color);
-      scene.fog.density = savedSurfaceFog.density;
-    }
-    if (scene.background && scene.background.isColor && savedSurfaceBg) {
-      scene.background.copy(savedSurfaceBg);
-    }
+    setUnderwaterFogState(false);
   }
-  savedSurfaceFog = null;
-  savedSurfaceBg = null;
 }
 
 Object.assign(hooks, {

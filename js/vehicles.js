@@ -48,8 +48,61 @@ const ROOF_DOWN_FACTOR   = 0.30;
 const ROOF_SCRAPE_DRAG   = 3.6;
 const ROOF_RIGHT_SPEED   = 1.5;
 
+// Vehicle damage, fire & explosion constants
+const FIRE_HP_RATIO      = 0.30;
+const FIRE_FUSE_SECONDS  = 4.8;
+const EXPLOSION_RADIUS   = 9.5;
+const FLAME_TEXTURE_PATH = 'assets/textures/flame.png';
+
 let vehicleUid = 0;
 const carCollisionCooldowns = new Map();
+
+let _flameTexture = null;
+let _flameMaterial = null;
+let _flamePlaneGeo = null;
+let _dentPatchGeo = null;
+let _dentPatchMat = null;
+
+function getFlameMaterial() {
+  if (!_flameTexture) {
+    const loader = new THREE.TextureLoader();
+    _flameTexture = loader.load(FLAME_TEXTURE_PATH);
+    _flameTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+  if (!_flameMaterial) {
+    _flameMaterial = new THREE.MeshBasicMaterial({
+      map: _flameTexture,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      color: 0xffffff
+    });
+  }
+  return _flameMaterial;
+}
+
+function getFlamePlaneGeo() {
+  if (!_flamePlaneGeo) {
+    _flamePlaneGeo = new THREE.PlaneGeometry(1.35, 1.65);
+    // Anchor bottom at y = 0 so flames scale upward from the hood/impact point
+    _flamePlaneGeo.translate(0, 0.825, 0);
+  }
+  return _flamePlaneGeo;
+}
+
+function getDentPatchAssets() {
+  if (!_dentPatchGeo) {
+    _dentPatchGeo = new THREE.BoxGeometry(0.42, 0.32, 0.06);
+  }
+  if (!_dentPatchMat) {
+    _dentPatchMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.92,
+      metalness: 0.35
+    });
+  }
+  return { geo: _dentPatchGeo, mat: _dentPatchMat };
+}
 
 function wrapPi(a) {
   let x = a % (Math.PI * 2);
@@ -103,8 +156,8 @@ function chaseLookHeight(v) { return v.isBus ? 1.70 : 0.95; }
 
 function footprintLayout(v) {
   const scale = footprintScale(v);
-  if (v.isBus) return { d: 2.90 * scale, r: 1.20 * scale, offsets: [1, 0, -1] };
-  return { d: 0.95 * scale, r: 0.92 * scale, offsets: [1, -1] };
+  if (v.isBus) return { d: 2.35 * scale, r: 1.18 * scale, offsets: [1.35, 0.45, -0.45, -1.35] };
+  return { d: 1.02 * scale, r: 0.96 * scale, offsets: [1.15, 0, -1.15] };
 }
 
 function roofTopLocal(v) {
@@ -120,6 +173,13 @@ function bodyHalfWidth(v) {
 function bodyHalfLength(v) {
   const s = v.carScale || DEFAULT_SCALE;
   return (v.isBus ? 4.40 : v.isTank ? 2.90 : 2.30) * s;
+}
+
+function defaultVehicleMaxHp(v) {
+  if (v.isTank) return 450;
+  if (v.isBus) return 240;
+  if (v.isSupercar) return 115;
+  return 135;
 }
 
 function roofDownFactor(v) {
@@ -160,6 +220,396 @@ function bodyTopOffset(v) {
   return Math.max(ht * Math.max(0, Math.cos(roll)), hw * Math.abs(Math.sin(roll))) + 0.35;
 }
 
+// -----------------------------------------------------------------------------
+// LOCALIZED CRASH DAMAGE, FIRE (assets/textures/flame.png) & EXPLOSION SYSTEM
+// -----------------------------------------------------------------------------
+const _defChassisInv = new THREE.Matrix4();
+const _defMeshInv = new THREE.Matrix4();
+const _defLocalHit = new THREE.Vector3();
+const _defLocalDir = new THREE.Vector3();
+const _defCenterDir = new THREE.Vector3();
+const _defMeshHit = new THREE.Vector3();
+const _defMeshDir = new THREE.Vector3();
+const _defCamLocal = new THREE.Vector3();
+
+function buildVehicleFireGroup(v) {
+  const fireGroup = new THREE.Group();
+  const mat = getFlameMaterial();
+  const geo = getFlamePlaneGeo();
+  const scale = v.carScale || DEFAULT_SCALE;
+
+  const hl = bodyHalfLength(v);
+  const engineZ = v.isBus ? -hl * 0.78 : hl * 0.56;
+  const engineY = v.isBus ? 1.15 * scale : roofHeight(v) * 0.58;
+  fireGroup.position.set(0, engineY, engineZ);
+
+  const planes = [];
+  const specs = [
+    { x: 0, y: 0, z: 0, rotY: 0, sx: 1.15 * scale, sy: 1.25 * scale, billboard: true },
+    { x: -0.26 * scale, y: -0.05 * scale, z: 0.14 * scale, rotY: Math.PI * 0.35, sx: 0.92 * scale, sy: 1.05 * scale, billboard: false },
+    { x: 0.28 * scale, y: -0.04 * scale, z: -0.12 * scale, rotY: -Math.PI * 0.35, sx: 0.95 * scale, sy: 1.10 * scale, billboard: false }
+  ];
+
+  for (const sp of specs) {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(sp.x, sp.y, sp.z);
+    m.rotation.y = sp.rotY;
+    m.scale.set(sp.sx, sp.sy, sp.sx);
+    m.userData.baseScaleX = sp.sx;
+    m.userData.baseScaleY = sp.sy;
+    m.userData.billboard = sp.billboard;
+    m.renderOrder = 12;
+    fireGroup.add(m);
+    planes.push(m);
+  }
+
+  fireGroup.visible = false;
+  v.chassis.add(fireGroup);
+  v.fireGroup = fireGroup;
+  v.firePlanes = planes;
+}
+
+function isWheelMesh(v, obj) {
+  let cur = obj;
+  while (cur && cur !== v.root) {
+    if (v.wheelSpinners && v.wheelSpinners.includes(cur)) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
+  if (!v || !v.chassis || !worldContact) return;
+  const clampedSev = Math.max(0.12, Math.min(1.5, severity));
+  const scale = v.carScale || DEFAULT_SCALE;
+
+  v.root.updateMatrixWorld(true);
+  _defChassisInv.copy(v.chassis.matrixWorld).invert();
+
+  _defLocalHit.copy(worldContact).applyMatrix4(_defChassisInv);
+  // Clamp hit point onto the vehicle's physical outer envelope so nearby grazes still dent panels
+  const hw = bodyHalfWidth(v);
+  const hl = bodyHalfLength(v);
+  const ht = roofHeight(v);
+  _defLocalHit.x = Math.max(-hw * 1.05, Math.min(hw * 1.05, _defLocalHit.x));
+  _defLocalHit.y = Math.max(0.15 * scale, Math.min(ht * 1.05, _defLocalHit.y));
+  _defLocalHit.z = Math.max(-hl * 1.05, Math.min(hl * 1.05, _defLocalHit.z));
+  v.lastImpactLocal = _defLocalHit.clone();
+
+  // Compute inward crumple direction in chassis space
+  _defCenterDir.set(-_defLocalHit.x, -(_defLocalHit.y - ht * 0.45) * 0.35, -_defLocalHit.z);
+  if (_defCenterDir.lengthSq() > 0.0001) _defCenterDir.normalize();
+  else _defCenterDir.set(0, 0, -1);
+
+  if (worldInwardNormal && worldInwardNormal.lengthSq() > 0.0001) {
+    _defLocalDir.copy(worldInwardNormal).transformDirection(_defChassisInv).normalize();
+    _defLocalDir.lerp(_defCenterDir, 0.38).normalize();
+  } else {
+    _defLocalDir.copy(_defCenterDir);
+  }
+
+  // Pop door latch slightly if side impact hits the cabin doors
+  if (Math.abs(_defLocalHit.z) < hl * 0.55 && Math.abs(_defLocalHit.x) > hw * 0.72 && clampedSev > 0.32) {
+    if (_defLocalHit.x < 0 && v.doorLeftPivot) {
+      v.doorTargetL = Math.max(v.doorTargetL || 0, Math.min(0.42, clampedSev * 0.35));
+    } else if (_defLocalHit.x > 0 && v.doorRightPivot) {
+      v.doorTargetR = Math.max(v.doorTargetR || 0, Math.min(0.42, clampedSev * 0.35));
+    }
+  }
+
+  const radius = Math.min(2.35, (0.85 + clampedSev * 0.72) * scale);
+  const maxDepth = Math.min(0.44, (0.09 + clampedSev * 0.24) * scale);
+  const maxTotalDisp = 0.54 * scale;
+
+  v.chassis.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    if (obj === v.flameL || obj === v.flameR) return;
+    if (v.fireGroup && (obj === v.fireGroup || obj.parent === v.fireGroup)) return;
+    if (obj.userData && obj.userData._isDentPatch) return;
+    if (isWheelMesh(v, obj)) return;
+
+    // Subdivide low-segment procedural boxes once so dents cave in at the exact impact spot
+    if (obj.geometry.type === 'BoxGeometry' && !obj.userData._subdividedBox) {
+      const p = obj.geometry.parameters;
+      if (p && (p.widthSegments || 1) <= 2 && (p.heightSegments || 1) <= 2 && (p.depthSegments || 1) <= 2) {
+        const subGeo = new THREE.BoxGeometry(p.width, p.height, p.depth, 4, 3, 4);
+        if (obj.userData._deformCloned && obj.geometry) obj.geometry.dispose();
+        obj.geometry = subGeo;
+        obj.userData._subdividedBox = true;
+        obj.userData._deformCloned = true;
+      }
+    }
+
+    obj.updateMatrixWorld(true);
+    _defMeshInv.copy(obj.matrixWorld).invert();
+    _defMeshHit.copy(worldContact).applyMatrix4(_defMeshInv);
+    _defMeshDir.copy(_defLocalDir).transformDirection(v.chassis.matrixWorld).transformDirection(_defMeshInv);
+    if (_defMeshDir.lengthSq() > 0.0001) _defMeshDir.normalize();
+
+    const sx = Math.abs(obj.scale.x) || 1;
+    const sy = Math.abs(obj.scale.y) || 1;
+    const sz = Math.abs(obj.scale.z) || 1;
+    const avgScale = (sx + sy + sz) / 3;
+    const mRadius = radius / avgScale;
+    const mDepth = maxDepth / avgScale;
+    const mMaxDisp = maxTotalDisp / avgScale;
+
+    if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+    const bb = obj.geometry.boundingBox;
+    if (bb) {
+      if (
+        _defMeshHit.x < bb.min.x - mRadius || _defMeshHit.x > bb.max.x + mRadius ||
+        _defMeshHit.y < bb.min.y - mRadius || _defMeshHit.y > bb.max.y + mRadius ||
+        _defMeshHit.z < bb.min.z - mRadius || _defMeshHit.z > bb.max.z + mRadius
+      ) {
+        return;
+      }
+    }
+
+    if (!obj.userData._deformCloned) {
+      obj.geometry = obj.geometry.clone();
+      obj.userData._deformCloned = true;
+    }
+
+    const pos = obj.geometry.attributes.position;
+    if (!pos) return;
+    if (!obj.userData._origPos) {
+      obj.userData._origPos = new Float32Array(pos.array);
+    }
+    const orig = obj.userData._origPos;
+    let modified = false;
+
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const dx = vx - _defMeshHit.x;
+      const dy = vy - _defMeshHit.y;
+      const dz = vz - _defMeshHit.z;
+      const dist = Math.hypot(dx, dy, dz);
+
+      if (dist < mRadius) {
+        const t = 1 - dist / mRadius;
+        const falloff = t * t * (3 - 2 * t);
+        const ox = orig[i * 3];
+        const oy = orig[i * 3 + 1];
+        const oz = orig[i * 3 + 2];
+        const crinkle = 1 + 0.34 * Math.sin(ox * 19.3 + oy * 27.1 + oz * 13.7);
+        const push = falloff * mDepth * crinkle;
+
+        let nx = vx + _defMeshDir.x * push;
+        let ny = vy + _defMeshDir.y * push;
+        let nz = vz + _defMeshDir.z * push;
+
+        const totDx = nx - ox;
+        const totDy = ny - oy;
+        const totDz = nz - oz;
+        const totDist = Math.hypot(totDx, totDy, totDz);
+        if (totDist > mMaxDisp && totDist > 0.0001) {
+          const clampRatio = mMaxDisp / totDist;
+          nx = ox + totDx * clampRatio;
+          ny = oy + totDy * clampRatio;
+          nz = oz + totDz * clampRatio;
+        }
+
+        pos.setXYZ(i, nx, ny, nz);
+        modified = true;
+      }
+    }
+
+    if (modified) {
+      pos.needsUpdate = true;
+      obj.geometry.computeVertexNormals();
+      obj.geometry.computeBoundingSphere();
+    }
+  });
+
+  // Add a localized crumpled scrape/dent plate right at the impact spot
+  if (clampedSev >= 0.28 && (v.dentPatchCount || 0) < 14) {
+    const { geo, mat } = getDentPatchAssets();
+    const patch = new THREE.Mesh(geo, mat);
+    patch.userData._isDentPatch = true;
+    patch.position.copy(_defLocalHit).addScaledVector(_defLocalDir, 0.04 * scale);
+    patch.lookAt(patch.position.clone().add(_defLocalDir));
+    patch.rotateZ((Math.random() - 0.5) * 1.4);
+    const ps = (0.65 + clampedSev * 0.75) * scale;
+    patch.scale.set(ps, ps * (0.7 + Math.random() * 0.5), 1);
+    v.chassis.add(patch);
+    v.dentPatchCount = (v.dentPatchCount || 0) + 1;
+  }
+}
+
+export function igniteVehicle(v, shortFuse = false) {
+  if (!v || v.destroyed) return;
+  if (v.water && v.water.active) return;
+  if (!v.onFire) {
+    v.onFire = true;
+    v.fireTimer = shortFuse ? 0.55 : FIRE_FUSE_SECONDS;
+    if (v.fireGroup) v.fireGroup.visible = true;
+    const isLocalCar = gameState.inCar && vehicles[gameState.activeCarIndex] === v;
+    if (isLocalCar) {
+      pushFeed('VEHICLE ON FIRE — BAIL OUT! • [F] EXIT', 'border-l-rose-500');
+    }
+  } else if (shortFuse && v.fireTimer > 0.55) {
+    v.fireTimer = 0.55;
+  }
+}
+
+export function explodeVehicle(v) {
+  if (!v || v.destroyed) return;
+  v.destroyed = true;
+  v.onFire = false;
+  v.hp = 0;
+  v.speed = 0;
+  v.velX = 0;
+  v.velZ = 0;
+  v.rpm = 0;
+
+  if (v.fireGroup) v.fireGroup.visible = false;
+  if (v.flameL) v.flameL.visible = false;
+  if (v.flameR) v.flameR.visible = false;
+
+  // Blast particles (fireball + dark smoke + sparks)
+  spawnParticles(v.x, v.y + 1.0, v.z, 0xf97316, 28, 11.5);
+  spawnParticles(v.x, v.y + 1.3, v.z, 0xfacc15, 18, 9.5);
+  spawnParticles(v.x, v.y + 1.6, v.z, 0x1e293b, 22, 7.0);
+
+  if (sfx.explosion) sfx.explosion();
+  else sfx.hit();
+
+  // Char and warp the vehicle chassis into a burnt-out wreck
+  const charredMats = new Set();
+  v.chassis.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    if (isWheelMesh(v, obj)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    mats.forEach((m, idx) => {
+      if (!m || charredMats.has(m)) return;
+      const cloned = m.clone();
+      if (cloned.color) cloned.color.setHex(0x18181b);
+      if ('roughness' in cloned) cloned.roughness = 0.96;
+      if ('metalness' in cloned) cloned.metalness = 0.15;
+      if ('emissive' in cloned) {
+        cloned.emissive.setHex(0x7c2d12);
+        cloned.emissiveIntensity = 0.15;
+      }
+      charredMats.add(cloned);
+      if (Array.isArray(obj.material)) obj.material[idx] = cloned;
+      else obj.material = cloned;
+      v._charredMaterials = v._charredMaterials || [];
+      v._charredMaterials.push(cloned);
+    });
+  });
+
+  // Pop doors open & hop the wreck upward
+  if (v.doorLeftPivot) v.doorTargetL = 0.95;
+  if (v.doorRightPivot) v.doorTargetR = 0.95;
+  v.vy = Math.max(v.vy || 0, v.isBus ? 3.2 : 6.4);
+  v.y += 0.12;
+  v.roll = (v.roll || 0) + (Math.random() - 0.5) * 0.45;
+  v.pitch = (v.pitch || 0) + (Math.random() - 0.5) * 0.32;
+
+  // Eject & damage local player if inside this vehicle
+  const activeIdx = vehicles.indexOf(v);
+  if (gameState.inCar && gameState.activeCarIndex === activeIdx) {
+    const mine = localOccupant(v);
+    const seat = mine ? mine.seat : 0;
+    const exitSpot = computeVehicleExitSpot(v, seat);
+    exitSpot.y += 0.6;
+    finalizeExitCar(activeIdx, v, exitSpot, true);
+    pushFeed(`${v.name} EXPLODED!`, 'border-l-rose-600');
+    if (hooks.applyPlayerDamage) {
+      hooks.applyPlayerDamage(78, 'VEHICLE EXPLOSION');
+    }
+  } else if (!gameState.inCar) {
+    // Blast damage to player on foot nearby
+    const pDist = Math.hypot(player.x - v.x, player.z - v.z);
+    if (pDist < EXPLOSION_RADIUS && Math.abs(player.y - v.y) < 4.5 && hooks.applyPlayerDamage) {
+      const falloff = 1 - pDist / EXPLOSION_RADIUS;
+      hooks.applyPlayerDamage(Math.max(12, falloff * 75), 'VEHICLE EXPLOSION');
+    }
+  }
+
+  // Damage nearby NPCs
+  for (const npc of npcs) {
+    if (!npc.spawned) continue;
+    const npcY = Number.isFinite(npc.y) ? npc.y : (npc.mesh ? npc.mesh.position.y : 0.18);
+    const d = Math.hypot(npc.x - v.x, npc.z - v.z);
+    if (d < EXPLOSION_RADIUS && Math.abs(npcY - v.y) < 4.5) {
+      if (npc.asleep) npc.asleep = false;
+      if (hooks.damageNpc) {
+        const blastYaw = Math.atan2(npc.x - v.x, npc.z - v.z);
+        hooks.damageNpc(npc, (1 - d / EXPLOSION_RADIUS) * 140, blastYaw);
+      }
+    }
+  }
+
+  // Blast impulse to nearby vehicles
+  for (const other of vehicles) {
+    if (!other || other === v) continue;
+    const dx = other.x - v.x;
+    const dz = other.z - v.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < EXPLOSION_RADIUS * 1.2 && dist > 0.05 && Math.abs(other.y - v.y) < 4.5) {
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const push = (1 - dist / (EXPLOSION_RADIUS * 1.2)) * (14 / vehicleMass(other));
+      other.velX = (other.velX || 0) + nx * push;
+      other.velZ = (other.velZ || 0) + nz * push;
+      other.speed += (nx * Math.sin(other.yaw) + nz * Math.cos(other.yaw)) * push;
+      damageVehicle(
+        other,
+        (1 - dist / (EXPLOSION_RADIUS * 1.2)) * 45,
+        new THREE.Vector3(other.x - nx * bodyHalfWidth(other), other.y + 0.7, other.z - nz * bodyHalfWidth(other)),
+        new THREE.Vector3(nx, 0, nz)
+      );
+    }
+  }
+}
+
+export function damageVehicle(v, amount, worldContact = null, worldInwardNormal = null) {
+  if (!v || v.destroyed || !Number.isFinite(amount) || amount <= 0) return;
+
+  const resistance = v.isTank ? 0.35 : v.isBus ? 0.65 : 1.0;
+  const dmg = amount * resistance;
+  v.hp = Math.max(0, (v.hp ?? v.maxHp) - dmg);
+
+  if (worldContact) {
+    const severity = Math.min(1.5, Math.max(0.15, dmg / 26));
+    deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity);
+  }
+
+  if (v.hp <= 0) {
+    if (!v.onFire && !(v.water && v.water.active)) {
+      igniteVehicle(v, true);
+    } else {
+      explodeVehicle(v);
+    }
+  } else if (v.hp <= v.maxHp * FIRE_HP_RATIO && !v.onFire) {
+    igniteVehicle(v, false);
+  }
+}
+
+export function repairVehicle(v) {
+  if (!v) return;
+  v.hp = v.maxHp;
+  v.onFire = false;
+  v.fireTimer = 0;
+  if (v.fireGroup) v.fireGroup.visible = false;
+  if (v.chassis) {
+    v.chassis.traverse((obj) => {
+      if (obj.isMesh && obj.userData && obj.userData._origPos && obj.geometry?.attributes?.position) {
+        obj.geometry.attributes.position.array.set(obj.userData._origPos);
+        obj.geometry.attributes.position.needsUpdate = true;
+        obj.geometry.computeVertexNormals();
+      }
+    });
+  }
+}
+
+// -----------------------------------------------------------------------------
+// WATER HELPERS
+// -----------------------------------------------------------------------------
 function waterLevelFallback() {
   const w = levelData?.params?.water;
   const cands = [w?.surfaceY, w?.level, w?.y, w?.height, levelData?.params?.seaLevel, levelData?.seaLevel];
@@ -233,6 +683,15 @@ function updateVehicleWater(v, dt) {
   w.flooded  = active && w.depth >= WATER_FLOOD_DEPTH;
   w.deep     = active && w.depth >= WATER_DEEP_DEPTH;
   w.t        = active ? w.t + dt : 0;
+
+  // Water extinguishes active vehicle fire
+  if (active && v.onFire) {
+    v.onFire = false;
+    v.fireTimer = 0;
+    if (v.fireGroup) v.fireGroup.visible = false;
+    spawnParticles(v.x, surf + 0.3, v.z, 0xe2e8f0, 14, 4.0);
+  }
+
   if (w.flooded && !w.floodLatch) {
     w.floodLatch = true;
     if (gameState.inCar && vehicles[gameState.activeCarIndex] === v) {
@@ -339,7 +798,6 @@ function firstFreeSeat(v) {
   }
   return -1;
 }
-function occupantBySeat(v, seat) { return v.occupants.find((o) => o.seat === seat) || null; }
 function localOccupant(v) { return v.occupants.find((o) => o.local) || null; }
 
 function broadcastSeat(t, v, id, seat) {
@@ -398,6 +856,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
     y: spawnY,
     z,
     yaw,
+    yawVel: 0,
     vy: 0,
     pitch: 0,
     roll: 0,
@@ -441,8 +900,22 @@ function createVehicleRecord(cfg, parts, spawnY) {
     _rightTimer: 0,
     _roofScrapeT: 0,
     occupants: [],
-    localSeat: -1
+    localSeat: -1,
+    maxHp: 135,
+    hp: 135,
+    onFire: false,
+    fireTimer: 0,
+    destroyed: false,
+    fireGroup: null,
+    firePlanes: [],
+    lastImpactLocal: null,
+    dentPatchCount: 0
   };
+  const maxHp = Number.isFinite(cfg.hp) ? cfg.hp : defaultVehicleMaxHp(carObj);
+  carObj.maxHp = maxHp;
+  carObj.hp = maxHp;
+
+  buildVehicleFireGroup(carObj);
   parts.root.userData.vehicleUid = carObj.uid;
   vehicles.push(carObj);
   return carObj;
@@ -477,6 +950,16 @@ export function buildVehicle(cfg = {}) {
 export function resetVehicles() {
   for (const v of vehicles) {
     if (v.entryAnim) disposeEntryProxy(v.entryAnim);
+    if (v.chassis) {
+      v.chassis.traverse((obj) => {
+        if (obj.isMesh && obj.userData && obj.userData._deformCloned && obj.geometry) {
+          obj.geometry.dispose();
+        }
+      });
+    }
+    if (v._charredMaterials) {
+      for (const m of v._charredMaterials) m.dispose();
+    }
     if (v.root && v.root.parent) v.root.parent.remove(v.root);
   }
   vehicles.length = 0;
@@ -565,8 +1048,10 @@ function finalizeExitCar(idx, v, exitSpot, silent = false) {
     releaseLocalSeat(idx, v);
     v.flameL.visible = false;
     v.flameR.visible = false;
-    v.doorTargetL = 0;
-    v.doorTargetR = 0;
+    if (!v.destroyed) {
+      v.doorTargetL = 0;
+      v.doorTargetR = 0;
+    }
     v.doorAutoCloseTimer = 0;
     if (v.entryAnim) {
       disposeEntryProxy(v.entryAnim);
@@ -596,7 +1081,7 @@ export function getNearestVehicle(maxDist = 5.2) {
   let best = null;
   let bestDist = maxDist;
   vehicles.forEach((v, idx) => {
-    if (v.entryAnim) return;
+    if (v.entryAnim || v.destroyed) return;
     if (gameState.inCar && gameState.activeCarIndex === idx) return;
     if (v.water && v.water.floodLatch) return;
     const freeSeat = firstFreeSeat(v);
@@ -616,6 +1101,11 @@ export function getNearestVehicle(maxDist = 5.2) {
 export function enterVehicle(idx) {
   const v = vehicles[idx];
   if (!v || v.entryAnim || gameState.inCar) return;
+  if (v.destroyed) {
+    pushFeed(`${v.name} IS WRECKED`, 'border-l-rose-500');
+    sfx.uiClick();
+    return;
+  }
   if (v.water && v.water.floodLatch) {
     pushFeed(`${v.name} IS FLOODED`, 'border-l-sky-400');
     sfx.uiClick();
@@ -702,7 +1192,9 @@ export function enterVehicle(idx) {
   }
   sfx.shift();
 
-  if (takingDriverSeat) {
+  if (v.onFire) {
+    pushFeed('WARNING: VEHICLE ON FIRE — BAIL OUT!', 'border-l-rose-500');
+  } else if (takingDriverSeat) {
     pushFeed(`ENTERED ${v.name} — [I] UPSHIFT • [K] DOWNSHIFT`, 'border-l-amber-400');
   } else {
     const others = v.occupants.length - 1;
@@ -727,7 +1219,7 @@ export function exitCurrentCar(silent = false) {
   const seat = mine ? mine.seat : 0;
   const exitSpot = computeVehicleExitSpot(v, seat);
 
-  if (silent || (v.water && v.water.active)) {
+  if (silent || v.destroyed || v.onFire || (v.water && v.water.active)) {
     finalizeExitCar(idx, v, exitSpot, silent);
     return;
   }
@@ -908,7 +1400,7 @@ function stepVehicleEntryExitAnim(v, dt) {
 export function shiftVehicleGear(delta) {
   if (!gameState.inCar || gameState.isPassenger) return;
   const v = vehicles[gameState.activeCarIndex];
-  if (!v) return;
+  if (!v || v.destroyed) return;
   if (v.water && v.water.floodLatch) {
     pushFeed('ENGINE FLOODED', 'border-l-sky-400');
     sfx.uiClick();
@@ -971,7 +1463,7 @@ function sweptFootprintHit(v, fromX, fromZ, toX, toZ, tx, tz, extraRadius) {
 }
 
 function vehicleMass(v) {
-  if (v.isTank) return 3.5;
+  if (v.isTank) return 3.6;
   if (v.isBus) return 3.2;
   return v.carScale || DEFAULT_SCALE;
 }
@@ -987,123 +1479,151 @@ function resolveVehicleCollisions(dt) {
     }
   }
 
-  for (let i = 0; i < numCars; i++) {
-    const v1 = vehicles[i];
-    if (!v1) continue;
-    for (let j = i + 1; j < numCars; j++) {
-      const v2 = vehicles[j];
-      if (!v2) continue;
+  // Two solver iterations for solid, non-overlapping vehicle-to-vehicle physics
+  const iterations = 2;
+  for (let iter = 0; iter < iterations; iter++) {
+    for (let i = 0; i < numCars; i++) {
+      const v1 = vehicles[i];
+      if (!v1) continue;
+      for (let j = i + 1; j < numCars; j++) {
+        const v2 = vehicles[j];
+        if (!v2) continue;
 
-      const y1 = v1.y - bodySupportOffset(v1) * 0.5;
-      const y2 = v2.y - bodySupportOffset(v2) * 0.5;
-      if (Math.abs(y1 - y2) > 2.4) continue;
+        const y1 = v1.y - bodySupportOffset(v1) * 0.5;
+        const y2 = v2.y - bodySupportOffset(v2) * 0.5;
+        if (Math.abs(y1 - y2) > 2.4) continue;
 
-      const dx = v2.x - v1.x;
-      const dz = v2.z - v1.z;
-      const dist = Math.hypot(dx, dz);
-      const l1 = footprintLayout(v1);
-      const l2 = footprintLayout(v2);
-      const reach = (l1.d + l1.r) + (l2.d + l2.r);
-      if (dist > reach || dist < 0.0001) continue;
+        const dx = v2.x - v1.x;
+        const dz = v2.z - v1.z;
+        const dist = Math.hypot(dx, dz);
+        const l1 = footprintLayout(v1);
+        const l2 = footprintLayout(v2);
+        const reach = (l1.d * 1.4 + l1.r) + (l2.d * 1.4 + l2.r);
+        if (dist > reach || dist < 0.0001) continue;
 
-      const circles1 = getCarCircles(v1);
-      const circles2 = getCarCircles(v2);
-      let maxOverlap = 0;
-      let colNormalX = 0;
-      let colNormalZ = 0;
-      let contactX = 0;
-      let contactZ = 0;
+        const circles1 = getCarCircles(v1);
+        const circles2 = getCarCircles(v2);
+        let maxOverlap = 0;
+        let colNormalX = 0;
+        let colNormalZ = 0;
+        let contactX = 0;
+        let contactZ = 0;
 
-      for (const c1 of circles1) {
-        for (const c2 of circles2) {
-          const cdx = c2.x - c1.x;
-          const cdz = c2.z - c1.z;
-          const cDist = Math.hypot(cdx, cdz);
-          const minCDist = c1.r + c2.r;
-          if (cDist < minCDist) {
-            const overlap = minCDist - (cDist || 0.001);
-            if (overlap > maxOverlap) {
-              maxOverlap = overlap;
-              colNormalX = cDist > 0.0001 ? cdx / cDist : 1;
-              colNormalZ = cDist > 0.0001 ? cdz / cDist : 0;
-              contactX = c1.x + colNormalX * c1.r;
-              contactZ = c1.z + colNormalZ * c1.r;
+        for (const c1 of circles1) {
+          for (const c2 of circles2) {
+            const cdx = c2.x - c1.x;
+            const cdz = c2.z - c1.z;
+            const cDist = Math.hypot(cdx, cdz);
+            const minCDist = c1.r + c2.r;
+            if (cDist < minCDist) {
+              const overlap = minCDist - (cDist || 0.001);
+              if (overlap > maxOverlap) {
+                maxOverlap = overlap;
+                colNormalX = cDist > 0.0001 ? cdx / cDist : 1;
+                colNormalZ = cDist > 0.0001 ? cdz / cDist : 0;
+                const midRatio = c1.r / (c1.r + c2.r);
+                contactX = c1.x + cdx * midRatio;
+                contactZ = c1.z + cdz * midRatio;
+              }
             }
           }
         }
-      }
-      if (maxOverlap <= 0) continue;
+        if (maxOverlap <= 0) continue;
 
-      const m1 = vehicleMass(v1);
-      const m2 = vehicleMass(v2);
-      const totalMass = m1 + m2;
-      const owner1 = hooks.mpCarOwner ? hooks.mpCarOwner(i) : null;
-      const owner2 = hooks.mpCarOwner ? hooks.mpCarOwner(j) : null;
-      const isDriven1 = gameState.inCar && gameState.activeCarIndex === i;
-      const isDriven2 = gameState.inCar && gameState.activeCarIndex === j;
-      const w1 = m2 / totalMass;
-      const w2 = m1 / totalMass;
+        const m1 = vehicleMass(v1);
+        const m2 = vehicleMass(v2);
+        const totalMass = m1 + m2;
+        const owner1 = hooks.mpCarOwner ? hooks.mpCarOwner(i) : null;
+        const owner2 = hooks.mpCarOwner ? hooks.mpCarOwner(j) : null;
+        const isDriven1 = gameState.inCar && gameState.activeCarIndex === i;
+        const isDriven2 = gameState.inCar && gameState.activeCarIndex === j;
+        const w1 = m2 / totalMass;
+        const w2 = m1 / totalMass;
 
-      v1.x -= colNormalX * maxOverlap * w1;
-      v1.z -= colNormalZ * maxOverlap * w1;
-      v2.x += colNormalX * maxOverlap * w2;
-      v2.z += colNormalZ * maxOverlap * w2;
+        // Positional separation
+        const sep = maxOverlap * 0.85;
+        v1.x -= colNormalX * sep * w1;
+        v1.z -= colNormalZ * sep * w1;
+        v2.x += colNormalX * sep * w2;
+        v2.z += colNormalZ * sep * w2;
 
-      const vx1 = v1.velX || (Math.sin(v1.yaw) * v1.speed);
-      const vz1 = v1.velZ || (Math.cos(v1.yaw) * v1.speed);
-      const vx2 = v2.velX || (Math.sin(v2.yaw) * v2.speed);
-      const vz2 = v2.velZ || (Math.cos(v2.yaw) * v2.speed);
-      const rvx = vx1 - vx2;
-      const rvz = vz1 - vz2;
-      const velAlongNormal = rvx * colNormalX + rvz * colNormalZ;
+        if (iter > 0) continue;
 
-      if (velAlongNormal > 0) {
-        const restitution = 0.35;
-        const impulseMag = ((1 + restitution) * velAlongNormal) / (1 / m1 + 1 / m2);
-        const impulseX = impulseMag * colNormalX;
-        const impulseZ = impulseMag * colNormalZ;
+        const vx1 = v1.velX || (Math.sin(v1.yaw) * v1.speed);
+        const vz1 = v1.velZ || (Math.cos(v1.yaw) * v1.speed);
+        const vx2 = v2.velX || (Math.sin(v2.yaw) * v2.speed);
+        const vz2 = v2.velZ || (Math.cos(v2.yaw) * v2.speed);
+        const rvx = vx1 - vx2;
+        const rvz = vz1 - vz2;
+        const velAlongNormal = rvx * colNormalX + rvz * colNormalZ;
 
-        v1.velX = vx1 - impulseX / m1;
-        v1.velZ = vz1 - impulseZ / m1;
-        v2.velX = vx2 + impulseX / m2;
-        v2.velZ = vz2 + impulseZ / m2;
+        if (velAlongNormal > 0) {
+          const restitution = 0.28;
+          const impulseMag = ((1 + restitution) * velAlongNormal) / (1 / m1 + 1 / m2);
+          const impulseX = impulseMag * colNormalX;
+          const impulseZ = impulseMag * colNormalZ;
 
-        const f1x = Math.sin(v1.yaw), f1z = Math.cos(v1.yaw);
-        const f2x = Math.sin(v2.yaw), f2z = Math.cos(v2.yaw);
-        v1.speed = v1.velX * f1x + v1.velZ * f1z;
-        v2.speed = v2.velX * f2x + v2.velZ * f2z;
+          // Tangential scraping friction
+          const tangX = -colNormalZ;
+          const tangZ = colNormalX;
+          const velAlongTang = rvx * tangX + rvz * tangZ;
+          const frictionMag = Math.max(-impulseMag * 0.28, Math.min(impulseMag * 0.28, velAlongTang / (1 / m1 + 1 / m2)));
 
-        const rx1 = contactX - v1.x;
-        const rz1 = contactZ - v1.z;
-        const rx2 = contactX - v2.x;
-        const rz2 = contactZ - v2.z;
-        const torque1 = rx1 * (-impulseZ) - rz1 * (-impulseX);
-        const torque2 = rx2 * impulseZ - rz2 * impulseX;
-        const inertia1 = m1 * (v1.isBus ? 4.2 : 1.8);
-        const inertia2 = m2 * (v2.isBus ? 4.2 : 1.8);
-        const yawImpulse1 = torque1 / inertia1;
-        const yawImpulse2 = torque2 / inertia2;
-        v1.yaw += yawImpulse1 * 0.45;
-        v2.yaw += yawImpulse2 * 0.45;
+          const totalImpX = impulseX + tangX * frictionMag;
+          const totalImpZ = impulseZ + tangZ * frictionMag;
 
-        const pairKey = `${v1.uid}_${v2.uid}`;
-        const lastHit = carCollisionCooldowns.get(pairKey) || 0;
-        const impactSpeed = Math.abs(velAlongNormal);
-        if (now - lastHit > 250 && impactSpeed > 1.8) {
-          carCollisionCooldowns.set(pairKey, now);
-          sfx.hit();
-          const pCount = Math.min(14, Math.max(4, Math.floor(impactSpeed * 1.5)));
-          spawnParticles(contactX, (v1.y + v2.y) * 0.5 + 0.4, contactZ, 0xfbbf24, pCount, 4.5);
-          if ((isDriven1 || isDriven2) && impactSpeed > 7.0 && hooks.applyPlayerDamage) {
-            hooks.applyPlayerDamage(Math.min(30, (impactSpeed - 7.0) * 1.6), 'VEHICLE COLLISION');
+          v1.velX = vx1 - totalImpX / m1;
+          v1.velZ = vz1 - totalImpZ / m1;
+          v2.velX = vx2 + totalImpX / m2;
+          v2.velZ = vz2 + totalImpZ / m2;
+
+          const f1x = Math.sin(v1.yaw), f1z = Math.cos(v1.yaw);
+          const f2x = Math.sin(v2.yaw), f2z = Math.cos(v2.yaw);
+          v1.speed = v1.velX * f1x + v1.velZ * f1z;
+          v2.speed = v2.velX * f2x + v2.velZ * f2z;
+
+          // Rotational torque impulse into smooth yawVel
+          const rx1 = contactX - v1.x;
+          const rz1 = contactZ - v1.z;
+          const rx2 = contactX - v2.x;
+          const rz2 = contactZ - v2.z;
+          const torque1 = rx1 * (-totalImpZ) - rz1 * (-totalImpX);
+          const torque2 = rx2 * totalImpZ - rz2 * totalImpX;
+          const inertia1 = m1 * (v1.isBus ? 4.8 : 2.1);
+          const inertia2 = m2 * (v2.isBus ? 4.8 : 2.1);
+          const yawImpulse1 = torque1 / inertia1;
+          const yawImpulse2 = torque2 / inertia2;
+          v1.yawVel = (v1.yawVel || 0) + yawImpulse1 * 1.85;
+          v2.yawVel = (v2.yawVel || 0) + yawImpulse2 * 1.85;
+
+          const pairKey = `${v1.uid}_${v2.uid}`;
+          const lastHit = carCollisionCooldowns.get(pairKey) || 0;
+          const impactSpeed = Math.abs(velAlongNormal);
+          const contactY = (v1.y + v2.y) * 0.5 + 0.58;
+
+          if (now - lastHit > 220 && impactSpeed > 1.8) {
+            carCollisionCooldowns.set(pairKey, now);
+            sfx.hit();
+            const pCount = Math.min(16, Math.max(5, Math.floor(impactSpeed * 1.6)));
+            spawnParticles(contactX, contactY, contactZ, 0xfbbf24, pCount, 4.8);
+
+            // Apply localized impact damage to both vehicles at the exact contact point
+            const baseCrashDmg = Math.max(3, (impactSpeed - 1.6) * 2.6);
+            const contactVec = new THREE.Vector3(contactX, contactY, contactZ);
+            damageVehicle(v1, baseCrashDmg * (m2 / m1), contactVec, new THREE.Vector3(-colNormalX, 0, -colNormalZ));
+            damageVehicle(v2, baseCrashDmg * (m1 / m2), contactVec, new THREE.Vector3(colNormalX, 0, colNormalZ));
+
+            if ((isDriven1 || isDriven2) && impactSpeed > 7.5 && hooks.applyPlayerDamage) {
+              hooks.applyPlayerDamage(Math.min(28, (impactSpeed - 7.5) * 1.5), 'VEHICLE COLLISION');
+            }
           }
-        }
 
-        if (hooks.mpActive && hooks.mpActive()) {
-          if (isDriven1 && owner2 && owner2 !== hooks.mpLocalId()) {
-            if (hooks.mpVehicleImpact) hooks.mpVehicleImpact(j, impulseX, impulseZ, yawImpulse2);
-          } else if (isDriven2 && owner1 && owner1 !== hooks.mpLocalId()) {
-            if (hooks.mpVehicleImpact) hooks.mpVehicleImpact(i, -impulseX, -impulseZ, yawImpulse1);
+          if (hooks.mpActive && hooks.mpActive()) {
+            if (isDriven1 && owner2 && owner2 !== hooks.mpLocalId()) {
+              if (hooks.mpVehicleImpact) hooks.mpVehicleImpact(j, impulseX, impulseZ, yawImpulse2);
+            } else if (isDriven2 && owner1 && owner1 !== hooks.mpLocalId()) {
+              if (hooks.mpVehicleImpact) hooks.mpVehicleImpact(i, -impulseX, -impulseZ, yawImpulse1);
+            }
           }
         }
       }
@@ -1120,6 +1640,14 @@ function resolveWorldStrikes(v, fromX, fromZ, speedMag) {
     if (Math.abs(v.y - lpY) > 2.6 + (v.isBus ? 1.2 : 0)) continue;
     if (sweptFootprintHit(v, fromX, fromZ, v.x, v.z, lp.x, lp.z, 0.2)) {
       if (hooks.knockOverLamppost) hooks.knockOverLamppost(lp, v.yaw, Math.abs(v.speed));
+      if (speedMag > 3.5) {
+        damageVehicle(
+          v,
+          Math.min(10, speedMag * 0.35),
+          new THREE.Vector3(lp.x, v.y + 0.65, lp.z),
+          new THREE.Vector3(v.x - lp.x, 0, v.z - lp.z)
+        );
+      }
       v.speed *= v.isBus ? 0.97 : 0.88;
     }
   }
@@ -1171,7 +1699,7 @@ function stepPassengerRiding(v, dt, elapsed) {
     hooks.applyPlayerDamage(WATER_DPS * dt, 'DROWNING');
   }
 
-  const dead = Boolean(w && w.floodLatch);
+  const dead = Boolean((w && w.floodLatch) || v.destroyed);
   sfx.updateEngine(!dead, dead ? 0 : (v.rpm || 900), false, false);
 
   if (!gameState.thirdPerson) {
@@ -1214,9 +1742,9 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   const water = updateVehicleWater(v, dt);
-  const engineDead = water.floodLatch;
+  const engineDead = water.floodLatch || v.destroyed;
   const roofDown = roofDownFactor(v) > 0.35;
-  const driveEnabled = !water.active && !roofDown;
+  const driveEnabled = !water.active && !roofDown && !v.destroyed;
 
   const animLock = Boolean(v.entryAnim);
   const throttleInput = (animLock || engineDead || water.active) ? 0 : (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
@@ -1234,7 +1762,7 @@ export function stepVehicleDriving(dt, elapsed) {
   const gearRatio = GEAR_RATIO_MULT[gIdx];
   const prevSpeed = v.speed;
 
-  if (v.flameTimer > 0 && !water.active) {
+  if (v.flameTimer > 0 && !water.active && !v.destroyed) {
     v.flameTimer -= dt;
     const flOn = v.flameTimer > 0 && Math.sin(elapsed * 65) > -0.35;
     v.flameL.visible = flOn;
@@ -1303,7 +1831,8 @@ export function stepVehicleDriving(dt, elapsed) {
   const dirSign = v.speed >= 0 ? 1 : -1;
   const driftYawMult = handbrake ? (v.isSupercar ? 1.55 : 1.32) : 1.0;
   const yawRate = (water.active ? 0.35 : 1.0) * (v.isBus ? 1.55 : 2.45);
-  v.yaw += v.steerAngle * yawRate * speedFactor * dirSign * driftYawMult * dt;
+  v.yaw += (v.steerAngle * yawRate * speedFactor * dirSign * driftYawMult + (v.yawVel || 0)) * dt;
+  v.yawVel = (v.yawVel || 0) * Math.max(0, 1 - 6.5 * dt);
 
   const headX = Math.sin(v.yaw);
   const headZ = Math.cos(v.yaw);
@@ -1333,7 +1862,7 @@ export function stepVehicleDriving(dt, elapsed) {
   v.velZ += (targetVz - v.velZ) * Math.min(1, lateralGrip * gripMul * dt);
 
   const slipSpeed = Math.hypot(v.velX - targetVx, v.velZ - targetVz);
-  const isSkidding = !water.active && !roofDown && (
+  const isSkidding = !water.active && !roofDown && !v.destroyed && (
     (handbrake && Math.abs(v.speed) > 4.5)
     || (slipSpeed > 3.6 && Math.abs(v.speed) > 6.5)
     || (brakeInput && Math.abs(v.speed) > 12)
@@ -1449,7 +1978,7 @@ export function stepVehicleDriving(dt, elapsed) {
       v.roll += wrapPi(restRoll - v.roll) * Math.min(1, dt * 3.0);
       v.pitch += (0 - v.pitch) * Math.min(1, dt * 2.0);
 
-      if (handbrake && throttleInput && Math.abs(v.speed) < ROOF_RIGHT_SPEED) {
+      if (handbrake && throttleInput && Math.abs(v.speed) < ROOF_RIGHT_SPEED && !v.destroyed) {
         v._rightTimer = (v._rightTimer || 0) + dt;
         if (v._rightTimer > 0.35) {
           v.roll += wrapPi(0 - v.roll) * Math.min(1, dt * 1.9);
@@ -1485,14 +2014,18 @@ export function stepVehicleDriving(dt, elapsed) {
       const scrapeSpeed = Math.hypot(v.velX, v.velZ);
       if (!v._roofWasDown) {
         v._roofWasDown = true;
-        if (scrapeSpeed > 6) {
+        if (scrapeSpeed > 5) {
           sfx.hit();
-          spawnParticles(v.x, v.y - bodySupportOffset(v) + 0.15, v.z, 0xfbbf24, 10, 5.0);
+          const roofContactPt = new THREE.Vector3(v.x, v.y - bodySupportOffset(v) + 0.15, v.z);
+          spawnParticles(roofContactPt.x, roofContactPt.y, roofContactPt.z, 0xfbbf24, 10, 5.0);
+          damageVehicle(v, (scrapeSpeed - 4) * 2.5, roofContactPt, new THREE.Vector3(0, -1, 0));
           if (hooks.applyPlayerDamage) {
             hooks.applyPlayerDamage(Math.min(28, (scrapeSpeed - 6) * 1.8), 'ROLLOVER');
           }
         }
-        pushFeed('VEHICLE ROLLED — HOLD [SPACE] + [W] TO RIGHT IT', 'border-l-rose-500');
+        if (!v.destroyed) {
+          pushFeed('VEHICLE ROLLED — HOLD [SPACE] + [W] TO RIGHT IT', 'border-l-rose-500');
+        }
       }
       const k = Math.max(0, 1 - ROOF_SCRAPE_DRAG * dt);
       v.speed *= k;
@@ -1519,55 +2052,142 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
+  // Improved world/building collision with exact contact point & surface normal resolution
   const isTraversableSlope = (px, pz) => {
     const dzX = (terrainH(px + 0.4, pz) - terrainH(px - 0.4, pz)) / 0.8;
     const dzZ = (terrainH(px, pz + 0.4) - terrainH(px, pz - 0.4)) / 0.8;
     return Math.hypot(dzX, dzZ) < 2.2;
   };
-  const ptScale = ((v.carScale || DEFAULT_SCALE) / DEFAULT_SCALE)
-    * (v.isTank ? 1.3 : 1)
-    * (v.isBus ? 2.1 : 1);
+
+  const hw = bodyHalfWidth(v) * 0.94;
+  const hl = bodyHalfLength(v) * 0.96;
+  const perimOffsets = [
+    [hl, 0], [hl * 0.92, -hw * 0.85], [hl * 0.92, hw * 0.85],
+    [hl * 0.45, -hw], [hl * 0.45, hw],
+    [0, -hw], [0, hw],
+    [-hl * 0.45, -hw], [-hl * 0.45, hw],
+    [-hl * 0.92, -hw * 0.85], [-hl * 0.92, hw * 0.85], [-hl, 0]
+  ];
 
   const rolledBody = roofDownFactor(v) > 0.2 || Math.abs(Math.sin(wrapPi(v.roll || 0))) > 0.5;
   const bodyOffsetNow = bodySupportOffset(v);
 
-  const carHit = (px, pz) => {
+  const probeWorldCollision = (px, pz) => {
     const probeBottom = rolledBody
       ? v.y - bodyOffsetNow + 0.12
       : v.y + STEP_HEIGHT;
     const probeHeight = rolledBody ? Math.max(1.0, bodyOffsetNow + 0.9) : 1.2;
 
-    for (let q = 0; q < CAR_PTS.length; q++) {
-      const ptX = px + (cfx * CAR_PTS[q][0] + crx * CAR_PTS[q][1]) * ptScale;
-      const ptZ = pz + (cfz * CAR_PTS[q][0] + crz * CAR_PTS[q][1]) * ptScale;
-      if (collidesHorizontally(ptX, ptZ, probeBottom, probeHeight, 0.28)) {
-        const isStructure = collidesHorizontally(ptX, ptZ, terrainH(ptX, ptZ) + 4.0, 1.3, 0.28);
+    let hitCount = 0;
+    let sumX = 0;
+    let sumZ = 0;
+    let sumRelX = 0;
+    let sumRelZ = 0;
+
+    for (let q = 0; q < perimOffsets.length; q++) {
+      const fwdOff = perimOffsets[q][0];
+      const sideOff = perimOffsets[q][1];
+      const relX = cfx * fwdOff + crx * sideOff;
+      const relZ = cfz * fwdOff + crz * sideOff;
+      const ptX = px + relX;
+      const ptZ = pz + relZ;
+      if (collidesHorizontally(ptX, ptZ, probeBottom, probeHeight, 0.26)) {
+        const isStructure = collidesHorizontally(ptX, ptZ, terrainH(ptX, ptZ) + 4.0, 1.3, 0.26);
         if (isStructure || !isTraversableSlope(ptX, ptZ)) {
-          return true;
+          hitCount++;
+          sumX += ptX;
+          sumZ += ptZ;
+          sumRelX += relX;
+          sumRelZ += relZ;
         }
       }
     }
-    return false;
+
+    if (hitCount === 0) return null;
+    const contactX = sumX / hitCount;
+    const contactZ = sumZ / hitCount;
+    // Inward normal points from the impacted perimeter points back toward the vehicle center
+    let nx = -sumRelX / hitCount;
+    let nz = -sumRelZ / hitCount;
+    const nLen = Math.hypot(nx, nz);
+    if (nLen > 0.0001) {
+      nx /= nLen;
+      nz /= nLen;
+    } else {
+      nx = -cfx;
+      nz = -cfz;
+    }
+    return { contactX, contactZ, normalX: nx, normalZ: nz };
   };
 
   const fromX = v.x, fromZ = v.z;
-  let okX = true, okZ = true;
-  const nSub = Math.max(1, Math.ceil(Math.hypot(nextX - v.x, nextZ - v.z) / 0.45));
+  const nSub = Math.max(1, Math.ceil(Math.hypot(nextX - v.x, nextZ - v.z) / 0.38));
   const stX = (nextX - v.x) / nSub, stZ = (nextZ - v.z) / nSub;
-  for (let si = 0; si < nSub && (okX || okZ); si++) {
-    if (okX) { if (carHit(v.x + stX, v.z)) okX = false; else v.x += stX; }
-    if (okZ) { if (carHit(v.x, v.z + stZ)) okZ = false; else v.z += stZ; }
+  let worldHitInfo = null;
+
+  for (let si = 0; si < nSub; si++) {
+    const hitBoth = probeWorldCollision(v.x + stX, v.z + stZ);
+    if (!hitBoth) {
+      v.x += stX;
+      v.z += stZ;
+      continue;
+    }
+
+    worldHitInfo = hitBoth;
+    // Try sliding along X or Z independently so shallow wall brushes glide smoothly
+    const hitXOnly = probeWorldCollision(v.x + stX, v.z);
+    if (!hitXOnly) {
+      v.x += stX;
+    } else {
+      const hitZOnly = probeWorldCollision(v.x, v.z + stZ);
+      if (!hitZOnly) {
+        v.z += stZ;
+      } else {
+        break;
+      }
+    }
   }
-  if (!okX) v.velX *= -0.28;
-  if (!okZ) v.velZ *= -0.28;
-  if (!okX || !okZ) {
-    const impact = Math.abs(v.speed);
-    v.speed *= (okX || okZ) ? 0.82 : -0.3;
-    if (impact > 5) {
-      sfx.hit();
-      spawnParticles(v.x, v.y + 0.7, v.z, 0xfbbf24, 6, 4);
-      if (impact > 14 && hooks.applyPlayerDamage) {
-        hooks.applyPlayerDamage(Math.min(30, (impact - 14) * 1.6), 'CRASH IMPACT');
+
+  if (worldHitInfo) {
+    const { contactX, contactZ, normalX, normalZ } = worldHitInfo;
+    // Velocity component moving into the wall (normal points inward toward vehicle)
+    const intoWallSpeed = -(v.velX * normalX + v.velZ * normalZ);
+
+    if (intoWallSpeed > 0) {
+      const restitution = 0.25;
+      v.velX += (1 + restitution) * intoWallSpeed * normalX;
+      v.velZ += (1 + restitution) * intoWallSpeed * normalZ;
+      // Scrape friction along the wall tangent
+      v.velX *= 0.90;
+      v.velZ *= 0.90;
+      v.speed = v.velX * cfx + v.velZ * cfz;
+
+      // Torque from off-center wall impact
+      const rx = contactX - v.x;
+      const rz = contactZ - v.z;
+      const impX = intoWallSpeed * normalX;
+      const impZ = intoWallSpeed * normalZ;
+      const torque = rx * impZ - rz * impX;
+      v.yawVel = (v.yawVel || 0) + (torque / (v.isBus ? 6.5 : 3.2)) * 0.85;
+
+      const now = performance.now();
+      if (intoWallSpeed > 2.2 && now - (v._lastWallHitT || 0) > 160) {
+        v._lastWallHitT = now;
+        const contactY = v.y + 0.65;
+        sfx.hit();
+        spawnParticles(contactX, contactY, contactZ, 0xfbbf24, Math.min(14, Math.floor(intoWallSpeed * 1.4)), 4.5);
+
+        const wallDmg = Math.max(2.5, (intoWallSpeed - 2.0) * 2.5);
+        damageVehicle(
+          v,
+          wallDmg,
+          new THREE.Vector3(contactX, contactY, contactZ),
+          new THREE.Vector3(normalX, 0, normalZ)
+        );
+
+        if (intoWallSpeed > 13 && hooks.applyPlayerDamage) {
+          hooks.applyPlayerDamage(Math.min(30, (intoWallSpeed - 13) * 1.6), 'CRASH IMPACT');
+        }
       }
     }
   }
@@ -1647,6 +2267,45 @@ function settleParkedCar(v, dt) {
   }
 }
 
+function stepVehicleFire(v, dt, t) {
+  if (!v.onFire || v.destroyed) return;
+
+  v.fireTimer -= dt;
+  if (v.fireGroup) {
+    v.fireGroup.visible = true;
+    v.chassis.updateMatrixWorld(true);
+    _defCamLocal.copy(camera.position).applyMatrix4(_defChassisInv.copy(v.chassis.matrixWorld).invert());
+
+    for (let i = 0; i < v.firePlanes.length; i++) {
+      const fp = v.firePlanes[i];
+      const pulse = 0.88 + 0.34 * Math.sin(t * 23 + i * 2.17);
+      const sway = Math.sin(t * 17 + i * 1.4) * 0.09;
+      fp.scale.set(
+        fp.userData.baseScaleX * (0.92 + 0.18 * Math.cos(t * 19 + i)),
+        fp.userData.baseScaleY * pulse,
+        fp.userData.baseScaleX
+      );
+      fp.rotation.z = sway;
+      if (fp.userData.billboard) {
+        fp.rotation.y = Math.atan2(_defCamLocal.x - fp.position.x, _defCamLocal.z - fp.position.z);
+      }
+    }
+  }
+
+  // Rising black smoke & orange embers
+  if (Math.random() < dt * 22) {
+    const hl = bodyHalfLength(v);
+    const engineOffset = v.isBus ? -hl * 0.78 : hl * 0.56;
+    const fx = v.x + Math.sin(v.yaw) * engineOffset + (Math.random() - 0.5) * 0.7;
+    const fz = v.z + Math.cos(v.yaw) * engineOffset + (Math.random() - 0.5) * 0.7;
+    spawnParticles(fx, v.y + roofHeight(v) * 0.85, fz, Math.random() < 0.72 ? 0x1f2937 : 0xf97316, 1, 2.8);
+  }
+
+  if (v.fireTimer <= 0) {
+    explodeVehicle(v);
+  }
+}
+
 export function suspFrame(dt, t) {
   if (!gameState.inCar) {
     resolveVehicleCollisions(dt);
@@ -1657,6 +2316,8 @@ export function suspFrame(dt, t) {
     const ch = v.chassis;
     if (!ch) continue;
 
+    stepVehicleFire(v, dt, t);
+
     const S = v.sus || (v.sus = { hy: 0, hv: 0, p: 0, pv: 0, r: 0, rv: 0, pa: 0, ps: v.speed || 0, lat: 0 });
     const driven = gameState.inCar && gameState.activeCarIndex === vi && !gameState.isPassenger;
     const owner = hooks.mpCarOwner ? hooks.mpCarOwner(vi) : null;
@@ -1665,12 +2326,12 @@ export function suspFrame(dt, t) {
     if (v.doorLeftPivot && v.doorRightPivot) {
       if (v.doorAutoCloseTimer > 0) {
         v.doorAutoCloseTimer -= dt;
-        if (v.doorAutoCloseTimer <= 0) {
+        if (v.doorAutoCloseTimer <= 0 && !v.destroyed) {
           v.doorTargetL = 0;
           v.doorTargetR = 0;
         }
       }
-      if (!v.entryAnim && Math.abs(v.speed || 0) > 2.5) {
+      if (!v.entryAnim && !v.destroyed && Math.abs(v.speed || 0) > 2.5) {
         v.doorTargetL = 0;
         v.doorTargetR = 0;
       }
@@ -1705,6 +2366,25 @@ export function suspFrame(dt, t) {
         v.root.rotation.x = v.pitch;
         v.root.rotation.z = v.roll;
         continue;
+      }
+
+      // Apply residual momentum & yaw spin to unpiloted/knocked vehicles
+      if (Math.hypot(v.velX || 0, v.velZ || 0) > 0.05 || Math.abs(v.yawVel || 0) > 0.01) {
+        const nextPx = v.x + (v.velX || 0) * dt;
+        const nextPz = v.z + (v.velZ || 0) * dt;
+        if (!collidesHorizontally(nextPx, nextPz, v.y + STEP_HEIGHT, 1.2, bodyHalfWidth(v) * 0.85)) {
+          v.x = nextPx;
+          v.z = nextPz;
+        } else {
+          v.velX *= -0.3;
+          v.velZ *= -0.3;
+        }
+        v.yaw += (v.yawVel || 0) * dt;
+        const damp = Math.max(0, 1 - 4.2 * dt);
+        v.velX *= damp;
+        v.velZ *= damp;
+        v.speed *= damp;
+        v.yawVel = (v.yawVel || 0) * Math.max(0, 1 - 5.5 * dt);
       }
 
       settleParkedCar(v, dt);

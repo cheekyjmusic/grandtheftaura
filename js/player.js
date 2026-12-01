@@ -13,11 +13,28 @@ import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothM
 
 export { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm };
 
-function clampMeteorPosition(x, z) {
-  return {
-    x: Math.max(WORLD_BOUNDS.minX + player.radius, Math.min(WORLD_BOUNDS.maxX - player.radius, x)),
-    z: Math.max(WORLD_BOUNDS.minZ + player.radius, Math.min(WORLD_BOUNDS.maxZ - player.radius, z))
-  };
+const _elCache = new Map();
+function getEl(id) {
+  let el = _elCache.get(id);
+  if (!el || !el.isConnected) {
+    el = document.getElementById(id);
+    if (el) _elCache.set(id, el);
+  }
+  return el;
+}
+
+function wrapAngleDiff(a, b) {
+  const diff = a - b;
+  if (!Number.isFinite(diff)) return 0;
+  const twoPi = Math.PI * 2;
+  return ((((diff + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
+}
+
+const _meteorPosOut = { x: 0, z: 0 };
+function clampMeteorPosition(x, z, out = _meteorPosOut) {
+  out.x = Math.max(WORLD_BOUNDS.minX + player.radius, Math.min(WORLD_BOUNDS.maxX - player.radius, x));
+  out.z = Math.max(WORLD_BOUNDS.minZ + player.radius, Math.min(WORLD_BOUNDS.maxZ - player.radius, z));
+  return out;
 }
 
 function makeSfxPool(src, size = 3, volume = 0.8) {
@@ -104,13 +121,15 @@ function refreshFlashlightBeam() {
   }
 }
 
-export const playerRig = buildPlayerRigMesh(levelData.params.player);
+export const playerRig = buildPlayerRigMesh(initialPlayerParams);
 export const { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = playerRig;
 worldRoot.add(tpRig);
 
 export function syncEquippedMeshes() {
   while (fpRight.itemMount.children.length > 0) {
-    fpRight.itemMount.remove(fpRight.itemMount.children[0]);
+    const child = fpRight.itemMount.children[0];
+    fpRight.itemMount.remove(child);
+    freeGeo(child);
   }
   const rId = gameState.activeRightWeapon;
   if (rId !== 'fists') {
@@ -119,7 +138,9 @@ export function syncEquippedMeshes() {
     fpRight.itemMount.add(wm);
   }
   while (fpLeft.itemMount.children.length > 0) {
-    fpLeft.itemMount.remove(fpLeft.itemMount.children[0]);
+    const child = fpLeft.itemMount.children[0];
+    fpLeft.itemMount.remove(child);
+    freeGeo(child);
   }
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
   if (lSlot && LEFT_ITEMS[lSlot.id]) {
@@ -137,6 +158,7 @@ function disposeMeteorMesh(m) {
 
 const LEG_BREAK_FALL = 7.6;
 const legBreak = { active: false, t: 0, dur: 3.6, severity: 0.5 };
+const _legPoseOut = { k: 0, phase: 'down', riseK: 0 };
 
 function triggerLegBreak(fallDist) {
   legBreak.active = true;
@@ -160,14 +182,27 @@ function clearLegBreak() {
   legBreak.t = 0;
 }
 
-function legBreakPose() {
+function legBreakPose(out = _legPoseOut) {
   const t = legBreak.t, d = legBreak.dur;
   const downT = 0.4, riseLen = 1.5, riseStart = d - riseLen;
-  if (t < downT) return { k: t / downT, phase: 'down', riseK: 0 };
-  if (t < riseStart) return { k: 1, phase: 'hold', riseK: 0 };
+  if (t < downT) {
+    out.k = t / downT;
+    out.phase = 'down';
+    out.riseK = 0;
+    return out;
+  }
+  if (t < riseStart) {
+    out.k = 1;
+    out.phase = 'hold';
+    out.riseK = 0;
+    return out;
+  }
   const r = THREE.MathUtils.clamp((t - riseStart) / riseLen, 0, 1);
   const ease = r * r * (3 - 2 * r);
-  return { k: 1 - ease, phase: 'rise', riseK: ease };
+  out.k = 1 - ease;
+  out.phase = 'rise';
+  out.riseK = ease;
+  return out;
 }
 
 let wasSwimming = false;
@@ -331,29 +366,27 @@ export function findMantleTarget() {
   const probeZ = player.z + fwdZ * 0.95;
   const landX = player.x + fwdX * 1.48;
   const landZ = player.z + fwdZ * 1.48;
+  const landMinX = landX - 0.3, landMaxX = landX + 0.3;
+  const landMinZ = landZ - 0.3, landMaxZ = landZ + 0.3;
   let bestTop = null;
   for (let i = 0; i < worldBoxes.length; i++) {
     const b = worldBoxes[i];
     if (!b.climbable) continue;
-    const nearX = probeX >= b.minX - 0.35 && probeX <= b.maxX + 0.35;
-    const nearZ = probeZ >= b.minZ - 0.35 && probeZ <= b.maxZ + 0.35;
-    if (!nearX || !nearZ) continue;
+    if (probeX < b.minX - 0.35 || probeX > b.maxX + 0.35 || probeZ < b.minZ - 0.35 || probeZ > b.maxZ + 0.35) continue;
     const rise = b.maxY - player.y;
-    if (rise >= 0.45 && rise <= 2.38) {
+    if (rise >= 0.45 && rise <= 2.38 && (bestTop === null || b.maxY > bestTop)) {
       let blockedAbove = false;
       for (let j = 0; j < worldBoxes.length; j++) {
         if (i === j) continue;
         const ob = worldBoxes[j];
-        if (landX + 0.3 > ob.minX && landX - 0.3 < ob.maxX && landZ + 0.3 > ob.minZ && landZ - 0.3 < ob.maxZ) {
+        if (landMaxX > ob.minX && landMinX < ob.maxX && landMaxZ > ob.minZ && landMinZ < ob.maxZ) {
           if (ob.maxY > b.maxY + 0.1 && ob.minY < b.maxY + 1.55) {
             blockedAbove = true;
             break;
           }
         }
       }
-      if (!blockedAbove && (bestTop === null || b.maxY > bestTop)) {
-        bestTop = b.maxY;
-      }
+      if (!blockedAbove) bestTop = b.maxY;
     }
   }
   if (bestTop === null) return null;
@@ -497,9 +530,9 @@ export function applyPlayerDamage(amount, sourceLabel) {
     player.peakAirY = 0.18;
     player.slideTimer = 0;
     player.airSlideReady = false;
-    const wasted = document.getElementById('wasted-screen');
+    const wasted = getEl('wasted-screen');
     if (wasted) {
-      const cause = document.getElementById('wasted-cause');
+      const cause = getEl('wasted-cause');
       if (cause) cause.textContent = sourceLabel;
       wasted.style.display = 'flex';
       clearTimeout(wasted._t);
@@ -510,26 +543,92 @@ export function applyPlayerDamage(amount, sourceLabel) {
   hooks.updateHUD();
 }
 
+export function triggerMeteorLanding(targetX, targetZ, startAlt = 260) {
+  let rawX = player.x;
+  let rawZ = player.z;
+  let alt = startAlt;
+
+  if (targetX && typeof targetX === 'object') {
+    if (Number.isFinite(targetX.x)) rawX = targetX.x;
+    if (Number.isFinite(targetX.z)) rawZ = targetX.z;
+    if (Number.isFinite(targetX.altitude)) alt = targetX.altitude;
+  } else {
+    if (Number.isFinite(targetX)) rawX = targetX;
+    if (Number.isFinite(targetZ)) rawZ = targetZ;
+  }
+
+  if (gameState.inCar) exitCurrentCar(true);
+
+  climb.on = false;
+  player.attackTimer = 0;
+  player.mantle.active = false;
+  player.slideTimer = 0;
+  player.airSlideReady = false;
+  player.crouching = false;
+  player.coyote = 0;
+  inputState.isPrimaryFireHeld = false;
+  gameState.isAiming = false;
+  clearLegBreak();
+  clearSwimPosture();
+
+  const clamped = clampMeteorPosition(rawX, rawZ);
+  const floorY = computeSupportFloor(clamped.x, clamped.z, 300, 0.5);
+  const spawnY = Math.max(alt, floorY + 180);
+
+  meteorDrop.active = true;
+  meteorDrop.timer = 0;
+  meteorDrop.x = clamped.x;
+  meteorDrop.y = spawnY;
+  meteorDrop.z = clamped.z;
+  meteorDrop.vx = 0;
+  meteorDrop.vy = -31;
+  meteorDrop.vz = 0;
+  meteorDrop.cameraShake = 0;
+
+  player.x = clamped.x;
+  player.y = spawnY;
+  player.z = clamped.z;
+  player.vy = 0;
+  player.pvx = 0;
+  player.pvz = 0;
+  player.grounded = false;
+  player.peakAirY = spawnY;
+
+  fpRoot.visible = false;
+  tpRig.visible = false;
+  meteorGroup.visible = true;
+  meteorGroup.position.set(player.x, player.y + 0.9, player.z);
+  meteorReticle.visible = true;
+
+  const banner = getEl('meteor-aim-banner');
+  if (banner) banner.style.display = 'flex';
+
+  if (typeof sfx.meteorDive === 'function') sfx.meteorDive();
+  pushFeed('ORBITAL METEOR DROP INBOUND — STEER WITH [WASD] • [SHIFT] FAST DIVE', 'border-l-amber-400');
+  updateZoneAndPrompts(true);
+}
+
 let cinematicRespawnActive = false;
 let cinematicRespawnPhase = 0;
 let cinematicRespawnTimer = 0;
-let cinematicRespawnStartY = 0;
-let cinematicRespawnStartYaw = 0;
-let cinematicRespawnStartPitch = 0;
+let savedThirdPerson = 0;
+let savedFogColor = null;
+let savedFogDensity = 0.0015;
 
 export function triggerCinematicRespawn() {
   if (cinematicRespawnActive) return;
   cinematicRespawnActive = true;
   cinematicRespawnPhase = 0;
   cinematicRespawnTimer = 0;
-  cinematicRespawnStartY = player.y;
-  cinematicRespawnStartYaw = player.yaw;
-  cinematicRespawnStartPitch = player.pitch;
-  
-  // Exit vehicle if in one
+  savedThirdPerson = gameState.thirdPerson || 0;
+  if (scene.fog) {
+    savedFogColor = scene.fog.color ? scene.fog.color.clone() : null;
+    savedFogDensity = scene.fog.density ?? 0.0015;
+  }
+
   if (gameState.inCar) exitCurrentCar(true);
-  
-  // Stop any current actions
+
+  climb.on = false;
   player.attackTimer = 0;
   player.mantle.active = false;
   player.slideTimer = 0;
@@ -538,38 +637,36 @@ export function triggerCinematicRespawn() {
   player.coyote = 0;
   clearLegBreak();
   clearSwimPosture();
-  
-  // Disable input
+
   inputState.isPrimaryFireHeld = false;
   gameState.isAiming = false;
-  
-  // Hide UI
-  document.getElementById('hud').style.display = 'none';
-  document.getElementById('pause-menu').style.display = 'none';
-  hideWeaponWheel();
-  
-  // Start cinematic: heart attack collapse
+
+  const hudEl = getEl('hud');
+  if (hudEl) hudEl.style.display = 'none';
+  const pauseEl = getEl('pause-menu');
+  if (pauseEl) pauseEl.style.display = 'none';
+  const radialEl = getEl('radial-menu');
+  if (radialEl) radialEl.style.display = 'none';
+
   sfx.hit();
   flashEdge('rgba(239, 68, 68, 0.8)');
   pushFeed('CARDIAC EVENT DETECTED — INITIATING ORBITAL RESPAWN', 'border-l-rose-500');
-  
-  // Force third person for cinematic
+
   gameState.thirdPerson = 1;
   fpRoot.visible = false;
   tpRig.visible = true;
 }
 
-function updateCinematicRespawn(dt, elapsed) {
+function updateCinematicRespawn(dt) {
   if (!cinematicRespawnActive) return;
-  
+
   cinematicRespawnTimer += dt;
-  
+
   // Phase 0: Heart attack collapse (0-2.5s)
   if (cinematicRespawnPhase === 0) {
     const t = Math.min(1, cinematicRespawnTimer / 2.5);
     const ease = t * t * (3 - 2 * t);
-    
-    // Collapse animation
+
     tpHip.rotation.x = -1.57 * ease;
     tpHip.position.y = 0.90 - 0.64 * ease;
     tpTorso.rotation.x = -0.8 * ease;
@@ -582,29 +679,27 @@ function updateCinematicRespawn(dt, elapsed) {
     tpLegR.rotation.x = 0.8 * ease;
     tpKneeL.rotation.x = 1.0 * ease;
     tpKneeR.rotation.x = 1.0 * ease;
-    
-    // Camera zoom out and desaturate
+
     const zoomFactor = 1 + ease * 3;
     const camDist = 3.65 * zoomFactor;
-    const camX = player.x + Math.sin(player.yaw) * Math.cos(player.pitch) * camDist;
+    const cosP = Math.cos(player.pitch);
+    const camX = player.x + Math.sin(player.yaw) * cosP * camDist;
     const camY = player.y + 1.56 + camDist * 0.5 * ease;
-    const camZ = player.z + Math.cos(player.yaw) * Math.cos(player.pitch) * camDist;
+    const camZ = player.z + Math.cos(player.yaw) * cosP * camDist;
     camera.position.set(camX, camY, camZ);
     camera.lookAt(player.x, player.y + 0.5, player.z);
-    
-    // Black and white effect via fog
-    if (ease > 0.3) {
+
+    if (ease > 0.3 && scene.fog) {
       const bwFactor = (ease - 0.3) / 0.7;
-      scene.fog.color.setRGB(0.5, 0.5, 0.5);
-      scene.fog.density = 0.01 + bwFactor * 0.02;
+      if (scene.fog.color) scene.fog.color.setRGB(0.5, 0.5, 0.5);
+      if ('density' in scene.fog) scene.fog.density = 0.01 + bwFactor * 0.02;
     }
-    
+
     if (t >= 1) {
       cinematicRespawnPhase = 1;
       cinematicRespawnTimer = 0;
-      // Screen flash white
       flashEdge('rgba(255, 255, 255, 1)');
-      sfx.meteorDive();
+      if (typeof sfx.meteorDive === 'function') sfx.meteorDive();
     }
   }
   // Phase 1: White flash hold / transition (2.5-3.5s)
@@ -612,55 +707,58 @@ function updateCinematicRespawn(dt, elapsed) {
     const t = Math.min(1, cinematicRespawnTimer / 1.0);
     const flashIntensity = 1 - t;
     flashEdge(`rgba(255, 255, 255, ${flashIntensity})`);
-    
-    // Camera continues to pull back
+
     const zoomFactor = 4 + t * 6;
     const camDist = 3.65 * zoomFactor;
-    const camX = player.x + Math.sin(player.yaw) * Math.cos(player.pitch) * camDist;
+    const cosP = Math.cos(player.pitch);
+    const camX = player.x + Math.sin(player.yaw) * cosP * camDist;
     const camY = player.y + 1.56 + camDist * 0.8;
-    const camZ = player.z + Math.cos(player.yaw) * Math.cos(player.pitch) * camDist;
+    const camZ = player.z + Math.cos(player.yaw) * cosP * camDist;
     camera.position.set(camX, camY, camZ);
     camera.lookAt(player.x, player.y + 0.5, player.z);
-    
+
     if (t >= 1) {
       cinematicRespawnPhase = 2;
       cinematicRespawnTimer = 0;
-      // Trigger meteor landing sequence
+      if (scene.fog) {
+        if (scene.fog.color) {
+          if (savedFogColor) scene.fog.color.copy(savedFogColor);
+          else scene.fog.color.set(0x87ceeb);
+        }
+        if ('density' in scene.fog) scene.fog.density = savedFogDensity;
+      }
       triggerMeteorLanding();
-      // Restore color
-      scene.fog.color.set(0x87ceeb);
-      scene.fog.density = 0.0015;
     }
   }
-  // Phase 2: Meteor descent (handled by triggerMeteorLanding)
+  // Phase 2: Meteor descent (handled by meteorDrop.active in stepSimulation)
   else if (cinematicRespawnPhase === 2) {
-    // Wait for meteor to land
     if (!meteorDrop.active) {
       cinematicRespawnPhase = 3;
       cinematicRespawnTimer = 0;
+      gameState.hp = gameState.maxHp;
+      gameState.stamina = 100;
+      gameState.cash = Math.max(0, gameState.cash - 50);
     }
   }
-  // Phase 3: Post-landing recovery (3.5s+)
+  // Phase 3: Post-landing recovery
   else if (cinematicRespawnPhase === 3) {
     const t = Math.min(1, cinematicRespawnTimer / 2.0);
-    
-    // Restore camera
+
     const targetFov = 72;
     if (Math.abs(camera.fov - targetFov) > 0.1) {
       camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
       camera.updateProjectionMatrix();
     }
-    
-    // Restore player state
-    gameState.hp = gameState.maxHp;
-    gameState.stamina = 100;
-    gameState.cash = Math.max(0, gameState.cash - 50);
-    
+
     if (t >= 1) {
       cinematicRespawnActive = false;
       cinematicRespawnPhase = 0;
       cinematicRespawnTimer = 0;
-      document.getElementById('hud').style.display = 'block';
+      gameState.thirdPerson = savedThirdPerson;
+      fpRoot.visible = !gameState.thirdPerson;
+      tpRig.visible = Boolean(gameState.thirdPerson);
+      const hudEl = getEl('hud');
+      if (hudEl) hudEl.style.display = 'block';
       pushFeed('REVIVED VIA ORBITAL METEOR DROP (-$50 MEDICAL FEE)', 'border-l-emerald-400');
       hooks.updateHUD();
     }
@@ -672,21 +770,30 @@ const _pTxt = new WeakMap(), _pCls = new WeakMap();
 function pText(el, v) { if (el && _pTxt.get(el) !== v) { _pTxt.set(el, v); el.textContent = v; } }
 function pShow(el, on) { if (el && _pCls.get(el) !== on) { _pCls.set(el, on); el.classList.toggle('hidden', !on); } }
 
+const BIOME_LABELS = {
+  alpine: 'FROSTPINE ALPINE',
+  woods: 'EMERALD WOODS',
+  cove: 'SUNSET COVE',
+  jungle: 'VERDANT JUNGLE'
+};
+
 export function updateZoneAndPrompts(force = false) {
   const now = performance.now();
   if (!force && now - _promptT < 100) return;
   _promptT = now;
   let zone = 'SUNNYVALE CITY';
-  for (const ez of enterableZones) {
+  for (let i = 0; i < enterableZones.length; i++) {
+    const ez = enterableZones[i];
     if (player.x >= ez.minX && player.x <= ez.maxX && player.z >= ez.minZ && player.z <= ez.maxZ && player.y < 5.0) {
       zone = ez.name;
       break;
     }
   }
   if (zone === 'SUNNYVALE CITY') {
+    const b = biomeAt(player.x, player.z);
     if (player.x >= 164) zone = 'REDROCK DESERT';
     else if ((player.x >= 140 && player.x <= 164) || (player.z >= 87 && player.z <= 109 && player.y > 2.2)) zone = 'I-88 INTERSTATE FREEWAY';
-    else if (biomeAt(player.x, player.z) !== 'city') zone = { alpine: 'FROSTPINE ALPINE', woods: 'EMERALD WOODS', cove: 'SUNSET COVE', jungle: 'VERDANT JUNGLE' }[biomeAt(player.x, player.z)] || 'SUNNYVALE CITY';
+    else if (b !== 'city') zone = BIOME_LABELS[b] || 'SUNNYVALE CITY';
     else if (Math.abs(player.x) < 17 && Math.abs(player.z) < 17) zone = 'CENTRAL PLAZA';
     else if (player.z < -72) zone = 'DOWNTOWN SKYSCRAPER DISTRICT';
     else if (player.x < -22 && player.z < -22) zone = 'COMMERCIAL DISTRICT';
@@ -699,14 +806,15 @@ export function updateZoneAndPrompts(force = false) {
     zone = wb && wb.isOcean ? 'OPEN WATER' : 'RIVER SWIM';
   }
   gameState.zoneName = zone;
-  const promptEl = document.getElementById('interact-prompt');
-  const mantleEl = document.getElementById('mantle-prompt');
-  const keyEl = document.getElementById('interact-key');
-  const textEl = document.getElementById('interact-text');
+  const promptEl = getEl('interact-prompt');
+  const mantleEl = getEl('mantle-prompt');
+  const keyEl = getEl('interact-key');
+  const textEl = getEl('interact-text');
   if (meteorDrop.active) { pShow(promptEl, false); pShow(mantleEl, false); return; }
   if (gameState.inCar) { pShow(promptEl, true); pText(keyEl, 'F'); pText(textEl, 'EXIT VEHICLE'); pShow(mantleEl, false); return; }
   let nearRefill = null;
-  for (const zoneObj of sausageRefillZones) {
+  for (let i = 0; i < sausageRefillZones.length; i++) {
+    const zoneObj = sausageRefillZones[i];
     const rdx = player.x - zoneObj.x, rdz = player.z - zoneObj.z;
     if (rdx * rdx + rdz * rdz < 9.61 && Math.abs(player.y - zoneObj.y) < 1.8) { nearRefill = zoneObj; break; }
   }
@@ -721,10 +829,11 @@ export function updateZoneAndPrompts(force = false) {
       const nearCar = swimState.active ? null : getNearestVehicle(4.2);
       let nearNpc = null;
       if (!swimState.active) {
-        for (const npc of npcs) {
+        for (let i = 0; i < npcs.length; i++) {
+          const npc = npcs[i];
           if (!npc.spawned || npc.asleep) continue;
           const ndx = player.x - npc.x, ndz = player.z - npc.z;
-          if (ndx * ndx + ndz * ndz < 6.25 && Math.abs(player.y - 0.18) < 1.8) { nearNpc = npc; break; }
+          if (ndx * ndx + ndz * ndz < 6.25 && Math.abs(player.y - (npc.y ?? 0.18)) < 1.8) { nearNpc = npc; break; }
         }
       }
       if (nearCar) { pShow(promptEl, true); pText(keyEl, 'F'); pText(textEl, `DRIVE ${nearCar.v.name}`); }
@@ -736,47 +845,58 @@ export function updateZoneAndPrompts(force = false) {
 }
 
 function stepParticles(dt) {
-  for (let i = particleBursts.length - 1; i >= 0; i--) {
+  let i = particleBursts.length - 1;
+  while (i >= 0) {
     const pt = particleBursts[i];
     pt.life -= dt;
-    pt.vy -= 14 * dt;
-    pt.mesh.position.x += pt.vx * dt;
-    pt.mesh.position.y += pt.vy * dt;
-    pt.mesh.position.z += pt.vz * dt;
-    pt.mesh.scale.setScalar(Math.max(0.01, pt.life));
     if (pt.life <= 0) {
       worldRoot.remove(pt.mesh);
-      particleBursts.splice(i, 1);
+      const last = particleBursts.length - 1;
+      if (i !== last) particleBursts[i] = particleBursts[last];
+      particleBursts.pop();
+    } else {
+      pt.vy -= 14 * dt;
+      pt.mesh.position.x += pt.vx * dt;
+      pt.mesh.position.y += pt.vy * dt;
+      pt.mesh.position.z += pt.vz * dt;
+      pt.mesh.scale.setScalar(Math.max(0.01, pt.life));
     }
+    i--;
   }
 }
+
+const _predPosOut = { x: 0, z: 0 };
 
 export function stepSimulation(dt, elapsed) {
   if (gameState.damageCooldown > 0) gameState.damageCooldown -= dt;
   if (gameState.speedBoostTimer > 0) gameState.speedBoostTimer -= dt;
-  if (gameState.hp > 0 && gameState.hp < gameState.maxHp) {
-    const regenRate = gameState.damageCooldown > 0 ? 0 : 3.5;
-    if (regenRate > 0) {
-      gameState.hp = Math.min(gameState.maxHp, gameState.hp + regenRate * dt);
-    }
+  if (gameState.hp > 0 && gameState.hp < gameState.maxHp && gameState.damageCooldown <= 0) {
+    gameState.hp = Math.min(gameState.maxHp, gameState.hp + 3.5 * dt);
   }
   if (meteorDrop.active) {
     wasSwimming = false;
+    fpRoot.visible = false;
+    tpRig.visible = false;
     meteorDrop.timer += dt;
     const moveFwd = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
     const moveRight = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
     const fastDive = keys['ShiftLeft'] || keys['ShiftRight'] || keys['Space'];
-    const fwdX = -Math.sin(player.yaw);
-    const fwdZ = -Math.cos(player.yaw);
-    const rightX = Math.cos(player.yaw);
-    const rightZ = -Math.sin(player.yaw);
-    const aimHorizMag = Math.max(0, Math.cos(player.pitch)) * 46;
+    const sinYaw = Math.sin(player.yaw);
+    const cosYaw = Math.cos(player.yaw);
+    const sinPitch = Math.sin(player.pitch);
+    const cosPitch = Math.cos(player.pitch);
+    const fwdX = -sinYaw;
+    const fwdZ = -cosYaw;
+    const rightX = cosYaw;
+    const rightZ = -sinYaw;
+    const aimHorizMag = Math.max(0, cosPitch) * 46;
     const targetVx = (fwdX * moveFwd + rightX * moveRight) * 68 + fwdX * aimHorizMag * 0.72;
     const targetVz = (fwdZ * moveFwd + rightZ * moveRight) * 68 + fwdZ * aimHorizMag * 0.72;
     const targetVy = fastDive ? -74 : -31;
-    meteorDrop.vx += (targetVx - meteorDrop.vx) * Math.min(1, dt * 6.5);
-    meteorDrop.vz += (targetVz - meteorDrop.vz) * Math.min(1, dt * 6.5);
-    meteorDrop.vy += (targetVy - meteorDrop.vy) * Math.min(1, dt * 6.5);
+    const steerBlend = Math.min(1, dt * 6.5);
+    meteorDrop.vx += (targetVx - meteorDrop.vx) * steerBlend;
+    meteorDrop.vz += (targetVz - meteorDrop.vz) * steerBlend;
+    meteorDrop.vy += (targetVy - meteorDrop.vy) * steerBlend;
     const meteorPosition = clampMeteorPosition(meteorDrop.x + meteorDrop.vx * dt, meteorDrop.z + meteorDrop.vz * dt);
     meteorDrop.x = meteorPosition.x;
     meteorDrop.z = meteorPosition.z;
@@ -787,7 +907,8 @@ export function stepSimulation(dt, elapsed) {
     const timeToImpact = Math.max(0.05, (meteorDrop.y - 0.18) / Math.max(12, Math.abs(meteorDrop.vy)));
     const predictedPosition = clampMeteorPosition(
       meteorDrop.x + meteorDrop.vx * timeToImpact * 0.55,
-      meteorDrop.z + meteorDrop.vz * timeToImpact * 0.55
+      meteorDrop.z + meteorDrop.vz * timeToImpact * 0.55,
+      _predPosOut
     );
     const predX = predictedPosition.x;
     const predZ = predictedPosition.z;
@@ -796,8 +917,8 @@ export function stepSimulation(dt, elapsed) {
     meteorReticle.position.set(predX, predSurfaceY + 0.08, predZ);
     meteorReticle.rotation.y += dt * 2.5;
     const pulseScale = 1 + Math.sin(elapsed * 10) * 0.12;
-    meteorReticle.children[0].scale.setScalar(pulseScale);
-    const targetLabelEl = document.getElementById('meteor-target-label');
+    if (meteorReticle.children[0]) meteorReticle.children[0].scale.setScalar(pulseScale);
+    const targetLabelEl = getEl('meteor-target-label');
     if (targetLabelEl) {
       const locTag = predX >= 164 ? 'REDROCK DESERT'
         : predZ < -72 ? 'DOWNTOWN SKYSCRAPERS'
@@ -829,21 +950,22 @@ export function stepSimulation(dt, elapsed) {
       camera.updateProjectionMatrix();
     }
     const camBackDist = 9.5;
-    const camOffsetX = Math.sin(player.yaw) * Math.cos(player.pitch) * camBackDist;
-    const camOffsetY = -Math.sin(player.pitch) * camBackDist + 2.4;
-    const camOffsetZ = Math.cos(player.yaw) * Math.cos(player.pitch) * camBackDist;
+    const camOffsetX = sinYaw * cosPitch * camBackDist;
+    const camOffsetY = -sinPitch * camBackDist + 2.4;
+    const camOffsetZ = cosYaw * cosPitch * camBackDist;
     camera.position.set(player.x + camOffsetX, player.y + camOffsetY, player.z + camOffsetZ);
     camera.lookAt(
-      player.x - Math.sin(player.yaw) * 14,
-      Math.max(0.2, player.y + Math.sin(player.pitch) * 14 - 4),
-      player.z - Math.cos(player.yaw) * 14
+      player.x - sinYaw * 14,
+      Math.max(0.2, player.y + sinPitch * 14 - 4),
+      player.z - cosYaw * 14
     );
     const surfaceAtMeteor = computeSupportFloor(player.x, player.z, player.y + 1.2, 0.5);
     if (player.y <= surfaceAtMeteor + 0.2) {
       meteorDrop.active = false;
       meteorGroup.visible = false;
       meteorReticle.visible = false;
-      document.getElementById('meteor-aim-banner').style.display = 'none';
+      const aimBanner = getEl('meteor-aim-banner');
+      if (aimBanner) aimBanner.style.display = 'none';
       player.y = surfaceAtMeteor;
       player.vy = 0;
       player.grounded = true;
@@ -890,7 +1012,8 @@ export function stepSimulation(dt, elapsed) {
       worldRoot.add(shock);
       meteorDrop.shockwaveMesh = shock;
       meteorDrop.shockwaveLife = 0.65;
-      for (const lp of lampPosts) {
+      for (let i = 0; i < lampPosts.length; i++) {
+        const lp = lampPosts[i];
         const ldx = lp.x - player.x, ldz = lp.z - player.z;
         if (lp.state === 'standing' && ldx * ldx + ldz * ldz < 132.25) {
           knockOverLamppost(lp, Math.atan2(ldx, ldz), 4.2);
@@ -917,11 +1040,17 @@ export function stepSimulation(dt, elapsed) {
   }
   if (gameState.wheelTimer > 0) {
     gameState.wheelTimer -= dt;
-    if (gameState.wheelTimer <= 0) document.getElementById('radial-menu').style.display = 'none';
+    if (gameState.wheelTimer <= 0) {
+      const radialEl = getEl('radial-menu');
+      if (radialEl) radialEl.style.display = 'none';
+    }
   }
   if (gameState.dialogueTimer > 0) {
     gameState.dialogueTimer -= dt;
-    if (gameState.dialogueTimer <= 0) document.getElementById('npc-dialogue').style.display = 'none';
+    if (gameState.dialogueTimer <= 0) {
+      const dlgEl = getEl('npc-dialogue');
+      if (dlgEl) dlgEl.style.display = 'none';
+    }
   }
   if (legBreak.active) {
     legBreak.t += dt;
@@ -929,6 +1058,13 @@ export function stepSimulation(dt, elapsed) {
       clearLegBreak();
       pushFeed('BACK ON YOUR FEET — WALK IT OFF', 'border-l-emerald-400');
     }
+  }
+  if (cinematicRespawnActive) {
+    updateCinematicRespawn(dt);
+    stepParticles(dt);
+    updateZoneAndPrompts();
+    hooks.updateHUD();
+    return;
   }
   if (
     inputState.isPrimaryFireHeld &&
@@ -965,15 +1101,6 @@ export function stepSimulation(dt, elapsed) {
   if (Math.abs(camera.fov - targetFov) > 0.15) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
     camera.updateProjectionMatrix();
-  }
-  // Update cinematic respawn if active
-  if (cinematicRespawnActive) {
-    updateCinematicRespawn(dt, elapsed);
-    // Still need to update some things during cinematic
-    stepParticles(dt);
-    updateZoneAndPrompts();
-    hooks.updateHUD();
-    return;
   }
 
   if (gameState.inCar) {
@@ -1057,13 +1184,15 @@ export function stepSimulation(dt, elapsed) {
       const wadeDepth = (wbHere && waterSurf !== null) ? Math.max(0, waterSurf - player.y) : 0;
       const wadeFactor = wbHere ? (1 - Math.min(1, wadeDepth / 0.85) * 0.25) : 1;
       const boost = gameState.speedBoostTimer > 0 ? 1.25 : 1.0;
-      const pp_ = levelData.params.player;
+      const pp_ = levelData?.params?.player || { moveSpeed: 4.7, sprintMultiplier: 1.5 };
       const msScale = pp_.moveSpeed / 4.7;
       const speed = locked ? 0 : (player.crouching ? 2.6 * msScale : gameState.isAiming ? 3.2 * msScale : wantsSprint ? pp_.moveSpeed * pp_.sprintMultiplier : pp_.moveSpeed) * boost * wadeFactor;
-      const fwdX = -Math.sin(player.yaw);
-      const fwdZ = -Math.cos(player.yaw);
-      const rightX = Math.cos(player.yaw);
-      const rightZ = -Math.sin(player.yaw);
+      const sinYaw = Math.sin(player.yaw);
+      const cosYaw = Math.cos(player.yaw);
+      const fwdX = -sinYaw;
+      const fwdZ = -cosYaw;
+      const rightX = cosYaw;
+      const rightZ = -sinYaw;
       let vx = fwdX * moveFwd + rightX * moveRight;
       let vz = fwdZ * moveFwd + rightZ * moveRight;
       const len = Math.hypot(vx, vz);
@@ -1074,8 +1203,9 @@ export function stepSimulation(dt, elapsed) {
         player.walkCycle += dt * (wantsSprint ? 15.5 : 8.5);
       }
       const grip = player.grounded ? surfaceGrip(player.x, player.z) * (len > 0.001 ? 1 : 1.25) : (len > 0.001 ? 2.2 : 0.4);
-      player.pvx = (player.pvx || 0) + (tvx - (player.pvx || 0)) * Math.min(1, grip * dt);
-      player.pvz = (player.pvz || 0) + (tvz - (player.pvz || 0)) * Math.min(1, grip * dt);
+      const gripAlpha = Math.min(1, grip * dt);
+      player.pvx = (player.pvx || 0) + (tvx - (player.pvx || 0)) * gripAlpha;
+      player.pvz = (player.pvz || 0) + (tvz - (player.pvz || 0)) * gripAlpha;
       if (locked) { player.pvx = 0; player.pvz = 0; }
       const horizSpeed = Math.hypot(player.pvx || 0, player.pvz || 0);
       if (!player.grounded) {
@@ -1101,8 +1231,9 @@ export function stepSimulation(dt, elapsed) {
         player.slideTimer -= dt;
         player.pvx = player.slideVx;
         player.pvz = player.slideVz;
-        player.slideVx *= Math.max(0, 1 - dt * 2.2);
-        player.slideVz *= Math.max(0, 1 - dt * 2.2);
+        const slideDecay = Math.exp(-2.2 * dt);
+        player.slideVx *= slideDecay;
+        player.slideVz *= slideDecay;
         if (player.grounded && Math.random() < 0.35) {
           spawnParticles(player.x, player.y + 0.05, player.z, 0x9ca3af, 2, 1.5);
         }
@@ -1260,10 +1391,7 @@ export function stepSimulation(dt, elapsed) {
       if (typeof player.bodyYaw !== 'number') player.bodyYaw = player.yaw;
       const isMoving = movingSpeed || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || player.mantle.active || player.slideTimer > 0;
       if (isMoving || !gameState.thirdPerson) {
-        let diff = player.yaw - player.bodyYaw;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        player.bodyYaw += diff * Math.min(1, dt * 18);
+        player.bodyYaw += wrapAngleDiff(player.yaw, player.bodyYaw) * Math.min(1, dt * 18);
       }
       tpRig.rotation.y = player.bodyYaw;
 
@@ -1282,10 +1410,7 @@ export function stepSimulation(dt, elapsed) {
       tpKneeL.rotation.x = 0;
       tpKneeR.rotation.x = 0;
 
-      let headLookOffset = player.yaw - player.bodyYaw;
-      while (headLookOffset < -Math.PI) headLookOffset += Math.PI * 2;
-      while (headLookOffset > Math.PI) headLookOffset -= Math.PI * 2;
-      tpHead.rotation.y = THREE.MathUtils.clamp(headLookOffset, -0.85, 0.85);
+      tpHead.rotation.y = THREE.MathUtils.clamp(wrapAngleDiff(player.yaw, player.bodyYaw), -0.85, 0.85);
 
       if (legBreak.active) {
         const { k, riseK } = lbPose;
@@ -1424,9 +1549,13 @@ export function stepSimulation(dt, elapsed) {
         ? player.y + 0.55 + (1 - lbPose.k) * 0.9
         : swimState.active ? player.y + 0.90 : player.y + (player.crouching ? 1.15 : 1.56);
       const camDist = 3.65;
-      const idealX = player.x + camSign * Math.sin(player.yaw) * Math.cos(player.pitch) * camDist;
-      const idealY = pivotY - camSign * Math.sin(player.pitch) * camDist + 0.35;
-      const idealZ = player.z + camSign * Math.cos(player.yaw) * Math.cos(player.pitch) * camDist;
+      const sinYaw = Math.sin(player.yaw);
+      const cosYaw = Math.cos(player.yaw);
+      const sinPitch = Math.sin(player.pitch);
+      const cosPitch = Math.cos(player.pitch);
+      const idealX = player.x + camSign * sinYaw * cosPitch * camDist;
+      const idealY = pivotY - camSign * sinPitch * camDist + 0.35;
+      const idealZ = player.z + camSign * cosYaw * cosPitch * camDist;
       let safeDist = camDist;
       for (let s = 0.25; s <= 1.0; s += 0.25) {
         const tx = player.x + (idealX - player.x) * s;
@@ -1452,9 +1581,9 @@ export function stepSimulation(dt, elapsed) {
       camera.position.set(camX, camY, camZ);
       camera.rotation.z = legBreak.active ? Math.sin(elapsed * 2.3) * 0.035 * lbPose.k : 0;
       if (isFrontCam) {
-        camera.lookAt(player.x + Math.sin(player.yaw) * 4, pivotY - Math.sin(player.pitch) * 4, player.z + Math.cos(player.yaw) * 4);
+        camera.lookAt(player.x + sinYaw * 4, pivotY - sinPitch * 4, player.z + cosYaw * 4);
       } else {
-        camera.lookAt(player.x - Math.sin(player.yaw) * 4, pivotY + Math.sin(player.pitch) * 4, player.z - Math.cos(player.yaw) * 4);
+        camera.lookAt(player.x - sinYaw * 4, pivotY + sinPitch * 4, player.z - cosYaw * 4);
       }
     } else {
       fpRoot.visible = true;
@@ -1538,7 +1667,8 @@ export function stepSimulation(dt, elapsed) {
 }
 
 export function enhancePerFrame(dt, elapsed) {
-  for (const n of npcs) {
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
     if (n.mesh && n.mesh.userData.face) {
       const bl = n.asleep || ((elapsed * 0.8 + n.id * 1.37) % 3.6) < 0.13;
       setFaceMood(n.mesh.userData.face, n.asleep ? 'neutral' : n.hostile ? 'angry' : n.fleeTimer > 0 ? 'scared' : (n.age === 'child' ? 'happy' : 'neutral'), bl);
@@ -1577,7 +1707,7 @@ export function startClimb(dir, i) {
 export function climbFrame(dt) {
   if (!climb.on) return;
   climb.t = Math.min(1, climb.t + dt / 2.2);
-  const e = climb.t * climb.t * (3 - 2 * climb.t), top = .18, bot = SFY + .02, m = manholes[climb.i];
+  const e = climb.t * climb.t * (3 - 2 * climb.t), top = 0.18, bot = SFY + 0.02, m = manholes[climb.i];
   player.x = m[0]; player.z = m[1]; player.vy = 0; player.grounded = true;
   player.y = climb.dir < 0 ? top + (bot - top) * e : bot + (top - bot) * e; player.peakAirY = player.y;
   if (climb.t >= 1) { climb.on = false; manholeCovers[climb.i].visible = true; }
@@ -1585,8 +1715,7 @@ export function climbFrame(dt) {
 
 export const hazeC = new THREE.Color(0xb8d4ea);
 
-let _aoCompass = null;
-let _aoTip = null;
+const COMPASS_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 function setTextCached(el, text) {
   if (el._txt === text) return;
   el._txt = text;
@@ -1604,26 +1733,33 @@ export function auraFrame(dt, t) {
     } else {
       scene.background = AT.bg;
       skyGroup.visible = true;
-      {
-        const hi = gameState.settings.graphics === 'high';
-        sunLight.intensity = hi ? 1.65 : 1.45;
-        hemiLight.intensity = hi ? 0.62 : 0.55;
-      }
+      const hi = gameState.settings.graphics === 'high';
+      sunLight.intensity = hi ? 1.65 : 1.45;
+      hemiLight.intensity = hi ? 0.62 : 0.55;
     }
-    sewerLights.forEach((l, i) => {
+    for (let i = 0; i < sewerLights.length; i++) {
+      const l = sewerLights[i];
       if (l.userData.baseIntensity === undefined) l.userData.baseIntensity = l.intensity;
       l.visible = true;
       l.intensity = u ? (i >= 10 ? l.userData.baseIntensity : l.intensity) : 0;
-    });
+    }
     if (uLight.userData.baseIntensity === undefined) uLight.userData.baseIntensity = uLight.intensity;
     uLight.visible = true;
     uLight.intensity = u ? uLight.userData.baseIntensity : 0;
   }
   if (u) {
-    scene.fog.color.set(0x0a100d); scene.fog.density = .016; sunLight.intensity = 0; hemiLight.intensity = .22; uLight.position.set(player.x, player.y + 2.2, player.z);
-    sewerLights.forEach((l, i) => { if (i < 10 && Math.random() < .01) l.intensity = 10 + Math.random() * 30; else if (i < 10) l.intensity += (30 - l.intensity) * .1; });
+    scene.fog.color.set(0x0a100d); scene.fog.density = 0.016; sunLight.intensity = 0; hemiLight.intensity = 0.22; uLight.position.set(player.x, player.y + 2.2, player.z);
+    const flickerChance = 1 - Math.pow(0.99, dt * 60);
+    const flickerLerp = 1 - Math.pow(0.9, dt * 60);
+    const flickerLimit = Math.min(10, sewerLights.length);
+    for (let i = 0; i < flickerLimit; i++) {
+      const l = sewerLights[i];
+      if (Math.random() < flickerChance) l.intensity = 10 + Math.random() * 30;
+      else l.intensity += (30 - l.intensity) * flickerLerp;
+    }
+  } else if (player.z < -175) {
+    scene.fog.color.lerp(hazeC, 0.02);
   }
-  else if (player.z < -175) { scene.fog.color.lerp(hazeC, .02); }
   copFrame(dt, t); suspFrame(dt, t);
   {
     let wantDeep = u || climb.on;
@@ -1636,7 +1772,7 @@ export function auraFrame(dt, t) {
     }
     if (hooks.setSewerDeepVisible) hooks.setSewerDeepVisible(wantDeep);
   }
-  const cp = _aoCompass || (_aoCompass = document.getElementById('ao-compass'));
+  const cp = getEl('ao-compass');
   if (cp) {
     if (swimState.active) {
       const surf = getWaterHeightAt(player.x, player.z, t);
@@ -1645,11 +1781,12 @@ export function auraFrame(dt, t) {
         ? `O₂ ${Math.round(swimState.oxygen)}% · DEPTH ${depth.toFixed(1)}M`
         : `SWIMMING · O₂ ${Math.round(swimState.oxygen)}%`);
     } else {
-      const d = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][((Math.round(((-player.yaw % 6.283) + 6.283) % 6.283 / .7854)) + 4) % 8];
+      const twoPi = Math.PI * 2;
+      const d = COMPASS_DIRS[((Math.round((((-player.yaw % twoPi) + twoPi) % twoPi) / (Math.PI / 4))) + 4) % 8];
       setTextCached(cp, u ? `SEWERS · DEPTH ${Math.round(-player.y)}m` : `${d} · ALT ${Math.max(0, Math.round(player.y))}m`);
     }
   }
-  const tp = _aoTip || (_aoTip = document.getElementById('ao-tip')); let msg = '';
+  const tp = getEl('ao-tip'); let msg = '';
   if (legBreak.active) {
     msg = legBreakPose().phase === 'rise' ? 'GETTING BACK UP…' : 'LEGS BUCKLED — CATCH YOUR BREATH';
   } else if (swimState.active) {
@@ -1657,8 +1794,16 @@ export function auraFrame(dt, t) {
       ? '[WASD] SWIM · LOOK ↑↓ TO AIM · [SPACE] UP · [C] DOWN · [SHIFT] FAST'
       : '[WASD] SWIM · [SPACE] UP / HOP OUT · [C] OR LOOK DOWN TO DIVE · [SHIFT] FAST';
   } else if (!gameState.inCar) {
-    if (u) { for (let i = 0; i < manholes.length; i++) { const dx = player.x - manholes[i][0], dz = player.z - manholes[i][1]; if (dx * dx + dz * dz < 10.24) msg = '[F] CLIMB LADDER TO SURFACE'; } }
-    else { const i = nearestManhole(2.4); if (i >= 0) msg = manholeOpen[i] ? '[F] CLIMB DOWN' : '[F] OPEN MANHOLE'; else if (aura.ahHint) { const h2 = aura.ahHint(); if (h2) msg = h2; } }
+    if (u) {
+      for (let i = 0; i < manholes.length; i++) {
+        const dx = player.x - manholes[i][0], dz = player.z - manholes[i][1];
+        if (dx * dx + dz * dz < 10.24) { msg = '[F] CLIMB LADDER TO SURFACE'; break; }
+      }
+    } else {
+      const i = nearestManhole(2.4);
+      if (i >= 0) msg = manholeOpen[i] ? '[F] CLIMB DOWN' : '[F] OPEN MANHOLE';
+      else if (aura.ahHint) { const h2 = aura.ahHint(); if (h2) msg = h2; }
+    }
   }
   if (tp) {
     const disp = msg ? 'block' : 'none';
@@ -1670,7 +1815,8 @@ export function auraFrame(dt, t) {
 hooks.getRightMountWorldPosition = (out) => fpRight.itemMount.getWorldPosition(out);
 
 export function applyLevelParams(data = levelData) {
-  const p = data.params;
+  const p = data?.params;
+  if (!p) return;
   for (const id of Object.keys(p.weapons || {})) {
     if (RIGHT_WEAPONS[id]) {
       const w = p.weapons[id];
@@ -1679,10 +1825,18 @@ export function applyLevelParams(data = levelData) {
       if (Number.isFinite(w.reach)) RIGHT_WEAPONS[id].reach = w.reach;
     }
   }
-  gameState.maxHp = p.player.maxHp;
-  gameState.hp = gameState.maxHp;
-  gameState.cash = p.player.startCash;
-  (p.vehicles.gearCapsMph || []).forEach((mph, i) => { if (i < GEAR_CAPS_MPH.length && Number.isFinite(mph)) GEAR_CAPS_MPH[i] = mph; });
+  if (p.player) {
+    if (Number.isFinite(p.player.maxHp)) {
+      gameState.maxHp = p.player.maxHp;
+      gameState.hp = gameState.maxHp;
+    }
+    if (Number.isFinite(p.player.startCash)) {
+      gameState.cash = p.player.startCash;
+    }
+  }
+  (p.vehicles?.gearCapsMph || []).forEach((mph, i) => {
+    if (i < GEAR_CAPS_MPH.length && Number.isFinite(mph)) GEAR_CAPS_MPH[i] = mph;
+  });
 }
 
 Object.assign(hooks, { syncEquippedMeshes, applyPlayerDamage, triggerMeteorLanding, triggerCinematicRespawn });

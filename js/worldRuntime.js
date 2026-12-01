@@ -69,6 +69,9 @@ import {
 import { CONCERT_BUILDERS } from './worldObjects/concertHall.js';
 import { NUCLEAR_BUILDERS } from './worldObjects/nuclearFacility.js';
 
+import { registerGasStationPrefab } from './worldObjects/gasStation.js';
+
+
 import {
   UNIT_BOX, addRamp, addSolidBox, allPlacements, anchor, beginBuild, buildCompound,
   defineGeo, definePalette, definePrefab, disposeKit, disposeTree, dist2,

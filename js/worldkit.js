@@ -75,12 +75,13 @@ export function beginBuild(opts = {}) {
   index.clear();
   indexedBoxes.clear();
   yawWarned.clear();
+  hooks.queryWorldBoxes = queryBoxes;
   return KIT;
 }
 
 export function kitStats() {
   let instances = 0;
-  for (const b of batches.values()) instances += b.matrices.length;
+  for (const b of batches.values()) instances += b.count;
   return {
     prefabs: PREFABS.size,
     builders: BUILDERS.size,
@@ -96,7 +97,7 @@ export function kitStats() {
 }
 
 // =============================================================================
-// SECTION 2 — SHARED GEOMETRY
+// SECTION 2 — SHARED GEOMETRY & STATIC BATCHING
 // =============================================================================
 export const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 UNIT_BOX.userData.shared = true;
@@ -152,6 +153,190 @@ function canonGeo(g) {
   return g;
 }
 
+const _batchInvGroup = new THREE.Matrix4();
+const _batchLocalMat = new THREE.Matrix4();
+
+function isExcludedFromBatch(obj, stopAt) {
+  for (let p = obj; p && p !== stopAt; p = p.parent) {
+    const ud = p.userData;
+    if (ud && (ud.noBatch || ud.noBake || ud.animated || ud.isAnimated || ud.dynamic)) return true;
+    if (p.visible === false) return true;
+  }
+  return false;
+}
+
+function mergeNormalizedGeometries(entries) {
+  const prepared = [];
+  let totalVertices = 0;
+
+  for (let i = 0; i < entries.length; i++) {
+    const { geometry, matrix } = entries[i];
+    let g = geometry.clone();
+    g.applyMatrix4(matrix);
+    if (g.index) {
+      const nonIndexed = g.toNonIndexed();
+      g.dispose();
+      g = nonIndexed;
+    }
+    if (!g.attributes.normal) {
+      g.computeVertexNormals();
+    }
+    const pos = g.attributes.position;
+    if (!pos || pos.count === 0) {
+      g.dispose();
+      continue;
+    }
+    prepared.push(g);
+    totalVertices += pos.count;
+  }
+
+  if (!prepared.length || totalVertices === 0) return null;
+
+  // Determine consistent attribute set across all geometries in this bucket.
+  const commonZeroFill = new Set(['uv', 'uv1', 'uv2', 'color']);
+  const attrMeta = new Map();
+
+  for (let i = 0; i < prepared.length; i++) {
+    const attrs = prepared[i].attributes;
+    for (const name of Object.keys(attrs)) {
+      if (!attrMeta.has(name)) {
+        attrMeta.set(name, {
+          itemSize: attrs[name].itemSize,
+          normalized: !!attrs[name].normalized,
+          presentCount: 1
+        });
+      } else {
+        const meta = attrMeta.get(name);
+        if (meta.itemSize === attrs[name].itemSize) {
+          meta.presentCount++;
+        }
+      }
+    }
+  }
+
+  const finalAttrs = [];
+  for (const [name, meta] of attrMeta.entries()) {
+    if (meta.presentCount === prepared.length || commonZeroFill.has(name)) {
+      finalAttrs.push({ name, itemSize: meta.itemSize, normalized: meta.normalized });
+    }
+  }
+
+  const merged = new THREE.BufferGeometry();
+
+  for (const { name, itemSize, normalized } of finalAttrs) {
+    const outArray = new Float32Array(totalVertices * itemSize);
+    let offset = 0;
+
+    for (let i = 0; i < prepared.length; i++) {
+      const g = prepared[i];
+      const vCount = g.attributes.position.count;
+      const attr = g.attributes[name];
+      const span = vCount * itemSize;
+
+      if (attr && attr.itemSize === itemSize) {
+        const src = attr.array;
+        if (src.length === span) {
+          outArray.set(src, offset);
+        } else {
+          for (let v = 0; v < vCount; v++) {
+            for (let k = 0; k < itemSize; k++) {
+              outArray[offset + v * itemSize + k] = attr.getComponent(v, k);
+            }
+          }
+        }
+      }
+      offset += span;
+    }
+
+    merged.setAttribute(name, new THREE.BufferAttribute(outArray, itemSize, normalized));
+  }
+
+  for (let i = 0; i < prepared.length; i++) {
+    prepared[i].dispose();
+  }
+
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * Traverse a THREE.Group, collect static child THREE.Mesh objects (ignoring
+ * animated/tagged meshes or objects with `userData.noBatch = true`), group them
+ * by `material` + `castShadow` + `receiveShadow`, merge their transformed
+ * BufferGeometries, and replace individual child meshes with one merged mesh
+ * per material group.
+ */
+export function batchStaticGroup(group) {
+  if (!group || !group.isObject3D) return group;
+
+  group.updateMatrixWorld(true);
+  _batchInvGroup.copy(group.matrixWorld).invert();
+
+  const buckets = new Map();
+
+  group.traverse((obj) => {
+    if (obj === group || !obj.isMesh) return;
+    if (obj.isInstancedMesh || obj.isSkinnedMesh) return;
+    if (!obj.geometry || !obj.material || Array.isArray(obj.material)) return;
+    if (obj.morphTargetInfluences || (Array.isArray(obj.animations) && obj.animations.length > 0)) return;
+    if (isExcludedFromBatch(obj, group)) return;
+
+    const cast = !!obj.castShadow;
+    const recv = !!obj.receiveShadow;
+    const key = `${idOf(obj.material)}|${cast ? 1 : 0}|${recv ? 1 : 0}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = {
+        material: obj.material,
+        castShadow: cast,
+        receiveShadow: recv,
+        items: []
+      };
+      buckets.set(key, bucket);
+    }
+
+    const localMat = new THREE.Matrix4().multiplyMatrices(_batchInvGroup, obj.matrixWorld);
+    bucket.items.push({ mesh: obj, geometry: obj.geometry, matrix: localMat });
+  });
+
+  const removedParents = new Set();
+
+  for (const bucket of buckets.values()) {
+    if (bucket.items.length < 2) continue;
+
+    const mergedGeo = mergeNormalizedGeometries(bucket.items);
+    if (!mergedGeo) continue;
+
+    const mergedMesh = new THREE.Mesh(mergedGeo, bucket.material);
+    mergedMesh.castShadow = bucket.castShadow;
+    mergedMesh.receiveShadow = bucket.receiveShadow;
+    mergedMesh.userData.batched = true;
+
+    for (let i = 0; i < bucket.items.length; i++) {
+      const m = bucket.items[i].mesh;
+      if (m.parent) {
+        if (m.parent !== group) removedParents.add(m.parent);
+        m.parent.remove(m);
+      }
+    }
+
+    group.add(mergedMesh);
+  }
+
+  // Prune any intermediate groups that became completely empty after merging.
+  for (const p of removedParents) {
+    let cur = p;
+    while (cur && cur !== group && cur.children.length === 0 && !cur.isLight && !cur.isCamera) {
+      const parent = cur.parent;
+      if (parent) parent.remove(cur);
+      cur = parent;
+    }
+  }
+
+  return group;
+}
+
 // =============================================================================
 // SECTION 3 — MATERIALS
 // =============================================================================
@@ -163,7 +348,7 @@ export function definePalette(entries, { override = false } = {}) {
   for (const [name, spec] of Object.entries(entries)) {
     const prev = PALETTE.get(name);
     if (!override && prev && JSON.stringify(prev) !== JSON.stringify(spec)) {
-      warn(`palette \"${name}\" redefined with different values — later definition wins`);
+      warn(`palette "${name}" redefined with different values — later definition wins`);
     }
     matCache.delete('p:' + name);   // never keep a material built from a superseded entry
     PALETTE.set(name, spec);
@@ -334,7 +519,7 @@ export function signBoxMaterials(text, bgHex, textHex) {
 // =============================================================================
 /**
  * makeBox(parent, w, h, d, x, y, z, material, opts)
- * opts: { cast, recv, rx, ry, rz, order, name,
+ * opts: { cast, castShadow, recv, receiveShadow, rx, ry, rz, order, name,
  *         box: ['tag', climbable] | [x0,x1,y0,y1,z0,z1,'tag',climbable] }
  * Colliders are ALWAYS explicit; nothing is derived from the geometry.
  */
@@ -346,8 +531,8 @@ export function makeBox(parent, w, h, d, x, y, z, material, o = {}) {
   if (o.ry) m.rotation.y = o.ry;
   if (o.rz) m.rotation.z = o.rz;
   if (o.r) m.rotation.set(o.r[0] || 0, o.r[1] || 0, o.r[2] || 0);
-  m.castShadow = !!o.cast;
-  m.receiveShadow = !!o.recv;
+  m.castShadow = o.castShadow !== undefined ? !!o.castShadow : !!o.cast;
+  m.receiveShadow = o.receiveShadow !== undefined ? !!o.receiveShadow : !!o.recv;
   if (o.order !== undefined) m.renderOrder = o.order;
   if (o.name) m.userData.studioName = o.name;
   parent.add(m);
@@ -364,8 +549,8 @@ export function makeBox(parent, w, h, d, x, y, z, material, o = {}) {
 
 /**
  * Generic shared-geometry mesh with the same explicit-collider contract.
- *   makeMesh(parent, 'sphere' | BufferGeometry, material, { p, s, r, cast, recv, box })
- *   makeMesh(parent, 'sphere' | BufferGeometry, material, x, y, z, { s, r, cast, recv })
+ *   makeMesh(parent, 'sphere' | BufferGeometry, material, { p, s, r, cast, castShadow, recv, receiveShadow, box })
+ *   makeMesh(parent, 'sphere' | BufferGeometry, material, x, y, z, { s, r, cast, castShadow, recv, receiveShadow })
  * A BufferGeometry argument is canonicalised (see canonGeo) so repeated
  * identical shapes share one buffer.
  */
@@ -380,8 +565,8 @@ export function makeMesh(parent, geoSpec, material, a, b, c, d) {
   m.position.set(p[0], p[1], p[2]);
   m.scale.set(s[0], s[1], s[2]);
   m.rotation.set(r[0], r[1], r[2]);
-  m.castShadow = !!o.cast;
-  m.receiveShadow = !!o.recv;
+  m.castShadow = o.castShadow !== undefined ? !!o.castShadow : !!o.cast;
+  m.receiveShadow = o.receiveShadow !== undefined ? !!o.receiveShadow : !!o.recv;
   if (o.order !== undefined) m.renderOrder = o.order;
   if (o.name) m.userData.studioName = o.name;
   parent.add(m);
@@ -407,24 +592,39 @@ export function buildCompound(parent, bx, bz, parts, by = 0) {
   return out;
 }
 
-/** Instance-matrix accumulator (shared dummy — sequential use only). */
-const _dm = new THREE.Object3D();
+// Reusable scratch math objects to eliminate per-instance allocations.
+const _scratchPos = new THREE.Vector3();
+const _scratchQuat = new THREE.Quaternion();
+const _scratchScale = new THREE.Vector3();
+const _scratchEuler = new THREE.Euler();
+const _scratchMat4 = new THREE.Matrix4();
+
 export function xform(list, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
-  _dm.position.set(x, y, z);
-  _dm.rotation.set(rx, ry, rz);
-  _dm.scale.set(sx, sy, sz);
-  _dm.updateMatrix();
-  list.push(_dm.matrix.clone());
+  _scratchPos.set(x, y, z);
+  _scratchEuler.set(rx, ry, rz);
+  _scratchQuat.setFromEuler(_scratchEuler);
+  _scratchScale.set(sx, sy, sz);
+  _scratchMat4.compose(_scratchPos, _scratchQuat, _scratchScale);
+  list.push(_scratchMat4.clone());
 }
 
-export function flushInstances(parent, geometry, material, transforms, { cast = false, recv = false, name = null } = {}) {
-  if (!transforms.length) return null;
-  const im = new THREE.InstancedMesh(geometry, material, transforms.length);
-  transforms.forEach((m, i) => im.setMatrixAt(i, m));
+export function flushInstances(parent, geometry, material, transforms, opts = {}) {
+  if (!transforms || !transforms.length) return null;
+  const isFlat = typeof transforms[0] === 'number';
+  const count = isFlat ? (transforms.length >> 4) : transforms.length;
+  if (!count) return null;
+
+  const im = new THREE.InstancedMesh(geometry, material, count);
+  if (isFlat) {
+    im.instanceMatrix.array.set(transforms);
+  } else {
+    for (let i = 0; i < count; i++) im.setMatrixAt(i, transforms[i]);
+  }
   im.instanceMatrix.needsUpdate = true;
-  im.castShadow = cast;
-  im.receiveShadow = recv;
-  if (name) im.userData.studioName = name;
+  im.castShadow = opts.castShadow !== undefined ? !!opts.castShadow : !!opts.cast;
+  im.receiveShadow = opts.receiveShadow !== undefined ? !!opts.receiveShadow : !!opts.recv;
+  if (opts.name) im.userData.studioName = opts.name;
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
   if (im.computeBoundingSphere) im.computeBoundingSphere();
   parent.add(im);
   return im;
@@ -462,18 +662,29 @@ function chunkGroup(cx, cz, tier) {
 
 /** Append an already-composed world matrix to its (geometry, material, chunk) batch. */
 function pushBatch(geometry, material, matrix, x, z, o = {}) {
-  const cast = !!o.cast, recv = !!o.recv, tier = o.tier || 'base';
+  const cast = o.castShadow !== undefined ? !!o.castShadow : !!o.cast;
+  const recv = o.receiveShadow !== undefined ? !!o.receiveShadow : !!o.recv;
+  const tier = o.tier || 'base';
   const cx = chunkCoord(x), cz = chunkCoord(z);
   const key = `${idOf(geometry)}|${idOf(material)}|${cast ? 1 : 0}${recv ? 1 : 0}|${tier}|${cx}|${cz}`;
   let b = batches.get(key);
   if (!b) {
     b = {
-      geometry, material, cast, recv, tier, cx, cz, matrices: [],
+      geometry, material, cast, recv, tier, cx, cz,
+      elements: [],
+      count: 0,
       minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity
     };
     batches.set(key, b);
   }
-  b.matrices.push(matrix.clone());
+  const e = matrix.elements;
+  b.elements.push(
+    e[0], e[1], e[2], e[3],
+    e[4], e[5], e[6], e[7],
+    e[8], e[9], e[10], e[11],
+    e[12], e[13], e[14], e[15]
+  );
+  b.count++;
   if (x < b.minX) b.minX = x;
   if (x > b.maxX) b.maxX = x;
   if (z < b.minZ) b.minZ = z;
@@ -482,11 +693,12 @@ function pushBatch(geometry, material, matrix, x, z, o = {}) {
 
 /** Queue one static instance into the world batch. */
 export function inst(geometry, material, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0, o = {}) {
-  _dm.position.set(x, y, z);
-  _dm.rotation.set(rx, ry, rz);
-  _dm.scale.set(sx, sy, sz);
-  _dm.updateMatrix();
-  pushBatch(geometry, material, _dm.matrix, x, z, o);
+  _scratchPos.set(x, y, z);
+  _scratchEuler.set(rx, ry, rz);
+  _scratchQuat.setFromEuler(_scratchEuler);
+  _scratchScale.set(sx, sy, sz);
+  _scratchMat4.compose(_scratchPos, _scratchQuat, _scratchScale);
+  pushBatch(geometry, material, _scratchMat4, x, z, o);
 }
 
 /** Same, but from an already-composed world matrix (no Euler round-trip). */
@@ -499,13 +711,26 @@ export function instMatrix(geometry, material, matrix, o = {}) {
  * Uses the kit's single UNIT_BOX, so it never allocates geometry.
  */
 export function makeBoxBatcher(material) {
-  const transforms = [];
+  const elements = [];
   return {
-    add(x, y, z, w, h, d, ry = 0, rx = 0, rz = 0) { xform(transforms, x, y, z, w, h, d, rx, ry, rz); },
-    get count() { return transforms.length; },
+    add(x, y, z, w, h, d, ry = 0, rx = 0, rz = 0) {
+      _scratchPos.set(x, y, z);
+      _scratchEuler.set(rx, ry, rz);
+      _scratchQuat.setFromEuler(_scratchEuler);
+      _scratchScale.set(w, h, d);
+      _scratchMat4.compose(_scratchPos, _scratchQuat, _scratchScale);
+      const e = _scratchMat4.elements;
+      elements.push(
+        e[0], e[1], e[2], e[3],
+        e[4], e[5], e[6], e[7],
+        e[8], e[9], e[10], e[11],
+        e[12], e[13], e[14], e[15]
+      );
+    },
+    get count() { return elements.length >> 4; },
     flush(parent, o = {}) {
-      const im = flushInstances(parent, UNIT_BOX, material, transforms, o);
-      transforms.length = 0;
+      const im = flushInstances(parent, UNIT_BOX, material, elements, o);
+      elements.length = 0;
       return im;
     }
   };
@@ -572,11 +797,11 @@ export function flushWorld(parent = worldRoot) {
   const tiered = new Map();
 
   for (const b of batches.values()) {
-    if (!b.matrices.length) continue;
+    if (!b.count) continue;
     const g = chunkGroup(b.cx, b.cz, b.tier);
     if (!g.parent) parent.add(g);
-    const im = flushInstances(g, b.geometry, b.material, b.matrices, { cast: b.cast, recv: b.recv });
-    if (im) { meshes++; instances += b.matrices.length; }
+    const im = flushInstances(g, b.geometry, b.material, b.elements, { cast: b.cast, recv: b.recv });
+    if (im) { meshes++; instances += b.count; }
 
     if (b.tier !== 'base') {
       const key = `${b.cx}|${b.cz}|${b.tier}`;
@@ -607,26 +832,41 @@ export function flushWorld(parent = worldRoot) {
 }
 
 // =============================================================================
-// SECTION 6 — COLLIDER SPATIAL HASH
+// SECTION 6 — 2D SPATIAL HASH GRID FOR WORLDBOXES COLLISIONS
 // =============================================================================
-const CELL = 24;
+export const CELL_SIZE = 32;
 const index = new Map();
 const indexedBoxes = new Set();
 const boxCells = new WeakMap();
 
-function cellKey(cx, cz) { return (cx + 32768) * 65536 + (cz + 32768); }
+function cellKey(cx, cz) { return `${cx},${cz}`; }
 
-/** Register a solid. Same argument order and return as state.addWorldBox. */
+/** Register a solid box in worldBoxes and index it into the 2D spatial hash grid. */
 export function addSolidBox(x0, x1, y0, y1, z0, z1, tag, climbable) {
   const box = addWorldBox(x0, x1, y0, y1, z0, z1, tag, climbable);
   indexBox(box);
   return box;
 }
 
+/** Alias for addSolidBox. */
+export function worldBox(x0, x1, y0, y1, z0, z1, tag, climbable) {
+  return addSolidBox(x0, x1, y0, y1, z0, z1, tag, climbable);
+}
+
+/** Register an existing box in worldBoxes and all overlapping spatial grid cells. */
+export function registerBox(box) {
+  if (!box) return null;
+  if (!indexedBoxes.has(box)) {
+    if (worldBoxes.indexOf(box) === -1) worldBoxes.push(box);
+    indexBox(box);
+  }
+  return box;
+}
+
 export function indexBox(box) {
   if (!box || indexedBoxes.has(box)) return box;
-  const cx0 = Math.floor(box.minX / CELL), cx1 = Math.floor(box.maxX / CELL);
-  const cz0 = Math.floor(box.minZ / CELL), cz1 = Math.floor(box.maxZ / CELL);
+  const cx0 = Math.floor(box.minX / CELL_SIZE), cx1 = Math.floor(box.maxX / CELL_SIZE);
+  const cz0 = Math.floor(box.minZ / CELL_SIZE), cz1 = Math.floor(box.maxZ / CELL_SIZE);
   const keys = [];
   for (let cx = cx0; cx <= cx1; cx++) {
     for (let cz = cz0; cz <= cz1; cz++) {
@@ -690,8 +930,8 @@ const _qout = [];
  */
 export function queryBoxes(x, z, r) {
   _qout.length = 0;
-  const cx0 = Math.floor((x - r) / CELL), cx1 = Math.floor((x + r) / CELL);
-  const cz0 = Math.floor((z - r) / CELL), cz1 = Math.floor((z + r) / CELL);
+  const cx0 = Math.floor((x - r) / CELL_SIZE), cx1 = Math.floor((x + r) / CELL_SIZE);
+  const cz0 = Math.floor((z - r) / CELL_SIZE), cz1 = Math.floor((z + r) / CELL_SIZE);
   for (let cx = cx0; cx <= cx1; cx++) {
     for (let cz = cz0; cz <= cz1; cz++) {
       const arr = index.get(cellKey(cx, cz));
@@ -701,10 +941,40 @@ export function queryBoxes(x, z, r) {
   return _qout;
 }
 
+let _queryStamp = 0;
+/**
+ * Return unique worldBoxes in spatial hash grid cells within `radius` of (x, z).
+ */
+export function queryNearbyBoxes(x, z, radius = 32) {
+  const out = [];
+  const stamp = (++_queryStamp) || (_queryStamp = 1);
+  const cx0 = Math.floor((x - radius) / CELL_SIZE);
+  const cx1 = Math.floor((x + radius) / CELL_SIZE);
+  const cz0 = Math.floor((z - radius) / CELL_SIZE);
+  const cz1 = Math.floor((z + radius) / CELL_SIZE);
+
+  for (let cx = cx0; cx <= cx1; cx++) {
+    for (let cz = cz0; cz <= cz1; cz++) {
+      const arr = index.get(cellKey(cx, cz));
+      if (!arr) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const b = arr[i];
+        if (b._qStamp !== stamp) {
+          b._qStamp = stamp;
+          out.push(b);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /** Reference overlap test — mirrors state.js semantics. */
 export function collidesAt(x, z, y, h, r) {
   const y1 = y + h;
-  for (const b of queryBoxes(x, z, r)) {
+  const candidates = queryBoxes(x, z, r);
+  for (let i = 0; i < candidates.length; i++) {
+    const b = candidates[i];
     if (b.minX < x + r && b.maxX > x - r &&
         b.minZ < z + r && b.maxZ > z - r &&
         b.minY < y1 && b.maxY > y) return true;
@@ -715,7 +985,9 @@ export function collidesAt(x, z, y, h, r) {
 /** Reference support query — highest top at or below maxY under (x,z). */
 export function supportFloorAt(x, z, maxY, r) {
   let best = 0;
-  for (const b of queryBoxes(x, z, r)) {
+  const candidates = queryBoxes(x, z, r);
+  for (let i = 0; i < candidates.length; i++) {
+    const b = candidates[i];
     if (b.maxY > maxY) continue;
     if (b.minX < x + r && b.maxX > x - r && b.minZ < z + r && b.maxZ > z - r) {
       if (b.maxY > best) best = b.maxY;
@@ -888,8 +1160,8 @@ const BUILDERS = new Map();
  * def = {
  *   kind: 'prop'|'building'|'interior'|'surface',
  *   footprint: [w,d] | (row) => [w,d],
- *   validate: bool, selectable: bool,
- *   parts:    [{ g, m, p:[x,y,z], s:[w,h,d], r:[rx,ry,rz], cast, recv, tier, name }],
+ *   validate: bool, selectable: bool, castShadow: bool,
+ *   parts:    [{ g, m, p:[x,y,z], s:[w,h,d], r:[rx,ry,rz], cast, castShadow, recv, receiveShadow, tier, name }],
  *   solids:   [{ b:[x0,x1,y0,y1,z0,z1] | p,s, tag, climb }],
  *   repeat:   [{ ref, from, step, count, ry, ryStep, s, jitter }],
  *   instances:[{ ref, at, ry, s }],
@@ -964,18 +1236,25 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
     }) || def;
   }
 
+  const disableShadows = row?.castShadow === false || row?.cast === false ||
+                         def.castShadow === false || def.cast === false ||
+                         spec.castShadow === false || spec.cast === false;
+
   // --- parts ---------------------------------------------------------------
   for (const part of spec.parts || []) {
     const w = xfPoint(xf, part.p || [0, 0, 0]);
     const s = part.s || [1, 1, 1];
     const r = part.r || [0, 0, 0];
+    const partCast = part.castShadow !== undefined ? !!part.castShadow : !!part.cast;
+    const partRecv = part.receiveShadow !== undefined ? !!part.receiveShadow : !!part.recv;
     out.parts.push({
       geometry: geo(part.g || 'box'),
       material: resolveMat(part.m),
       x: w[0], y: w[1], z: w[2],
       sx: s[0] * xf.s, sy: s[1] * xf.s, sz: s[2] * xf.s,
       rx: r[0], ry: xf.ry + r[1], rz: r[2],
-      cast: !!part.cast, recv: !!part.recv,
+      cast: disableShadows ? false : partCast,
+      recv: partRecv,
       tier: row?.tier || part.tier || 'base',
       name: part.name || null
     });
@@ -1018,7 +1297,7 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
 function newOut() { return { parts: [], solids: [], anchors: {}, nested: [] }; }
 
 // =============================================================================
-// SECTION 12 — PLACEMENT PIPELINE
+// SECTION 12 — PLACEMENT & STREAMING PIPELINE
 // =============================================================================
 export function registerStreamCell(cell) {
   streamCells.push(cell);
@@ -1026,6 +1305,70 @@ export function registerStreamCell(cell) {
   return cell;
 }
 export function getStreamCells() { return streamCells; }
+
+// Module-level scratch variables so per-frame streaming checks create zero GC allocations.
+let _wsCell = null;
+let _wsDx = 0;
+let _wsDz = 0;
+let _wsDistSq = 0;
+let _wsBaseR = 0;
+let _wsRadius = 0;
+let _wsRadiusSq = 0;
+let _wsShouldShow = false;
+let _wsWasShown = false;
+let _wsBoxes = null;
+
+/**
+ * Update chunk/interior streaming visibility & colliders around player (px, pz).
+ * Reuses module-level temporary variables for zero per-frame allocations.
+ */
+export function updateWorldStreaming(px, pz, opts = {}) {
+  const lodPad = opts.lodPad ?? 140;
+  const streamPad = opts.streamPad ?? 48;
+  const hysteresis = opts.hysteresis ?? 16;
+  const targetParent = opts.parent || worldRoot;
+
+  for (let i = 0, len = streamCells.length; i < len; i++) {
+    _wsCell = streamCells[i];
+    _wsDx = px - _wsCell.x;
+    _wsDz = pz - _wsCell.z;
+    _wsDistSq = _wsDx * _wsDx + _wsDz * _wsDz;
+
+    _wsBaseR = _wsCell.r || 56;
+    if (_wsCell.mode === 'lod') {
+      _wsWasShown = _wsCell.group ? _wsCell.group.visible : true;
+      _wsRadius = _wsBaseR + lodPad + (_wsWasShown ? hysteresis : 0);
+      _wsRadiusSq = _wsRadius * _wsRadius;
+      _wsShouldShow = _wsDistSq <= _wsRadiusSq;
+      if (_wsCell.group && _wsCell.group.visible !== _wsShouldShow) {
+        _wsCell.group.visible = _wsShouldShow;
+      }
+    } else {
+      _wsWasShown = !!_wsCell._loaded;
+      _wsRadius = _wsBaseR + streamPad + (_wsWasShown ? hysteresis : 0);
+      _wsRadiusSq = _wsRadius * _wsRadius;
+      _wsShouldShow = _wsDistSq <= _wsRadiusSq;
+      if (_wsShouldShow !== _wsWasShown) {
+        _wsCell._loaded = _wsShouldShow;
+        if (_wsCell.group) {
+          if (_wsShouldShow) {
+            if (!_wsCell.group.parent) targetParent.add(_wsCell.group);
+            _wsCell.group.visible = true;
+          } else if (_wsCell.group.parent) {
+            _wsCell.group.parent.remove(_wsCell.group);
+          }
+        }
+        _wsBoxes = _wsCell.boxes;
+        if (_wsBoxes) {
+          for (let j = 0, bLen = _wsBoxes.length; j < bLen; j++) {
+            if (_wsShouldShow) registerBox(_wsBoxes[j]);
+            else removeSolidBox(_wsBoxes[j]);
+          }
+        }
+      }
+    }
+  }
+}
 
 function shouldValidate(row, def) {
   if (row.validate === false) return false;
@@ -1045,8 +1388,8 @@ function builderCtx(row, id, xf, rng, parent) {
   return {
     rng, xf, row, id, parent, THREE,
     place, compile: compilePrefab,
-    makeBox, makeMesh, makeBoxBatcher, bakeStatic, buildCompound, inst, instMatrix, xform, flushInstances,
-    addSolidBox, removeSolidBox, removeSolidBoxes, addRamp, removeRamp,
+    makeBox, makeMesh, makeBoxBatcher, bakeStatic, batchStaticGroup, buildCompound, inst, instMatrix, xform, flushInstances,
+    addSolidBox, worldBox, registerBox, removeSolidBox, removeSolidBoxes, queryNearbyBoxes, addRamp, removeRamp,
     reserveFootprint, footprintClear,
     resolveMat, groundMat, geo, signBoxMaterials, signMaterials,
     dist2, pickFrom, rangeFrom
@@ -1057,7 +1400,7 @@ function builderCtx(row, id, xf, rng, parent) {
  * Place one layout row. Returns a record, or null if the row was rejected.
  * Never throws — a malformed row is logged and skipped.
  */
-export function place(row, parent = worldRoot) {
+export function place(row, parent = worldRoot, opts = {}) {
   try {
     if (!row || !row.prefab) { warn('row without prefab', row); return null; }
     const id = row.id || `${row.prefab}@${(row.at || []).join(',')}`;
@@ -1135,6 +1478,9 @@ export function place(row, parent = worldRoot) {
         if (p.name) m.userData.studioName = p.name;
         g.add(m);
       }
+      if (opts.batch !== false && row.batch !== false && def.batch !== false && !def.animated) {
+        batchStaticGroup(g);
+      }
       parent.add(g);
       rec.object = g;
     } else {
@@ -1183,9 +1529,9 @@ export function place(row, parent = worldRoot) {
   }
 }
 
-export function placeAll(rows, parent = worldRoot) {
+export function placeAll(rows, parent = worldRoot, opts = {}) {
   let built = 0;
-  for (const row of rows || []) if (place(row, parent)) built++;
+  for (const row of rows || []) if (place(row, parent, opts)) built++;
   return { built, total: (rows || []).length, rejected: (rows || []).length - built };
 }
 
@@ -1343,11 +1689,11 @@ export const kit = {
   place, placeAll, anchor, getPlacement, allPlacements,
   definePrefab, definePrefabs, getPrefab, hasPrefab, registerBuilder, getBuilder,
   definePalette, defineGeo, geo,
-  makeBox, makeMesh, makeBoxBatcher, bakeStatic, buildCompound, xform, flushInstances, inst, instMatrix,
-  addSolidBox, removeSolidBox, removeSolidBoxes, queryBoxes, reindexAll, installColliderIndex,
+  makeBox, makeMesh, makeBoxBatcher, bakeStatic, batchStaticGroup, buildCompound, xform, flushInstances, inst, instMatrix,
+  CELL_SIZE, addSolidBox, worldBox, registerBox, removeSolidBox, removeSolidBoxes, queryBoxes, queryNearbyBoxes, reindexAll, installColliderIndex,
   reserveFootprint, footprintClear, rngFor, pickFrom, rangeFrom, generateCatalog,
   groundMat, groundTexture, resolveMat, signMaterials, signBoxMaterials, disposeTree,
-  addRamp, removeRamp, registerStreamCell, getStreamCells
+  addRamp, removeRamp, registerStreamCell, getStreamCells, updateWorldStreaming
 };
 
 export default kit;

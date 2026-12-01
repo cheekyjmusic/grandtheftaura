@@ -6,15 +6,25 @@ import { sfx } from './audio.js';
 import { LEFT_ITEMS, RIGHT_WEAPONS, dropLeftSlot, useLeftHandItem } from './items.js';
 import { GEAR_CAPS_MPH, GEAR_LABELS, exitCurrentCar, vehicles } from './vehicles.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
-import { syncEquippedMeshes, triggerMeteorLanding } from './player.js';
+import { syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding } from './player.js';
 
 export let hudClock = 0;
+const _elCache = new Map();
+function getEl(id) {
+  let el = _elCache.get(id);
+  if (!el || !el.isConnected) {
+    el = document.getElementById(id);
+    if (el) _elCache.set(id, el);
+  }
+  return el;
+}
+
 const _txt = new WeakMap(), _html = new WeakMap(), _cls = new WeakMap(), _disp = new WeakMap(), _attr = new WeakMap();
 function setText(el, v) { if (el && _txt.get(el) !== v) { _txt.set(el, v); el.textContent = v; } }
 function setHTML(el, v) { if (el && _html.get(el) !== v) { _html.set(el, v); el.innerHTML = v; } }
 function setClass(el, v) { if (el && _cls.get(el) !== v) { _cls.set(el, v); el.className = v; } }
 function setDisp(el, v) { if (el && _disp.get(el) !== v) { _disp.set(el, v); el.style.display = v; } }
-function setAttr(el, k, v) { const m = _attr.get(el) || {}; if (m[k] !== v) { m[k] = v; _attr.set(el, m); el.setAttribute(k, v); } }
+function setAttr(el, k, v) { if (!el) return; const m = _attr.get(el) || {}; if (m[k] !== v) { m[k] = v; _attr.set(el, m); el.setAttribute(k, v); } }
 function setWidth(el, v) { if (el && el.__w !== v) { el.__w = v; el.style.width = v; } }
 
 let satelliteMapCanvas = null;
@@ -26,9 +36,9 @@ let lastWeaponCycleAt = 0;
 
 const WHEEL_CARD_H = 64;
 const WHEEL_GAP = 8;
-const WHEEL_STEP = WHEEL_CARD_H + WHEEL_GAP;     
-const WHEEL_VIEW_H = 148;               
-const WHEEL_REST_Y = -30;             
+const WHEEL_STEP = WHEEL_CARD_H + WHEEL_GAP;
+const WHEEL_VIEW_H = 148;
+const WHEEL_REST_Y = -30;
 
 const MAP_WORLD = { minX: -720, maxX: 1560, minZ: -600, maxZ: 1060 };
 
@@ -105,9 +115,9 @@ export function captureSatelliteSnapshot() {
 }
 
 export function triggerHitmarker(isKill = false) {
-  let hm = document.getElementById('crosshair-hitmarker');
+  let hm = getEl('crosshair-hitmarker');
   if (!hm) {
-    const ch = document.getElementById('crosshair');
+    const ch = getEl('crosshair');
     if (ch) {
       hm = document.createElement('div');
       hm.id = 'crosshair-hitmarker';
@@ -121,6 +131,7 @@ export function triggerHitmarker(isKill = false) {
         </svg>
       `;
       ch.appendChild(hm);
+      _elCache.set('crosshair-hitmarker', hm);
     }
   }
   if (hm) {
@@ -138,21 +149,23 @@ hooks.triggerHitmarker = triggerHitmarker;
 
 let lastCashVal = null;
 function checkCashDelta() {
-  const currentCash = gameState.cash;
-  if (lastCashVal !== null && Math.floor(currentCash) !== Math.floor(lastCashVal)) {
-    const diff = Math.floor(currentCash) - Math.floor(lastCashVal);
-    spawnCashPopup(diff);
+  const currentCash = Math.floor(gameState.cash);
+  if (lastCashVal !== null && currentCash !== lastCashVal) {
+    spawnCashPopup(currentCash - lastCashVal);
   }
   lastCashVal = currentCash;
 }
 
 function spawnCashPopup(diff) {
-  const cashEl = document.getElementById('hud-cash');
+  const cashEl = getEl('hud-cash');
   if (!cashEl) return;
   const parent = cashEl.parentElement;
   if (parent) {
-    if (getComputedStyle(parent).position === 'static') {
-      parent.style.position = 'relative';
+    if (!parent._relPositioned) {
+      if (getComputedStyle(parent).position === 'static') {
+        parent.style.position = 'relative';
+      }
+      parent._relPositioned = true;
     }
     const pop = document.createElement('div');
     const isPos = diff > 0;
@@ -175,7 +188,7 @@ function checkZoneChange() {
 }
 
 function showDistrictBanner(zoneName) {
-  let banner = document.getElementById('district-banner');
+  let banner = getEl('district-banner');
   if (!banner) {
     banner = document.createElement('div');
     banner.id = 'district-banner';
@@ -198,8 +211,9 @@ function showDistrictBanner(zoneName) {
       <div style="width:100%; height:2px; background:linear-gradient(90deg, transparent, #f59e0b); margin-top:4px;"></div>
     `;
     document.body.appendChild(banner);
+    _elCache.set('district-banner', banner);
   }
-  const nameEl = document.getElementById('district-banner-name');
+  const nameEl = getEl('district-banner-name');
   if (nameEl) nameEl.textContent = zoneName;
 
   banner.style.opacity = '1';
@@ -214,7 +228,8 @@ function showDistrictBanner(zoneName) {
 
 let hotbarEls = null;
 function buildHotbar() {
-  const hb = document.getElementById('hotbar-container');
+  const hb = getEl('hotbar-container');
+  if (!hb) return;
   hb.innerHTML = '';
   hotbarEls = [];
   for (let i = 0; i < 5; i++) {
@@ -230,18 +245,29 @@ function buildHotbar() {
     `;
     div.onclick = () => { gameState.activeLeftSlot = i; syncEquippedMeshes(); updateHUD(true); };
     hb.appendChild(div);
-    hotbarEls.push({ root: div, num: div.querySelector('[data-num]'), count: div.querySelector('[data-count]'), icon: div.querySelector('[data-icon]'), name: div.querySelector('[data-name]') });
+    hotbarEls.push({
+      root: div,
+      num: div.querySelector('[data-num]'),
+      count: div.querySelector('[data-count]'),
+      icon: div.querySelector('[data-icon]'),
+      name: div.querySelector('[data-name]'),
+      active: null
+    });
   }
 }
 
 function updateHotbar() {
   if (!hotbarEls) buildHotbar();
+  if (!hotbarEls) return;
   for (let i = 0; i < 5; i++) {
     const slot = gameState.leftHotbar[i];
     const item = slot ? LEFT_ITEMS[slot.id] : null;
     const active = i === gameState.activeLeftSlot;
     const el = hotbarEls[i];
-    el.root.classList.toggle('active', active);
+    if (el.active !== active) {
+      el.active = active;
+      el.root.classList.toggle('active', active);
+    }
     setClass(el.num, active ? 'text-sky-300' : 'text-slate-400');
     setText(el.count, slot && slot.count > 1 ? 'x' + slot.count : '');
     setHTML(el.icon, item ? item.svg : '<span class="text-[10px]">-</span>');
@@ -256,16 +282,20 @@ export function updateHUD(force) {
   if (!force && hn - hudClock < 50) return;
   hudClock = hn;
 
+  if (weaponWheelOpen && gameState.wheelTimer <= 0) {
+    hideWeaponWheel();
+  }
+
   checkCashDelta();
   checkZoneChange();
 
-  setText(document.getElementById('hud-cash'), Math.floor(gameState.cash).toLocaleString());
-  setText(document.getElementById('hud-zone'), gameState.zoneName);
-  setText(document.getElementById('hud-pov'), gameState.inCar
+  setText(getEl('hud-cash'), Math.floor(gameState.cash).toLocaleString());
+  setText(getEl('hud-zone'), gameState.zoneName);
+  setText(getEl('hud-pov'), gameState.inCar
     ? (gameState.thirdPerson ? 'AERIAL 3RD' : 'DRIVER CAB')
     : (gameState.thirdPerson ? '3RD PERSON' : '1ST PERSON'));
 
-  const clanBadge = document.getElementById('clan-alert-badge');
+  const clanBadge = getEl('clan-alert-badge');
   if (activeClanAlertText && !meteorDrop.active) {
     setText(clanBadge, activeClanAlertText);
     setClass(clanBadge, activeClanAlertText.startsWith('⚠')
@@ -277,8 +307,8 @@ export function updateHUD(force) {
 
   const hpPct = Math.max(0, Math.min(100, (gameState.hp / gameState.maxHp) * 100));
   const stPct = Math.max(0, Math.min(100, gameState.stamina));
-  const hpBar = document.getElementById('hud-hp-bar');
-  const stamBar = document.getElementById('hud-stam-bar');
+  const hpBar = getEl('hud-hp-bar');
+  const stamBar = getEl('hud-stam-bar');
   if (hpBar) {
     setWidth(hpBar, `${hpPct.toFixed(1)}%`);
     const col = hpPct > 50 ? '#10b981' : hpPct > 25 ? '#f59e0b' : '#ef4444';
@@ -287,24 +317,24 @@ export function updateHUD(force) {
   if (stamBar) {
     setWidth(stamBar, `${stPct.toFixed(1)}%`);
   }
-  setText(document.getElementById('hud-hp-val'), String(Math.ceil(gameState.hp)));
-  setText(document.getElementById('hud-stam-val'), `${Math.round(stPct)}%`);
+  setText(getEl('hud-hp-val'), String(Math.ceil(gameState.hp)));
+  setText(getEl('hud-stam-val'), `${Math.round(stPct)}%`);
 
   const rw = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
-  setHTML(document.getElementById('hud-rhand-icon'), rw.svg);
-  setText(document.getElementById('hud-rhand-name'), rw.name);
+  setHTML(getEl('hud-rhand-icon'), rw.svg);
+  setText(getEl('hud-rhand-name'), rw.name);
 
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
   const lItem = lSlot ? LEFT_ITEMS[lSlot.id] : null;
-  setHTML(document.getElementById('hud-lhand-icon'), lItem ? lItem.svg : '<span class="text-[10px] text-slate-500">&mdash;</span>');
-  setText(document.getElementById('hud-lhand-name'), lItem ? `${lItem.name}${lSlot.count > 1 ? ' x' + lSlot.count : ''}` : 'EMPTY');
+  setHTML(getEl('hud-lhand-icon'), lItem ? lItem.svg : '<span class="text-[10px] text-slate-500">&mdash;</span>');
+  setText(getEl('hud-lhand-name'), lItem ? `${lItem.name}${lSlot.count > 1 ? ' x' + lSlot.count : ''}` : 'EMPTY');
 
-  const ammoCard = document.getElementById('ammo-hud-card');
+  const ammoCard = getEl('ammo-hud-card');
   if (gameState.activeRightWeapon === 'hotdog_shooter' && !gameState.inCar) {
     setDisp(ammoCard, 'flex');
-    const countEl = document.getElementById('hud-ammo-count');
-    const hintEl = document.getElementById('hud-ammo-hint');
-    const barEl = document.getElementById('hud-sausage-bar');
+    const countEl = getEl('hud-ammo-count');
+    const hintEl = getEl('hud-ammo-hint');
+    const barEl = getEl('hud-sausage-bar');
     setText(countEl, `${gameState.hotdogAmmo} / ${MAX_HOTDOG_AMMO}`);
     setClass(countEl, gameState.hotdogAmmo === 0
       ? 'font-display text-sm text-rose-400 animate-pulse'
@@ -317,31 +347,31 @@ export function updateHUD(force) {
     setDisp(ammoCard, 'none');
   }
 
-  setDisp(document.getElementById('vehicle-hud'), gameState.inCar ? 'flex' : 'none');
-  setDisp(document.getElementById('onfoot-hotbar'), gameState.inCar ? 'none' : 'block');
+  setDisp(getEl('vehicle-hud'), gameState.inCar ? 'flex' : 'none');
+  setDisp(getEl('onfoot-hotbar'), gameState.inCar ? 'none' : 'block');
   const isScoped = gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter' && !gameState.inCar;
-  setDisp(document.getElementById('sniper-scope'), isScoped ? 'flex' : 'none');
-  setDisp(document.getElementById('crosshair'), isScoped ? 'none' : 'flex');
+  setDisp(getEl('sniper-scope'), isScoped ? 'flex' : 'none');
+  setDisp(getEl('crosshair'), isScoped ? 'none' : 'flex');
 
   if (gameState.inCar) {
     const v = vehicles[gameState.activeCarIndex];
     if (v) {
-      setText(document.getElementById('veh-name'), v.name);
+      setText(getEl('veh-name'), v.name);
       const gLabel = GEAR_LABELS[v.gearIndex];
       const gearCap = GEAR_CAPS_MPH[v.gearIndex];
-      setText(document.getElementById('veh-gear'), gLabel);
-      setText(document.getElementById('veh-gear-cap'), v.gearIndex === 1 ? 'NEUTRAL' : `MAX ${gearCap}`);
+      setText(getEl('veh-gear'), gLabel);
+      setText(getEl('veh-gear-cap'), v.gearIndex === 1 ? 'NEUTRAL' : `MAX ${gearCap}`);
       const mph = Math.round(Math.abs(v.speed) * 2.237);
-      setText(document.getElementById('veh-mph-text'), String(mph));
-      setText(document.getElementById('veh-rpm-text'), String(Math.round(v.rpm)));
+      setText(getEl('veh-mph-text'), String(mph));
+      setText(getEl('veh-rpm-text'), String(Math.round(v.rpm)));
       const rpmDeg = -125 + Math.min(1, v.rpm / 8000) * 250;
       const mphDeg = -125 + Math.min(1, mph / 200) * 250;
-      setAttr(document.getElementById('veh-rpm-needle'), 'transform', `rotate(${rpmDeg.toFixed(1)} 60 60)`);
-      setAttr(document.getElementById('veh-mph-needle'), 'transform', `rotate(${mphDeg.toFixed(1)} 60 60)`);
+      setAttr(getEl('veh-rpm-needle'), 'transform', `rotate(${rpmDeg.toFixed(1)} 60 60)`);
+      setAttr(getEl('veh-mph-needle'), 'transform', `rotate(${mphDeg.toFixed(1)} 60 60)`);
       const normRpm = v.rpm / 8000;
       const torqueEff = v.gearIndex === 1 ? 0 : Math.max(0.28, 1 - Math.pow((normRpm - 0.62) / 0.65, 2));
-      setWidth(document.getElementById('veh-torque-bar'), `${Math.round(torqueEff * 100)}%`);
-      const shiftLight = document.getElementById('veh-shift-light');
+      setWidth(getEl('veh-torque-bar'), `${Math.round(torqueEff * 100)}%`);
+      const shiftLight = getEl('veh-shift-light');
       if (v.rpm >= 7150 && v.gearIndex >= 2 && v.gearIndex < 7) {
         setText(shiftLight, 'SHIFT UP [I]');
         setClass(shiftLight, 'px-2 py-0.5 text-[9px] font-tactical font-bold uppercase bg-rose-500 text-white animate-pulse');
@@ -355,8 +385,9 @@ export function updateHUD(force) {
           : 'px-2 py-0.5 text-[9px] font-tactical font-bold uppercase bg-slate-800 text-slate-300');
       }
     }
+  } else {
+    updateHotbar();
   }
-  updateHotbar();
 }
 
 function getOwnedWeaponsList() {
@@ -380,7 +411,7 @@ function getWeaponWheelBadge(w) {
 }
 
 function updateWeaponWheelStats(w) {
-  const statsEl = document.getElementById('weapon-wheel-stats');
+  const statsEl = getEl('weapon-wheel-stats');
   if (!statsEl || !w) return;
 
   statsEl.style.cssText = `
@@ -589,7 +620,7 @@ function getWindowSlotsForIndex(ownedWeapons, idx) {
 }
 
 function renderWeaponWheelSlots(dir = 0, prevIndex = null) {
-  const list = document.getElementById('weapon-wheel-list');
+  const list = getEl('weapon-wheel-list');
   if (!list) return;
 
   const ownedWeapons = getOwnedWeaponsList();
@@ -690,7 +721,7 @@ function selectAndEquipWheelIndex(nextIndex, dir = 0) {
     gameState.activeRightWeapon = w.id;
     if (w.id !== 'hotdog_shooter') gameState.isAiming = false;
     syncEquippedMeshes();
-    updateHUD();
+    updateHUD(true);
   }
   sfx.uiClick();
   gameState.wheelTimer = 1.65;
@@ -728,18 +759,23 @@ function stepWeaponWheel(dir = 1, { isQPress = false } = {}) {
 
 function onWeaponWheelScroll(e) {
   if (!weaponWheelOpen) return;
+  const wheel = getEl('radial-menu');
+  if (!wheel || wheel.style.display === 'none') {
+    hideWeaponWheel();
+    return;
+  }
   e.preventDefault();
   if (Math.abs(e.deltaY) < 2) return;
   stepWeaponWheel(e.deltaY > 0 ? 1 : -1, { isQPress: false });
 }
 
 export function showWeaponWheel({ captureMovementKeys = true, dir = 0, prevIndex = null } = {}) {
-  const wheel = document.getElementById('radial-menu');
-  const list = document.getElementById('weapon-wheel-list');
-  const panel = document.getElementById('weapon-wheel-panel');
-  const backdrop = document.getElementById('weapon-wheel-backdrop');
-  const closeBtn = document.getElementById('weapon-wheel-close');
-  const centerName = document.getElementById('wheel-center-name');
+  const wheel = getEl('radial-menu');
+  const list = getEl('weapon-wheel-list');
+  const panel = getEl('weapon-wheel-panel');
+  const backdrop = getEl('weapon-wheel-backdrop');
+  const closeBtn = getEl('weapon-wheel-close');
+  const centerName = getEl('wheel-center-name');
   if (!wheel || !list || !panel) return;
 
   if (weaponWheelHideTimer) {
@@ -805,17 +841,23 @@ export function showWeaponWheel({ captureMovementKeys = true, dir = 0, prevIndex
 }
 
 function updateWeaponWheelCenter(w) {
-  const nameEl = document.getElementById('wheel-center-name');
+  const nameEl = getEl('wheel-center-name');
   if (nameEl && w) nameEl.textContent = w.name;
 }
 
 function onWeaponWheelKeydown(e) {
   if (!weaponWheelOpen) return;
+  const wheel = getEl('radial-menu');
+  if (!wheel || wheel.style.display === 'none') {
+    hideWeaponWheel();
+    return;
+  }
 
   if (e.key === 'q' || e.key === 'Q') {
     e.preventDefault();
-    if (performance.now() - lastWeaponCycleAt < 40) return;
-    lastWeaponCycleAt = performance.now();
+    const now = performance.now();
+    if (now - lastWeaponCycleAt < 40) return;
+    lastWeaponCycleAt = now;
     stepWeaponWheel(1, { isQPress: true });
     return;
   }
@@ -841,12 +883,21 @@ function onWeaponWheelKeydown(e) {
 }
 
 export function hideWeaponWheel() {
-  if (!weaponWheelOpen) return;
-  weaponWheelOpen = false;
+  const wheel = getEl('radial-menu');
+  const panel = getEl('weapon-wheel-panel');
+  const backdrop = getEl('weapon-wheel-backdrop');
 
-  const wheel = document.getElementById('radial-menu');
-  const panel = document.getElementById('weapon-wheel-panel');
-  const backdrop = document.getElementById('weapon-wheel-backdrop');
+  if (wheel) wheel.removeEventListener('wheel', onWeaponWheelScroll);
+  document.removeEventListener('keydown', onWeaponWheelKeydown);
+
+  if (!weaponWheelOpen) {
+    if (wheel && wheel.style.display !== 'none') {
+      wheel.style.display = 'none';
+      wheel.style.pointerEvents = 'none';
+    }
+    return;
+  }
+  weaponWheelOpen = false;
 
   if (panel) {
     panel.style.opacity = '0';
@@ -864,9 +915,6 @@ export function hideWeaponWheel() {
       wheel.style.pointerEvents = 'none';
     }
   }, 180);
-
-  if (wheel) wheel.removeEventListener('wheel', onWeaponWheelScroll);
-  document.removeEventListener('keydown', onWeaponWheelKeydown);
 }
 
 export function cycleRightWeapon(dir = 1) {
@@ -899,7 +947,7 @@ export function cycleRightWeapon(dir = 1) {
   }
   sfx.uiClick();
   syncEquippedMeshes();
-  updateHUD();
+  updateHUD(true);
   showWeaponWheel({
     captureMovementKeys: false,
     dir: actualDir,
@@ -908,6 +956,7 @@ export function cycleRightWeapon(dir = 1) {
 }
 
 export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
+  if (!canvasEl) return;
   if (!satelliteMapCanvas && renderer && scene) {
     captureSatelliteSnapshot();
   }
@@ -915,12 +964,15 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
   const ctx = canvasEl.getContext('2d');
   const W = canvasEl.width;
   const H = canvasEl.height;
+  const TWO_PI = Math.PI * 2;
   ctx.clearRect(0, 0, W, H);
 
   if (centerOnPlayer) {
     const scale = 0.65;
     const cx = W / 2;
     const cy = H / 2;
+    const cullRadius = (Math.hypot(cx, cy) / scale) + 20;
+    const cullRadiusSq = cullRadius * cullRadius;
 
     ctx.save();
     ctx.beginPath();
@@ -940,33 +992,42 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       const mapH = (MAP_WORLD.maxZ - MAP_WORLD.minZ) * scale;
       ctx.drawImage(satelliteMapCanvas, MAP_WORLD.minX * scale, MAP_WORLD.minZ * scale, mapW, mapH);
     } else {
-      mapShapes.forEach((s) => {
+      for (let i = 0; i < mapShapes.length; i++) {
+        const s = mapShapes[i];
         ctx.fillStyle = s.color;
         ctx.fillRect((s.x - s.w / 2) * scale, (s.z - s.d / 2) * scale, s.w * scale, s.d * scale);
-      });
+      }
     }
 
-    vehicles.forEach((v) => {
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      const dx = v.x - player.x, dz = v.z - player.z;
+      if (dx * dx + dz * dz > cullRadiusSq) continue;
       ctx.fillStyle = v.isSupercar ? '#f59e0b' : '#f43f5e';
       ctx.fillRect(v.x * scale - 3.5, v.z * scale - 3.5, 7, 7);
-    });
+    }
 
-    sausageRefillZones.forEach((rz) => {
-      ctx.fillStyle = '#facc15';
+    ctx.fillStyle = '#facc15';
+    for (let i = 0; i < sausageRefillZones.length; i++) {
+      const rz = sausageRefillZones[i];
+      const dx = rz.x - player.x, dz = rz.z - player.z;
+      if (dx * dx + dz * dz > cullRadiusSq) continue;
       ctx.beginPath();
-      ctx.arc(rz.x * scale, rz.z * scale, 3.2, 0, Math.PI * 2);
+      ctx.arc(rz.x * scale, rz.z * scale, 3.2, 0, TWO_PI);
       ctx.fill();
-    });
+    }
 
-    npcs.forEach((npc) => {
-      if (npc.aggro === 'clan' && !npc.asleep) {
-        const clan = CLAN_DEFS[npc.clanId];
-        ctx.fillStyle = clan ? clan.hex : '#ef4444';
-        ctx.beginPath();
-        ctx.arc(npc.x * scale, npc.z * scale, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    });
+    for (let i = 0; i < npcs.length; i++) {
+      const npc = npcs[i];
+      if (npc.aggro !== 'clan' || npc.asleep) continue;
+      const dx = npc.x - player.x, dz = npc.z - player.z;
+      if (dx * dx + dz * dz > cullRadiusSq) continue;
+      const clan = CLAN_DEFS[npc.clanId];
+      ctx.fillStyle = clan ? clan.hex : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(npc.x * scale, npc.z * scale, 2.8, 0, TWO_PI);
+      ctx.fill();
+    }
 
     ctx.restore();
 
@@ -980,7 +1041,7 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(0, 0, 4.5, 0, Math.PI * 2);
+    ctx.arc(0, 0, 4.5, 0, TWO_PI);
     ctx.fillStyle = '#38bdf8';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
@@ -1016,8 +1077,8 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
     ctx.fillText('N', nx, ny);
     ctx.restore();
 
-    const northEl = document.getElementById('minimap-north');
-    if (northEl) northEl.style.display = 'none';
+    const northEl = getEl('minimap-north');
+    if (northEl) setDisp(northEl, 'none');
   } else {
     const cx = W / 2;
     const cy = H / 2;
@@ -1033,38 +1094,41 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       const mapH = (MAP_WORLD.maxZ - MAP_WORLD.minZ) * scale;
       ctx.drawImage(satelliteMapCanvas, toCanvasX(MAP_WORLD.minX), toCanvasY(MAP_WORLD.minZ), mapW, mapH);
     } else {
-      mapShapes.forEach((s) => {
+      for (let i = 0; i < mapShapes.length; i++) {
+        const s = mapShapes[i];
         ctx.fillStyle = s.color;
         ctx.fillRect(toCanvasX(s.x - s.w / 2), toCanvasY(s.z - s.d / 2), s.w * scale, s.d * scale);
-      });
+      }
     }
 
-    vehicles.forEach((v) => {
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
       ctx.fillStyle = v.isSupercar ? '#f59e0b' : '#f43f5e';
       ctx.fillRect(toCanvasX(v.x) - 3.5, toCanvasY(v.z) - 3.5, 7, 7);
-    });
+    }
 
-    sausageRefillZones.forEach((rz) => {
-      ctx.fillStyle = '#facc15';
+    ctx.fillStyle = '#facc15';
+    for (let i = 0; i < sausageRefillZones.length; i++) {
+      const rz = sausageRefillZones[i];
       ctx.beginPath();
-      ctx.arc(toCanvasX(rz.x), toCanvasY(rz.z), 3.2, 0, Math.PI * 2);
+      ctx.arc(toCanvasX(rz.x), toCanvasY(rz.z), 3.2, 0, TWO_PI);
       ctx.fill();
-    });
+    }
 
-    npcs.forEach((npc) => {
-      if (npc.aggro === 'clan' && !npc.asleep) {
-        const clan = CLAN_DEFS[npc.clanId];
-        ctx.fillStyle = clan ? clan.hex : '#ef4444';
-        ctx.beginPath();
-        ctx.arc(toCanvasX(npc.x), toCanvasY(npc.z), 2.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    });
+    for (let i = 0; i < npcs.length; i++) {
+      const npc = npcs[i];
+      if (npc.aggro !== 'clan' || npc.asleep) continue;
+      const clan = CLAN_DEFS[npc.clanId];
+      ctx.fillStyle = clan ? clan.hex : '#ef4444';
+      ctx.beginPath();
+      ctx.arc(toCanvasX(npc.x), toCanvasY(npc.z), 2.8, 0, TWO_PI);
+      ctx.fill();
+    }
 
     const px = toCanvasX(player.x);
     const py = toCanvasY(player.z);
     ctx.beginPath();
-    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+    ctx.arc(px, py, 5.5, 0, TWO_PI);
     ctx.fillStyle = '#38bdf8';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
@@ -1079,9 +1143,9 @@ export function setScreen(nextScreen) {
   closeSubModals();
   hooks.setAircraftScreen(nextScreen);
   hooks.syncMobileControls(true);
-  document.getElementById('start-menu').style.display = nextScreen === 'start' ? 'flex' : 'none';
-  document.getElementById('hud').style.display = nextScreen === 'playing' ? 'block' : 'none';
-  document.getElementById('pause-menu').style.display = nextScreen === 'paused' ? 'flex' : 'none';
+  setDisp(getEl('start-menu'), nextScreen === 'start' ? 'flex' : 'none');
+  setDisp(getEl('hud'), nextScreen === 'playing' ? 'block' : 'none');
+  setDisp(getEl('pause-menu'), nextScreen === 'paused' ? 'flex' : 'none');
 
   if (nextScreen !== 'playing') {
     inputState.isPrimaryFireHeld = false;
@@ -1092,7 +1156,7 @@ export function setScreen(nextScreen) {
       document.exitPointerLock();
     }
   } else {
-    updateHUD();
+    updateHUD(true);
   }
 }
 
@@ -1100,9 +1164,9 @@ export function closeSubModals() {
   gameState.inventoryOpen = false;
   gameState.mapOpen = false;
   gameState.settingsOpen = false;
-  document.getElementById('inventory-menu').style.display = 'none';
-  document.getElementById('map-modal').style.display = 'none';
-  document.getElementById('settings-menu').style.display = 'none';
+  setDisp(getEl('inventory-menu'), 'none');
+  setDisp(getEl('map-modal'), 'none');
+  setDisp(getEl('settings-menu'), 'none');
 }
 
 export function openInventoryModal() {
@@ -1113,18 +1177,19 @@ export function openInventoryModal() {
   gameState.inspectedLeftSlot = gameState.activeLeftSlot;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   renderInventoryModal();
-  document.getElementById('inventory-menu').style.display = 'flex';
+  setDisp(getEl('inventory-menu'), 'flex');
   hooks.syncMobileControls(true);
 }
 
 export function closeInventoryModal() {
   gameState.inventoryOpen = false;
-  document.getElementById('inventory-menu').style.display = 'none';
+  setDisp(getEl('inventory-menu'), 'none');
   hooks.syncMobileControls(true);
 }
 
 export function renderInventoryModal() {
-  const grid = document.getElementById('inv-left-grid');
+  const grid = getEl('inv-left-grid');
+  if (!grid) return;
   grid.innerHTML = '';
   for (let i = 0; i < 5; i++) {
     const slot = gameState.leftHotbar[i];
@@ -1164,35 +1229,38 @@ export function renderInventoryModal() {
       gameState.activeLeftSlot = i;
       sfx.uiClick();
       syncEquippedMeshes();
-      updateHUD();
+      updateHUD(true);
       renderInventoryModal();
     };
     grid.appendChild(btn);
   }
 
-  const inspIndex = Number.isInteger(gameState.inspectedLeftSlot) ? gameState.inspectedLeftSlot : gameState.activeLeftSlot;
+  const rawInsp = Number.isInteger(gameState.inspectedLeftSlot) ? gameState.inspectedLeftSlot : gameState.activeLeftSlot;
+  const inspIndex = Math.max(0, Math.min(4, Number.isInteger(rawInsp) ? rawInsp : 0));
   const inspSlot = gameState.leftHotbar[inspIndex];
   const inspItem = inspSlot ? LEFT_ITEMS[inspSlot.id] : null;
-  const inspBox = document.getElementById('inv-left-inspector');
+  const inspBox = getEl('inv-left-inspector');
 
-  inspBox.style.cssText = `
-    height: 112px;
-    box-sizing: border-box;
-    overflow: hidden;
-    padding: 14px 16px;
-    border-radius: 0;
-    background: rgba(15, 23, 42, 0.36);
-    backdrop-filter: blur(14px) saturate(140%);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  `;
+  if (inspBox) {
+    inspBox.style.cssText = `
+      height: 112px;
+      box-sizing: border-box;
+      overflow: hidden;
+      padding: 14px 16px;
+      border-radius: 0;
+      background: rgba(15, 23, 42, 0.36);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    `;
+  }
 
-  const useBtn = document.getElementById('btn-inv-use');
-  const dropBtn = document.getElementById('btn-inv-drop');
+  const useBtn = getEl('btn-inv-use');
+  const dropBtn = getEl('btn-inv-drop');
   if (useBtn) {
     useBtn.disabled = !inspItem;
     useBtn.style.opacity = inspItem ? '1' : '0.35';
@@ -1204,38 +1272,41 @@ export function renderInventoryModal() {
     dropBtn.style.pointerEvents = inspItem ? 'auto' : 'none';
   }
 
-  if (inspItem) {
-    const effectColor = inspItem.id === 'medkit' ? 'text-emerald-400' :
-                        inspItem.id === 'energy_drink' ? 'text-sky-400' :
-                        inspItem.id === 'burger' ? 'text-amber-400' : 'text-rose-400';
-    inspBox.innerHTML = `
-      <div class="flex items-center justify-between gap-4">
-        <div class="flex-1 min-w-0">
-          <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="font-display text-base uppercase text-white flex items-center gap-2">
-            <span>${inspItem.name}</span>
-            <span class="text-xs text-amber-300 font-tactical">(x${inspSlot.count})</span>
+  if (inspBox) {
+    if (inspItem) {
+      const effectColor = inspItem.id === 'medkit' ? 'text-emerald-400' :
+                          inspItem.id === 'energy_drink' ? 'text-sky-400' :
+                          inspItem.id === 'burger' ? 'text-amber-400' : 'text-rose-400';
+      inspBox.innerHTML = `
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex-1 min-w-0">
+            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="font-display text-base uppercase text-white flex items-center gap-2">
+              <span>${inspItem.name}</span>
+              <span class="text-xs text-amber-300 font-tactical">(x${inspSlot.count})</span>
+            </div>
+            <div class="text-xs font-tactical font-bold ${effectColor} mt-0.5">${inspItem.stat}</div>
           </div>
-          <div class="text-xs font-tactical font-bold ${effectColor} mt-0.5">${inspItem.stat}</div>
+          <div style="width:40px;height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:${inspItem.color}">${inspItem.svg}</div>
         </div>
-        <div style="width:40px;height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:${inspItem.color}">${inspItem.svg}</div>
-      </div>
-      <div class="pt-2 border-t border-white/12 flex items-center justify-between gap-2 text-xs">
-        <div class="flex items-center gap-2 min-w-0">
-          <span class="text-[9px] font-tactical uppercase tracking-wider text-amber-400 flex-shrink-0">EFFECT</span>
-          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="text-white">${getItemEffectText(inspItem)}</span>
+        <div class="pt-2 border-t border-white/12 flex items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-[9px] font-tactical uppercase tracking-wider text-amber-400 flex-shrink-0">EFFECT</span>
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="text-white">${getItemEffectText(inspItem)}</span>
+          </div>
+          <span class="text-[9px] font-tactical uppercase text-slate-400 flex-shrink-0">SLOT ${inspIndex + 1}</span>
         </div>
-        <span class="text-[9px] font-tactical uppercase text-slate-400 flex-shrink-0">SLOT ${inspIndex + 1}</span>
-      </div>
-    `;
-  } else {
-    inspBox.innerHTML = `
-      <div class="flex items-center justify-center h-full text-center">
-        <div class="font-display text-sm uppercase tracking-wider text-slate-400">EMPTY SLOT ${inspIndex + 1}</div>
-      </div>
-    `;
+      `;
+    } else {
+      inspBox.innerHTML = `
+        <div class="flex items-center justify-center h-full text-center">
+          <div class="font-display text-sm uppercase tracking-wider text-slate-400">EMPTY SLOT ${inspIndex + 1}</div>
+        </div>
+      `;
+    }
   }
 
-  const rList = document.getElementById('inv-right-list');
+  const rList = getEl('inv-right-list');
+  if (!rList) return;
   rList.style.cssText = `
     display: flex;
     flex-direction: column;
@@ -1247,9 +1318,10 @@ export function renderInventoryModal() {
   rList.innerHTML = '';
 
   const ownedIds = Array.isArray(gameState.rightWeapons) ? gameState.rightWeapons : [];
-  ownedIds.forEach((wId) => {
+  for (let i = 0; i < ownedIds.length; i++) {
+    const wId = ownedIds[i];
     const w = RIGHT_WEAPONS[wId];
-    if (!w) return;
+    if (!w) continue;
     const isEq = wId === gameState.activeRightWeapon;
     const row = document.createElement('button');
     row.type = 'button';
@@ -1300,11 +1372,11 @@ export function renderInventoryModal() {
       if (wId !== 'hotdog_shooter') gameState.isAiming = false;
       sfx.uiClick();
       syncEquippedMeshes();
-      updateHUD();
+      updateHUD(true);
       renderInventoryModal();
     };
     rList.appendChild(row);
-  });
+  }
 }
 
 function getItemEffectText(item) {
@@ -1318,20 +1390,27 @@ function getItemEffectText(item) {
 }
 
 export function openSettingsModal() {
+  closeSubModals();
   gameState.settingsOpen = true;
   hooks.syncMobileControls(true);
-  const sensSlider = document.getElementById('setting-sens');
-  sensSlider.value = gameState.settings.sensitivity;
-  document.getElementById('setting-sens-val').textContent = `${gameState.settings.sensitivity.toFixed(2)}x`;
+  const sensSlider = getEl('setting-sens');
+  if (sensSlider) sensSlider.value = gameState.settings.sensitivity;
+  setText(getEl('setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
   syncSettingsButtons();
-  document.getElementById('settings-menu').style.display = 'flex';
+  setDisp(getEl('settings-menu'), 'flex');
 }
 
 export function closeSettingsModal() {
   gameState.settingsOpen = false;
-  document.getElementById('settings-menu').style.display = 'none';
+  setDisp(getEl('settings-menu'), 'none');
   hooks.syncMobileControls(true);
 }
+
+const GFX_DESC_MAP = {
+  low: ['LOW • HIGH FPS', 'Flat low-poly shading without procedural textures or dynamic shadows for maximum frame rate.'],
+  medium: ['MEDIUM • PBR TEXTURES', 'Procedural PBR textures with metallic clearcoat vehicles, real glass windows, proximity LODs, and 1024x1024 shadows.'],
+  high: ['HIGH • ULTRA PBR & SKY', 'Full procedural bump maps, 2048x2048 soft shadows, architectural trim, and atmospheric sky dome.']
+};
 
 export function syncSettingsButtons() {
   const tier = gameState.settings.graphics;
@@ -1341,42 +1420,41 @@ export function syncSettingsButtons() {
       ? 'gfx-choice menu-btn-primary py-2.5 px-3 text-center font-display text-sm uppercase cursor-pointer'
       : 'gfx-choice menu-btn py-2.5 px-3 text-center font-display text-sm uppercase text-slate-200 cursor-pointer';
   });
-  const descMap = {
-    low: ['LOW • HIGH FPS', 'Flat low-poly shading without procedural textures or dynamic shadows for maximum frame rate.'],
-    medium: ['MEDIUM • PBR TEXTURES', 'Procedural PBR textures with metallic clearcoat vehicles, real glass windows, proximity LODs, and 1024x1024 shadows.'],
-    high: ['HIGH • ULTRA PBR & SKY', 'Full procedural bump maps, 2048x2048 soft shadows, architectural trim, and atmospheric sky dome.']
-  };
-  document.getElementById('setting-gfx-desc').textContent = descMap[tier][0];
-  document.getElementById('setting-gfx-detail').textContent = descMap[tier][1];
+  const desc = GFX_DESC_MAP[tier] || GFX_DESC_MAP.medium;
+  setText(getEl('setting-gfx-desc'), desc[0]);
+  setText(getEl('setting-gfx-detail'), desc[1]);
 
-  const sfxBtn = document.getElementById('btn-setting-sfx');
-  sfxBtn.textContent = gameState.settings.sfx ? 'ENABLED' : 'MUTED';
-  sfxBtn.className = gameState.settings.sfx
-    ? 'menu-btn px-4 py-2 font-display text-xs uppercase text-emerald-400 border-emerald-500/40 cursor-pointer'
-    : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer';
-
-  const mobileBtn = document.getElementById('btn-setting-mobile');
-  if (mobileBtn) {
-    mobileBtn.textContent = gameState.settings.mobileControls ? 'ENABLED' : 'DISABLED';
-    mobileBtn.className = gameState.settings.mobileControls
+  const sfxBtn = getEl('btn-setting-sfx');
+  if (sfxBtn) {
+    setText(sfxBtn, gameState.settings.sfx ? 'ENABLED' : 'MUTED');
+    setClass(sfxBtn, gameState.settings.sfx
       ? 'menu-btn px-4 py-2 font-display text-xs uppercase text-emerald-400 border-emerald-500/40 cursor-pointer'
-      : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer';
+      : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer');
+  }
+
+  const mobileBtn = getEl('btn-setting-mobile');
+  if (mobileBtn) {
+    setText(mobileBtn, gameState.settings.mobileControls ? 'ENABLED' : 'DISABLED');
+    setClass(mobileBtn, gameState.settings.mobileControls
+      ? 'menu-btn px-4 py-2 font-display text-xs uppercase text-emerald-400 border-emerald-500/40 cursor-pointer'
+      : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer');
   }
 }
 
 export function openMapModal() {
   if (gameState.screen !== 'playing' || meteorDrop.active) return;
   closeSubModals();
+  hideWeaponWheel();
   gameState.mapOpen = true;
   hooks.syncMobileControls(true);
   if (document.pointerLockElement === canvas) document.exitPointerLock();
-  renderMapCanvas(document.getElementById('fullmap-canvas'), false);
-  document.getElementById('map-modal').style.display = 'flex';
+  renderMapCanvas(getEl('fullmap-canvas'), false);
+  setDisp(getEl('map-modal'), 'flex');
 }
 
 export function closeMapModal() {
   gameState.mapOpen = false;
-  document.getElementById('map-modal').style.display = 'none';
+  setDisp(getEl('map-modal'), 'none');
   hooks.syncMobileControls(true);
 }
 
@@ -1429,22 +1507,32 @@ export function importSaveFromFile(file) {
       meteorDrop.active = false;
       meteorGroup.visible = false;
       meteorReticle.visible = false;
-      document.getElementById('meteor-aim-banner').style.display = 'none';
+      setDisp(getEl('meteor-aim-banner'), 'none');
 
-      player.x = Number(data.player.x) || -11.5;
-      player.y = Math.max(0.18, Number(data.player.y) || 0.18);
-      player.z = Number(data.player.z) || 18.5;
-      player.yaw = Number(data.player.yaw) || 0;
-      player.pitch = Number(data.player.pitch) || 0;
+      const px = Number(data.player.x);
+      const py = Number(data.player.y);
+      const pz = Number(data.player.z);
+      const pyaw = Number(data.player.yaw);
+      const ppitch = Number(data.player.pitch);
+
+      player.x = Number.isFinite(px) ? px : -11.5;
+      player.y = Number.isFinite(py) ? Math.max(-50, Math.min(1000, py)) : 0.18;
+      player.z = Number.isFinite(pz) ? pz : 18.5;
+      player.yaw = Number.isFinite(pyaw) ? pyaw : 0;
+      player.pitch = Number.isFinite(ppitch) ? ppitch : 0;
       player.vy = 0;
+      player.pvx = 0;
+      player.pvz = 0;
       player.grounded = true;
       player.peakAirY = player.y;
 
       const st = data.state;
       gameState.hp = Math.min(gameState.maxHp, Math.max(10, Number(st.hp) || gameState.maxHp));
-      gameState.stamina = Math.min(100, Math.max(0, Number(st.stamina) || 100));
-      gameState.cash = Math.max(0, Number(st.cash) || 0);
-      gameState.hotdogAmmo = st.hotdogAmmo !== undefined ? Math.max(0, Math.min(MAX_HOTDOG_AMMO, Number(st.hotdogAmmo))) : MAX_HOTDOG_AMMO;
+      gameState.stamina = Math.min(100, Math.max(0, Number.isFinite(Number(st.stamina)) ? Number(st.stamina) : 100));
+      gameState.cash = Math.max(0, Number.isFinite(Number(st.cash)) ? Number(st.cash) : 0);
+      gameState.hotdogAmmo = st.hotdogAmmo !== undefined && Number.isFinite(Number(st.hotdogAmmo))
+        ? Math.max(0, Math.min(MAX_HOTDOG_AMMO, Number(st.hotdogAmmo)))
+        : MAX_HOTDOG_AMMO;
       if (Number.isFinite(Number(st.ak47Ammo))) {
         gameState.ak47Ammo = Math.max(0, Math.min(30, Math.floor(Number(st.ak47Ammo))));
       }
@@ -1465,8 +1553,10 @@ export function importSaveFromFile(file) {
           };
         });
       }
-      gameState.activeLeftSlot = Math.min(4, Math.max(0, Number(st.activeLeftSlot) || 0));
-      gameState.thirdPerson = Boolean(st.thirdPerson);
+      gameState.activeLeftSlot = Math.min(4, Math.max(0, Number.isFinite(Number(st.activeLeftSlot)) ? Math.floor(Number(st.activeLeftSlot)) : 0));
+      gameState.thirdPerson = typeof st.thirdPerson === 'number'
+        ? Math.max(0, Math.min(2, Math.floor(st.thirdPerson)))
+        : (st.thirdPerson ? 1 : 0);
 
       if (st.settings) {
         gameState.settings.sensitivity = Number(st.settings.sensitivity) || 1.0;
@@ -1484,16 +1574,20 @@ export function importSaveFromFile(file) {
       setScreen('playing');
       pushFeed('SAVE FILE LOADED SUCCESSFULLY', 'border-l-sky-400');
     } catch (err) {
-      const banner = document.getElementById('error-banner');
-      banner.textContent = `Save Import Error: ${err.message}`;
-      banner.style.display = 'block';
-      setTimeout(() => { banner.style.display = 'none'; }, 3500);
+      const banner = getEl('error-banner');
+      if (banner) {
+        banner.textContent = `Save Import Error: ${err.message}`;
+        banner.style.display = 'block';
+        clearTimeout(banner._t);
+        banner._t = setTimeout(() => { banner.style.display = 'none'; }, 3500);
+      }
     }
   };
   reader.readAsText(file);
 }
 
 export function buildAuraUI() {
+  if (getEl('ao-compass')) return;
   const st = document.createElement('style');
   st.textContent = `
     .glass-panel{background:rgba(10,11,15,.92)!important;border:1px solid rgba(255,255,255,.16)!important;border-top:1px solid rgba(245,158,11,.55)!important;border-radius:0!important;box-shadow:0 10px 26px rgba(0,0,0,.72),-1px 0 0 rgba(34,211,238,.18),1px 0 0 rgba(232,121,249,.18)!important}
@@ -1609,14 +1703,19 @@ export function buildAuraUI() {
   `;
   document.head.appendChild(st);
 
-  const hud = document.getElementById('hud');
+  const hud = getEl('hud');
+  if (!hud) return;
   const s = document.createElement('div'); s.id = 'ao-stars'; hud.appendChild(s);
   const c = document.createElement('div'); c.id = 'ao-compass'; hud.appendChild(c);
   const v = document.createElement('div'); v.id = 'ao-vig'; document.body.appendChild(v);
-  const tip = document.createElement('div'); tip.id = 'ao-tip'; tip.style.cssText = 'position:fixed;bottom:150px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:0;background:rgba(8,11,17,.88);border:1px solid #f59e0b;font:700 13px "Chakra Petch",sans-serif;letter-spacing:.1em;display:none;z-index:25'; hud.appendChild(tip);
+  const tip = document.createElement('div');
+  tip.id = 'ao-tip';
+  tip.style.cssText = 'position:fixed;bottom:150px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:0;background:rgba(8,11,17,.88);border:1px solid #f59e0b;color:#f8fafc;font:700 13px "Chakra Petch",sans-serif;letter-spacing:.1em;display:none;z-index:25';
+  hud.appendChild(tip);
 }
 
 export function renderMapCanvas(cv, center) {
+  if (!cv) return;
   renderMapCanvasBase(cv, center);
   const ctx = cv.getContext('2d');
   const full = center ? null : getFullMapTransform(cv.width, cv.height);
@@ -1625,24 +1724,31 @@ export function renderMapCanvas(cv, center) {
   const rz = center ? player.z : full.refZ;
   const X = (w) => cv.width / 2 + (w - rx) * sc;
   const Y = (w) => cv.height / 2 + (w - rz) * sc;
+  const TWO_PI = Math.PI * 2;
+  const sirenCol = Math.sin(performance.now() / 120) > 0 ? '#ef4444' : '#3b82f6';
 
   if (!center) {
     ctx.fillStyle = 'rgba(120,130,120,.55)'; ctx.fillRect(X(-138), Y(-170) - 420 * sc, 508 * sc, 420 * sc);
     ctx.fillStyle = 'rgba(139,125,86,.6)'; ctx.fillRect(X(-560), Y(-172), 364 * sc, 344 * sc);
-    ctx.fillStyle = 'rgba(79,138,63,.85)'; ctx.beginPath(); ctx.arc(X(-480), Y(-45), 70 * sc, 0, 6.3); ctx.fill();
+    ctx.fillStyle = 'rgba(79,138,63,.85)'; ctx.beginPath(); ctx.arc(X(-480), Y(-45), 70 * sc, 0, TWO_PI); ctx.fill();
     ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let q = 0; q <= 274; q += 6) { const x = -196 - q; q ? ctx.lineTo(X(x), Y(ahRz(x))) : ctx.moveTo(X(x), Y(ahRz(x))); } ctx.stroke();
     ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -176; z > -584; z -= 8) { z === -176 ? ctx.moveTo(X(riverX(z)), Y(z)) : ctx.lineTo(X(riverX(z)), Y(z)); } ctx.stroke();
     if (aura.hospitalSpawn) { const hx = aura.hospitalSpawn.x + 14, hz = aura.hospitalSpawn.z + 7.4; ctx.fillStyle = '#fff'; ctx.fillRect(X(hx) - 5, Y(hz) - 5, 10, 10); ctx.fillStyle = '#dc2626'; ctx.fillRect(X(hx) - 4, Y(hz) - 1, 8, 2); ctx.fillRect(X(hx) - 1, Y(hz) - 4, 2, 8); }
     ctx.fillStyle = '#fff'; ctx.font = 'bold 10px sans-serif'; ctx.fillText('AURA HILLS', X(-470), Y(-150)); ctx.fillText('MOUNTAINS', X(60), Y(-400));
     ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -170; z > -584; z -= 8) { const px = X(roadC(z)), py = Y(z); z === -170 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); } ctx.stroke();
 
-    const f = (x, z, col, r) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(x), Y(z), r, 0, 6.3); ctx.fill(); };
     if (!under()) {
-      AO.cops.forEach((c) => f(c.x, c.z, '#3b82f6', 3));
-      AO.cars.forEach((c) => f(c.x, c.z, Math.sin(performance.now() / 120) > 0 ? '#ef4444' : '#3b82f6', 4.5));
-      manholes.forEach((m) => f(m[0], m[1], '#34d399', 2));
+      ctx.fillStyle = '#3b82f6';
+      for (let i = 0; i < AO.cops.length; i++) { const c = AO.cops[i]; ctx.beginPath(); ctx.arc(X(c.x), Y(c.z), 3, 0, TWO_PI); ctx.fill(); }
+      ctx.fillStyle = sirenCol;
+      for (let i = 0; i < AO.cars.length; i++) { const c = AO.cars[i]; ctx.beginPath(); ctx.arc(X(c.x), Y(c.z), 4.5, 0, TWO_PI); ctx.fill(); }
+      ctx.fillStyle = '#34d399';
+      for (let i = 0; i < manholes.length; i++) { const m = manholes[i]; ctx.beginPath(); ctx.arc(X(m[0]), Y(m[1]), 2, 0, TWO_PI); ctx.fill(); }
     }
   } else if (!under()) {
+    const cullRadius = (Math.hypot(cv.width / 2, cv.height / 2) / sc) + 20;
+    const cullRadiusSq = cullRadius * cullRadius;
+
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, cv.width, cv.height);
@@ -1651,15 +1757,33 @@ export function renderMapCanvas(cv, center) {
     ctx.rotate(-player.yaw);
     ctx.translate(-player.x * sc, -player.z * sc);
 
-    const drawRadarDot = (x, z, col, r) => {
-      ctx.fillStyle = col;
+    ctx.fillStyle = '#3b82f6';
+    for (let i = 0; i < AO.cops.length; i++) {
+      const c = AO.cops[i];
+      const dx = c.x - player.x, dz = c.z - player.z;
+      if (dx * dx + dz * dz > cullRadiusSq) continue;
       ctx.beginPath();
-      ctx.arc(x * sc, z * sc, r, 0, 6.3);
+      ctx.arc(c.x * sc, c.z * sc, 2.8, 0, TWO_PI);
       ctx.fill();
-    };
-    AO.cops.forEach((c) => drawRadarDot(c.x, c.z, '#3b82f6', 2.8));
-    AO.cars.forEach((c) => drawRadarDot(c.x, c.z, Math.sin(performance.now() / 120) > 0 ? '#ef4444' : '#3b82f6', 4));
-    manholes.forEach((m) => drawRadarDot(m[0], m[1], '#34d399', 2));
+    }
+    ctx.fillStyle = sirenCol;
+    for (let i = 0; i < AO.cars.length; i++) {
+      const c = AO.cars[i];
+      const dx = c.x - player.x, dz = c.z - player.z;
+      if (dx * dx + dz * dz > cullRadiusSq) continue;
+      ctx.beginPath();
+      ctx.arc(c.x * sc, c.z * sc, 4, 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#34d399';
+    for (let i = 0; i < manholes.length; i++) {
+      const m = manholes[i];
+      const dx = m[0] - player.x, dz = m[1] - player.z;
+      if (dx * dx + dz * dz > cullRadiusSq) continue;
+      ctx.beginPath();
+      ctx.arc(m[0] * sc, m[1] * sc, 2, 0, TWO_PI);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -1671,7 +1795,7 @@ export function renderMapCanvas(cv, center) {
 export function initUI() {
   buildAuraUI();
 
-  document.getElementById('btn-start-play').onclick = () => {
+  getEl('btn-start-play').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
     setScreen('playing');
@@ -1686,51 +1810,51 @@ export function initUI() {
     }
   };
 
-  document.getElementById('btn-start-settings').onclick = () => {
+  getEl('btn-start-settings').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
     openSettingsModal();
   };
 
-  document.getElementById('btn-start-import').onclick = () => {
+  getEl('btn-start-import').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
-    document.getElementById('save-file-input').click();
+    getEl('save-file-input').click();
   };
 
-  document.getElementById('btn-pause-resume').onclick = () => { sfx.uiClick(); setScreen('playing'); };
+  getEl('btn-pause-resume').onclick = () => { sfx.uiClick(); setScreen('playing'); };
 
-  document.getElementById('btn-pause-settings').onclick = () => { sfx.uiClick(); openSettingsModal(); };
+  getEl('btn-pause-settings').onclick = () => { sfx.uiClick(); openSettingsModal(); };
 
-  document.getElementById('btn-pause-save').onclick = () => { sfx.uiClick(); exportSaveFile(); };
+  getEl('btn-pause-save').onclick = () => { sfx.uiClick(); exportSaveFile(); };
 
-  document.getElementById('btn-pause-import').onclick = () => {
+  getEl('btn-pause-import').onclick = () => {
     sfx.uiClick();
-    document.getElementById('save-file-input').click();
+    getEl('save-file-input').click();
   };
 
-  document.getElementById('btn-pause-respawn').onclick = () => {
+  getEl('btn-pause-respawn').onclick = () => {
     sfx.uiClick();
     setScreen('playing');
     triggerCinematicRespawn();
   };
 
-  document.getElementById('btn-pause-exit').onclick = () => {
+  getEl('btn-pause-exit').onclick = () => {
     sfx.uiClick();
     if (gameState.inCar) exitCurrentCar(true);
     hooks.mpShutdown();
     meteorDrop.active = false;
     meteorGroup.visible = false;
     meteorReticle.visible = false;
-    document.getElementById('meteor-aim-banner').style.display = 'none';
+    setDisp(getEl('meteor-aim-banner'), 'none');
     setScreen('start');
   };
 
-  document.getElementById('btn-settings-close').onclick = () => { sfx.uiClick(); closeSettingsModal(); };
+  getEl('btn-settings-close').onclick = () => { sfx.uiClick(); closeSettingsModal(); };
 
-  document.getElementById('setting-sens').oninput = (e) => {
+  getEl('setting-sens').oninput = (e) => {
     gameState.settings.sensitivity = parseFloat(e.target.value);
-    document.getElementById('setting-sens-val').textContent = `${gameState.settings.sensitivity.toFixed(2)}x`;
+    setText(getEl('setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
   };
 
   document.querySelectorAll('.gfx-choice').forEach((btn) => {
@@ -1741,31 +1865,40 @@ export function initUI() {
     };
   });
 
-  document.getElementById('btn-setting-sfx').onclick = () => {
+  getEl('btn-setting-sfx').onclick = () => {
     gameState.settings.sfx = !gameState.settings.sfx;
     sfx.enabled = gameState.settings.sfx;
     sfx.uiClick();
     syncSettingsButtons();
   };
 
-  document.getElementById('btn-setting-mobile').onclick = () => {
-    gameState.settings.mobileControls = !gameState.settings.mobileControls;
-    sfx.uiClick();
-    syncSettingsButtons();
-    hooks.persistMobilePreference();
+  const mobileBtn = getEl('btn-setting-mobile');
+  if (mobileBtn) {
+    mobileBtn.onclick = () => {
+      gameState.settings.mobileControls = !gameState.settings.mobileControls;
+      sfx.uiClick();
+      syncSettingsButtons();
+      hooks.persistMobilePreference();
+    };
+  }
+
+  getEl('btn-inv-close').onclick = () => { sfx.uiClick(); closeInventoryModal(); };
+
+  getEl('btn-inv-use').onclick = () => {
+    const slotIdx = Number.isInteger(gameState.inspectedLeftSlot) ? gameState.inspectedLeftSlot : gameState.activeLeftSlot;
+    useLeftHandItem(slotIdx);
   };
 
-  document.getElementById('btn-inv-close').onclick = () => { sfx.uiClick(); closeInventoryModal(); };
+  getEl('btn-inv-drop').onclick = () => {
+    const slotIdx = Number.isInteger(gameState.inspectedLeftSlot) ? gameState.inspectedLeftSlot : gameState.activeLeftSlot;
+    dropLeftSlot(slotIdx);
+  };
 
-  document.getElementById('btn-inv-use').onclick = () => useLeftHandItem(gameState.inspectedLeftSlot);
+  getEl('btn-map-close').onclick = () => { sfx.uiClick(); closeMapModal(); };
 
-  document.getElementById('btn-inv-drop').onclick = () => dropLeftSlot(gameState.inspectedLeftSlot);
+  getEl('minimap-box').onclick = () => openMapModal();
 
-  document.getElementById('btn-map-close').onclick = () => { sfx.uiClick(); closeMapModal(); };
-
-  document.getElementById('minimap-box').onclick = () => openMapModal();
-
-  document.getElementById('save-file-input').onchange = (e) => {
+  getEl('save-file-input').onchange = (e) => {
     if (e.target.files && e.target.files[0]) {
       importSaveFromFile(e.target.files[0]);
       e.target.value = '';

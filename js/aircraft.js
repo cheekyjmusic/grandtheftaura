@@ -34,7 +34,7 @@ const AIRCRAFT_SPECS = {
     yawAuthority: 0.8,
     camDist: 15,
     camHeight: 5.0,
-    cockpitOffset: [0, 1.2, 2.4],
+    cockpitOffset: [0, 1.1, 2.8],
     halfSpan: 2.5,
     halfHeight: 1.3,
     boardRadius: 7,
@@ -526,43 +526,152 @@ function buildJet() {
   jet = new THREE.Group();
   const bladesList = [];
 
-  const body = material(0x6f7985, { metalness: 0.8, roughness: 0.3, roughnessMap: metalScratchTex, metalnessMap: metalScratchTex });
-  const dark = material(0x2b3038, { metalness: 0.85, roughness: 0.25, roughnessMap: metalScratchTex, metalnessMap: metalScratchTex });
-  const red = material(0xd92b2b, { metalness: 0.6, roughness: 0.35, roughnessMap: metalScratchTex, metalnessMap: metalScratchTex });
-  const canopy = material(0x0d2236, { metalness: 0.9, roughness: 0.08, emissive: 0x07121d });
-  const double = material(0x59616c, { metalness: 0.75, roughness: 0.35, side: THREE.DoubleSide, roughnessMap: metalScratchTex, metalnessMap: metalScratchTex });
+  const body = material(0x4a535e, { metalness: 0.85, roughness: 0.25, roughnessMap: metalScratchTex, metalnessMap: metalScratchTex });
+  const dark = material(0x1e2228, { metalness: 0.9, roughness: 0.2, roughnessMap: metalScratchTex, metalnessMap: metalScratchTex });
+  const red = material(0xc92424, { metalness: 0.5, roughness: 0.3, roughnessMap: metalScratchTex, metalnessMap: metalScratchTex });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xa8c5db,
+    metalness: 0.1,
+    roughness: 0.05,
+    transmission: 0.9,
+    transparent: true,
+    opacity: 0.45,
+    ior: 1.5,
+    reflectivity: 0.9,
+    clearcoat: 1.0,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  const double = material(0x3e454f, { metalness: 0.8, roughness: 0.3, side: THREE.DoubleSide, roughnessMap: metalScratchTex, metalnessMap: metalScratchTex });
 
-  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.3, 11, 14), body); fuselage.rotation.x = Math.PI / 2; fuselage.position.z = -0.8; fuselage.scale.z = 0.82; jet.add(fuselage);
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.95, 5.4, 14), body); nose.rotation.x = Math.PI / 2; nose.position.z = 7.4; nose.scale.z = 0.82; jet.add(nose);
-  const can = new THREE.Mesh(new THREE.SphereGeometry(0.8, 14, 10), canopy); can.position.set(0, 0.78, 3.2); can.scale.set(0.78, 0.62, 2.3); jet.add(can); jet.userData.can = can;
-  for (const s of [-1, 1]) box(jet, dark, s * 1.25, -0.05, 1.2, 0.85, 0.95, 3.4);
-  box(jet, body, 0, 0.85, -2.6, 0.7, 0.35, 6);
-  const wingShape = planform([[0.9, 3.6], [6, -2.4], [6, -4], [0.9, -5.2]], 0.2);
-  const tailShape = planform([[0.9, -4.4], [3.6, -6], [3.6, -7], [0.9, -7]], 0.14);
+  const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.25, 10.5, 16), body);
+  fuselage.rotation.x = Math.PI / 2;
+  fuselage.position.z = -0.6;
+  fuselage.scale.set(1.1, 0.75, 1.0);
+  jet.add(fuselage);
+
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.85, 5.8, 16), body);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.z = 7.55;
+  nose.scale.set(1.1, 0.75, 1.0);
+  jet.add(nose);
+
+  const intakeShape = new THREE.Shape();
+  intakeShape.moveTo(0, 0); intakeShape.lineTo(0.6, 0); intakeShape.lineTo(0.5, 0.7); intakeShape.lineTo(0, 0.7); intakeShape.closePath();
+  for (const s of [-1, 1]) {
+    const intake = new THREE.Mesh(new THREE.ExtrudeGeometry(intakeShape, { depth: 3.8, bevelEnabled: false }), dark);
+    intake.position.set(s * 0.75 - (s > 0 ? 0.6 : 0), -0.3, 0.8);
+    jet.add(intake);
+  }
+
+  const cockpitGroup = new THREE.Group();
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.1, 0.6), dark);
+  seat.position.set(0, 0.35, 2.5);
+  cockpitGroup.add(seat);
+
+  const seatHeadrest = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.35, 0.3), red);
+  seatHeadrest.position.set(0, 1.0, 2.3);
+  cockpitGroup.add(seatHeadrest);
+
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.45, 0.5), dark);
+  dash.position.set(0, 0.45, 3.2);
+  dash.rotation.x = -0.3;
+  cockpitGroup.add(dash);
+
+  const hudDisplay = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.22), basic(0x00ff66, { transparent: true, opacity: 0.75, side: THREE.DoubleSide }));
+  hudDisplay.position.set(0, 0.75, 3.1);
+  cockpitGroup.add(hudDisplay);
+
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.4), dark);
+  stick.position.set(0, 0.35, 2.9);
+  stick.rotation.x = 0.2;
+  cockpitGroup.add(stick);
+
+  jet.add(cockpitGroup);
+
+  const can = new THREE.Mesh(new THREE.SphereGeometry(0.82, 20, 14), glassMat);
+  can.position.set(0, 0.72, 2.8);
+  can.scale.set(0.72, 0.58, 2.5);
+  jet.add(can);
+  jet.userData.can = can;
+
+  const canFrame = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.04, 8, 16), dark);
+  canFrame.rotation.x = Math.PI / 2;
+  canFrame.position.set(0, 0.72, 2.8);
+  canFrame.scale.set(0.85, 2.5, 0.65);
+  jet.add(canFrame);
+
+  const wingShape = planform([[0.9, 3.8], [6.2, -2.2], [6.2, -4.2], [0.9, -5.2]], 0.18);
+  const tailShape = planform([[0.9, -4.4], [3.8, -6.2], [3.8, -7.2], [0.9, -7.2]], 0.14);
 
   for (const s of [-1, 1]) {
-    const wing = new THREE.Mesh(wingShape(s), double); wing.position.y = -0.15; jet.add(wing);
-    jet.add(new THREE.Mesh(tailShape(s), double));
-    const finShape = new THREE.Shape(); finShape.moveTo(0, 0); finShape.lineTo(1.5, 2.8); finShape.lineTo(3.1, 2.8); finShape.lineTo(3.1, 0); finShape.closePath();
-    const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.14, bevelEnabled: false }); finGeo.rotateY(Math.PI / 2);
-    const fin = new THREE.Mesh(finGeo, red); fin.position.set(s * 1.2, 0.55, -3.9); fin.rotation.z = -s * 0.32; jet.add(fin);
-    const missile = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 3.2, 8), material(0xe5e7eb)); missile.rotation.x = Math.PI / 2; missile.position.set(s * 6.15, -0.1, -2.6); jet.add(missile);
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.5, 1.8, 12), dark); nozzle.rotation.x = Math.PI / 2; nozzle.position.set(s * 0.72, -0.05, -6.5); jet.add(nozzle);
+    const wing = new THREE.Mesh(wingShape(s), double);
+    wing.position.y = -0.15;
+    jet.add(wing);
 
-    attachFlameBlades(jet, s * 0.72, -0.05, -7.32, 1.0, s > 0 ? 2 : 0, bladesList);
+    jet.add(new THREE.Mesh(tailShape(s), double));
+
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0, 0); finShape.lineTo(1.6, 3.0); finShape.lineTo(3.2, 3.0); finShape.lineTo(3.2, 0); finShape.closePath();
+    const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.12, bevelEnabled: false });
+    finGeo.rotateY(Math.PI / 2);
+    const fin = new THREE.Mesh(finGeo, red);
+    fin.position.set(s * 1.25, 0.55, -3.9);
+    fin.rotation.z = -s * 0.34;
+    jet.add(fin);
+
+    const missile = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 3.2, 8), material(0xe5e7eb));
+    missile.rotation.x = Math.PI / 2;
+    missile.position.set(s * 6.25, -0.1, -2.6);
+    jet.add(missile);
+
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.48, 2.0, 14), dark);
+    nozzle.rotation.x = Math.PI / 2;
+    nozzle.position.set(s * 0.72, -0.05, -6.5);
+    jet.add(nozzle);
+
+    attachFlameBlades(jet, s * 0.72, -0.05, -7.45, 1.0, s > 0 ? 2 : 0, bladesList);
   }
-  const gear = new THREE.Group(); jet.add(gear); jet.userData.gear = gear;
+
+  const gear = new THREE.Group();
+  jet.add(gear);
+  jet.userData.gear = gear;
+
   for (const [x, z, r] of [[0, 4.6, 0.32], [1.6, -1.4, 0.4], [-1.6, -1.4, 0.4]]) {
-    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.1, 6), dark); strut.position.set(x, -0.7, z); gear.add(strut);
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.26, 12), material(0x15171a)); wheel.rotation.z = Math.PI / 2; wheel.position.set(x, -1.6 + r, z); gear.add(wheel);
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.1, 6), dark);
+    strut.position.set(x, -0.7, z);
+    gear.add(strut);
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.26, 12), material(0x15171a));
+    wheel.rotation.z = Math.PI / 2;
+    wheel.position.set(x, -1.6 + r, z);
+    gear.add(wheel);
   }
-  const bombMount = new THREE.Group(); bombMount.position.set(0, -1.05, 0.6); jet.add(bombMount); jet.userData.bomb = bombMount;
+
+  const bombMount = new THREE.Group();
+  bombMount.position.set(0, -1.05, 0.6);
+  jet.add(bombMount);
+  jet.userData.bomb = bombMount;
+
   const ol = material(0x3a4234, { metalness: 0.4, roughness: 0.5 });
-  const bomb = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 2.6, 12), ol); bomb.rotation.x = Math.PI / 2; bombMount.add(bomb);
-  const bombCone = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1, 12), ol); bombCone.rotation.x = Math.PI / 2; bombCone.position.z = 1.8; bombMount.add(bombCone);
+  const bomb = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 2.6, 12), ol);
+  bomb.rotation.x = Math.PI / 2;
+  bombMount.add(bomb);
+
+  const bombCone = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1, 12), ol);
+  bombCone.rotation.x = Math.PI / 2;
+  bombCone.position.z = 1.8;
+  bombMount.add(bombCone);
+
   const muzzleMat = basic(0xffd24a, { transparent: true, opacity: 0.9 });
   jet.userData.muzzle = [];
-  for (const x of [-1.15, 1.15]) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), muzzleMat); m.position.set(x, -0.15, 2.9); m.visible = false; jet.add(m); jet.userData.muzzle.push(m); }
+  for (const x of [-1.15, 1.15]) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6), muzzleMat);
+    m.position.set(x, -0.15, 2.9);
+    m.visible = false;
+    jet.add(m);
+    jet.userData.muzzle.push(m);
+  }
+
   jet.userData.flameBlades = bladesList;
   scene.add(jet);
 }
@@ -1824,7 +1933,7 @@ export function applyRemoteJet(d) {
   jet.userData.gear.visible = d.ground || (d.y < 60 && d.speed < 95);
   jet.userData.bomb.visible = (d.nukes ?? 0) > 0;
   if (jet.userData.can) jet.userData.can.visible = true;
-  updateAircraftFlame(strikeAc, d.throttle || 0, !!d.ab, true, performance.now() * 0.001);
+  updateAircraftFlame(ac, d.throttle || 0, !!d.ab, true, performance.now() * 0.001);
   for (const m of jet.userData.muzzle) m.visible = false;
   return true;
 }

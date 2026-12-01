@@ -12,7 +12,7 @@ import {
   addSolidBox, addRamp, groundMat, groundTexture, makeBox, registerBuilder,
   resolveMat, rngFor
 } from './worldkit.js';
-
+import { spawnParticles } from './items.js';
 import { barkMaterial } from './worldObjects/foliage.js';
 
 export const frostCreekX = (z) =>
@@ -67,13 +67,17 @@ export const sculptableTerrainMeshes = [];
 
 export function registerSculptableTerrain(mesh) {
   const positions = mesh.geometry.attributes.position;
-  mesh.userData.terrainBaseY = Float32Array.from(
-    positions.array.filter((_, index) => index % 3 === 1)
-  );
+  const baseY = new Float32Array(positions.count);
+  for (let i = 0; i < positions.count; i++) {
+    baseY[i] = positions.getY(i);
+  }
+  mesh.userData.terrainBaseY = baseY;
   const bounds = new THREE.Box3().setFromBufferAttribute(positions);
   mesh.userData.terrainBounds = {
-    minX: bounds.min.x + mesh.position.x, maxX: bounds.max.x + mesh.position.x,
-    minZ: bounds.min.z + mesh.position.z, maxZ: bounds.max.z + mesh.position.z
+    minX: bounds.min.x + mesh.position.x,
+    maxX: bounds.max.x + mesh.position.x,
+    minZ: bounds.min.z + mesh.position.z,
+    maxZ: bounds.max.z + mesh.position.z
   };
   mesh.userData.sculptableTerrain = true;
   sculptableTerrainMeshes.push(mesh);
@@ -83,8 +87,9 @@ export function registerSculptableTerrain(mesh) {
 
 export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = Infinity, onlyMesh = null) {
   const meshes = onlyMesh ? [onlyMesh] : sculptableTerrainMeshes;
-  const partial = Number.isFinite(radius);
-  const r2 = (radius + 3) * (radius + 3);
+  const partial = Number.isFinite(radius) && centerX !== null && centerZ !== null;
+  const dirtyR = radius + 4;
+  const r2 = dirtyR * dirtyR;
 
   for (const mesh of meshes) {
     const positions = mesh.geometry.attributes.position;
@@ -92,8 +97,10 @@ export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = In
     if (!baseY) continue;
     const bounds = mesh.userData.terrainBounds;
     if (partial && bounds &&
-        (centerX + radius < bounds.minX - 3 || centerX - radius > bounds.maxX + 3 ||
-         centerZ + radius < bounds.minZ - 3 || centerZ - radius > bounds.maxZ + 3)) continue;
+        (centerX + dirtyR < bounds.minX || centerX - dirtyR > bounds.maxX ||
+         centerZ + dirtyR < bounds.minZ || centerZ - dirtyR > bounds.maxZ)) {
+      continue;
+    }
 
     let changed = false;
     for (let i = 0; i < positions.count; i++) {
@@ -108,8 +115,13 @@ export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = In
     positions.needsUpdate = true;
     mesh.geometry.computeVertexNormals();
     mesh.geometry.computeBoundingSphere();
+
+    const dirtyOpts = partial ? { centerX, centerZ, radius: dirtyR } : null;
+    if (mesh.userData.terrainMode && MODES[mesh.userData.terrainMode]?.color) {
+      recolorHeightfieldVertices(mesh.geometry, MODES[mesh.userData.terrainMode], mesh.position.x, mesh.position.z, dirtyOpts);
+    }
     if (mesh.userData.terrainSplatMode) {
-      paintTerrainSplat(mesh.geometry, mesh.userData.terrainSplatMode, mesh.position.x, mesh.position.z);
+      paintTerrainSplat(mesh.geometry, mesh.userData.terrainSplatMode, mesh.position.x, mesh.position.z, dirtyOpts);
     }
   }
 }
@@ -135,46 +147,275 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
     shader.uniforms.uRockScale = { value: new THREE.Vector2(0.06, 0.06) };
     shader.uniforms.uSandScale = { value: new THREE.Vector2(0.14, 0.14) };
     shader.uniforms.uConcreteScale = { value: new THREE.Vector2(0.08, 0.08) };
+    shader.uniforms.uMicroDepth = { value: 0.065 };
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec4 terrainSplat; attribute float terrainConcrete;
-        varying vec4 vSplat; varying float vConcrete; varying vec2 vGroundXZ;`)
+        attribute vec4 terrainSplat;
+        attribute float terrainConcrete;
+        varying vec4 vSplat;
+        varying float vConcrete;
+        varying vec3 vGroundPosW;
+        varying vec3 vGroundNormW;
+        varying vec3 vGroundToCam;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vSplat = terrainSplat; vConcrete = terrainConcrete;
-        vGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;`);
+        vSplat = terrainSplat;
+        vConcrete = terrainConcrete;
+        vec4 groundWorld4 = modelMatrix * vec4(transformed, 1.0);
+        vGroundPosW = groundWorld4.xyz;
+        vGroundNormW = normalize(mat3(modelMatrix) * objectNormal);
+        vGroundToCam = cameraPosition - vGroundPosW;`);
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform sampler2D uGrass; uniform sampler2D uDirt; uniform sampler2D uRock;
-        uniform sampler2D uSand; uniform sampler2D uConcrete;
-        uniform vec2 uGrassScale; uniform vec2 uDirtScale; uniform vec2 uRockScale;
-        uniform vec2 uSandScale; uniform vec2 uConcreteScale;
-        varying vec4 vSplat; varying float vConcrete; varying vec2 vGroundXZ;`)
+        uniform sampler2D uGrass;
+        uniform sampler2D uDirt;
+        uniform sampler2D uRock;
+        uniform sampler2D uSand;
+        uniform sampler2D uConcrete;
+        uniform vec2 uGrassScale;
+        uniform vec2 uDirtScale;
+        uniform vec2 uRockScale;
+        uniform vec2 uSandScale;
+        uniform vec2 uConcreteScale;
+        uniform float uMicroDepth;
+        varying vec4 vSplat;
+        varying float vConcrete;
+        varying vec3 vGroundPosW;
+        varying vec3 vGroundNormW;
+        varying vec3 vGroundToCam;
+
+        const vec3 LUMA_W = vec3(0.299, 0.587, 0.114);
+
+        vec3 sampleAntiTile(sampler2D tex, vec2 uv) {
+          vec3 colA = texture2D(tex, uv).rgb;
+          mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+          vec3 colB = texture2D(tex, rot * uv * 0.23 + vec2(0.37, 0.71)).rgb;
+          float macroBlend = sin(uv.x * 0.45 + cos(uv.y * 0.38) * 1.4) * 0.5 + 0.5;
+          return mix(colA, colB, macroBlend * 0.42);
+        }
+
+        vec3 sampleTriplanarRock(sampler2D tex, vec3 worldPos, vec3 worldNorm, vec2 scale) {
+          vec3 an = pow(max(abs(normalize(worldNorm)), vec3(0.001)), vec3(4.0));
+          an /= (an.x + an.y + an.z);
+          vec3 cx = sampleAntiTile(tex, worldPos.zy * scale);
+          vec3 cy = sampleAntiTile(tex, worldPos.xz * scale);
+          vec3 cz = sampleAntiTile(tex, worldPos.xy * scale);
+          return cx * an.x + cy * an.y + cz * an.z;
+        }
+
+        // Fast luminance height sample from active PNG channels for parallax & bump relief
+        float evalMicroHeightFast(vec2 xz, vec4 wSplat, float wConc, float steepMask) {
+          float h = 0.0;
+          if (wSplat.x > 0.02) {
+            h += dot(texture2D(uGrass, xz * uGrassScale).rgb, LUMA_W) * wSplat.x * 0.65;
+          }
+          if (wSplat.y > 0.02) {
+            h += dot(texture2D(uDirt, xz * uDirtScale).rgb, LUMA_W) * wSplat.y * 0.85;
+          }
+          if (wSplat.z > 0.02) {
+            vec2 rUv = mix(xz, vec2(xz.x + vGroundPosW.y * 0.7, xz.y + vGroundPosW.y * 0.7), steepMask) * uRockScale;
+            h += dot(texture2D(uRock, rUv).rgb, LUMA_W) * wSplat.z * 1.25;
+          }
+          if (wSplat.w > 0.02) {
+            h += dot(texture2D(uSand, xz * uSandScale).rgb, LUMA_W) * wSplat.w * 0.50;
+          }
+          if (wConc > 0.02) {
+            h += dot(texture2D(uConcrete, xz * uConcreteScale).rgb, LUMA_W) * wConc * 0.35;
+          }
+          return clamp(h, 0.0, 1.25);
+        }`)
       .replace('#include <map_fragment>', `
-        vec2 groundUV = vGroundXZ;
-        vec3 grassCol = texture2D(uGrass, groundUV * uGrassScale).rgb;
-        vec3 dirtCol  = texture2D(uDirt,  groundUV * uDirtScale).rgb;
-        vec3 rockCol  = texture2D(uRock,  groundUV * uRockScale).rgb;
-        vec3 sandCol  = texture2D(uSand,  groundUV * uSandScale).rgb;
-        vec3 concCol  = texture2D(uConcrete, groundUV * uConcreteScale).rgb;
-        float total = vSplat.x + vSplat.y + vSplat.z + vSplat.w + vConcrete + 0.0001;
-        vec3 blendedGround = grassCol * vSplat.x + dirtCol * vSplat.y
-                           + rockCol * vSplat.z + sandCol * vSplat.w + concCol * vConcrete;
-        blendedGround /= total;
-        diffuseColor.rgb *= blendedGround;`);
+        #include <map_fragment>
+        float totalW = vSplat.x + vSplat.y + vSplat.z + vSplat.w + vConcrete + 0.0001;
+        vec4 wNormSplat = vSplat / totalW;
+        float wConc = vConcrete / totalW;
+
+        vec3 wNormBase = normalize(vGroundNormW);
+        float steepSlope = 1.0 - clamp(wNormBase.y, 0.0, 1.0);
+        float camDist = length(vGroundToCam);
+        float microFade = smoothstep(55.0, 10.0, camDist);
+
+        // View-angle parallax occlusion offset from PNG texture lightness/darkness
+        vec2 parallaxXZ = vec2(0.0);
+        if (microFade > 0.01) {
+          vec3 V_w = vGroundToCam / max(camDist, 0.001);
+          vec2 viewSlopeXZ = V_w.xz / max(abs(V_w.y), 0.28);
+          float maxParallax = uMicroDepth * microFade * (1.0 - steepSlope * 0.65);
+          vec2 stepUV = viewSlopeXZ * (maxParallax / 4.0);
+          vec2 curUV = vGroundPosW.xz;
+          float layerH = 1.0;
+          float prevH = evalMicroHeightFast(curUV, wNormSplat, wConc, steepSlope);
+          for (int stepIdx = 0; stepIdx < 4; stepIdx++) {
+            layerH -= 0.25;
+            curUV -= stepUV;
+            float curH = evalMicroHeightFast(curUV, wNormSplat, wConc, steepSlope);
+            if (curH >= layerH) {
+              float denom = max((curH - prevH) + 0.25, 0.001);
+              float frac = clamp((curH - layerH) / denom, 0.0, 1.0);
+              curUV += stepUV * frac;
+              break;
+            }
+            prevH = curH;
+          }
+          parallaxXZ = curUV - vGroundPosW.xz;
+        }
+
+        vec2 groundUV = vGroundPosW.xz + parallaxXZ;
+        vec3 shiftedWorldPos = vec3(groundUV.x, vGroundPosW.y, groundUV.y);
+
+        vec3 grassCol = sampleAntiTile(uGrass, groundUV * uGrassScale);
+        vec3 dirtCol  = sampleAntiTile(uDirt,  groundUV * uDirtScale);
+        vec3 rockCol  = sampleTriplanarRock(uRock, shiftedWorldPos, wNormBase, uRockScale);
+        vec3 sandCol  = sampleAntiTile(uSand,  groundUV * uSandScale);
+        vec3 concCol  = sampleAntiTile(uConcrete, groundUV * uConcreteScale);
+
+        vec3 blendedGround = grassCol * wNormSplat.x
+                           + dirtCol  * wNormSplat.y
+                           + rockCol  * wNormSplat.z
+                           + sandCol  * wNormSplat.w
+                           + concCol  * wConc;
+
+        // Compute 3D microheight & finite-difference slopes from texture lightness/darkness
+        float hCenter = (
+          dot(grassCol, LUMA_W) * wNormSplat.x * 0.65 +
+          dot(dirtCol,  LUMA_W) * wNormSplat.y * 0.85 +
+          dot(rockCol,  LUMA_W) * wNormSplat.z * 1.25 +
+          dot(sandCol,  LUMA_W) * wNormSplat.w * 0.50 +
+          dot(concCol,  LUMA_W) * wConc        * 0.35
+        );
+
+        vec2 microSlopeXZ = vec2(0.0);
+        if (microFade > 0.01) {
+          float eps = 0.045;
+          float hX = evalMicroHeightFast(groundUV + vec2(eps, 0.0), wNormSplat, wConc, steepSlope);
+          float hZ = evalMicroHeightFast(groundUV + vec2(0.0, eps), wNormSplat, wConc, steepSlope);
+          float bumpGain = uMicroDepth * 14.0 * microFade;
+          microSlopeXZ = vec2((hX - hCenter) / eps, (hZ - hCenter) / eps) * bumpGain;
+        }
+
+        // Micro-cavity ambient occlusion (recessed dark pixels look shadowed, bright ridges pop)
+        float cavityAO = mix(1.0, mix(0.74, 1.08, clamp(hCenter, 0.0, 1.0)), microFade * 0.85);
+        blendedGround *= cavityAO;
+
+        // Shoreline & riverbank wetness darkening
+        float shoreWetMask = smoothstep(0.55, 0.14, vGroundPosW.y) * smoothstep(-1.2, 0.02, vGroundPosW.y);
+        float wetSurface = shoreWetMask * clamp(wNormSplat.w + wNormSplat.y * 0.75 + wNormSplat.z * 0.45, 0.0, 1.0);
+        blendedGround *= mix(1.0, 0.56, wetSurface);
+
+        diffuseColor.rgb *= blendedGround;`)
+      .replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        float baseMatRough = wNormSplat.x * 0.92
+                           + wNormSplat.y * 0.95
+                           + wNormSplat.z * 0.82
+                           + wNormSplat.w * 0.88
+                           + wConc * 0.78;
+        float ridgeRoughOffset = (0.5 - clamp(hCenter, 0.0, 1.0)) * 0.14 * microFade;
+        roughnessFactor = clamp(mix(roughnessFactor * baseMatRough + ridgeRoughOffset, 0.22, wetSurface), 0.16, 1.0);`)
+      .replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        if (microFade > 0.01) {
+          vec3 viewMicroPerturb = (viewMatrix * vec4(-microSlopeXZ.x, 0.0, -microSlopeXZ.y, 0.0)).xyz;
+          normal = normalize(normal + viewMicroPerturb);
+        }`);
   };
-  mat.customProgramCacheKey = () => 'aura-terrain-blend-v1';
+  mat.customProgramCacheKey = () => 'aura-terrain-blend-v3';
   mat.userData.shared = true;
   blendCache.set(key, mat);
   return mat;
 }
 
-export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0) {
+const singleTexMicroCache = new WeakMap();
+
+function applyTextureMicrodepth(mat, depthScale = 0.045) {
+  if (!mat || !mat.map || !mat.isMeshStandardMaterial) return mat;
+  if (singleTexMicroCache.has(mat)) return singleTexMicroCache.get(mat);
+
+  const m = mat.clone();
+  m.userData.shared = false;
+  m.customProgramCacheKey = () => `aura-single-microdepth-v1-${depthScale}`;
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uMicroDepth = { value: depthScale };
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vSingleWorldPos;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vSingleWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uMicroDepth;
+        varying vec3 vSingleWorldPos;`)
+      .replace('#include <map_fragment>', `
+        #include <map_fragment>
+        float sMicroFade = smoothstep(50.0, 8.0, length(cameraPosition - vSingleWorldPos));
+        float dHdu = 0.0;
+        float dHdv = 0.0;
+        #ifdef USE_MAP
+          if (sMicroFade > 0.01) {
+            float h0 = dot(sampledDiffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+            float uvStep = 0.004;
+            float hu = dot(texture2D(map, vMapUv + vec2(uvStep, 0.0)).rgb, vec3(0.299, 0.587, 0.114));
+            float hv = dot(texture2D(map, vMapUv + vec2(0.0, uvStep)).rgb, vec3(0.299, 0.587, 0.114));
+            dHdu = (hu - h0) / uvStep;
+            dHdv = (hv - h0) / uvStep;
+            diffuseColor.rgb *= mix(1.0, mix(0.80, 1.07, h0), sMicroFade * 0.8);
+          }
+        #endif`)
+      .replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        #ifdef USE_MAP
+          if (sMicroFade > 0.01) {
+            vec3 dPosX = dFdx(vViewPosition);
+            vec3 dPosY = dFdy(vViewPosition);
+            vec2 dUvX = dFdx(vMapUv);
+            vec2 dUvY = dFdy(vMapUv);
+            float dHdx = dHdu * dUvX.x + dHdv * dUvX.y;
+            float dHdy = dHdu * dUvY.x + dHdv * dUvY.y;
+            vec3 r1 = cross(dPosY, normal);
+            vec3 r2 = cross(normal, dPosX);
+            float det = dot(dPosX, r1);
+            vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2);
+            normal = normalize(abs(det) * normal - (uMicroDepth * 0.035 * sMicroFade) * surfGrad);
+          }
+        #endif`);
+  };
+
+  singleTexMicroCache.set(mat, m);
+  return m;
+}
+
+function computeMeshVertexSlope(pos, i, gridInfo, fallbackSample, x, z) {
+  if (gridInfo) {
+    const { sx, sz, dx, dz } = gridInfo;
+    const stride = sx + 1;
+    const gx = i % stride;
+    const gz = (i / stride) | 0;
+    const il = gx > 0 ? i - 1 : i;
+    const ir = gx < sx ? i + 1 : i;
+    const iu = gz > 0 ? i - stride : i;
+    const id = gz < sz ? i + stride : i;
+    const spanX = (gx > 0 && gx < sx ? 2 : 1) * dx;
+    const spanZ = (gz > 0 && gz < sz ? 2 : 1) * dz;
+    return Math.abs(pos.getY(ir) - pos.getY(il)) / spanX +
+           Math.abs(pos.getY(id) - pos.getY(iu)) / spanZ;
+  }
+  if (!fallbackSample) return 0;
+  return (
+    Math.abs(terrainBaseH(x + 3, z) - terrainBaseH(x - 3, z)) / 6 +
+    Math.abs(terrainBaseH(x, z + 3) - terrainBaseH(x, z - 3)) / 6
+  );
+}
+
+export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0, dirtyOpts = null) {
   const pos = geometry.attributes.position;
   const count = pos.count;
-  const splat = new Float32Array(count * 4);
-  const concrete = new Float32Array(count);
+  const existingSplat = geometry.attributes.terrainSplat;
+  const existingConc = geometry.attributes.terrainConcrete;
+  const splat = existingSplat ? existingSplat.array : new Float32Array(count * 4);
+  const concrete = existingConc ? existingConc.array : new Float32Array(count);
 
   if (!geometry.attributes.color) {
     const white = new Float32Array(count * 3);
@@ -182,12 +423,19 @@ export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0) {
     geometry.setAttribute('color', new THREE.BufferAttribute(white, 3));
   }
 
+  const modeDef = MODES[mode];
+  const sink = modeDef?.sink || 0;
+  const gridInfo = geometry.userData.gridInfo || null;
+  const partial = dirtyOpts && Number.isFinite(dirtyOpts.radius);
+  const r2 = partial ? dirtyOpts.radius * dirtyOpts.radius : Infinity;
+
   for (let i = 0; i < count; i++) {
-    const x = pos.getX(i) + offsetX, z = pos.getZ(i) + offsetZ;
-    const h = terrainBaseH(x, z);
-    const slope =
-      Math.abs(terrainBaseH(x + 3, z) - terrainBaseH(x - 3, z)) / 6 +
-      Math.abs(terrainBaseH(x, z + 3) - terrainBaseH(x, z - 3)) / 6;
+    const x = pos.getX(i) + offsetX;
+    const z = pos.getZ(i) + offsetZ;
+    if (partial && ((x - dirtyOpts.centerX) ** 2 + (z - dirtyOpts.centerZ) ** 2) > r2) continue;
+
+    const h = pos.getY(i) + sink;
+    const slope = computeMeshVertexSlope(pos, i, gridInfo, !!modeDef?.sample, x, z);
 
     let grass = 0, dirt = 0, rock = 0, sand = 0, conc = 0;
 
@@ -210,20 +458,36 @@ export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0) {
     } else if (mode === 'jungle') {
       grass = 1;
       dirt = sstep(0.2, 0.5, slope) * 0.4;
+      rock = sstep(0.45, 0.85, slope) * 0.6;
     } else if (mode === 'woods') {
       grass = 1;
-      dirt = (1 - sstep(3, 8, Math.abs(z - 150))) * 0.6;
+      dirt = (1 - sstep(3, 8, Math.abs(z - 150))) * 0.6 + sstep(0.25, 0.6, slope) * 0.35;
     } else if (mode === 'desert') {
       sand = 1;
       rock = sstep(0.35, 0.7, slope) * 0.7;
       dirt = sstep(20, 70, h) * 0.25;
     } else if (mode === 'cove') {
       sand = 1;
+      rock = sstep(0.4, 0.8, slope) * 0.5;
     } else if (mode === 'north') {
       grass = 1;
-      dirt = sstep(0.25, 0.6, slope) * 0.3;
+      dirt = sstep(0.25, 0.6, slope) * 0.35;
     } else {
       grass = 1;
+      dirt = sstep(0.22, 0.55, slope) * 0.5;
+      rock = sstep(0.45, 0.85, slope) * 0.7;
+    }
+
+    // Road & highway gravel/concrete verge blending (uses 5th splat channel)
+    if (slope < 0.38 && h > 0.15 && h < 42) {
+      const roadDist = Math.abs(x - roadC(z));
+      const hwyDist = Math.abs(x - I88.x);
+      const roadVerge = (1 - sstep(3.8, 6.2, roadDist)) * 0.65;
+      const hwyVerge = (1 - sstep(7.5, 11.0, hwyDist)) * 0.75;
+      conc = Math.max(roadVerge, hwyVerge);
+      if (conc > 0.05) {
+        dirt += conc * 0.35;
+      }
     }
 
     const sum = grass + dirt + rock + sand + conc || 1;
@@ -234,8 +498,16 @@ export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0) {
     concrete[i] = conc / sum;
   }
 
-  geometry.setAttribute('terrainSplat', new THREE.BufferAttribute(splat, 4));
-  geometry.setAttribute('terrainConcrete', new THREE.BufferAttribute(concrete, 1));
+  if (!existingSplat) {
+    geometry.setAttribute('terrainSplat', new THREE.BufferAttribute(splat, 4));
+  } else {
+    existingSplat.needsUpdate = true;
+  }
+  if (!existingConc) {
+    geometry.setAttribute('terrainConcrete', new THREE.BufferAttribute(concrete, 1));
+  } else {
+    existingConc.needsUpdate = true;
+  }
   geometry.userData.terrainSplatMode = mode;
 }
 
@@ -309,6 +581,38 @@ const MODES = {
   plain: { sample: false, sink: 0, splat: null, blend: true, sculpt: true }
 };
 
+function recolorHeightfieldVertices(geometry, mode, cx, cz, dirtyOpts = null) {
+  if (!mode?.color) return;
+  const pos = geometry.attributes.position;
+  const count = pos.count;
+  const existingCol = geometry.attributes.color;
+  const col = existingCol ? existingCol.array : new Float32Array(count * 3);
+  const gridInfo = geometry.userData.gridInfo || null;
+  const sink = mode.sink || 0;
+  const partial = dirtyOpts && Number.isFinite(dirtyOpts.radius);
+  const r2 = partial ? dirtyOpts.radius * dirtyOpts.radius : Infinity;
+
+  for (let i = 0; i < count; i++) {
+    const x = pos.getX(i) + cx;
+    const z = pos.getZ(i) + cz;
+    if (partial && ((x - dirtyOpts.centerX) ** 2 + (z - dirtyOpts.centerZ) ** 2) > r2) continue;
+
+    const h = pos.getY(i) + sink;
+    const sl = computeMeshVertexSlope(pos, i, gridInfo, !!mode.sample, x, z);
+    mode.color(_c, { x, z, h, sl });
+
+    col[i * 3] = _c.r;
+    col[i * 3 + 1] = _c.g;
+    col[i * 3 + 2] = _c.b;
+  }
+
+  if (!existingCol) {
+    geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  } else {
+    existingCol.needsUpdate = true;
+  }
+}
+
 let plainVertexMat = null;
 function vertexOnlyMat() {
   if (!plainVertexMat) {
@@ -335,19 +639,22 @@ export function buildTerrainPlane(row) {
 
   const geo = new THREE.PlaneGeometry(w, d, sx, sz);
   geo.rotateX(-Math.PI / 2);
+  geo.userData.gridInfo = { sx, sz, dx: w / sx, dz: d / sz };
 
-  const mat = groundMat(row.surface || 'grass', {
+  const baseMat = groundMat(row.surface || 'grass', {
     color: row.color ?? 0xffffff,
     repeatX: (row.repeat || [1, 1])[0],
     repeatY: (row.repeat || [1, 1])[1],
     roughness: row.roughness ?? 0.95,
     metalness: row.metalness ?? 0
   });
+  const mat = applyTextureMicrodepth(baseMat, row.microDepth ?? 0.05);
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(x, y, z);
   mesh.receiveShadow = true;
   mesh.userData.studioName = row.name || row.id || 'Ground';
+  if (row.mode) mesh.userData.terrainMode = row.mode;
   (row.parent || worldRoot).add(mesh);
 
   const thick = row.colliderThick ?? 1.0;
@@ -359,42 +666,27 @@ export function buildTerrainPlane(row) {
   return mesh;
 }
 
-export function buildHeightfield(row) {
-  const [cx, cy, cz] = row.at;
-  const w = row.w, d = row.d;
-  const sx = row.seg?.[0] ?? Math.max(1, Math.ceil(w / 2));
-  const sz = row.seg?.[1] ?? Math.max(1, Math.ceil(d / 2));
-  const mode = MODES[row.mode] || MODES.plain;
-
+function buildSingleHeightfieldTile({ row, mode, cx, cy, cz, w, d, sx, sz, parent, suffix = '' }) {
   const geo = new THREE.PlaneGeometry(w, d, sx, sz);
   geo.rotateX(-Math.PI / 2);
+  geo.userData.gridInfo = { sx, sz, dx: w / sx, dz: d / sz };
+
   const pos = geo.attributes.position;
   const count = pos.count;
 
-  const H = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
+    const x = pos.getX(i) + cx;
+    const z = pos.getZ(i) + cz;
     let h = mode.sample ? terrainBaseH(x, z) : 0;
-    if (row.mode === 'hills' && h < -90 && Math.abs(x + 196) < 0.01 && z > -172 && z < 108) h = hillsH(x, z);
-    H[i] = h;
+    if (row.mode === 'hills' && h < -90 && Math.abs(x + 196) < 0.01 && z > -172 && z < 108) {
+      h = hillsH(x, z);
+    }
     pos.setY(i, h - (mode.sink || 0));
   }
   pos.needsUpdate = true;
 
   if (mode.color) {
-    const col = new Float32Array(count * 3);
-    const stride = sx + 1;
-    const dx = w / sx, dz = d / sz;
-    for (let i = 0; i < count; i++) {
-      const gx = i % stride, gz = (i / stride) | 0;
-      const il = gx > 0 ? i - 1 : i, ir = gx < sx ? i + 1 : i;
-      const iu = gz > 0 ? i - stride : i, id = gz < sz ? i + stride : i;
-      const sl = Math.abs(H[ir] - H[il]) / (2 * dx) + Math.abs(H[id] - H[iu]) / (2 * dz);
-      const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
-      mode.color(_c, { x, z, h: H[i], sl });
-      col[i * 3] = _c.r; col[i * 3 + 1] = _c.g; col[i * 3 + 2] = _c.b;
-    }
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    recolorHeightfieldVertices(geo, mode, cx, cz);
   }
 
   geo.computeVertexNormals();
@@ -407,14 +699,59 @@ export function buildHeightfield(row) {
   mesh.position.set(cx, cy, cz);
   mesh.receiveShadow = true;
   mesh.castShadow = !!row.cast;
-  mesh.userData.studioName = row.name || row.id || `Terrain ${row.mode}`;
-  (row.parent || worldRoot).add(mesh);
+  mesh.userData.studioName = (row.name || row.id || `Terrain ${row.mode}`) + suffix;
+  mesh.userData.terrainMode = row.mode || 'plain';
+  parent.add(mesh);
 
   if (mode.splat) paintMeshTerrainSplat(mesh, mode.splat);
   else ensureVertexColors(geo);
 
   if (mode.sculpt) registerSculptableTerrain(mesh);
   return mesh;
+}
+
+export function buildHeightfield(row) {
+  const [cx, cy, cz] = row.at;
+  const w = row.w, d = row.d;
+  const sx = row.seg?.[0] ?? Math.max(1, Math.ceil(w / 2));
+  const sz = row.seg?.[1] ?? Math.max(1, Math.ceil(d / 2));
+  const mode = MODES[row.mode] || MODES.plain;
+  const parent = row.parent || worldRoot;
+
+  if (row.chunks && (row.chunks[0] > 1 || row.chunks[1] > 1)) {
+    const [nx, nz] = row.chunks;
+    const grp = new THREE.Group();
+    grp.userData.studioName = row.name || row.id || `Terrain ${row.mode}`;
+    parent.add(grp);
+
+    const tileW = w / nx;
+    const tileD = d / nz;
+    const tileSx = Math.max(2, Math.round(sx / nx));
+    const tileSz = Math.max(2, Math.round(sz / nz));
+
+    for (let ix = 0; ix < nx; ix++) {
+      for (let iz = 0; iz < nz; iz++) {
+        const tx = cx - w * 0.5 + tileW * (ix + 0.5);
+        const tz = cz - d * 0.5 + tileD * (iz + 0.5);
+        buildSingleHeightfieldTile({
+          row,
+          mode,
+          cx: tx,
+          cy,
+          cz: tz,
+          w: tileW,
+          d: tileD,
+          sx: tileSx,
+          sz: tileSz,
+          parent: grp,
+          suffix: ` [${ix},${iz}]`
+        });
+      }
+    }
+    return grp;
+  }
+
+  return buildSingleHeightfieldTile({ row, mode, cx, cy, cz, w, d, sx, sz, parent });
 }
 
 export function buildTerrainBed(row) {
@@ -437,9 +774,10 @@ export function buildTerrainBed(row) {
   geo.computeVertexNormals();
 
   const rep = row.repeat || [Math.max(1, Math.round(w / 8)), Math.max(1, Math.round(d / 8))];
-  const mesh = new THREE.Mesh(geo, groundMat(row.surface || 'dirt', {
+  const baseMat = groundMat(row.surface || 'dirt', {
     color: row.color ?? 0xffffff, repeatX: rep[0], repeatY: rep[1], roughness: 0.95
-  }));
+  });
+  const mesh = new THREE.Mesh(geo, applyTextureMicrodepth(baseMat, 0.055));
   mesh.position.set(cx, 0, cz);
   mesh.receiveShadow = true;
   mesh.userData.studioName = row.name || row.id || 'Stream bed';
@@ -461,10 +799,10 @@ export function buildGroundPatch(row) {
   const y = row.y ?? 0.17, thick = row.thick ?? 0.4;
   const w = x1 - x0, d = z1 - z0;
   const mat = row.surface
-    ? groundMat(row.surface, {
+    ? applyTextureMicrodepth(groundMat(row.surface, {
         color: row.color ?? 0xffffff,
         repeatX: row.repeat?.[0] ?? 6, repeatY: row.repeat?.[1] ?? 6, roughness: 0.96
-      })
+      }), 0.045)
     : resolveMat(row.mat || 'sand');
   const m = makeBox(row.parent || worldRoot, w, thick, d,
     (x0 + x1) / 2, y - thick / 2, (z0 + z1) / 2, mat,
@@ -487,8 +825,8 @@ export function buildBackstop(row) {
 }
 
 export function ribbonGeometry(pts, halfWidth, yAt,
-  { cols = [-1, 1], offset = 0, uvScale = 8, colorAt = null } = {}) {
-  const pos = [], uv = [], col = [], idx = [];
+  { cols = [-1, 1], offset = 0, uvScale = 8, colorAt = null, bankAttr = false, rapidAttr = false } = {}) {
+  const pos = [], uv = [], col = [], bank = [], rapid = [], idx = [];
   const c = new THREE.Color();
   let dist = 0;
 
@@ -504,6 +842,8 @@ export function ribbonGeometry(pts, halfWidth, yAt,
       pos.push(p.x + nx * (offset + halfWidth * s), yAt(p, s), p.z + nz * (offset + halfWidth * s));
       uv.push((s + 1) * 0.5, dist / uvScale);
       if (colorAt) { colorAt(c, s, p); col.push(c.r, c.g, c.b); }
+      if (bankAttr) bank.push(s);
+      if (rapidAttr) rapid.push(p.rapid ?? 0);
     }
     if (i > 0) {
       const a = (i - 1) * cols.length;
@@ -518,6 +858,8 @@ export function ribbonGeometry(pts, halfWidth, yAt,
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   if (colorAt) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  if (bankAttr) g.setAttribute('aBank', new THREE.Float32BufferAttribute(bank, 1));
+  if (rapidAttr) g.setAttribute('aRapid', new THREE.Float32BufferAttribute(rapid, 1));
   g.setIndex(idx);
   g.computeVertexNormals();
   return g;
@@ -535,6 +877,7 @@ export function loopNormals(pts) {
 const riverFlowMats = [];
 const riverById = new Map();
 let lastRiver = null;
+let riverElapsed = 0;
 
 export function riverSurfaceAt(id, z) {
   const r = id ? riverById.get(id) : lastRiver;
@@ -542,9 +885,134 @@ export function riverSurfaceAt(id, z) {
 }
 
 export function updateRiverFlow(dt) {
+  riverElapsed += dt;
   for (const r of riverFlowMats) {
-    if (r.mat.map) r.mat.map.offset.y = (r.mat.map.offset.y - dt * r.speed) % 1;
+    if (r.map) r.map.offset.y = (r.map.offset.y - dt * r.speed) % 1;
+    if (r.uniforms) r.uniforms.uTime.value = riverElapsed;
+
+    if (r.rapidSpots && r.rapidSpots.length > 0 && typeof spawnParticles === 'function') {
+      for (let i = 0; i < r.rapidSpots.length; i++) {
+        const spot = r.rapidSpots[i];
+        if (Math.random() < dt * (2.5 + spot.rapid * 5.0)) {
+          spawnParticles(
+            spot.x + (Math.random() - 0.5) * spot.halfW * 1.4,
+            spot.y + 0.12,
+            spot.z + (Math.random() - 0.5) * 2.0,
+            0xe0f2fe,
+            2,
+            2.4
+          );
+        }
+      }
+    }
   }
+}
+
+function createRiverShaderMaterial({ flowSpeed = 0.4, foamColor = 0xe0f2fe } = {}) {
+  const baseMat = makeMat(0xffffff, {
+    texType: 'water',
+    repeatX: 2,
+    repeatY: 1,
+    roughness: 0.10,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 0.86,
+    flatShading: false
+  });
+  const mat = baseMat.clone();
+  mat.vertexColors = true;
+  mat.side = THREE.DoubleSide;
+  mat.depthWrite = false;
+
+  let clonedMap = null;
+  if (mat.map) {
+    clonedMap = mat.map.clone();
+    clonedMap.needsUpdate = true;
+    clonedMap.wrapS = clonedMap.wrapT = THREE.RepeatWrapping;
+    mat.map = clonedMap;
+  }
+
+  const uniforms = {
+    uTime: { value: riverElapsed },
+    uFlowSpeed: { value: flowSpeed },
+    uFoamColor: { value: new THREE.Color(foamColor) },
+    uSkyColor: { value: new THREE.Color(0x60a5fa) },
+    uHorizonColor: { value: new THREE.Color(0xbbe6fb) }
+  };
+
+  mat.customProgramCacheKey = () => 'aura-river-water-v1';
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float aBank;
+        attribute float aRapid;
+        varying float vBank;
+        varying float vRapid;
+        varying vec2 vRiverUv;
+        varying vec3 vWorldPosR;
+        varying vec3 vWorldNormR;
+        varying vec3 vToCamR;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vBank = aBank;
+        vRapid = aRapid;
+        vRiverUv = uv;
+        vec4 wpR = modelMatrix * vec4(transformed, 1.0);
+        vWorldPosR = wpR.xyz;
+        vWorldNormR = normalize(mat3(modelMatrix) * objectNormal);
+        vToCamR = cameraPosition - wpR.xyz;`);
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uTime;
+        uniform float uFlowSpeed;
+        uniform vec3 uFoamColor;
+        uniform vec3 uSkyColor;
+        uniform vec3 uHorizonColor;
+        varying float vBank;
+        varying float vRapid;
+        varying vec2 vRiverUv;
+        varying vec3 vWorldPosR;
+        varying vec3 vWorldNormR;
+        varying vec3 vToCamR;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float flowShift = uTime * uFlowSpeed * (1.0 + vRapid * 1.5);
+        float rWaveA = sin(vRiverUv.x * 18.0 + sin(vRiverUv.y * 9.0 - flowShift * 6.2) * 1.4) * 0.5 + 0.5;
+        float rWaveB = cos(vRiverUv.y * 14.0 - flowShift * 8.4 + vRiverUv.x * 11.0) * 0.5 + 0.5;
+        float streamStreak = pow(rWaveA * rWaveB, 1.4);
+
+        float bankEdge = abs(vBank);
+        float bankNoise = sin(vRiverUv.y * 22.0 - flowShift * 5.0) * 0.5 + 0.5;
+        float bankFoam = smoothstep(0.68, 0.98, bankEdge + bankNoise * 0.16) * 0.72;
+        float rapidFoam = vRapid * smoothstep(0.32, 0.85, streamStreak + rWaveB * 0.35) * 0.92;
+        float totalFoam = clamp(bankFoam + rapidFoam, 0.0, 1.0);
+
+        diffuseColor.rgb += vec3(0.08, 0.16, 0.20) * streamStreak * (1.0 - bankEdge * 0.5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, uFoamColor, totalFoam);
+
+        float edgeFade = 1.0 - smoothstep(0.86, 1.0, bankEdge) * 0.52;
+        diffuseColor.a = max(diffuseColor.a, totalFoam * 0.92) * edgeFade;`)
+      .replace('#include <opaque_fragment>', `
+        vec3 V_r = normalize(vToCamR);
+        vec3 N_r = normalize(vWorldNormR * (gl_FrontFacing ? 1.0 : -1.0));
+        float rNdotV = max(dot(N_r, V_r), 0.0);
+        float rFresnel = 0.03 + 0.97 * pow(max(1.0 - rNdotV, 0.0), 4.4);
+        vec3 R_r = reflect(-V_r, N_r);
+        vec3 skyReflR = mix(uHorizonColor, uSkyColor, pow(clamp(R_r.y, 0.0, 1.0), 0.58));
+
+        vec3 sunDirR = normalize(vec3(0.44, 0.66, -0.61));
+        float specR = pow(max(dot(R_r, sunDirR), 0.0), 180.0) * 1.35;
+        outgoingLight = mix(outgoingLight, skyReflR, rFresnel * 0.52);
+        outgoingLight += vec3(1.0, 0.97, 0.90) * specR;
+
+        vec3 rCol = outgoingLight.rgb;
+        if (any(isnan(rCol)) || any(isinf(rCol))) rCol = vec3(0.04, 0.22, 0.34);
+        outgoingLight.rgb = clamp(rCol, vec3(0.0), vec3(8.0));
+        #include <opaque_fragment>`);
+  };
+
+  return { mat, map: clonedMap, uniforms };
 }
 
 export function buildRiverSystem({
@@ -556,11 +1024,24 @@ export function buildRiverSystem({
   const pts = [];
   for (let z = z0; z <= z1 + 0.001; z += step) {
     const cx = centerX(z);
-    pts.push(new THREE.Vector3(cx, Math.max(terrainH(cx, z), 0.26) + lift, z));
+    pts.push({ x: cx, y: Math.max(terrainH(cx, z), 0.26) + lift, z, rapid: 0 });
   }
   const sm = pts.map((p, i) =>
     (pts[Math.max(0, i - 1)].y + p.y * 2 + pts[Math.min(pts.length - 1, i + 1)].y) / 4);
   pts.forEach((p, i) => { p.y = sm[i]; });
+
+  const rapidSpots = [];
+  for (let i = 0; i < pts.length; i++) {
+    const prev = pts[Math.max(0, i - 1)];
+    const next = pts[Math.min(pts.length - 1, i + 1)];
+    const dz = Math.max(0.1, next.z - prev.z);
+    const dropSlope = Math.max(0, (prev.y - next.y) / dz);
+    const rapid = THREE.MathUtils.clamp((dropSlope - 0.035) * 6.5, 0, 1);
+    pts[i].rapid = rapid;
+    if (rapid > 0.35 && i % 3 === 0) {
+      rapidSpots.push({ x: pts[i].x, y: pts[i].y, z: pts[i].z, rapid, halfW: halfWidth });
+    }
+  }
 
   const surfAt = (z) => {
     const t = THREE.MathUtils.clamp((z - z0) / step, 0, pts.length - 1);
@@ -571,23 +1052,15 @@ export function buildRiverSystem({
 
   const cShallow = new THREE.Color(shallowColor), cDeep = new THREE.Color(deepColor);
   const geo = ribbonGeometry(pts, halfWidth, (p, s) => p.y - 0.03 * Math.abs(s), {
-    cols: [-1, -0.42, 0.42, 1], uvScale: 7,
+    cols: [-1, -0.42, 0.42, 1],
+    uvScale: 7,
+    bankAttr: true,
+    rapidAttr: true,
     colorAt: (c, s) => { c.copy(cShallow).lerp(cDeep, Math.max(0, 1 - s * s)); }
   });
 
-  const mat = makeMat(0xffffff, {
-    texType: 'water', repeatX: 2, repeatY: 1, roughness: 0.12, metalness: 0.3,
-    transparent: true, opacity: 0.78, flatShading: false
-  });
-  mat.vertexColors = true;
-  mat.side = THREE.DoubleSide;
-  mat.depthWrite = false;
-  if (mat.map) {
-    mat.map = mat.map.clone();
-    mat.map.needsUpdate = true;
-    mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
-  }
-  riverFlowMats.push({ mat, speed: flowSpeed });
+  const { mat, map, uniforms } = createRiverShaderMaterial({ flowSpeed, foamColor });
+  riverFlowMats.push({ mat, map, uniforms, speed: flowSpeed, rapidSpots });
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
@@ -595,21 +1068,54 @@ export function buildRiverSystem({
   mesh.userData.studioName = `River: ${id}`;
   parent.add(mesh);
 
-  for (let za = z0, n = 0; za < z1 - 0.5; za += segment, n++) {
-    const zb = Math.min(z1, za + segment);
+  let za = z0;
+  let segIndex = 0;
+  while (za < z1 - 0.5) {
+    let zb = Math.min(z1, za + segment);
     let minX = Infinity, maxX = -Infinity;
     for (let z = za; z <= zb + 0.001; z += step) {
       const cx = centerX(z);
-      minX = Math.min(minX, cx); maxX = Math.max(maxX, cx);
+      minX = Math.min(minX, cx);
+      maxX = Math.max(maxX, cx);
     }
-    const sy = surfAt((za + zb) / 2) + 0.06;
+
+    const maxMergedSpan = segment * 4;
+    while (zb < z1 - 0.5 && (zb - za) < maxMergedSpan) {
+      const nextZb = Math.min(z1, zb + segment);
+      let nextMinX = minX, nextMaxX = maxX;
+      for (let z = zb; z <= nextZb + 0.001; z += step) {
+        const cx = centerX(z);
+        nextMinX = Math.min(nextMinX, cx);
+        nextMaxX = Math.max(nextMaxX, cx);
+      }
+      if ((nextMaxX - nextMinX) > 2.2) break;
+      zb = nextZb;
+      minX = nextMinX;
+      maxX = nextMaxX;
+    }
+
+    const midZ = (za + zb) / 2;
+    const sy = surfAt(midZ) + 0.06;
+    const localRapid = pts[Math.min(pts.length - 1, Math.max(0, Math.round((midZ - z0) / step)))]?.rapid ?? 0;
     const bx0 = minX - halfWidth - 0.4, bx1 = maxX + halfWidth + 0.4;
+
     waterBodies.push({
-      id: `${id}_${n}`, minX: bx0, maxX: bx1, minZ: za, maxZ: zb,
-      surfaceY: sy, bedY: sy - 0.6, bedFn: (x, z) => terrainH(x, z),
-      waveScale, currentX, currentZ, isOcean: false, mesh: null
+      id: `${id}_${segIndex++}`,
+      minX: bx0,
+      maxX: bx1,
+      minZ: za,
+      maxZ: zb,
+      surfaceY: sy,
+      bedY: sy - 0.6,
+      bedFn: (x, z) => terrainH(x, z),
+      waveScale: waveScale * (1 + localRapid * 0.8),
+      currentX,
+      currentZ: currentZ * (1 + localRapid * 1.4),
+      isOcean: false,
+      mesh: null
     });
     waterZones.push({ minX: bx0, maxX: bx1, minZ: za, maxZ: zb });
+    za = zb;
   }
 
   if (keepoutStep > 0) {
@@ -736,12 +1242,16 @@ export function buildBridgeApproaches(parent, cx, z, deckY, span, deckW, roadDY 
     const gy = terrainH(rx, z) + roadDY;
     const rise = deckY - gy;
     makeBox(parent, run, 0.24, deckW, cx + s * (span / 2 + run / 2), (deckY + gy) / 2 - 0.12, z, mat,
-      { recv: true, rz: s * Math.atan2(rise, run) });
+      { recv: true, rz: -s * Math.atan2(rise, run) });
     addRamp({
       minX: s < 0 ? cx - span / 2 - run : cx + span / 2,
       maxX: s < 0 ? cx - span / 2 : cx + span / 2 + run,
-      minZ: z - deckW / 2, maxZ: z + deckW / 2,
-      startY: s < 0 ? gy : deckY, endY: s < 0 ? deckY : gy, axis: 'x', dir: 1
+      minZ: z - deckW / 2,
+      maxZ: z + deckW / 2,
+      startY: s < 0 ? gy : deckY,
+      endY: s < 0 ? deckY : gy,
+      axis: 'x',
+      dir: 1
     });
     keepout(cx + s * (span / 2 + run / 2), z, run, 'bridge_ramp');
   }
@@ -749,16 +1259,25 @@ export function buildBridgeApproaches(parent, cx, z, deckY, span, deckW, roadDY 
 
 function barkMat() { return barkMaterial(); }
 
-export function spawnRiverLog(parent, x, z, seed = null) {
+export function spawnRiverLog(parent, x, z, seed = null, floating = true) {
   const rng = seed ? rngFor(seed) : Math.random;
   const log = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.3, 3.6, 7), barkMat());
   log.rotation.z = Math.PI / 2;
   log.rotation.y = rng() * Math.PI;
-  log.position.set(x, 0.4, z);
   log.castShadow = true;
-  log.userData.studioName = 'Drifting log';
-  parent.add(log);
-  registerFloatingProp(log, x, z, 0.02, 0.5);
+  log.userData.studioName = floating ? 'Drifting log' : 'Fallen log';
+
+  if (floating) {
+    log.position.set(x, 0.4, z);
+    parent.add(log);
+    registerFloatingProp(log, x, z, 0.02, 0.5);
+  } else {
+    const gy = terrainH(x, z);
+    log.position.set(x, gy + 0.24, z);
+    parent.add(log);
+    addSolidBox(x - 1.6, x + 1.6, gy, gy + 0.52, z - 0.32, z + 0.32, 'fallen_log', true);
+    keepout(x, z, 2.2, 'fallen_log');
+  }
   return log;
 }
 
@@ -777,6 +1296,7 @@ export function buildChannelBuoy(parent, x, z, hex = 0xdc2626) {
   g.add(base, cone, light);
   parent.add(g);
   registerFloatingProp(g, x, z, 0.02, 1.1);
+  keepout(x, z, 1.4, 'buoy');
   return g;
 }
 
@@ -787,13 +1307,14 @@ export function buildRowboat(parent, x, z, hullHex = 0x926c44, seed = null) {
   g.rotation.y = rng() * Math.PI * 2;
   g.userData.studioName = 'Rowboat';
   makeBox(g, 1.3, 0.5, 3.2, 0, 0, 0,
-    makeMat(hullHex, { texType: 'wood', repeatX: 1, repeatY: 3 }), { cast: true });
-  makeBox(g, 1.5, 0.12, 3.4, 0, 0.28, 0, makeMat(0x57534e));
+    makeMat(hullHex, { texType: 'wood', repeatX: 1, repeatY: 3 }), { cast: true, recv: true });
+  makeBox(g, 1.5, 0.12, 3.4, 0, 0.28, 0, makeMat(0x57534e), { recv: true });
   const seatMat = makeMat(0xb45309, { texType: 'wood' });
   makeBox(g, 1.1, 0.08, 0.4, 0, 0.22, 0.7, seatMat);
   makeBox(g, 1.1, 0.08, 0.4, 0, 0.22, -0.7, seatMat);
   parent.add(g);
   registerFloatingProp(g, x, z, 0.12, 0.95);
+  keepout(x, z, 2.6, 'rowboat');
   return g;
 }
 
@@ -802,7 +1323,7 @@ export function buildSailboat(parent, x, z, ry = 0) {
   g.position.set(x, 0.3, z);
   g.rotation.y = ry;
   g.userData.studioName = 'Cove sailboat';
-  makeBox(g, 1.6, 0.7, 4.8, 0, 0, 0, makeMat(0xf8fafc));
+  makeBox(g, 1.6, 0.7, 4.8, 0, 0, 0, makeMat(0xf8fafc), { cast: true, recv: true });
   const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 5, 5), makeMat(0x57534e));
   mast.position.y = 2.8;
   const sail = new THREE.Mesh(new THREE.ConeGeometry(1.3, 4.2, 3), makeMat(0xfef3c7));
@@ -811,7 +1332,67 @@ export function buildSailboat(parent, x, z, ry = 0) {
   g.add(mast, sail);
   parent.add(g);
   registerFloatingProp(g, x, z, 0.15, 0.9);
+  keepout(x, z, 3.6, 'sailboat');
   return g;
+}
+
+export function scatterShorelineClutter({
+  parent = worldRoot,
+  centerFn = riverX,
+  z0 = -200,
+  z1 = 200,
+  halfWidth = 5,
+  step = 14,
+  seed = 'shore_clutter'
+} = {}) {
+  const rng = rngFor(seed);
+  const grp = new THREE.Group();
+  grp.userData.studioName = 'Shoreline clutter';
+  parent.add(grp);
+
+  const rockMat = resolveMat('redrock');
+  const reedMat = makeMat(0x3f6212, { roughness: 0.85 });
+  const rockGeo = new THREE.DodecahedronGeometry(0.55, 0);
+  const reedGeo = new THREE.ConeGeometry(0.07, 1.15, 4);
+
+  for (let z = z0; z <= z1; z += step) {
+    const cx = centerFn(z);
+    for (const side of [-1, 1]) {
+      if (rng() < 0.35) continue;
+      const offset = halfWidth + 0.5 + rng() * 2.4;
+      const bx = cx + side * offset;
+      const bz = z + (rng() - 0.5) * step * 0.6;
+      const gy = terrainH(bx, bz);
+      if (gy < -0.4 || gy > 4.5) continue;
+
+      if (rng() < 0.6) {
+        const boulder = new THREE.Mesh(rockGeo, rockMat);
+        const sx = 0.6 + rng() * 1.1;
+        const sy = 0.45 + rng() * 0.65;
+        const sz = 0.6 + rng() * 1.1;
+        boulder.scale.set(sx, sy, sz);
+        boulder.position.set(bx, gy + sy * 0.28, bz);
+        boulder.rotation.set(rng() * 0.4, rng() * Math.PI * 2, rng() * 0.4);
+        boulder.castShadow = true;
+        boulder.receiveShadow = true;
+        grp.add(boulder);
+        keepout(bx, bz, Math.max(sx, sz) * 0.75, 'shore_boulder');
+      } else {
+        const count = 3 + Math.floor(rng() * 4);
+        for (let k = 0; k < count; k++) {
+          const rx = bx + (rng() - 0.5) * 0.75;
+          const rz = bz + (rng() - 0.5) * 0.75;
+          const reed = new THREE.Mesh(reedGeo, reedMat);
+          const hScale = 0.75 + rng() * 0.65;
+          reed.scale.set(1, hScale, 1);
+          reed.position.set(rx, gy + 0.45 * hScale, rz);
+          reed.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI, (rng() - 0.5) * 0.25);
+          grp.add(reed);
+        }
+      }
+    }
+  }
+  return grp;
 }
 
 export function buildGroundIntegrity(spec = {}, parent = worldRoot) {
@@ -845,11 +1426,11 @@ export function registerTerrainPrefabs() {
   const P = (row) => row.parent || worldRoot;
 
   registerBuilder('terrain_plane', (row) => buildTerrainPlane(row), {
-    params: ['at', 'w', 'd', 'seg', 'surface', 'repeat', 'color', 'roughness', 'splat'],
+    params: ['at', 'w', 'd', 'seg', 'surface', 'repeat', 'color', 'roughness', 'splat', 'microDepth'],
     doc: 'Flat tiled ground, sculptable.'
   });
   registerBuilder('terrain_heightfield', (row) => buildHeightfield(row), {
-    params: ['at', 'w', 'd', 'seg', 'mode', 'cast', 'roughness'],
+    params: ['at', 'w', 'd', 'seg', 'mode', 'cast', 'roughness', 'chunks'],
     doc: 'mode: mountains|alpine|hills|jungle|woods|cove|desert|north|range'
   });
   registerBuilder('terrain_bed', (row) => buildTerrainBed(row), {
@@ -891,7 +1472,7 @@ export function registerTerrainPrefabs() {
 
   registerBuilder('prop_log', (row) => {
     const { x, z } = resolveRowXZ(row);
-    return spawnRiverLog(P(row), x, z, row.id);
+    return spawnRiverLog(P(row), x, z, row.id, row.floating !== false);
   }, { params: ['at', 'floating'] });
 
   registerBuilder('prop_buoy', (row) => {
@@ -909,14 +1490,40 @@ export function registerTerrainPrefabs() {
     return buildSailboat(P(row), x, z, row.ry ?? 0);
   }, { params: ['at', 'ry'] });
 
-  return 14;
+  registerBuilder('shore_clutter', (row) => {
+    const centerFn = row.center === 'frostCreekX' ? frostCreekX
+      : typeof row.center === 'function' ? row.center : riverX;
+    return scatterShorelineClutter({
+      parent: P(row),
+      centerFn,
+      z0: row.z?.[0] ?? -200,
+      z1: row.z?.[1] ?? 200,
+      halfWidth: row.halfW ?? 5,
+      step: row.step ?? 14,
+      seed: row.id || 'shore_clutter'
+    });
+  }, { params: ['center', 'z', 'halfW', 'step'] });
+
+  return 15;
 }
 
 export function resetTerrain() {
+  for (let i = 0; i < riverFlowMats.length; i++) {
+    const r = riverFlowMats[i];
+    if (r.map) r.map.dispose();
+    if (r.mat && !r.mat.userData?.shared) r.mat.dispose();
+  }
+  for (const rec of riverById.values()) {
+    if (rec.mesh) {
+      if (rec.mesh.parent) rec.mesh.parent.remove(rec.mesh);
+      if (rec.mesh.geometry) rec.mesh.geometry.dispose();
+    }
+  }
   sculptableTerrainMeshes.length = 0;
   riverFlowMats.length = 0;
   riverById.clear();
   lastRiver = null;
+  riverElapsed = 0;
   coordWarned.clear();
 }
 
@@ -926,6 +1533,11 @@ export function disposeTerrain() {
   blendCache.clear();
   if (plainVertexMat) { plainVertexMat.dispose(); plainVertexMat = null; }
 }
+
+Object.assign(hooks, {
+  refreshTerrainSculpt,
+  updateRiverFlow
+});
 
 export default {
   frostCreekX, coord, resolveRowXZ, maxTerrainOver,
@@ -938,5 +1550,6 @@ export default {
   buildWaterSurfaceRow, buildRiverRow,
   buildRiverBridge, buildBridgeApproaches,
   spawnRiverLog, buildChannelBuoy, buildRowboat, buildSailboat,
+  scatterShorelineClutter,
   buildGroundIntegrity, registerTerrainPrefabs, resetTerrain, disposeTerrain
 };

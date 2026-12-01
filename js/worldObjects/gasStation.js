@@ -318,7 +318,7 @@ export function buildGasStation(opts = {}) {
 // Prefab registration helper (called by worldRuntime)
 export function registerGasStationPrefab(registerBuilder) {
   registerBuilder('gas_station', (row) => {
-    const { x, z } = row.at || [0, 0];
+    const [x, z] = row.at || [0, 0];
     return buildGasStation({
       parent: row.parent,
       at: [x, z],

@@ -11,167 +11,251 @@
 //   k.resolveMat(nameOrSpec) -> Material
 //   k.THREE, k.parent, k.rng
 // =============================================================================
-import {
-  makeMat, makeBox, makeMesh,
-  addSolidBox, groundMat
-} from '../worldkit.js';
-
 import { terrainH } from '../state.js';
 
-// --- Helper functions --------------------------------------------------------
+// --- Shared Geometry Cache & Batching Utilities ------------------------------
 
-function torii(k, x, y, z, scale = 1, color = 'vermillion', ry = 0) {
-  const m = k.resolveMat(color);
-  const w = 3.2 * scale, h = 3.8 * scale, d = 0.3 * scale;
-  const hashira = 0.35 * scale, kasagi = 0.45 * scale, nuki = 0.25 * scale;
-  const g = new k.THREE.Group();
-  g.position.set(x, y, z);
-  g.rotation.y = ry;
-  k.parent.add(g);
+const _geoCache = new WeakMap();
 
-  // Hashira (pillars) - slightly tapered
-  for (const sx of [-1, 1]) {
-    k.makeBox(g, hashira, h, hashira, sx * w / 2, h / 2, 0, m, { cast: true });
-    // Base stone (kamebara)
-    k.makeBox(g, hashira * 1.6, 0.3 * scale, hashira * 1.6, sx * w / 2, 0.15 * scale, 0, k.resolveMat('ishi'), { cast: true });
+function getSharedGeos(THREE) {
+  let geos = _geoCache.get(THREE);
+  if (!geos) {
+    geos = {
+      culmTapered: new THREE.CylinderGeometry(0.42, 0.5, 1, 6),
+      unitCyl6: new THREE.CylinderGeometry(0.5, 0.5, 1, 6),
+      unitCyl8: new THREE.CylinderGeometry(0.5, 0.5, 1, 8),
+      kasugaRoof: new THREE.CylinderGeometry(0.3, 0.35, 0.15, 6),
+      yukimiRoof: new THREE.CylinderGeometry(0.4, 0.5, 0.12, 6),
+      unitSphere: new THREE.SphereGeometry(1, 8, 6),
+      unitCone: new THREE.ConeGeometry(0.5, 1, 6),
+      unitIco: new THREE.IcosahedronGeometry(1, 1),
+    };
+    _geoCache.set(THREE, geos);
   }
-  // Kasagi (top lintel) - curved ends
-  k.makeBox(g, w + hashira * 2, kasagi, d + hashira, 0, h, 0, m, { cast: true });
-  // Nuki (second lintel)
-  k.makeBox(g, w + hashira, nuki, d, 0, h * 0.72, 0, m, { cast: true });
-  // Shimaki (tie beam)
-  k.makeBox(g, w, nuki * 0.7, d, 0, h * 0.55, 0, m, { cast: true });
-  // Gakuzuka (name plate area)
-  k.makeBox(g, w * 0.6, 0.4 * scale, 0.05, 0, h * 0.85, d / 2 + 0.03, k.resolveMat('goldLeaf'));
-
-  return g;
+  return geos;
 }
 
-function stoneLantern(k, x, y, z, scale = 1, lit = true, style = 'kasuga') {
-  const mStone = k.resolveMat('lanternStone');
-  const mFire = k.resolveMat('lanternFire');
+/**
+ * Per-prefab batching context:
+ * - Groups all boxes by (materialKey, castShadow) into k.makeBoxBatcher instances.
+ * - Groups all repeated non-box meshes by (geoKey, materialKey, castShadow) into InstancedMeshes.
+ * - Flushes everything as direct children of `parent` in local prefab space.
+ */
+function createBatcher(k, parent) {
+  const { THREE } = k;
+  const geos = getSharedGeos(THREE);
+  const mats = new Map();
+  const boxBatches = new Map();
+  const instBatches = new Map();
+
+  const dummy = new THREE.Object3D();
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const dirVec = new THREE.Vector3();
+
+  function mat(keyOrSpec) {
+    if (typeof keyOrSpec === 'string') {
+      let m = mats.get(keyOrSpec);
+      if (!m) {
+        m = k.resolveMat(keyOrSpec);
+        mats.set(keyOrSpec, m);
+      }
+      return m;
+    }
+    return k.resolveMat(keyOrSpec);
+  }
+
+  function box(matKey, x, y, z, w, h, d, ry = 0, cast = true) {
+    const id = typeof matKey === 'string' ? `${matKey}:${cast ? 1 : 0}` : null;
+    if (!id) {
+      // Custom material spec object (rare): emit single mesh directly
+      k.makeBox(parent, w, h, d, x, y, z, mat(matKey), { cast, ry });
+      return;
+    }
+    let entry = boxBatches.get(id);
+    if (!entry) {
+      entry = { batcher: k.makeBoxBatcher(mat(matKey)), cast };
+      boxBatches.set(id, entry);
+    }
+    entry.batcher.add(x, y, z, w, h, d, ry);
+  }
+
+  function instanceMatrix(geoKey, matKey, matrix, cast = true) {
+    const id = `${geoKey}:${matKey}:${cast ? 1 : 0}`;
+    let entry = instBatches.get(id);
+    if (!entry) {
+      entry = { geo: geos[geoKey], mat: mat(matKey), matrices: [], cast };
+      instBatches.set(id, entry);
+    }
+    entry.matrices.push(matrix.clone());
+  }
+
+  function instance(geoKey, matKey, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0, cast = true) {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(rx, ry, rz);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    instanceMatrix(geoKey, matKey, dummy.matrix, cast);
+  }
+
+  function segment(geoKey, matKey, x0, y0, z0, x1, y1, z1, radius, cast = true) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return;
+    dirVec.set(dx, dy, dz).divideScalar(len);
+    dummy.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5);
+    dummy.quaternion.setFromUnitVectors(upVec, dirVec);
+    dummy.scale.set(radius * 2, len, radius * 2);
+    dummy.updateMatrix();
+    instanceMatrix(geoKey, matKey, dummy.matrix, cast);
+  }
+
+  function flush(opts = {}) {
+    const recv = opts.recv !== undefined ? opts.recv : true;
+    for (const { batcher, cast } of boxBatches.values()) {
+      batcher.flush(parent, { cast, recv });
+    }
+    for (const { geo, mat: m, matrices, cast } of instBatches.values()) {
+      const count = matrices.length;
+      if (count === 0) continue;
+      const im = new THREE.InstancedMesh(geo, m, count);
+      for (let i = 0; i < count; i++) {
+        im.setMatrixAt(i, matrices[i]);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.castShadow = cast;
+      im.receiveShadow = recv;
+      im.computeBoundingSphere();
+      parent.add(im);
+    }
+    boxBatches.clear();
+    instBatches.clear();
+  }
+
+  return { box, instance, segment, flush };
+}
+
+/**
+ * Adds a world-space AABB collision box derived from a rotated local rectangle
+ * [lx0, lx1] x [lz0, lz1] around world pivot (wx, wz) with Y-rotation `ry`.
+ */
+function addRotatedSolidBox(k, wx, wz, ry, lx0, lx1, y0, y1, lz0, lz1, tag, climbable = false) {
+  const lcx = (lx0 + lx1) * 0.5;
+  const lcz = (lz0 + lz1) * 0.5;
+  const hw = (lx1 - lx0) * 0.5;
+  const hd = (lz1 - lz0) * 0.5;
+  const cos = Math.cos(ry);
+  const sin = Math.sin(ry);
+  const wcx = wx + lcx * cos + lcz * sin;
+  const wcz = wz - lcx * sin + lcz * cos;
+  const ehw = Math.abs(cos) * hw + Math.abs(sin) * hd;
+  const ehd = Math.abs(sin) * hw + Math.abs(cos) * hd;
+  return k.addSolidBox(wcx - ehw, wcx + ehw, y0, y1, wcz - ehd, wcz + ehd, tag, climbable);
+}
+
+// --- Architectural & Foliage Sub-Builders (Local Coordinates into Batcher) ---
+
+function addTorii(b, x, y, z, scale = 1, color = 'vermillion') {
+  const w = 3.2 * scale;
+  const h = 3.8 * scale;
+  const d = 0.3 * scale;
+  const hashira = 0.35 * scale;
+  const kasagi = 0.45 * scale;
+  const nuki = 0.25 * scale;
+
+  for (const sx of [-1, 1]) {
+    const px = x + (sx * w) / 2;
+    b.box(color, px, y + h / 2, z, hashira, h, hashira, 0, true);
+    b.box('ishi', px, y + 0.15 * scale, z, hashira * 1.6, 0.3 * scale, hashira * 1.6, 0, true);
+  }
+  b.box(color, x, y + h, z, w + hashira * 2, kasagi, d + hashira, 0, true);
+  b.box(color, x, y + h * 0.72, z, w + hashira, nuki, d, 0, true);
+  b.box(color, x, y + h * 0.55, z, w, nuki * 0.7, d, 0, true);
+  b.box('goldLeaf', x, y + h * 0.85, z + d / 2 + 0.03, w * 0.6, 0.4 * scale, 0.05, 0, false);
+}
+
+function addStoneLantern(b, x, y, z, scale = 1, lit = true, style = 'kasuga') {
+  const fireMat = lit ? 'lanternFire' : 'lanternStone';
   const s = scale;
-  const g = new k.THREE.Group();
-  g.position.set(x, y, z);
-  k.parent.add(g);
 
   if (style === 'kasuga') {
-    // Kasuga-doro (pedestal lantern)
-    // Base (kiso)
-    k.makeBox(g, 0.6 * s, 0.25 * s, 0.6 * s, 0, 0.125 * s, 0, mStone, { cast: true });
-    // Post (sao) - hexagonal
+    b.box('lanternStone', x, y + 0.125 * s, z, 0.6 * s, 0.25 * s, 0.6 * s, 0, true);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      k.makeBox(g, 0.08 * s, 1.3 * s, 0.08 * s, Math.cos(a) * 0.15 * s, 0.9 * s, Math.sin(a) * 0.15 * s, mStone, { cast: true, ry: a });
+      b.box(
+        'lanternStone',
+        x + Math.cos(a) * 0.15 * s,
+        y + 0.9 * s,
+        z + Math.sin(a) * 0.15 * s,
+        0.08 * s,
+        1.3 * s,
+        0.08 * s,
+        a,
+        true
+      );
     }
-    // Platform (chudai)
-    k.makeBox(g, 0.55 * s, 0.1 * s, 0.55 * s, 0, 1.55 * s, 0, mStone, { cast: true });
-    // Fire box (hibukuro)
-    k.makeBox(g, 0.35 * s, 0.45 * s, 0.35 * s, 0, 1.85 * s, 0, mStone, { cast: true });
-    // Openings
+    b.box('lanternStone', x, y + 1.55 * s, z, 0.55 * s, 0.1 * s, 0.55 * s, 0, true);
+    b.box('lanternStone', x, y + 1.85 * s, z, 0.35 * s, 0.45 * s, 0.35 * s, 0, true);
     for (const [rx, rz] of [[0.18, 0], [-0.18, 0], [0, 0.18], [0, -0.18]]) {
-      k.makeBox(g, 0.08 * s, 0.3 * s, 0.08 * s, rx * s, 1.85 * s, rz * s, lit ? mFire : mStone);
+      b.box(fireMat, x + rx * s, y + 1.85 * s, z + rz * s, 0.08 * s, 0.3 * s, 0.08 * s, 0, false);
     }
-    // Roof (kasa) - hexagonal
-    k.makeMesh(g, new k.THREE.CylinderGeometry(0.3 * s, 0.35 * s, 0.15 * s, 6), mStone, 0, 2.15 * s, 0, { cast: true });
-    // Jewel (houju)
-    k.makeMesh(g, new k.THREE.SphereGeometry(0.08 * s, 8, 6), mStone, 0, 2.28 * s, 0, { cast: true });
+    b.instance('kasugaRoof', 'lanternStone', x, y + 2.15 * s, z, s, s, s, 0, 0, 0, true);
+    b.instance('unitSphere', 'lanternStone', x, y + 2.28 * s, z, 0.08 * s, 0.08 * s, 0.08 * s, 0, 0, 0, false);
   } else if (style === 'yukimi') {
-    // Yukimi-doro (snow-viewing lantern) - low, wide roof
-    k.makeBox(g, 0.5 * s, 0.2 * s, 0.5 * s, 0, 0.1 * s, 0, mStone, { cast: true });
-    k.makeBox(g, 0.12 * s, 0.8 * s, 0.12 * s, 0, 0.5 * s, 0, mStone, { cast: true });
-    k.makeBox(g, 0.4 * s, 0.08 * s, 0.4 * s, 0, 0.95 * s, 0, mStone, { cast: true });
-    k.makeBox(g, 0.3 * s, 0.35 * s, 0.3 * s, 0, 1.2 * s, 0, mStone, { cast: true });
+    b.box('lanternStone', x, y + 0.1 * s, z, 0.5 * s, 0.2 * s, 0.5 * s, 0, true);
+    b.box('lanternStone', x, y + 0.5 * s, z, 0.12 * s, 0.8 * s, 0.12 * s, 0, true);
+    b.box('lanternStone', x, y + 0.95 * s, z, 0.4 * s, 0.08 * s, 0.4 * s, 0, true);
+    b.box('lanternStone', x, y + 1.2 * s, z, 0.3 * s, 0.35 * s, 0.3 * s, 0, true);
     for (const [rx, rz] of [[0.12, 0], [-0.12, 0], [0, 0.12], [0, -0.12]]) {
-      k.makeBox(g, 0.06 * s, 0.2 * s, 0.06 * s, rx * s, 1.2 * s, rz * s, lit ? mFire : mStone);
+      b.box(fireMat, x + rx * s, y + 1.2 * s, z + rz * s, 0.06 * s, 0.2 * s, 0.06 * s, 0, false);
     }
-    k.makeMesh(g, new k.THREE.CylinderGeometry(0.4 * s, 0.5 * s, 0.12 * s, 6), mStone, 0, 1.45 * s, 0, { cast: true });
-    k.makeMesh(g, new k.THREE.SphereGeometry(0.06 * s, 8, 6), mStone, 0, 1.55 * s, 0, { cast: true });
+    b.instance('yukimiRoof', 'lanternStone', x, y + 1.45 * s, z, s, s, s, 0, 0, 0, true);
+    b.instance('unitSphere', 'lanternStone', x, y + 1.55 * s, z, 0.06 * s, 0.06 * s, 0.06 * s, 0, 0, 0, false);
   } else {
-    // Oribe-doro (buried lantern) - no base
-    k.makeBox(g, 0.15 * s, 1.0 * s, 0.15 * s, 0, 0.5 * s, 0, mStone, { cast: true });
-    k.makeBox(g, 0.35 * s, 0.4 * s, 0.35 * s, 0, 1.1 * s, 0, mStone, { cast: true });
+    // Oribe-doro
+    b.box('lanternStone', x, y + 0.5 * s, z, 0.15 * s, 1.0 * s, 0.15 * s, 0, true);
+    b.box('lanternStone', x, y + 1.1 * s, z, 0.35 * s, 0.4 * s, 0.35 * s, 0, true);
     for (const [rx, rz] of [[0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]]) {
-      k.makeBox(g, 0.07 * s, 0.25 * s, 0.07 * s, rx * s, 1.1 * s, rz * s, lit ? mFire : mStone);
+      b.box(fireMat, x + rx * s, y + 1.1 * s, z + rz * s, 0.07 * s, 0.25 * s, 0.07 * s, 0, false);
     }
-    k.makeBox(g, 0.45 * s, 0.1 * s, 0.45 * s, 0, 1.35 * s, 0, mStone, { cast: true });
-    k.makeMesh(g, new k.THREE.SphereGeometry(0.07 * s, 8, 6), mStone, 0, 1.45 * s, 0, { cast: true });
+    b.box('lanternStone', x, y + 1.35 * s, z, 0.45 * s, 0.1 * s, 0.45 * s, 0, true);
+    b.instance('unitSphere', 'lanternStone', x, y + 1.45 * s, z, 0.07 * s, 0.07 * s, 0.07 * s, 0, 0, 0, false);
   }
-
-  return g;
 }
 
-function noren(k, x, y, z, w, h, color = 'norenWhite', ry = 0) {
-  const m = k.resolveMat(color);
-  const g = new k.THREE.Group();
-  g.position.set(x, y, z);
-  g.rotation.y = ry;
-  k.parent.add(g);
-
-  const strips = 5;
-  for (let i = 0; i < strips; i++) {
-    const sx = (i - (strips - 1) / 2) * (w / strips);
-    const stripH = h * (0.85 + k.rng() * 0.15);
-    k.makeBox(g, w / strips * 0.9, stripH, 0.04, sx, stripH / 2, 0, m, { cast: true });
-  }
-  // Rod
-  k.makeBox(g, w, 0.04, 0.04, 0, h + 0.08, 0, k.resolveMat('bambooDark'), { cast: true });
-  return g;
-}
-
-function shojiScreen(k, x, y, z, w, h, ry = 0) {
-  const mFrame = k.resolveMat('shojiFrame');
-  const mPaper = k.resolveMat('shojiPaper');
-  const g = new k.THREE.Group();
-  g.position.set(x, y, z);
-  g.rotation.y = ry;
-  k.parent.add(g);
-
+function addShojiScreen(b, x, y, z, w, h) {
   const grid = 4;
-  const pw = w / grid, ph = h / grid;
-  // Frame grid
+  const pw = w / grid;
+  const ph = h / grid;
+
   for (let i = 0; i <= grid; i++) {
-    const sx = (i - grid / 2) * pw;
-    k.makeBox(g, 0.04, h, 0.04, sx, h / 2, 0, mFrame);
+    const sx = x + (i - grid / 2) * pw;
+    b.box('shojiFrame', sx, y + h / 2, z, 0.04, h, 0.04, 0, true);
   }
   for (let j = 0; j <= grid; j++) {
-    const sy = j * ph;
-    k.makeBox(g, w, 0.04, 0.04, 0, sy, 0, mFrame);
+    const sy = y + j * ph;
+    b.box('shojiFrame', x, sy, z, w, 0.04, 0.04, 0, true);
   }
-  // Paper panels
   for (let i = 0; i < grid; i++) {
     for (let j = 0; j < grid; j++) {
-      const sx = (i - grid / 2 + 0.5) * pw;
-      const sy = (j + 0.5) * ph;
-      k.makeBox(g, pw * 0.9, ph * 0.9, 0.02, sx, sy, 0, mPaper);
+      const sx = x + (i - grid / 2 + 0.5) * pw;
+      const sy = y + (j + 0.5) * ph;
+      b.box('shojiPaper', sx, sy, z, pw * 0.9, ph * 0.9, 0.02, 0, false);
     }
   }
-  return g;
 }
 
-function engawa(k, x, y, z, w, d, ry = 0) {
-  const m = k.resolveMat('sugi');
-  const g = new k.THREE.Group();
-  g.position.set(x, y, z);
-  g.rotation.y = ry;
-  k.parent.add(g);
-  // Deck boards
-  k.makeBox(g, w, 0.06, d, 0, 0.03, 0, m, { cast: true, recv: true });
-  // Support beams
-  for (const sx of [-w/2 + 0.3, w/2 - 0.3]) {
-    k.makeBox(g, 0.12, 0.3, d, sx, 0.15, 0, m, { cast: true });
+function addEngawa(b, x, y, z, w, d) {
+  b.box('sugi', x, y + 0.03, z, w, 0.06, d, 0, true);
+  for (const sx of [-w / 2 + 0.3, w / 2 - 0.3]) {
+    b.box('sugi', x + sx, y - 0.15, z, 0.12, 0.3, d, 0, true);
   }
-  return g;
 }
 
-function kawaraRoof(k, x, y, z, w, d, h, ry = 0, glazed = false) {
-  const m = k.resolveMat(glazed ? 'kawaraGlazed' : 'kawara');
-  const mRidge = k.resolveMat(glazed ? 'kawaraGlazed' : 'kawaraDark');
-  const g = new k.THREE.Group();
-  g.position.set(x, y, z);
-  g.rotation.y = ry;
-  k.parent.add(g);
-
+function addKawaraRoof(b, x, y, z, w, d, h, glazed = false) {
+  const tileMat = glazed ? 'kawaraGlazed' : 'kawara';
+  const ridgeMat = glazed ? 'kawaraGlazed' : 'kawaraDark';
   const slope = h / (d / 2);
   const segments = Math.max(4, Math.round(d / 0.6));
   const segD = d / segments;
@@ -179,822 +263,751 @@ function kawaraRoof(k, x, y, z, w, d, h, ry = 0, glazed = false) {
   for (let i = 0; i < segments; i++) {
     const z0 = -d / 2 + i * segD;
     const z1 = z0 + segD;
-    const y0 = slope * (d / 2 - Math.abs(z0 + segD / 2));
-    const y1 = slope * (d / 2 - Math.abs(z1 - segD / 2));
-    const avgY = (y0 + y1) / 2;
-    k.makeBox(g, w + 0.4, 0.12, segD + 0.1, 0, avgY, (z0 + z1) / 2, m, { cast: true });
+    const midZ = (z0 + z1) / 2;
+    const avgY = slope * (d / 2 - Math.abs(midZ));
+    b.box(tileMat, x, y + avgY, z + midZ, w + 0.4, 0.12, segD + 0.1, 0, true);
     if (i % 3 === 0) {
-      k.makeBox(g, w + 0.5, 0.18, 0.18, 0, avgY + 0.1, (z0 + z1) / 2, mRidge, { cast: true });
+      b.box(ridgeMat, x, y + avgY + 0.1, z + midZ, w + 0.5, 0.18, 0.18, 0, true);
     }
   }
-  // Ridge cap
-  k.makeBox(g, w + 0.6, 0.25, 0.35, 0, h + 0.15, 0, mRidge, { cast: true });
-  // Onigawara (ridge-end ornaments)
+  b.box(ridgeMat, x, y + h + 0.15, z, w + 0.6, 0.25, 0.35, 0, true);
   for (const sx of [-1, 1]) {
-    k.makeMesh(g, new k.THREE.ConeGeometry(0.25, 0.6, 6), mRidge, sx * (w / 2 + 0.3), h + 0.4, 0, { cast: true, r: [-Math.PI/2, 0, 0] });
+    b.instance(
+      'unitCone',
+      ridgeMat,
+      x + sx * (w / 2 + 0.3),
+      y + h + 0.4,
+      z,
+      0.5,
+      0.6,
+      0.5,
+      -Math.PI / 2,
+      0,
+      0,
+      false
+    );
   }
-
-  return g;
 }
 
-function thatchRoof(k, x, y, z, w, d, h, ry = 0) {
-  const m = k.resolveMat('kaya');
-  const g = new k.THREE.Group();
-  g.position.set(x, y, z);
-  g.rotation.y = ry;
-  k.parent.add(g);
-
-  const slope = h / (d / 2);
+function addThatchRoof(b, x, y, z, w, d, h) {
   const layers = Math.max(5, Math.round(h / 0.25));
-  
   for (let layer = 0; layer < layers; layer++) {
-    const layerY = (layer / layers) * h;
-    const layerD = d * (1 - layer / layers * 0.3);
-    const layerW = w * (1 - layer / layers * 0.2);
-    k.makeBox(g, layerW + 0.3, 0.15, layerD + 0.3, 0, layerY, 0, m, { cast: true });
+    const t = layer / layers;
+    const layerY = t * h;
+    const layerD = d * (1 - t * 0.3);
+    const layerW = w * (1 - t * 0.2);
+    b.box('kaya', x, y + layerY, z, layerW + 0.3, 0.15, layerD + 0.3, 0, true);
   }
-  // Ridge
-  k.makeBox(g, w + 0.5, 0.3, 0.4, 0, h + 0.2, 0, k.resolveMat('bambooDark'), { cast: true });
-  // Ridge ornaments
+  b.box('bambooDark', x, y + h + 0.2, z, w + 0.5, 0.3, 0.4, 0, true);
   for (const sx of [-1, 1]) {
-    k.makeMesh(g, new k.THREE.ConeGeometry(0.2, 0.5, 6), k.resolveMat('bambooDark'), sx * (w / 2 + 0.25), h + 0.4, 0, { cast: true, r: [-Math.PI/2, 0, 0] });
+    b.instance(
+      'unitCone',
+      'bambooDark',
+      x + sx * (w / 2 + 0.25),
+      y + h + 0.4,
+      z,
+      0.4,
+      0.5,
+      0.4,
+      -Math.PI / 2,
+      0,
+      0,
+      false
+    );
   }
-
-  return g;
 }
 
-function bambooGrove(k, centerX, centerZ, radius, count, heightRange, k_ref) {
-  const parts = [];
-  const mBamboo = k_ref.resolveMat('bamboo');
-  const mBambooDark = k_ref.resolveMat('bambooDark');
-  const mLeaf = k_ref.resolveMat('bambooLeaf');
-  const mLeafDark = k_ref.resolveMat('bambooLeafDark');
-  
-  for (let i = 0; i < count; i++) {
-    const angle = k_ref.rng() * Math.PI * 2;
-    const r = k_ref.rng() * radius;
-    const x = centerX + Math.cos(angle) * r;
-    const z = centerZ + Math.sin(angle) * r;
-    const h = heightRange[0] + k_ref.rng() * (heightRange[1] - heightRange[0]);
-    const variant = k_ref.rng() > 0.7 ? 'dark' : 'normal';
-    const mat = variant === 'dark' ? mBambooDark : mBamboo;
-    const leafMat = variant === 'dark' ? mLeafDark : mLeaf;
-    
-    // Main culm
-    parts.push({ g: 'cyl', m: mat, p: [x, h/2, z], s: [0.08 + k_ref.rng() * 0.04, h, 0.08 + k_ref.rng() * 0.04], cast: true });
-    
-    // Branches with leaves
-    const branchCount = Math.floor(3 + k_ref.rng() * 3);
-    for (let b = 0; b < branchCount; b++) {
-      const by = h * (0.3 + k_ref.rng() * 0.5);
-      const blen = 0.5 + k_ref.rng() * 1.0;
-      const ba = k_ref.rng() * Math.PI * 2;
-      parts.push({ g: 'cyl', m: mat, p: [x + Math.cos(ba) * blen/2, by, z + Math.sin(ba) * blen/2], s: [0.04, blen, 0.04], r: [0, ba, -0.3 - k_ref.rng() * 0.4], cast: true });
-      // Leaf cluster at branch end
-      parts.push({ g: 'ico', m: leafMat, p: [x + Math.cos(ba) * blen, by, z + Math.sin(ba) * blen], s: [0.6, 0.6, 0.6], cast: true });
-    }
-    
-    // Top leaf cluster
-    parts.push({ g: 'ico', m: leafMat, p: [x, h + 0.5, z], s: [1.2, 1.2, 1.2], cast: true });
+function addBambooCulm(b, k, x, y, z, h, radius, variant = 'normal') {
+  const culmMat =
+    variant === 'dark' ? 'bambooDark' : variant === 'young' ? 'bambooYoung' : 'bamboo';
+  const leafMat = variant === 'dark' ? 'bambooLeafDark' : 'bambooLeaf';
+
+  // Single tapered hexagonal culm + periodic node rings (replaces 15-30 stacked boxes)
+  b.instance('culmTapered', culmMat, x, y + h * 0.5, z, radius * 2, h, radius * 2, 0, k.rng() * Math.PI, 0, true);
+
+  const nodeCount = Math.max(2, Math.floor(h / 1.2));
+  for (let n = 1; n < nodeCount; n++) {
+    const t = n / nodeCount;
+    const ny = y + t * h;
+    const nr = radius * (1 - t * 0.16) * 1.25;
+    b.instance('unitCyl6', 'bambooDark', x, ny, z, nr * 2, 0.04, nr * 2, 0, 0, 0, false);
   }
-  
-  return parts;
+
+  // Outward-angled branches connected cleanly from stalk node to foliage cluster
+  const branchCount = 2 + Math.floor(k.rng() * 3);
+  for (let br = 0; br < branchCount; br++) {
+    const by = y + h * (0.38 + k.rng() * 0.45);
+    const blen = (0.65 + k.rng() * 0.9) * (radius / 0.08);
+    const ba = k.rng() * Math.PI * 2;
+    const rise = blen * (0.25 + k.rng() * 0.35);
+    const tipX = x + Math.cos(ba) * blen;
+    const tipY = by + rise;
+    const tipZ = z + Math.sin(ba) * blen;
+
+    b.segment('unitCyl6', culmMat, x, by, z, tipX, tipY, tipZ, radius * 0.25, false);
+    const leafR = (0.45 + k.rng() * 0.2) * (radius / 0.08);
+    b.instance('unitIco', leafMat, tipX, tipY, tipZ, leafR, leafR * 0.75, leafR, 0, ba, 0, false);
+  }
+
+  // Canopy crown foliage (shadow-casting)
+  const crownR = (0.75 + k.rng() * 0.25) * (radius / 0.08);
+  b.instance('unitIco', leafMat, x, y + h + crownR * 0.45, z, crownR, crownR * 0.8, crownR, 0, k.rng() * Math.PI, 0, true);
+}
+
+function addGroundFerns(b, k, count, minR, maxR, scale = 1, rectW = 0, rectD = 0) {
+  for (let i = 0; i < count; i++) {
+    let fx;
+    let fz;
+    if (rectW > 0 && rectD > 0) {
+      fx = (k.rng() - 0.5) * rectW;
+      fz = (k.rng() - 0.5) * rectD;
+    } else {
+      const a = k.rng() * Math.PI * 2;
+      const r = minR + k.rng() * (maxR - minR);
+      fx = Math.cos(a) * r;
+      fz = Math.sin(a) * r;
+    }
+    const fh = (0.3 + k.rng() * 0.35) * scale;
+    const fw = (0.55 + k.rng() * 0.25) * scale;
+    b.instance('unitCone', 'fern', fx, fh * 0.5, fz, fw, fh, fw, 0, k.rng() * Math.PI * 2, 0, false);
+  }
 }
 
 // --- Prefab Builders ---------------------------------------------------------
 
-// Prop Bamboo (single bamboo cluster)
 export function prop_bamboo(row, k) {
   const { at, s = 1, ry = 0, variant = 'normal' } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = 'Bamboo Cluster';
   k.parent.add(g);
 
-  const scale = s;
-  const mBamboo = k.resolveMat(variant === 'dark' ? 'bambooDark' : 'bamboo');
-  const mLeaf = k.resolveMat(variant === 'dark' ? 'bambooLeafDark' : 'bambooLeaf');
-  const mYoung = k.resolveMat('bambooYoung');
-
-  // Main culms (3-5 per cluster)
+  const b = createBatcher(k, g);
   const culmCount = 3 + Math.floor(k.rng() * 3);
   for (let i = 0; i < culmCount; i++) {
     const angle = (i / culmCount) * Math.PI * 2 + k.rng() * 0.3;
-    const offset = 0.3 * scale + k.rng() * 0.2 * scale;
-    const cx = Math.cos(angle) * offset;
-    const cz = Math.sin(angle) * offset;
-    const h = (4 + k.rng() * 3) * scale;
-    const thickness = (0.07 + k.rng() * 0.03) * scale;
-    
-    // Culm with nodes
-    const segments = Math.floor(h / 0.5);
-    for (let seg = 0; seg < segments; seg++) {
-      const segY = (seg / segments) * h;
-      const segH = h / segments;
-      const taper = 1 - seg / segments * 0.15;
-      k.makeBox(g, thickness * taper, segH, thickness * taper, cx, segY + segH/2, cz, mBamboo, { cast: true });
-      // Node ring
-      if (seg < segments - 1) {
-        k.makeBox(g, thickness * taper * 1.3, 0.04, thickness * taper * 1.3, cx, (seg + 1) * segH, cz, k.resolveMat('bambooDark'), { cast: true });
-      }
-    }
-    
-    // Branches
-    const branchCount = 2 + Math.floor(k.rng() * 3);
-    for (let b = 0; b < branchCount; b++) {
-      const by = h * (0.4 + k.rng() * 0.4);
-      const blen = (0.8 + k.rng() * 1.2) * scale;
-      const ba = k.rng() * Math.PI * 2;
-      const bp = -0.3 - k.rng() * 0.4;
-      k.makeBox(g, 0.03 * scale, blen, 0.03 * scale, cx + Math.cos(ba) * blen/2, by, cz + Math.sin(ba) * blen/2, mBamboo, { cast: true, ry: ba, rz: bp });
-      // Leaf cluster
-      k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.5 * scale, 1), mLeaf, cx + Math.cos(ba) * blen, by, cz + Math.sin(ba) * blen, { cast: true });
-    }
-    
-    // Top foliage
-    k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.8 * scale, 1), mLeaf, cx, h + 0.5 * scale, cz, { cast: true });
+    const offset = (0.3 + k.rng() * 0.2) * s;
+    const h = (4 + k.rng() * 3) * s;
+    const radius = (0.04 + k.rng() * 0.015) * s;
+    addBambooCulm(b, k, Math.cos(angle) * offset, 0, Math.sin(angle) * offset, h, radius, variant);
   }
 
-  // Ground foliage
-  for (let i = 0; i < 5; i++) {
-    const a = k.rng() * Math.PI * 2;
-    const r = 0.5 * scale + k.rng() * 0.5 * scale;
-    k.makeMesh(g, new k.THREE.ConeGeometry(0.3 * scale, 0.4 * scale, 6), k.resolveMat('fern'), Math.cos(a) * r, 0.2 * scale, Math.sin(a) * r, { cast: true, r: [-Math.PI/2, 0, 0] });
-  }
+  addGroundFerns(b, k, 5, 0.4 * s, 1.0 * s, s);
+  b.flush();
 
   const boxes = [
-    k.addSolidBox(x - 0.8 * scale, x + 0.8 * scale, baseY, baseY + 2.0 * scale, z - 0.8 * scale, z + 0.8 * scale, 'bamboo_cluster', false),
+    k.addSolidBox(x - 0.8 * s, x + 0.8 * s, baseY, baseY + 2.0 * s, z - 0.8 * s, z + 0.8 * s, 'bamboo_cluster', false),
   ];
   return { object: g, boxes };
 }
 
-// Bamboo Walk (path through bamboo grove)
 export function bamboo_walk(row, k) {
   const { at, w = 3, d = 20, ry = 0, name } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Bamboo Walk';
   k.parent.add(g);
 
-  const mStone = k.resolveMat('steppingStone');
-  const mBamboo = k.resolveMat('bamboo');
-  const mBambooDark = k.resolveMat('bambooDark');
-  const mLeaf = k.resolveMat('bambooLeaf');
-  const mGravel = k.resolveMat('gravel');
-  const mMoss = k.resolveMat('moss');
+  const b = createBatcher(k, g);
 
-  // Path - stepping stones
+  // Stepping stones & moss
   const stoneCount = Math.max(5, Math.round(d / 1.5));
   for (let i = 0; i < stoneCount; i++) {
     const t = (i + 0.5) / stoneCount;
-    const sz = -d/2 + t * d;
+    const sz = -d / 2 + t * d;
     const sx = (k.rng() - 0.5) * 0.3;
     const sw = 0.6 + k.rng() * 0.3;
     const sd = 0.4 + k.rng() * 0.2;
-    k.makeBox(g, sw, 0.12, sd, sx, 0.06, sz, mStone, { cast: true, recv: true });
-    // Moss on stones
+    b.box('steppingStone', sx, 0.06, sz, sw, 0.12, sd, 0, true);
     if (k.rng() > 0.6) {
-      k.makeBox(g, sw * 0.8, 0.03, sd * 0.8, sx, 0.1, sz, mMoss);
+      b.box('moss', sx, 0.125, sz, sw * 0.8, 0.02, sd * 0.8, 0, false);
     }
   }
 
-  // Gravel beside path
-  k.makeBox(g, w + 1, 0.05, d, 0, 0.02, 0, mGravel, { recv: true });
+  // Gravel bed
+  b.box('gravel', 0, 0.02, 0, w + 1, 0.05, d, 0, false);
 
-  // Bamboo lining the path (both sides)
+  // Bamboo lining both sides
   const lineCount = Math.max(8, Math.round(d / 2));
-  for (let side of [-1, 1]) {
+  for (const side of [-1, 1]) {
     for (let i = 0; i < lineCount; i++) {
       const t = (i + 0.5) / lineCount;
-      const sz = -d/2 + t * d;
-      const sx = side * (w/2 + 0.8 + k.rng() * 0.6);
+      const sz = -d / 2 + t * d;
+      const sx = side * (w / 2 + 0.8 + k.rng() * 0.6);
       const h = 5 + k.rng() * 3;
       const variant = k.rng() > 0.8 ? 'dark' : 'normal';
-      const mat = k.resolveMat(variant === 'dark' ? 'bambooDark' : 'bamboo');
-      const leafMat = k.resolveMat(variant === 'dark' ? 'bambooLeafDark' : 'bambooLeaf');
-      
-      // Culm
-      for (let seg = 0; seg < 10; seg++) {
-        const segY = (seg / 10) * h;
-        const segH = h / 10;
-        const taper = 1 - seg / 10 * 0.1;
-        k.makeBox(g, 0.08 * taper, segH, 0.08 * taper, sx, segY + segH/2, sz, mat, { cast: true });
-        if (seg < 9) {
-          k.makeBox(g, 0.1 * taper, 0.04, 0.1 * taper, sx, (seg + 1) * segH, sz, k.resolveMat('bambooDark'), { cast: true });
-        }
-      }
-      // Branches
-      for (let b = 0; b < 3; b++) {
-        const by = h * (0.3 + k.rng() * 0.5);
-        const blen = 0.5 + k.rng() * 1.0;
-        const ba = k.rng() * Math.PI * 2;
-        const bp = -0.3 - k.rng() * 0.4;
-        k.makeBox(g, 0.03, blen, 0.03, sx + Math.cos(ba) * blen/2, by, sz + Math.sin(ba) * blen/2, mat, { cast: true, ry: ba, rz: bp });
-        k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.5, 1), leafMat, sx + Math.cos(ba) * blen, by, sz + Math.sin(ba) * blen, { cast: true });
-      }
-      k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.8, 1), leafMat, sx, h + 0.5, sz, { cast: true });
+      addBambooCulm(b, k, sx, 0, sz, h, 0.045 + k.rng() * 0.015, variant);
     }
   }
 
-  // Stone lanterns along path
+  // Yukimi stone lanterns along path
   for (let i = 0; i < 3; i++) {
     const t = (i + 1) / 4;
-    const sz = -d/2 + t * d;
+    const sz = -d / 2 + t * d;
     const side = i % 2 === 0 ? -1 : 1;
-    stoneLantern(k, side * (w/2 + 1.5), 0.1, sz, 0.8, true, 'yukimi');
+    addStoneLantern(b, side * (w / 2 + 1.5), 0.05, sz, 0.8, true, 'yukimi');
   }
 
+  b.flush();
+
   const boxes = [
-    k.addSolidBox(x - w/2 - 1, x + w/2 + 1, baseY, baseY + 0.2, z - d/2, z + d/2, 'bamboo_walk', true),
+    addRotatedSolidBox(k, x, z, ry, -w / 2 - 1, w / 2 + 1, baseY, baseY + 0.2, -d / 2, d / 2, 'bamboo_walk', true),
   ];
   return { object: g, boxes };
 }
 
-// Stone Stepping Path
 export function stone_stepping_path(row, k) {
   const { at, w = 1.2, d = 15, ry = 0, name, variant = 'ishi' } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Stepping Path';
   k.parent.add(g);
 
-  const mStone = k.resolveMat(variant === 'moss' ? 'ishiMoss' : 'steppingStone');
-  const mMoss = k.resolveMat('moss');
-  const mGravel = k.resolveMat('gravel');
+  const b = createBatcher(k, g);
+  const stoneMat = variant === 'moss' ? 'ishiMoss' : 'steppingStone';
 
-  // Gravel base
-  k.makeBox(g, w + 0.5, 0.05, d, 0, 0.02, 0, mGravel, { recv: true });
+  b.box('gravel', 0, 0.02, 0, w + 0.5, 0.05, d, 0, false);
 
-  // Stepping stones
   const stoneCount = Math.max(6, Math.round(d / 1.2));
   for (let i = 0; i < stoneCount; i++) {
     const t = (i + 0.5) / stoneCount;
-    const sz = -d/2 + t * d;
+    const sz = -d / 2 + t * d;
     const sx = (k.rng() - 0.5) * 0.2;
     const sw = 0.5 + k.rng() * 0.3;
     const sd = 0.35 + k.rng() * 0.2;
     const rot = (k.rng() - 0.5) * 0.5;
-    k.makeBox(g, sw, 0.1, sd, sx, 0.05, sz, mStone, { cast: true, recv: true, r: [0, rot, 0] });
+    b.box(stoneMat, sx, 0.05, sz, sw, 0.1, sd, rot, true);
     if (k.rng() > 0.5) {
-      k.makeBox(g, sw * 0.8, 0.02, sd * 0.8, sx, 0.08, sz, mMoss, { r: [0, rot, 0] });
+      b.box('moss', sx, 0.105, sz, sw * 0.8, 0.02, sd * 0.8, rot, false);
     }
   }
 
+  b.flush();
+
   const boxes = [
-    k.addSolidBox(x - w/2 - 0.3, x + w/2 + 0.3, baseY, baseY + 0.15, z - d/2, z + d/2, 'stepping_path', true),
+    addRotatedSolidBox(k, x, z, ry, -w / 2 - 0.3, w / 2 + 0.3, baseY, baseY + 0.15, -d / 2, d / 2, 'stepping_path', true),
   ];
   return { object: g, boxes };
 }
 
-// Prop Waterfall
 export function prop_waterfall(row, k) {
   const { at, w = 4, h = 8, d = 2, ry = 0, name, flow = 1 } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Waterfall';
   k.parent.add(g);
 
-  const mWater = k.resolveMat('waterfall');
-  const mRock = k.resolveMat('ishiMoss');
-  const mMoss = k.resolveMat('moss');
-  const mWaterDeep = k.resolveMat('waterDeep');
+  const b = createBatcher(k, g);
 
-  // Rock face behind waterfall
+  // Rock face
   const rockLayers = Math.max(4, Math.round(h / 1.5));
   for (let layer = 0; layer < rockLayers; layer++) {
     const layerY = (layer / rockLayers) * h;
     const layerH = h / rockLayers;
     const layerW = w * (0.8 + k.rng() * 0.4);
     const layerD = d * (0.8 + k.rng() * 0.4);
-    k.makeBox(g, layerW, layerH, layerD, 0, layerY + layerH/2, 0, mRock, { cast: true });
+    b.box('ishiMoss', 0, layerY + layerH / 2, 0, layerW, layerH, layerD, 0, true);
     if (k.rng() > 0.6) {
-      k.makeBox(g, layerW * 0.9, 0.05, layerD * 0.9, 0, layerY + layerH * 0.8, 0, mMoss);
+      b.box('moss', 0, layerY + layerH * 0.9, 0, layerW * 0.9, 0.05, layerD * 0.9, 0, false);
     }
   }
 
-  // Waterfall streams
-  const streamCount = Math.max(2, Math.round(w / 1.5));
+  // Waterfall streams & mist
+  const mistMat = k.resolveMat({ hex: 0xe0f0ff, transparent: true, opacity: 0.3 });
+  const streamCount = Math.max(2, Math.round((w / 1.5) * Math.max(0.5, flow)));
   for (let i = 0; i < streamCount; i++) {
-    const sx = -w/2 + (i + 0.5) * (w / streamCount) + (k.rng() - 0.5) * 0.5;
-    const streamW = 0.3 + k.rng() * 0.2;
-    // Main fall
-    k.makeBox(g, streamW, h, 0.2, sx, h/2, 0, mWater, { cast: false });
-    // Mist at bottom
-    k.makeBox(g, streamW * 3, 1.5, 1.5, sx, 0.75, 0, k.resolveMat({ hex: 0xe0f0ff, transparent: true, opacity: 0.3 }));
+    const sx = -w / 2 + (i + 0.5) * (w / streamCount) + (k.rng() - 0.5) * 0.5;
+    const streamW = (0.3 + k.rng() * 0.2) * Math.sqrt(Math.max(0.25, flow));
+    b.box('waterfall', sx, h / 2, d * 0.35, streamW, h, 0.2, 0, false);
+    k.makeBox(g, streamW * 3, 1.5, 1.5, sx, 0.75, d * 0.5, mistMat, { cast: false });
   }
 
   // Pool at bottom
-  const poolW = w + 2, poolD = d + 3;
-  k.makeBox(g, poolW, 0.6, poolD, 0, 0.3, d/2 + 1, mWaterDeep, { recv: true });
-  // Pool edge rocks
+  const poolW = w + 2;
+  const poolD = d + 3;
+  b.box('waterDeep', 0, 0.3, d / 2 + 1, poolW, 0.6, poolD, 0, false);
+
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2;
-    const r = Math.max(poolW, poolD) / 2 + 0.2;
-    k.makeBox(g, 0.5 + k.rng() * 0.3, 0.3, 0.4 + k.rng() * 0.2, Math.cos(a) * r, 0.2, Math.sin(a) * r, mRock, { cast: true, r: [0, a + Math.PI/2, 0] });
+    const rx = Math.cos(a) * (poolW * 0.5 + 0.2);
+    const rz = d / 2 + 1 + Math.sin(a) * (poolD * 0.5 + 0.2);
+    b.box('ishiMoss', rx, 0.2, rz, 0.5 + k.rng() * 0.3, 0.3, 0.4 + k.rng() * 0.2, a + Math.PI / 2, true);
     if (k.rng() > 0.5) {
-      k.makeBox(g, 0.4, 0.05, 0.3, Math.cos(a) * r, 0.45, Math.sin(a) * r, mMoss);
+      b.box('moss', rx, 0.38, rz, 0.4, 0.04, 0.3, a + Math.PI / 2, false);
     }
   }
 
-  // Rocks in stream
   for (let i = 0; i < 5; i++) {
-    const sx = -poolW/2 + 1 + k.rng() * (poolW - 2);
-    const sz = d/2 + 1 + k.rng() * (poolD - 2);
-    k.makeBox(g, 0.4 + k.rng() * 0.4, 0.4, 0.4 + k.rng() * 0.4, sx, 0.2, sz, mRock, { cast: true });
+    const sx = -poolW / 2 + 1 + k.rng() * (poolW - 2);
+    const sz = d / 2 + 1 + k.rng() * (poolD - 2);
+    b.box('ishiMoss', sx, 0.2, sz, 0.4 + k.rng() * 0.4, 0.4, 0.4 + k.rng() * 0.4, k.rng() * Math.PI, true);
   }
 
+  b.flush();
+
   const boxes = [
-    k.addSolidBox(x - w/2 - 1, x + w/2 + 1, baseY, baseY + h + 1, z - d/2 - 1, z + d/2 + 2, 'waterfall', false),
+    addRotatedSolidBox(k, x, z, ry, -w / 2 - 1, w / 2 + 1, baseY, baseY + h + 1, -d / 2 - 1, d / 2 + 2, 'waterfall', false),
   ];
   return { object: g, boxes };
 }
 
-// Shrine (Shinto shrine complex)
 export function shrine(row, k) {
-  const { at, w = 8, d = 10, h = 6, ry = 0, name, style = 'nagare' } = row;
-  const x = at[0], z = at[1];
-  const baseY = terrainH(x, z) + 0.2;
+  const { at, w = 8, d = 10, h = 6, ry = 0, name } = row;
+  const x = at[0];
+  const z = at[1];
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z) + 0.2;
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Shinto Shrine';
   k.parent.add(g);
 
-  const mWall = k.resolveMat('shikkui');
-  const mFrame = k.resolveMat('hinoki');
-  const mFloor = k.resolveMat('woodLight');
-  const mRoof = k.resolveMat('kawara');
-  const mRoofDark = k.resolveMat('kawaraDark');
-  const mAccent = k.resolveMat('vermillion');
-  const mGold = k.resolveMat('goldLeaf');
+  const b = createBatcher(k, g);
 
   // Foundation stones
   for (let i = 0; i < 4; i++) {
     for (let j = 0; j < 5; j++) {
-      const sx = -w/2 + 0.5 + i * (w - 1) / 3;
-      const sz = -d/2 + 0.5 + j * (d - 1) / 4;
-      k.makeBox(g, 0.35, 0.25, 0.35, sx, 0.12, sz, k.resolveMat('ishi'), { cast: true });
+      const sx = -w / 2 + 0.5 + (i * (w - 1)) / 3;
+      const sz = -d / 2 + 0.5 + (j * (d - 1)) / 4;
+      b.box('ishi', sx, 0.12, sz, 0.35, 0.25, 0.35, 0, true);
     }
   }
 
-  // Raised floor
-  k.makeBox(g, w - 0.5, 0.15, d - 0.5, 0, 0.4, 0, mFloor, { recv: true, cast: true });
-  // Floor joists
+  // Raised floor & joists
+  b.box('woodLight', 0, 0.4, 0, w - 0.5, 0.15, d - 0.5, 0, true);
   for (let i = 0; i < 4; i++) {
-    const sz = -d/2 + 0.5 + i * (d - 1) / 3;
-    k.makeBox(g, w - 0.5, 0.15, 0.12, 0, 0.32, sz, k.resolveMat('sugi'), { cast: true });
+    const sz = -d / 2 + 0.5 + (i * (d - 1)) / 3;
+    b.box('sugi', 0, 0.32, sz, w - 0.5, 0.15, 0.12, 0, true);
   }
 
-  // Main posts
-  for (const sx of [-w/2 + 0.4, w/2 - 0.4]) {
-    for (const sz of [-d/2 + 0.4, d/2 - 0.4]) {
-      k.makeBox(g, 0.18, h + 0.5, 0.18, sx, (h + 0.5)/2 + 0.4, sz, mFrame, { cast: true });
+  // Main posts & beams
+  for (const sx of [-w / 2 + 0.4, w / 2 - 0.4]) {
+    for (const sz of [-d / 2 + 0.4, d / 2 - 0.4]) {
+      b.box('hinoki', sx, (h + 0.5) / 2 + 0.4, sz, 0.18, h + 0.5, 0.18, 0, true);
     }
   }
+  b.box('hinoki', 0, h + 0.5, -d / 2 + 0.5, w - 0.8, 0.2, 0.2, 0, true);
+  b.box('hinoki', 0, h + 0.5, d / 2 - 0.5, w - 0.8, 0.2, 0.2, 0, true);
+  b.box('hinoki', 0, h + 0.5, 0, 0.2, 0.2, d - 1, 0, true);
 
-  // Beams
-  k.makeBox(g, w - 0.8, 0.2, 0.2, 0, h + 0.5, -d/2 + 0.5, mFrame, { cast: true });
-  k.makeBox(g, w - 0.8, 0.2, 0.2, 0, h + 0.5, d/2 - 0.5, mFrame, { cast: true });
-  k.makeBox(g, 0.2, 0.2, d - 1, 0, h + 0.5, 0, mFrame, { cast: true });
+  // Walls (open front haiden)
+  b.box('shikkui', 0, h / 2 + 0.4, -d / 2 + 0.5, w - 0.8, h - 0.5, 0.12, 0, true);
+  b.box('shikkui', -w / 2 + 0.06, (h - 0.5) / 4 + 0.4, 0, 0.12, (h - 0.5) / 2, d - 2, 0, true);
+  b.box('shikkui', w / 2 - 0.06, (h - 0.5) / 4 + 0.4, 0, 0.12, (h - 0.5) / 2, d - 2, 0, true);
 
-  // Walls (partial - open front for haiden)
-  // Back wall
-  k.makeBox(g, w - 0.8, h - 0.5, 0.12, 0, h/2 + 0.4, -d/2 + 0.5, mWall, { cast: true });
-  // Side walls (lower half)
-  k.makeBox(g, 0.12, (h - 0.5)/2, d - 2, -w/2 + 0.06, (h - 0.5)/4 + 0.4, 0, mWall, { cast: true });
-  k.makeBox(g, 0.12, (h - 0.5)/2, d - 2, w/2 - 0.06, (h - 0.5)/4 + 0.4, 0, mWall, { cast: true });
+  // Honden (inner sanctuary) & sacred mirror
+  b.box('woodLight', 0, 0.6, -d / 2 + 1.5, w - 2, 0.2, 2, 0, true);
+  b.box('shikkui', 0, 1.35, -d / 2 + 1.5, w - 2.5, 1.5, 1.5, 0, true);
+  b.box('goldLeaf', 0, 1.35, -d / 2 + 0.72, 0.6, 0.8, 0.05, 0, false);
 
-  // Honden (inner sanctuary) - raised platform at back
-  k.makeBox(g, w - 2, 0.2, 2, 0, 0.6, -d/2 + 1.5, mFloor, { cast: true });
-  k.makeBox(g, w - 2.5, 1.5, 1.5, 0, 1.35, -d/2 + 1.5, mWall, { cast: true });
-  // Sacred mirror representation
-  k.makeBox(g, 0.6, 0.8, 0.05, 0, 1.35, -d/2 + 0.8, mGold);
-
-  // Roof (nagare-zukuri style - asymmetrical gabled)
+  // Roof & extended front hisashi
   const roofH = 2.0;
   const roofW = w + 1.0;
   const roofD = d + 1.0;
-  // Main roof slope
-  kawaraRoof(k, 0, h + 0.5, 0, roofW, roofD, roofH, 0);
-  // Extended front slope (hisashi)
-  k.makeBox(g, roofW, 0.15, roofD * 0.4, 0, h + 0.5 + roofH * 0.3, d/2 - roofD * 0.2, mRoof, { cast: true });
+  addKawaraRoof(b, 0, h + 0.5, 0, roofW, roofD, roofH, false);
+  b.box('kawara', 0, h + 0.5 + roofH * 0.3, d / 2 - roofD * 0.2, roofW, 0.15, roofD * 0.4, 0, true);
 
-  // Chigi (forked roof finials)
+  // Chigi (forked roof finials) & Katsuogi (ridge logs)
   for (const sx of [-1, 1]) {
-    k.makeBox(g, 0.1, 0.8, 0.1, sx * (roofW/2 + 0.1), h + 0.5 + roofH + 0.2, -d/2 + 0.5, mRoofDark, { cast: true, r: [0, 0, Math.PI/6 * sx] });
-    k.makeBox(g, 0.1, 0.8, 0.1, sx * (roofW/2 + 0.1), h + 0.5 + roofH + 0.2, d/2 - 0.5, mRoofDark, { cast: true, r: [0, 0, -Math.PI/6 * sx] });
+    b.instance('unitCyl6', 'kawaraDark', sx * (roofW / 2 + 0.1), h + 0.5 + roofH + 0.2, -d / 2 + 0.5, 0.1, 0.8, 0.1, 0, 0, (Math.PI / 6) * sx, true);
+    b.instance('unitCyl6', 'kawaraDark', sx * (roofW / 2 + 0.1), h + 0.5 + roofH + 0.2, d / 2 - 0.5, 0.1, 0.8, 0.1, 0, 0, (-Math.PI / 6) * sx, true);
   }
-  // Katsuogi (log ridge ornaments)
   for (let i = 0; i < 5; i++) {
-    const sx = -roofW/2 + 0.5 + i * (roofW - 1) / 4;
-    k.makeBox(g, 0.15, 0.15, roofD + 0.2, sx, h + 0.5 + roofH + 0.15, 0, mRoofDark, { cast: true });
+    const sx = -roofW / 2 + 0.5 + (i * (roofW - 1)) / 4;
+    b.box('kawaraDark', sx, h + 0.5 + roofH + 0.15, 0, 0.15, 0.15, roofD + 0.2, 0, true);
   }
 
-  // Shimenawa (sacred rope) across front
-  k.makeBox(g, w - 1, 0.08, 0.08, 0, h + 0.5 + 0.5, d/2 - 0.3, k.resolveMat('bambooDark'), { cast: true });
-  // Shide (paper zigzags)
+  // Shimenawa & shide
+  b.box('bambooDark', 0, h + 1.0, d / 2 - 0.3, w - 1, 0.08, 0.08, 0, false);
   for (let i = 0; i < 5; i++) {
-    const sx = -w/2 + 1 + i * (w - 2) / 4;
-    k.makeBox(g, 0.04, 0.3, 0.04, sx, h + 0.5 + 0.35, d/2 - 0.3, k.resolveMat('shojiPaper'), { cast: true });
+    const sx = -w / 2 + 1 + (i * (w - 2)) / 4;
+    b.box('shojiPaper', sx, h + 0.85, d / 2 - 0.3, 0.04, 0.3, 0.04, 0, false);
   }
 
-  // Torii at entrance (handled by separate prop_torii prefab, but we add a small one here)
-  // torii(k, 0, 0.1, d/2 + 1.5, 0.8, 'vermillion', 0);
-
-  // Stone lanterns at corners
-  stoneLantern(k, -w/2 + 1, 0.4, -d/2 + 1.5, 0.9, true, 'kasuga');
-  stoneLantern(k, w/2 - 1, 0.4, -d/2 + 1.5, 0.9, true, 'kasuga');
-  stoneLantern(k, -w/2 + 1, 0.4, d/2 - 1.5, 0.9, true, 'yukimi');
-  stoneLantern(k, w/2 - 1, 0.4, d/2 - 1.5, 0.9, true, 'yukimi');
+  // Corner stone lanterns (now properly local to shrine group)
+  addStoneLantern(b, -w / 2 + 1, 0.45, -d / 2 + 1.5, 0.9, true, 'kasuga');
+  addStoneLantern(b, w / 2 - 1, 0.45, -d / 2 + 1.5, 0.9, true, 'kasuga');
+  addStoneLantern(b, -w / 2 + 1, 0.45, d / 2 - 1.5, 0.9, true, 'yukimi');
+  addStoneLantern(b, w / 2 - 1, 0.45, d / 2 - 1.5, 0.9, true, 'yukimi');
 
   // Offering box (saisenbako)
-  k.makeBox(g, 0.8, 0.5, 0.6, 0, 0.25, d/2 - 1.8, k.resolveMat('wood'), { cast: true });
-  k.makeBox(g, 0.3, 0.05, 0.2, 0, 0.75, d/2 - 1.5, k.resolveMat('goldLeaf'));
+  b.box('wood', 0, 0.72, d / 2 - 1.8, 0.8, 0.5, 0.6, 0, true);
+  b.box('goldLeaf', 0, 0.98, d / 2 - 1.8, 0.3, 0.04, 0.2, 0, false);
 
+  b.flush();
+
+  // Separate solid boxes so the open haiden floor is walkable
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + h + 2.5, z - d/2, z + d/2, 'shrine', true),
+    addRotatedSolidBox(k, x, z, ry, -w / 2, w / 2, baseY, baseY + 0.48, -d / 2, d / 2, 'shrine_floor', true),
+    addRotatedSolidBox(k, x, z, ry, -w / 2, w / 2, baseY + 0.48, baseY + h + 2.5, -d / 2, -d / 2 + 2.3, 'shrine_honden', false),
+    addRotatedSolidBox(k, x, z, ry, -w / 2, -w / 2 + 0.3, baseY + 0.48, baseY + h + 0.5, -d / 2, d / 2, 'shrine_wall', false),
+    addRotatedSolidBox(k, x, z, ry, w / 2 - 0.3, w / 2, baseY + 0.48, baseY + h + 0.5, -d / 2, d / 2, 'shrine_wall', false),
   ];
   return { object: g, boxes };
 }
 
-// Tea House (Chashitsu)
 export function tea_house(row, k) {
-  const { at, w = 5, d = 6, h = 4, ry = 0, name, style = 'sukiya' } = row;
-  const x = at[0], z = at[1];
-  const baseY = terrainH(x, z) + 0.15;
+  const { at, w = 5, d = 6, h = 4, ry = 0, name } = row;
+  const x = at[0];
+  const z = at[1];
+  const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z) + 0.15;
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Tea House';
   k.parent.add(g);
 
-  const mWall = k.resolveMat('tsuchikabe');
-  const mFrame = k.resolveMat('sugi');
-  const mFloor = k.resolveMat('tatami');
-  const mBamboo = k.resolveMat('bamboo');
-  const mBambooDark = k.resolveMat('bambooDark');
-  const mRoof = k.resolveMat('kaya'); // thatch roof for tea house
-  const mStone = k.resolveMat('ishi');
+  const b = createBatcher(k, g);
 
   // Foundation
   for (let i = 0; i < 3; i++) {
     for (let j = 0; j < 4; j++) {
-      const sx = -w/2 + 0.4 + i * (w - 0.8) / 2;
-      const sz = -d/2 + 0.4 + j * (d - 0.8) / 3;
-      k.makeBox(g, 0.3, 0.2, 0.3, sx, 0.1, sz, mStone, { cast: true });
+      const sx = -w / 2 + 0.4 + (i * (w - 0.8)) / 2;
+      const sz = -d / 2 + 0.4 + (j * (d - 0.8)) / 3;
+      b.box('ishi', sx, 0.1, sz, 0.3, 0.2, 0.3, 0, true);
     }
   }
 
-  // Tatami floor (4.5 jo standard)
-  k.makeBox(g, w - 0.4, 0.08, d - 0.4, 0, 0.3, 0, mFloor, { recv: true });
-  // Tatami grid lines (visual)
-  const tatamiW = (w - 0.4) / 3, tatamiD = (d - 0.4) / 3;
+  // Tatami floor & grid lines
+  b.box('tatami', 0, 0.3, 0, w - 0.4, 0.08, d - 0.4, 0, false);
+  const tatamiW = (w - 0.4) / 3;
+  const tatamiD = (d - 0.4) / 3;
   for (let i = 1; i < 3; i++) {
-    const sx = -w/2 + 0.2 + i * tatamiW;
-    k.makeBox(g, 0.02, 0.02, d - 0.4, sx, 0.31, 0, k.resolveMat('bambooDark'));
+    const sx = -w / 2 + 0.2 + i * tatamiW;
+    b.box('bambooDark', sx, 0.345, 0, 0.02, 0.01, d - 0.4, 0, false);
   }
   for (let j = 1; j < 3; j++) {
-    const sz = -d/2 + 0.2 + j * tatamiD;
-    k.makeBox(g, w - 0.4, 0.02, 0.02, 0, 0.31, sz, k.resolveMat('bambooDark'));
+    const sz = -d / 2 + 0.2 + j * tatamiD;
+    b.box('bambooDark', 0, 0.345, sz, w - 0.4, 0.01, 0.02, 0, false);
   }
 
-  // Posts
-  for (const sx of [-w/2 + 0.3, w/2 - 0.3]) {
-    for (const sz of [-d/2 + 0.3, d/2 - 0.3]) {
-      k.makeBox(g, 0.12, h + 0.3, 0.12, sx, (h + 0.3)/2 + 0.3, sz, mFrame, { cast: true });
+  // Posts & beams
+  for (const sx of [-w / 2 + 0.3, w / 2 - 0.3]) {
+    for (const sz of [-d / 2 + 0.3, d / 2 - 0.3]) {
+      b.box('sugi', sx, (h + 0.3) / 2 + 0.3, sz, 0.12, h + 0.3, 0.12, 0, true);
     }
   }
+  b.box('sugi', 0, h + 0.3, -d / 2 + 0.4, w - 0.6, 0.15, 0.15, 0, true);
+  b.box('sugi', 0, h + 0.3, d / 2 - 0.4, w - 0.6, 0.15, 0.15, 0, true);
+  b.box('sugi', 0, h + 0.3, 0, 0.15, 0.15, d - 0.8, 0, true);
 
-  // Beams
-  k.makeBox(g, w - 0.6, 0.15, 0.15, 0, h + 0.3, -d/2 + 0.4, mFrame, { cast: true });
-  k.makeBox(g, w - 0.6, 0.15, 0.15, 0, h + 0.3, d/2 - 0.4, mFrame, { cast: true });
-  k.makeBox(g, 0.15, 0.15, d - 0.8, 0, h + 0.3, 0, mFrame, { cast: true });
-
-  // Walls - tsuchikabe (earth plaster) with bamboo lattice visible at top
-  // Back wall
-  k.makeBox(g, w - 0.6, h - 0.3, 0.1, 0, h/2 + 0.3, -d/2 + 0.4, mWall, { cast: true });
-  // Bamboo lattice upper section
+  // Back & side tsuchikabe walls + upper bamboo lattice
+  b.box('tsuchikabe', 0, h / 2 + 0.3, -d / 2 + 0.4, w - 0.6, h - 0.3, 0.1, 0, true);
   for (let i = 0; i < 5; i++) {
-    const sx = -w/2 + 0.5 + i * (w - 1) / 4;
-    k.makeBox(g, 0.03, h - 1.5, 0.03, sx, h - 0.5, -d/2 + 0.4, mBambooDark, { cast: true });
+    const sx = -w / 2 + 0.5 + (i * (w - 1)) / 4;
+    b.box('bambooDark', sx, h - 0.5, -d / 2 + 0.46, 0.03, h - 1.5, 0.03, 0, false);
   }
   for (let j = 0; j < 3; j++) {
     const sy = h - 1.2 + j * 0.4;
-    k.makeBox(g, w - 1, 0.03, 0.03, 0, sy, -d/2 + 0.4, mBambooDark, { cast: true });
+    b.box('bambooDark', 0, sy, -d / 2 + 0.46, w - 1, 0.03, 0.03, 0, false);
   }
+  b.box('tsuchikabe', -w / 2 + 0.35, h / 2 + 0.3, 0, 0.1, h - 0.3, d - 0.8, 0, true);
+  b.box('tsuchikabe', w / 2 - 0.35, h / 2 + 0.3, 0, 0.1, h - 0.3, d - 0.8, 0, true);
 
-  // Side walls (partial)
-  k.makeBox(g, 0.1, h - 0.3, d - 1.5, -w/2 + 0.35, h/2 + 0.3, 0, mWall, { cast: true });
-  k.makeBox(g, 0.1, h - 0.3, d - 1.5, w/2 - 0.35, h/2 + 0.3, 0, mWall, { cast: true });
+  // Front shoji screens flanking central nijiriguchi crawling entrance without Z-fighting
+  const doorW = 0.75;
+  const sideScreenW = Math.max(0.8, (w - 0.8 - doorW) * 0.5);
+  const screenOffsetX = (doorW + sideScreenW) * 0.5 + 0.04;
+  addShojiScreen(b, -screenOffsetX, 0.34, d / 2 - 0.25, sideScreenW, h - 0.45);
+  addShojiScreen(b, screenOffsetX, 0.34, d / 2 - 0.25, sideScreenW, h - 0.45);
 
-  // Front - shoji screens
-  shojiScreen(k, -1, 0.3, d/2 - 0.1, 1.5, h - 0.5, 0);
-  shojiScreen(k, 1, 0.3, d/2 - 0.1, 1.5, h - 0.5, 0);
-  // Nijiriguchi (crawling entrance) - small door
-  k.makeBox(g, 0.7, 0.7, 0.08, 0, 0.35, d/2 - 0.05, mFrame, { cast: true });
-  k.makeBox(g, 0.6, 0.6, 0.04, 0, 0.35, d/2 - 0.09, mWall);
+  // Nijiriguchi crawling door
+  b.box('sugi', 0, 0.34 + 0.38, d / 2 - 0.25, doorW, 0.76, 0.08, 0, true);
+  b.box('tsuchikabe', 0, 0.34 + 0.38, d / 2 - 0.25, doorW - 0.12, 0.64, 0.09, 0, false);
+  b.box('tsuchikabe', 0, 0.34 + 0.76 + (h - 1.21) * 0.5, d / 2 - 0.25, doorW, h - 1.21, 0.08, 0, true);
 
-  // Engawa (veranda) on front
-  engawa(k, 0, 0.3, d/2 - 0.8, w - 0.6, 1.2, 0);
+  // Front engawa veranda projecting outside the front wall
+  addEngawa(b, 0, 0.3, d / 2 + 0.45, w - 0.4, 1.1);
 
-  // Roof (thatched - kaya)
-  thatchRoof(k, 0, h + 0.3, 0, w + 0.5, d + 0.5, 1.8, 0);
+  // Thatched roof
+  addThatchRoof(b, 0, h + 0.3, 0.2, w + 0.6, d + 1.2, 1.8);
 
-  // Tokonoma (alcove) in back wall
-  k.makeBox(g, 1.2, 1.5, 0.15, 0, 0.75, -d/2 + 0.55, k.resolveMat('woodLight'), { cast: true });
-  // Scroll
-  k.makeBox(g, 0.6, 1.0, 0.02, 0, 0.75, -d/2 + 0.5, k.resolveMat('shojiPaper'));
-  // Flower arrangement
-  k.makeMesh(g, new k.THREE.CylinderGeometry(0.08, 0.06, 0.4, 8), k.resolveMat('bambooDark'), 0.4, 1.2, -d/2 + 0.48, { cast: true });
-  k.makeMesh(g, new k.THREE.SphereGeometry(0.12, 6, 4), k.resolveMat({ hex: 0xffb7c5, roughness: 0.8 }), 0.4, 1.4, -d/2 + 0.48, { cast: true });
+  // Tokonoma alcove, scroll & ikebana flower arrangement
+  b.box('woodLight', 0, 0.34 + 0.75, -d / 2 + 0.55, 1.2, 1.5, 0.15, 0, true);
+  b.box('shojiPaper', 0, 0.34 + 0.85, -d / 2 + 0.64, 0.6, 1.0, 0.02, 0, false);
+  b.instance('unitCyl8', 'bambooDark', 0.38, 0.34 + 0.22, -d / 2 + 0.68, 0.14, 0.4, 0.14, 0, 0, 0, false);
+  k.makeMesh(
+    g,
+    getSharedGeos(k.THREE).unitSphere,
+    k.resolveMat({ hex: 0xffb7c5, roughness: 0.8 }),
+    0.38,
+    0.34 + 0.48,
+    -d / 2 + 0.68,
+    { s: 0.12 }
+  );
 
-  // Hearth (ro) in floor
-  k.makeBox(g, 0.6, 0.1, 0.6, 0, 0.31, 0, k.resolveMat('carbon'), { cast: true });
-  k.makeBox(g, 0.4, 0.05, 0.4, 0, 0.36, 0, k.resolveMat('steelDull'));
+  // Sunken hearth (ro)
+  b.box('carbon', 0, 0.345, 0, 0.6, 0.03, 0.6, 0, false);
+  b.box('steelDull', 0, 0.365, 0, 0.4, 0.02, 0.4, 0, false);
 
-  // Stone lantern near entrance
-  stoneLantern(k, -w/2 + 1, 0.3, d/2 - 1.2, 0.7, true, 'oribe');
+  // Oribe lantern & tsukubai basin outside entrance
+  addStoneLantern(b, -w / 2 + 0.6, 0, d / 2 + 1.3, 0.7, true, 'oribe');
+  b.box('ishi', w / 2 - 0.8, 0.12, d / 2 + 1.3, 0.6, 0.25, 0.6, 0, true);
+  b.box('waterClear', w / 2 - 0.8, 0.26, d / 2 + 1.3, 0.35, 0.06, 0.35, 0, false);
+  b.box('bamboo', w / 2 - 1.1, 0.45, d / 2 + 1.3, 0.06, 0.6, 0.06, 0, true);
+  b.box('bamboo', w / 2 - 0.95, 0.75, d / 2 + 1.3, 0.3, 0.06, 0.06, 0, true);
 
-  // Tsukubai (water basin) near entrance
-  k.makeBox(g, 0.6, 0.25, 0.6, w/2 - 1.2, 0.12, d/2 - 1.5, mStone, { cast: true });
-  k.makeBox(g, 0.35, 0.1, 0.35, w/2 - 1.2, 0.37, d/2 - 1.5, k.resolveMat('waterClear'));
-  // Bamboo pipe
-  k.makeBox(g, 0.06, 0.6, 0.06, w/2 - 1.5, 0.6, d/2 - 1.5, mBamboo, { cast: true });
-  k.makeBox(g, 0.3, 0.06, 0.06, w/2 - 1.35, 0.9, d/2 - 1.5, mBamboo, { cast: true });
+  b.flush();
 
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + h + 2, z - d/2, z + d/2, 'tea_house', true),
+    addRotatedSolidBox(k, x, z, ry, -w / 2, w / 2, baseY, baseY + 0.36, -d / 2, d / 2 + 1.0, 'tea_house_floor', true),
+    addRotatedSolidBox(k, x, z, ry, -w / 2, w / 2, baseY + 0.36, baseY + h + 2, -d / 2, d / 2 - 0.2, 'tea_house', false),
   ];
   return { object: g, boxes };
 }
 
-// Prop Torii
 export function prop_torii(row, k) {
-  const { at, s = 1, ry = 0, color = 'vermillion', style = 'myojin' } = row;
-  const x = at[0], z = at[1];
+  const { at, s = 1, ry = 0, color = 'vermillion' } = row;
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = 'Torii Gate';
   k.parent.add(g);
 
-  const scale = s;
-  torii(k, 0, 0, 0, scale, color, 0);
+  const b = createBatcher(k, g);
+  addTorii(b, 0, 0, 0, s, color);
+  b.flush();
 
+  // Solid boxes only on the two pillars and top lintel so players can pass through the gate
+  const halfSpan = 1.6 * s;
+  const pillarHalf = 0.3 * s;
   const boxes = [
-    k.addSolidBox(x - 1.8 * scale, x + 1.8 * scale, baseY, baseY + 4.0 * scale, z - 0.5 * scale, z + 0.5 * scale, 'torii', false),
+    addRotatedSolidBox(k, x, z, ry, -halfSpan - pillarHalf, -halfSpan + pillarHalf, baseY, baseY + 4.0 * s, -0.4 * s, 0.4 * s, 'torii_pillar', false),
+    addRotatedSolidBox(k, x, z, ry, halfSpan - pillarHalf, halfSpan + pillarHalf, baseY, baseY + 4.0 * s, -0.4 * s, 0.4 * s, 'torii_pillar', false),
+    addRotatedSolidBox(k, x, z, ry, -2.0 * s, 2.0 * s, baseY + 2.6 * s, baseY + 4.05 * s, -0.4 * s, 0.4 * s, 'torii_lintel', false),
   ];
   return { object: g, boxes };
 }
 
-// Prop Stone Lantern
 export function prop_stone_lantern(row, k) {
   const { at, s = 1, ry = 0, lit = true, style = 'kasuga' } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = 'Stone Lantern';
   k.parent.add(g);
 
-  stoneLantern(k, 0, 0, 0, s, lit, style);
+  const b = createBatcher(k, g);
+  addStoneLantern(b, 0, 0, 0, s, lit, style);
+  b.flush();
 
   const boxes = [
-    k.addSolidBox(x - 0.4 * s, x + 0.4 * s, baseY, baseY + 2.5 * s, z - 0.4 * s, z + 0.4 * s, 'stone_lantern', false),
+    k.addSolidBox(x - 0.4 * s, x + 0.4 * s, baseY, baseY + 2.4 * s, z - 0.4 * s, z + 0.4 * s, 'stone_lantern', false),
   ];
   return { object: g, boxes };
 }
 
-// Bamboo Fence
 export function bamboo_fence(row, k) {
   const { at, w = 8, h = 1.8, ry = 0, name, style = 'takeyarai' } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Bamboo Fence';
   k.parent.add(g);
 
-  const mBamboo = k.resolveMat('bamboo');
-  const mBambooDark = k.resolveMat('bambooDark');
-  const mRope = k.resolveMat('bambooDark');
+  const b = createBatcher(k, g);
 
   if (style === 'takeyarai') {
-    // Takeyarai (bamboo palisade) - vertical split bamboo
     const postCount = Math.max(4, Math.round(w / 1.5));
+    const spanW = w / postCount;
     for (let i = 0; i <= postCount; i++) {
-      const sx = -w/2 + i * (w / postCount);
-      // Post
-      k.makeBox(g, 0.1, h + 0.3, 0.1, sx, (h + 0.3)/2, 0, mBambooDark, { cast: true });
-      // Vertical split bamboo between posts
+      const sx = -w / 2 + i * spanW;
+      b.box('bambooDark', sx, (h + 0.3) / 2, 0, 0.1, h + 0.3, 0.1, 0, true);
       if (i < postCount) {
-        const bambooCount = Math.round(w / postCount / 0.08);
-        for (let b = 0; b < bambooCount; b++) {
-          const bx = sx + (b + 0.5) * (w / postCount / bambooCount);
-          k.makeBox(g, 0.06, h, 0.04, bx, h/2, 0, mBamboo, { cast: true });
+        const slatCount = Math.max(4, Math.round(spanW / 0.08));
+        for (let sIdx = 0; sIdx < slatCount; sIdx++) {
+          const bx = sx + ((sIdx + 0.5) * spanW) / slatCount;
+          b.box('bamboo', bx, h / 2, 0, 0.06, h, 0.04, 0, true);
         }
       }
     }
-    // Horizontal binding ropes
     for (let r = 0; r < 3; r++) {
-      const ry = h * (0.2 + r * 0.3);
-      k.makeBox(g, w, 0.04, 0.04, 0, ry, 0, mRope, { cast: true });
+      const ropeY = h * (0.2 + r * 0.3);
+      b.box('bambooDark', 0, ropeY, 0, w, 0.04, 0.06, 0, false);
     }
   } else if (style === 'kenninji') {
-    // Kenninji-gaki (woven bamboo fence)
     const panelCount = Math.max(3, Math.round(w / 2));
+    const cellW = w / panelCount;
+    const panelW = cellW * 0.9;
     for (let i = 0; i < panelCount; i++) {
-      const sx = -w/2 + (i + 0.5) * (w / panelCount);
-      const panelW = w / panelCount * 0.9;
-      // Woven pattern
+      const sx = -w / 2 + (i + 0.5) * cellW;
       for (let v = 0; v < 8; v++) {
-        const vy = (v + 0.5) * (h / 8);
-        k.makeBox(g, panelW, 0.04, 0.04, sx, vy, 0, mBamboo, { cast: true });
+        const vy = ((v + 0.5) * h) / 8;
+        b.box('bamboo', sx, vy, 0, panelW, 0.04, 0.04, 0, true);
       }
       for (let v = 0; v < 6; v++) {
-        const vx = -panelW/2 + (v + 0.5) * (panelW / 6);
-        k.makeBox(g, 0.04, h, 0.04, sx + vx, h/2, 0, mBamboo, { cast: true });
+        const vx = -panelW / 2 + ((v + 0.5) * panelW) / 6;
+        b.box('bamboo', sx + vx, h / 2, 0, 0.04, h, 0.04, 0, true);
       }
-      // Frame
-      k.makeBox(g, panelW + 0.1, 0.08, 0.08, sx, 0.04, 0, mBambooDark, { cast: true });
-      k.makeBox(g, panelW + 0.1, 0.08, 0.08, sx, h, 0, mBambooDark, { cast: true });
-      k.makeBox(g, 0.08, h, 0.08, sx - panelW/2, h/2, 0, mBambooDark, { cast: true });
-      k.makeBox(g, 0.08, h, 0.08, sx + panelW/2, h/2, 0, mBambooDark, { cast: true });
+      b.box('bambooDark', sx, 0.04, 0, panelW + 0.1, 0.08, 0.08, 0, true);
+      b.box('bambooDark', sx, h, 0, panelW + 0.1, 0.08, 0.08, 0, true);
+      b.box('bambooDark', sx - panelW / 2, h / 2, 0, 0.08, h, 0.08, 0, true);
+      b.box('bambooDark', sx + panelW / 2, h / 2, 0, 0.08, h, 0.08, 0, true);
     }
   } else {
-    // Simple four-eye fence (yotsume-gaki)
+    // Yotsume-gaki (four-eye lattice fence)
     const postCount = Math.max(3, Math.round(w / 2));
     for (let i = 0; i <= postCount; i++) {
-      const sx = -w/2 + i * (w / postCount);
-      k.makeBox(g, 0.12, h + 0.4, 0.12, sx, (h + 0.4)/2, 0, mBambooDark, { cast: true });
+      const sx = -w / 2 + (i * w) / postCount;
+      b.box('bambooDark', sx, (h + 0.4) / 2, 0, 0.12, h + 0.4, 0.12, 0, true);
     }
-    // Horizontal rails
-    k.makeBox(g, w, 0.08, 0.08, 0, 0.3, 0, mBambooDark, { cast: true });
-    k.makeBox(g, w, 0.08, 0.08, 0, h/2, 0, mBambooDark, { cast: true });
-    k.makeBox(g, w, 0.08, 0.08, 0, h - 0.3, 0, mBambooDark, { cast: true });
-    // Vertical battens
-    const battenCount = Math.round(w / 0.15);
+    b.box('bambooDark', 0, 0.3, 0, w, 0.08, 0.08, 0, true);
+    b.box('bambooDark', 0, h / 2, 0, w, 0.08, 0.08, 0, true);
+    b.box('bambooDark', 0, h - 0.3, 0, w, 0.08, 0.08, 0, true);
+
+    const battenCount = Math.max(4, Math.round(w / 0.15));
     for (let i = 0; i < battenCount; i++) {
-      const sx = -w/2 + (i + 0.5) * (w / battenCount);
-      k.makeBox(g, 0.04, h - 0.6, 0.04, sx, h/2, 0, mBamboo, { cast: true });
+      const sx = -w / 2 + ((i + 0.5) * w) / battenCount;
+      b.box('bamboo', sx, h / 2, 0, 0.04, h - 0.6, 0.04, 0, true);
     }
   }
 
+  b.flush();
+
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + h + 0.2, z - 0.2, z + 0.2, 'bamboo_fence', true),
+    addRotatedSolidBox(k, x, z, ry, -w / 2, w / 2, baseY, baseY + h + 0.2, -0.2, 0.2, 'bamboo_fence', true),
   ];
   return { object: g, boxes };
 }
 
-// Prop Tsukubai (Water Basin)
 export function prop_tsukubai(row, k) {
-  const { at, s = 1, ry = 0, style = 'standard' } = row;
-  const x = at[0], z = at[1];
+  const { at, s = 1, ry = 0 } = row;
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = 'Tsukubai';
   k.parent.add(g);
 
-  const scale = s;
-  const mStone = k.resolveMat('ishi');
-  const mMoss = k.resolveMat('moss');
-  const mWater = k.resolveMat('waterClear');
-  const mBamboo = k.resolveMat('bamboo');
-  const mBambooDark = k.resolveMat('bambooDark');
+  const b = createBatcher(k, g);
 
-  // Basin stone
-  k.makeBox(g, 0.8 * scale, 0.3 * scale, 0.8 * scale, 0, 0.15 * scale, 0, mStone, { cast: true });
-  k.makeBox(g, 0.5 * scale, 0.15 * scale, 0.5 * scale, 0, 0.4 * scale, 0, mWater);
-  // Moss on basin
+  // Basin & water
+  b.box('ishi', 0, 0.15 * s, 0, 0.8 * s, 0.3 * s, 0.8 * s, 0, true);
+  b.box('waterClear', 0, 0.32 * s, 0, 0.5 * s, 0.06 * s, 0.5 * s, 0, false);
   if (k.rng() > 0.5) {
-    k.makeBox(g, 0.4 * scale, 0.03 * scale, 0.4 * scale, 0, 0.45 * scale, 0, mMoss);
+    b.box('moss', 0, 0.355 * s, 0, 0.4 * s, 0.02 * s, 0.4 * s, 0, false);
   }
 
-  // Front stepping stone (mae-ishi)
-  k.makeBox(g, 0.5 * scale, 0.1 * scale, 0.4 * scale, 0, 0.05 * scale, 0.9 * scale, mStone, { cast: true, recv: true });
-  // Side stones (yoko-ishi)
-  k.makeBox(g, 0.4 * scale, 0.1 * scale, 0.3 * scale, -0.8 * scale, 0.05 * scale, 0.3 * scale, mStone, { cast: true, recv: true });
-  k.makeBox(g, 0.4 * scale, 0.1 * scale, 0.3 * scale, 0.8 * scale, 0.05 * scale, 0.3 * scale, mStone, { cast: true, recv: true });
-  // Back stone (ushiro-ishi)
-  k.makeBox(g, 0.5 * scale, 0.1 * scale, 0.4 * scale, 0, 0.05 * scale, -0.9 * scale, mStone, { cast: true, recv: true });
+  // Surrounding stones (mae-ishi, yoko-ishi, ushiro-ishi)
+  b.box('ishi', 0, 0.05 * s, 0.9 * s, 0.5 * s, 0.1 * s, 0.4 * s, 0, true);
+  b.box('ishi', -0.8 * s, 0.05 * s, 0.3 * s, 0.4 * s, 0.1 * s, 0.3 * s, 0, true);
+  b.box('ishi', 0.8 * s, 0.05 * s, 0.3 * s, 0.4 * s, 0.1 * s, 0.3 * s, 0, true);
+  b.box('ishi', 0, 0.05 * s, -0.9 * s, 0.5 * s, 0.1 * s, 0.4 * s, 0, true);
 
-  // Bamboo pipe (kakei)
-  k.makeBox(g, 0.06 * scale, 0.8 * scale, 0.06 * scale, -0.5 * scale, 0.6 * scale, -0.3 * scale, mBamboo, { cast: true });
-  k.makeBox(g, 0.3 * scale, 0.06 * scale, 0.06 * scale, -0.35 * scale, 1.0 * scale, -0.3 * scale, mBamboo, { cast: true });
-  // Water spout
-  k.makeBox(g, 0.04 * scale, 0.04 * scale, 0.2 * scale, -0.35 * scale, 1.0 * scale, -0.3 * scale, mBambooDark, { cast: true });
+  // Kakei bamboo pipe & hishaku ladle
+  b.box('bamboo', -0.5 * s, 0.5 * s, -0.3 * s, 0.06 * s, 0.8 * s, 0.06 * s, 0, true);
+  b.box('bamboo', -0.35 * s, 0.9 * s, -0.3 * s, 0.3 * s, 0.06 * s, 0.06 * s, 0, true);
+  b.box('bambooDark', -0.35 * s, 0.9 * s, -0.22 * s, 0.04 * s, 0.04 * s, 0.2 * s, 0, false);
 
-  // Bamboo ladle (hishaku) resting on basin
-  k.makeBox(g, 0.04 * scale, 0.04 * scale, 0.4 * scale, 0.3 * scale, 0.45 * scale, 0.1 * scale, mBamboo, { cast: true, r: [0, 0, -0.3] });
-  k.makeMesh(g, new k.THREE.SphereGeometry(0.08 * scale, 6, 4), mBamboo, 0.3 * scale, 0.45 * scale, 0.3 * scale, { cast: true });
+  b.box('bamboo', 0.25 * s, 0.36 * s, 0.1 * s, 0.04 * s, 0.04 * s, 0.45 * s, 0.2, false);
+  b.instance('unitCyl8', 'bamboo', 0.29 * s, 0.38 * s, 0.3 * s, 0.12 * s, 0.08 * s, 0.12 * s, 0, 0, 0, false);
 
-  // Stone lantern behind (toro-ishi)
-  stoneLantern(k, 0, 0, -1.5 * scale, 0.7 * scale, true, 'yukimi');
+  // Stone lantern behind basin (toro-ishi)
+  addStoneLantern(b, 0, 0, -1.5 * s, 0.7 * s, true, 'yukimi');
+
+  b.flush();
 
   const boxes = [
-    k.addSolidBox(x - 0.6 * scale, x + 0.6 * scale, baseY, baseY + 1.2 * scale, z - 1.2 * scale, z + 1.0 * scale, 'tsukubai', false),
+    addRotatedSolidBox(k, x, z, ry, -1.0 * s, 1.0 * s, baseY, baseY + 1.2 * s, -1.9 * s, 1.15 * s, 'tsukubai', false),
   ];
   return { object: g, boxes };
 }
 
-// Prop Shishi-odoshi (Deer Scarer)
 export function prop_shishi_odoshi(row, k) {
   const { at, s = 1, ry = 0 } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = 'Shishi-odoshi';
   k.parent.add(g);
 
-  const scale = s;
-  const mBamboo = k.resolveMat('bamboo');
-  const mBambooDark = k.resolveMat('bambooDark');
-  const mStone = k.resolveMat('ishi');
-  const mWater = k.resolveMat('waterClear');
+  const b = createBatcher(k, g);
+  const armL = 1.2 * s;
 
-  // Post
-  k.makeBox(g, 0.1 * scale, 1.5 * scale, 0.1 * scale, 0, 0.75 * scale, 0, mBambooDark, { cast: true });
-  // Pivot arm
-  const armL = 1.2 * scale;
-  k.makeBox(g, 0.08 * scale, 0.08 * scale, armL, 0, 1.0 * scale, armL/2, mBamboo, { cast: true, r: [0, 0, -0.1] });
-  // Water scoop at end
-  k.makeMesh(g, new k.THREE.CylinderGeometry(0.12 * scale, 0.08 * scale, 0.3 * scale, 8), mBamboo, 0, 1.0 * scale, armL + 0.15 * scale, { cast: true, r: [Math.PI/2, 0, 0] });
-  // Counterweight
-  k.makeBox(g, 0.15 * scale, 0.15 * scale, 0.15 * scale, 0, 1.0 * scale, -0.3 * scale, mStone, { cast: true });
-  // Water supply pipe
-  k.makeBox(g, 0.05 * scale, 0.8 * scale, 0.05 * scale, -0.4 * scale, 0.6 * scale, -0.2 * scale, mBambooDark, { cast: true });
-  k.makeBox(g, 0.3 * scale, 0.05 * scale, 0.05 * scale, -0.25 * scale, 1.0 * scale, -0.2 * scale, mBambooDark, { cast: true });
-  // Receiving stone basin
-  k.makeBox(g, 0.5 * scale, 0.2 * scale, 0.5 * scale, 0, 0.1 * scale, armL + 0.3 * scale, mStone, { cast: true });
-  k.makeBox(g, 0.3 * scale, 0.1 * scale, 0.3 * scale, 0, 0.3 * scale, armL + 0.3 * scale, mWater);
-  // Resting stone (where arm hits)
-  k.makeBox(g, 0.2 * scale, 0.15 * scale, 0.2 * scale, 0, 0.1 * scale, armL + 0.1 * scale, mStone, { cast: true });
+  b.box('bambooDark', 0, 0.75 * s, 0, 0.1 * s, 1.5 * s, 0.1 * s, 0, true);
+  b.segment('unitCyl8', 'bamboo', 0, 1.05 * s, -0.3 * s, 0, 0.92 * s, armL, 0.045 * s, true);
+  b.instance('unitCyl8', 'bamboo', 0, 0.92 * s, armL + 0.1 * s, 0.2 * s, 0.3 * s, 0.2 * s, Math.PI / 2 - 0.1, 0, 0, true);
+  b.box('ishi', 0, 1.05 * s, -0.3 * s, 0.15 * s, 0.15 * s, 0.15 * s, 0, true);
+  b.box('bambooDark', -0.4 * s, 0.6 * s, -0.2 * s, 0.05 * s, 0.8 * s, 0.05 * s, 0, true);
+  b.box('bambooDark', -0.25 * s, 1.0 * s, -0.2 * s, 0.3 * s, 0.05 * s, 0.05 * s, 0, true);
+  b.box('ishi', 0, 0.1 * s, armL + 0.3 * s, 0.5 * s, 0.2 * s, 0.5 * s, 0, true);
+  b.box('waterClear', 0, 0.22 * s, armL + 0.3 * s, 0.3 * s, 0.05 * s, 0.3 * s, 0, false);
+  b.box('ishi', 0, 0.08 * s, armL - 0.1 * s, 0.2 * s, 0.15 * s, 0.2 * s, 0, true);
+
+  b.flush();
 
   const boxes = [
-    k.addSolidBox(x - 0.5 * scale, x + 0.5 * scale, baseY, baseY + 1.5 * scale, z - 0.5 * scale, z + 1.5 * scale, 'shishi_odoshi', false),
+    addRotatedSolidBox(k, x, z, ry, -0.5 * s, 0.5 * s, baseY, baseY + 1.5 * s, -0.5 * s, 1.8 * s, 'shishi_odoshi', false),
   ];
   return { object: g, boxes };
 }
 
-// Bamboo Forest (large grove)
 export function bamboo_forest(row, k) {
   const { at, w = 30, d = 30, ry = 0, name, density = 1 } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = name || 'Bamboo Forest';
   k.parent.add(g);
 
-  const mBamboo = k.resolveMat('bamboo');
-  const mBambooDark = k.resolveMat('bambooDark');
-  const mBambooYoung = k.resolveMat('bambooYoung');
-  const mLeaf = k.resolveMat('bambooLeaf');
-  const mLeafDark = k.resolveMat('bambooLeafDark');
-  const mMoss = k.resolveMat('moss');
-  const mFern = k.resolveMat('fern');
-  const mGravel = k.resolveMat('gravel');
+  const b = createBatcher(k, g);
 
   // Ground cover
-  k.makeBox(g, w, 0.05, d, 0, 0.02, 0, mGravel, { recv: true });
+  b.box('gravel', 0, 0.02, 0, w, 0.05, d, 0, false);
 
-  // Bamboo clusters using batching for performance
+  // Instanced bamboo grove
   const clusterCount = Math.round(20 * density);
-  const batcher = k.makeBoxBatcher(mBamboo);
-  const batcherDark = k.makeBoxBatcher(mBambooDark);
-  const batcherYoung = k.makeBoxBatcher(mBambooYoung);
-  const leafBatcher = k.makeBoxBatcher(mLeaf);
-  const leafDarkBatcher = k.makeBoxBatcher(mLeafDark);
-
   for (let c = 0; c < clusterCount; c++) {
     const cx = (k.rng() - 0.5) * w * 0.9;
     const cz = (k.rng() - 0.5) * d * 0.9;
     const culmCount = 4 + Math.floor(k.rng() * 5);
-    const variant = k.rng() > 0.85 ? 'dark' : (k.rng() > 0.95 ? 'young' : 'normal');
-    const mat = variant === 'dark' ? mBambooDark : (variant === 'young' ? mBambooYoung : mBamboo);
-    const leafMat = variant === 'dark' ? mLeafDark : mLeaf;
-    const batcherToUse = variant === 'dark' ? batcherDark : (variant === 'young' ? batcherYoung : batcher);
-    const leafBatcherToUse = variant === 'dark' ? leafDarkBatcher : leafBatcher;
+    const roll = k.rng();
+    const variant = roll > 0.85 ? 'dark' : roll > 0.78 ? 'young' : 'normal';
 
     for (let i = 0; i < culmCount; i++) {
       const angle = (i / culmCount) * Math.PI * 2 + k.rng() * 0.4;
@@ -1002,161 +1015,75 @@ export function bamboo_forest(row, k) {
       const bx = cx + Math.cos(angle) * offset;
       const bz = cz + Math.sin(angle) * offset;
       const h = 6 + k.rng() * 5;
-      const thickness = 0.07 + k.rng() * 0.03;
-
-      // Culm segments
-      const segments = Math.floor(h / 0.5);
-      for (let seg = 0; seg < segments; seg++) {
-        const segY = (seg / segments) * h;
-        const segH = h / segments;
-        const taper = 1 - seg / segments * 0.12;
-        batcherToUse.add(bx, segY + segH/2, bz, thickness * taper, segH, thickness * taper, 0);
-        if (seg < segments - 1 && seg % 3 === 0) {
-          // Node ring
-          batcherDark.add(bx, (seg + 1) * segH, bz, thickness * taper * 1.3, 0.04, thickness * taper * 1.3, 0);
-        }
-      }
-
-      // Branches with leaves
-      const branchCount = 2 + Math.floor(k.rng() * 3);
-      for (let b = 0; b < branchCount; b++) {
-        const by = h * (0.35 + k.rng() * 0.45);
-        const blen = 0.6 + k.rng() * 1.0;
-        const ba = k.rng() * Math.PI * 2;
-        const bp = -0.3 - k.rng() * 0.4;
-        batcherToUse.add(
-          bx + Math.cos(ba) * blen/2, by, bz + Math.sin(ba) * blen/2,
-          0.03, blen, 0.03, ba
-        );
-        // Leaf cluster at branch end
-        leafBatcherToUse.add(
-          bx + Math.cos(ba) * blen, by, bz + Math.sin(ba) * blen,
-          0.6, 0.6, 0.6, 0
-        );
-      }
-
-      // Top foliage
-      leafBatcherToUse.add(bx, h + 0.5, bz, 1.0, 1.0, 1.0, 0);
+      const radius = 0.04 + k.rng() * 0.015;
+      addBambooCulm(b, k, bx, 0, bz, h, radius, variant);
     }
   }
 
-  // Flush all batches
-  batcher.flush(g, { cast: true });
-  batcherDark.flush(g, { cast: true });
-  batcherYoung.flush(g, { cast: true });
-  leafBatcher.flush(g, { cast: true });
-  leafDarkBatcher.flush(g, { cast: true });
+  // Instanced ground ferns & batched moss patches
+  addGroundFerns(b, k, Math.round(30 * density), 0, 0, 1.0, w * 0.95, d * 0.95);
 
-  // Ground foliage - ferns and moss
-  const fernCount = Math.round(30 * density);
-  for (let i = 0; i < fernCount; i++) {
-    const fx = (k.rng() - 0.5) * w * 0.95;
-    const fz = (k.rng() - 0.5) * d * 0.95;
-    const fh = 0.3 + k.rng() * 0.4;
-    k.makeMesh(g, new k.THREE.ConeGeometry(0.4, fh, 6), mFern, fx, fh/2, fz, { cast: true, r: [-Math.PI/2, 0, 0] });
-  }
-
-  // Moss patches
   const mossCount = Math.round(15 * density);
   for (let i = 0; i < mossCount; i++) {
     const mx = (k.rng() - 0.5) * w * 0.9;
     const mz = (k.rng() - 0.5) * d * 0.9;
-    const mw = 0.5 + k.rng() * 1.0;
-    const md = 0.5 + k.rng() * 1.0;
-    k.makeBox(g, mw, 0.03, md, mx, 0.03, mz, mMoss);
+    b.box('moss', mx, 0.045, mz, 0.5 + k.rng() * 1.0, 0.02, 0.5 + k.rng() * 1.0, k.rng() * Math.PI, false);
   }
 
-  // Stone lanterns scattered
+  // Scattered stone lanterns
   for (let i = 0; i < Math.round(3 * density); i++) {
     const lx = (k.rng() - 0.5) * w * 0.8;
     const lz = (k.rng() - 0.5) * d * 0.8;
-    stoneLantern(k, lx, 0.1, lz, 0.7 + k.rng() * 0.3, true, k.rng() > 0.5 ? 'kasuga' : 'yukimi');
+    addStoneLantern(b, lx, 0.05, lz, 0.7 + k.rng() * 0.3, true, k.rng() > 0.5 ? 'kasuga' : 'yukimi');
   }
 
-  // Small shrine in clearing
+  // Optional small hokora shrine in clearing
   if (density > 0.8 && k.rng() > 0.7) {
     const sx = (k.rng() - 0.5) * w * 0.3;
     const sz = (k.rng() - 0.5) * d * 0.3;
-    // Mini hokora
-    k.makeBox(g, 1.2, 1.5, 1.2, sx, 0.75, sz, k.resolveMat('shikkui'), { cast: true });
-    kawaraRoof(k, sx, 1.5, sz, 1.5, 1.5, 0.8, 0);
-    stoneLantern(k, sx - 0.8, 0.1, sz, 0.6, true, 'oribe');
-    stoneLantern(k, sx + 0.8, 0.1, sz, 0.6, true, 'oribe');
+    b.box('shikkui', sx, 0.75, sz, 1.2, 1.5, 1.2, 0, true);
+    addKawaraRoof(b, sx, 1.5, sz, 1.5, 1.5, 0.8, false);
+    addStoneLantern(b, sx - 0.9, 0.05, sz, 0.6, true, 'oribe');
+    addStoneLantern(b, sx + 0.9, 0.05, sz, 0.6, true, 'oribe');
   }
 
+  b.flush();
+
   const boxes = [
-    k.addSolidBox(x - w/2, x + w/2, baseY, baseY + 0.5, z - d/2, z + d/2, 'bamboo_forest', false),
+    addRotatedSolidBox(k, x, z, ry, -w / 2, w / 2, baseY, baseY + 0.5, -d / 2, d / 2, 'bamboo_forest', false),
   ];
   return { object: g, boxes };
 }
 
-// Bamboo Cluster (smaller group)
 export function bamboo_cluster(row, k) {
   const { at, s = 1, ry = 0, count = 5 } = row;
-  const x = at[0], z = at[1];
+  const x = at[0];
+  const z = at[1];
   const baseY = row.baseY !== undefined ? row.baseY : terrainH(x, z);
+
   const g = new k.THREE.Group();
   g.position.set(x, baseY, z);
   g.rotation.y = ry;
   g.userData.studioName = 'Bamboo Cluster';
   k.parent.add(g);
 
-  const scale = s;
-  const mBamboo = k.resolveMat('bamboo');
-  const mBambooDark = k.resolveMat('bambooDark');
-  const mLeaf = k.resolveMat('bambooLeaf');
-  const mLeafDark = k.resolveMat('bambooLeafDark');
-  const mFern = k.resolveMat('fern');
-
+  const b = createBatcher(k, g);
   const culmCount = Math.max(3, Math.round(count));
-  
+
   for (let i = 0; i < culmCount; i++) {
     const angle = (i / culmCount) * Math.PI * 2 + k.rng() * 0.3;
-    const offset = 0.3 * scale + k.rng() * 0.2 * scale;
-    const cx = Math.cos(angle) * offset;
-    const cz = Math.sin(angle) * offset;
-    const h = (5 + k.rng() * 4) * scale;
+    const offset = (0.3 + k.rng() * 0.2) * s;
+    const h = (5 + k.rng() * 4) * s;
     const variant = k.rng() > 0.8 ? 'dark' : 'normal';
-    const mat = k.resolveMat(variant === 'dark' ? 'bambooDark' : 'bamboo');
-    const leafMat = k.resolveMat(variant === 'dark' ? 'bambooLeafDark' : 'bambooLeaf');
-    const thickness = (0.07 + k.rng() * 0.03) * scale;
-
-    // Culm with nodes
-    const segments = Math.floor(h / 0.5);
-    for (let seg = 0; seg < segments; seg++) {
-      const segY = (seg / segments) * h;
-      const segH = h / segments;
-      const taper = 1 - seg / segments * 0.15;
-      k.makeBox(g, thickness * taper, segH, thickness * taper, cx, segY + segH/2, cz, mat, { cast: true });
-      if (seg < segments - 1) {
-        k.makeBox(g, thickness * taper * 1.3, 0.04, thickness * taper * 1.3, cx, (seg + 1) * segH, cz, mBambooDark, { cast: true });
-      }
-    }
-
-    // Branches
-    const branchCount = 2 + Math.floor(k.rng() * 3);
-    for (let b = 0; b < branchCount; b++) {
-      const by = h * (0.35 + k.rng() * 0.45);
-      const blen = (0.6 + k.rng() * 1.0) * scale;
-      const ba = k.rng() * Math.PI * 2;
-      const bp = -0.3 - k.rng() * 0.4;
-      k.makeBox(g, 0.03 * scale, blen, 0.03 * scale, cx + Math.cos(ba) * blen/2, by, cz + Math.sin(ba) * blen/2, mat, { cast: true, ry: ba, rz: bp });
-      k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.5 * scale, 1), leafMat, cx + Math.cos(ba) * blen, by, cz + Math.sin(ba) * blen, { cast: true });
-    }
-
-    // Top foliage
-    k.makeMesh(g, new k.THREE.IcosahedronGeometry(0.9 * scale, 1), leafMat, cx, h + 0.5 * scale, cz, { cast: true });
+    const radius = (0.04 + k.rng() * 0.015) * s;
+    addBambooCulm(b, k, Math.cos(angle) * offset, 0, Math.sin(angle) * offset, h, radius, variant);
   }
 
-  // Ground ferns
-  for (let i = 0; i < 4; i++) {
-    const a = k.rng() * Math.PI * 2;
-    const r = 0.6 * scale + k.rng() * 0.5 * scale;
-    k.makeMesh(g, new k.THREE.ConeGeometry(0.3 * scale, 0.4 * scale, 6), mFern, Math.cos(a) * r, 0.2 * scale, Math.sin(a) * r, { cast: true, r: [-Math.PI/2, 0, 0] });
-  }
+  addGroundFerns(b, k, 4, 0.5 * s, 1.1 * s, s);
+  b.flush();
 
   const boxes = [
-    k.addSolidBox(x - 1.0 * scale, x + 1.0 * scale, baseY, baseY + 2.5 * scale, z - 1.0 * scale, z + 1.0 * scale, 'bamboo_cluster', false),
+    k.addSolidBox(x - 1.0 * s, x + 1.0 * s, baseY, baseY + 2.5 * s, z - 1.0 * s, z + 1.0 * s, 'bamboo_cluster', false),
   ];
   return { object: g, boxes };
 }
