@@ -1773,4 +1773,4 @@ export function initUI() {
   };
 }
 
-Object.assign(hooks, { updateHUD, cycleRightWeapon, setScreen, openInventoryModal, closeInventoryModal, renderInventoryModal, closeSettingsModal, openMapModal, closeMapModal, triggerHitmarker, showWeaponWheel, hideWeaponWheel });
+Object.assign(hooks, { updateHUD, cycleRightWeapon, setScreen, openInventoryModal, closeInventoryModal, renderInventoryModal, closeSettingsModal, openMapModal, closeMapModal, triggerHitmarker, showWeaponWheel, hideWeaponWheel, triggerCinematicRespawn });
