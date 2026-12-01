@@ -1709,6 +1709,12 @@ export function initUI() {
     document.getElementById('save-file-input').click();
   };
 
+  document.getElementById('btn-pause-respawn').onclick = () => {
+    sfx.uiClick();
+    setScreen('playing');
+    triggerCinematicRespawn();
+  };
+
   document.getElementById('btn-pause-exit').onclick = () => {
     sfx.uiClick();
     if (gameState.inCar) exitCurrentCar(true);

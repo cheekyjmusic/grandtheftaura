@@ -510,35 +510,161 @@ export function applyPlayerDamage(amount, sourceLabel) {
   hooks.updateHUD();
 }
 
-export function triggerMeteorLanding() {
-  meteorDrop.active = true;
-  meteorDrop.timer = 0;
-  meteorDrop.x = -12;
-  meteorDrop.y = 148;
-  meteorDrop.z = -18;
-  meteorDrop.vx = 0;
-  meteorDrop.vy = -34;
-  meteorDrop.vz = 0;
-  meteorDrop.cameraShake = 0;
-  if (meteorDrop.craterMesh) { disposeMeteorMesh(meteorDrop.craterMesh); meteorDrop.craterMesh = null; }
-  if (meteorDrop.shockwaveMesh) { disposeMeteorMesh(meteorDrop.shockwaveMesh); meteorDrop.shockwaveMesh = null; }
+let cinematicRespawnActive = false;
+let cinematicRespawnPhase = 0;
+let cinematicRespawnTimer = 0;
+let cinematicRespawnStartY = 0;
+let cinematicRespawnStartYaw = 0;
+let cinematicRespawnStartPitch = 0;
+
+export function triggerCinematicRespawn() {
+  if (cinematicRespawnActive) return;
+  cinematicRespawnActive = true;
+  cinematicRespawnPhase = 0;
+  cinematicRespawnTimer = 0;
+  cinematicRespawnStartY = player.y;
+  cinematicRespawnStartYaw = player.yaw;
+  cinematicRespawnStartPitch = player.pitch;
+  
+  // Exit vehicle if in one
+  if (gameState.inCar) exitCurrentCar(true);
+  
+  // Stop any current actions
+  player.attackTimer = 0;
+  player.mantle.active = false;
+  player.slideTimer = 0;
+  player.airSlideReady = false;
+  player.crouching = false;
+  player.coyote = 0;
   clearLegBreak();
-  player.x = meteorDrop.x;
-  player.y = meteorDrop.y;
-  player.z = meteorDrop.z;
-  player.vy = 0;
-  player.yaw = 0.0;
-  player.pitch = -0.68;
-  gameState.isAiming = false;
+  clearSwimPosture();
+  
+  // Disable input
   inputState.isPrimaryFireHeld = false;
-  meteorGroup.visible = true;
-  meteorGroup.position.set(player.x, player.y, player.z);
-  meteorReticle.visible = true;
-  document.getElementById('meteor-aim-banner').style.display = 'block';
+  gameState.isAiming = false;
+  
+  // Hide UI
+  document.getElementById('hud').style.display = 'none';
+  document.getElementById('pause-menu').style.display = 'none';
+  hideWeaponWheel();
+  
+  // Start cinematic: heart attack collapse
+  sfx.hit();
+  flashEdge('rgba(239, 68, 68, 0.8)');
+  pushFeed('CARDIAC EVENT DETECTED — INITIATING ORBITAL RESPAWN', 'border-l-rose-500');
+  
+  // Force third person for cinematic
+  gameState.thirdPerson = 1;
   fpRoot.visible = false;
-  tpRig.visible = false;
-  sfx.meteorDive();
-  pushFeed('AIM YOUR METEOR WITH MOUSE OR WASD!', 'border-l-amber-400');
+  tpRig.visible = true;
+}
+
+function updateCinematicRespawn(dt, elapsed) {
+  if (!cinematicRespawnActive) return;
+  
+  cinematicRespawnTimer += dt;
+  
+  // Phase 0: Heart attack collapse (0-2.5s)
+  if (cinematicRespawnPhase === 0) {
+    const t = Math.min(1, cinematicRespawnTimer / 2.5);
+    const ease = t * t * (3 - 2 * t);
+    
+    // Collapse animation
+    tpHip.rotation.x = -1.57 * ease;
+    tpHip.position.y = 0.90 - 0.64 * ease;
+    tpTorso.rotation.x = -0.8 * ease;
+    tpHead.rotation.x = 0.5 * ease;
+    tpArmL.rotation.set(-0.5 * ease, 0, -0.3 * ease);
+    tpArmR.rotation.set(-0.5 * ease, 0, 0.3 * ease);
+    tpElbowL.rotation.x = 1.2 * ease;
+    tpElbowR.rotation.x = 1.2 * ease;
+    tpLegL.rotation.x = 0.8 * ease;
+    tpLegR.rotation.x = 0.8 * ease;
+    tpKneeL.rotation.x = 1.0 * ease;
+    tpKneeR.rotation.x = 1.0 * ease;
+    
+    // Camera zoom out and desaturate
+    const zoomFactor = 1 + ease * 3;
+    const camDist = 3.65 * zoomFactor;
+    const camX = player.x + Math.sin(player.yaw) * Math.cos(player.pitch) * camDist;
+    const camY = player.y + 1.56 + camDist * 0.5 * ease;
+    const camZ = player.z + Math.cos(player.yaw) * Math.cos(player.pitch) * camDist;
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(player.x, player.y + 0.5, player.z);
+    
+    // Black and white effect via fog
+    if (ease > 0.3) {
+      const bwFactor = (ease - 0.3) / 0.7;
+      scene.fog.color.setRGB(0.5, 0.5, 0.5);
+      scene.fog.density = 0.01 + bwFactor * 0.02;
+    }
+    
+    if (t >= 1) {
+      cinematicRespawnPhase = 1;
+      cinematicRespawnTimer = 0;
+      // Screen flash white
+      flashEdge('rgba(255, 255, 255, 1)');
+      sfx.meteorDive();
+    }
+  }
+  // Phase 1: White flash hold / transition (2.5-3.5s)
+  else if (cinematicRespawnPhase === 1) {
+    const t = Math.min(1, cinematicRespawnTimer / 1.0);
+    const flashIntensity = 1 - t;
+    flashEdge(`rgba(255, 255, 255, ${flashIntensity})`);
+    
+    // Camera continues to pull back
+    const zoomFactor = 4 + t * 6;
+    const camDist = 3.65 * zoomFactor;
+    const camX = player.x + Math.sin(player.yaw) * Math.cos(player.pitch) * camDist;
+    const camY = player.y + 1.56 + camDist * 0.8;
+    const camZ = player.z + Math.cos(player.yaw) * Math.cos(player.pitch) * camDist;
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(player.x, player.y + 0.5, player.z);
+    
+    if (t >= 1) {
+      cinematicRespawnPhase = 2;
+      cinematicRespawnTimer = 0;
+      // Trigger meteor landing sequence
+      triggerMeteorLanding();
+      // Restore color
+      scene.fog.color.set(0x87ceeb);
+      scene.fog.density = 0.0015;
+    }
+  }
+  // Phase 2: Meteor descent (handled by triggerMeteorLanding)
+  else if (cinematicRespawnPhase === 2) {
+    // Wait for meteor to land
+    if (!meteorDrop.active) {
+      cinematicRespawnPhase = 3;
+      cinematicRespawnTimer = 0;
+    }
+  }
+  // Phase 3: Post-landing recovery (3.5s+)
+  else if (cinematicRespawnPhase === 3) {
+    const t = Math.min(1, cinematicRespawnTimer / 2.0);
+    
+    // Restore camera
+    const targetFov = 72;
+    if (Math.abs(camera.fov - targetFov) > 0.1) {
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
+      camera.updateProjectionMatrix();
+    }
+    
+    // Restore player state
+    gameState.hp = gameState.maxHp;
+    gameState.stamina = 100;
+    gameState.cash = Math.max(0, gameState.cash - 50);
+    
+    if (t >= 1) {
+      cinematicRespawnActive = false;
+      cinematicRespawnPhase = 0;
+      cinematicRespawnTimer = 0;
+      document.getElementById('hud').style.display = 'block';
+      pushFeed('REVIVED VIA ORBITAL METEOR DROP (-$50 MEDICAL FEE)', 'border-l-emerald-400');
+      hooks.updateHUD();
+    }
+  }
 }
 
 let _promptT = 0;
@@ -840,6 +966,16 @@ export function stepSimulation(dt, elapsed) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
     camera.updateProjectionMatrix();
   }
+  // Update cinematic respawn if active
+  if (cinematicRespawnActive) {
+    updateCinematicRespawn(dt, elapsed);
+    // Still need to update some things during cinematic
+    stepParticles(dt);
+    updateZoneAndPrompts();
+    hooks.updateHUD();
+    return;
+  }
+
   if (gameState.inCar) {
     wasSwimming = false;
     fpRoot.visible = false;
