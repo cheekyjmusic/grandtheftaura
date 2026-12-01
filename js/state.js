@@ -96,6 +96,7 @@ export const gameState = {
   speedBoostTimer: 0,
   cash: 150,
   hotdogAmmo: MAX_HOTDOG_AMMO,
+  grenadeAmmo: 0,
   rightWeapons: ['fists', 'bat'],
   activeRightWeapon: 'fists',
   leftHotbar: [

@@ -385,6 +385,10 @@ export class SoundEngine {
     this.tone(175, 265, 0.11, 'triangle', 0.13);
     setTimeout(() => this.tone(255, 345, 0.12, 'sine', 0.1), 85);
   }
+
+  throw() {
+    this.tone(180, 120, 0.08, 'triangle', 0.12);
+  }
   elevatorDing() {
     this.tone(880, 880, 0.18, 'sine', 0.1);
     setTimeout(() => this.tone(1174, 1174, 0.28, 'sine', 0.09), 140);
