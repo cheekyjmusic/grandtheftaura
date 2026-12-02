@@ -49,43 +49,43 @@
             inset: 0;
             z-index: 30;
             display: flex;
-            align-items: center;
+            align-items: stretch;
             justify-content: space-between;
             gap: 40px;
-            padding: 6px 6vw;
+            padding: 0;
             background: linear-gradient(90deg, rgba(2, 6, 23, 0.35), rgba(2, 6, 23, 0.15));
         }
 
             .menu-shell .menu-title {
-                flex: 1 1 50%;
+                flex: 1 1 55%;
                 display: flex;
                 align-items: center;
-                justify-content: center;
+                justify-content: flex-start;
+                padding-left: 6vw;
                 min-width: 0;
             }
 
                 .menu-shell .menu-title img {
                     width: 100%;
-                    max-width: 640px;
+                    max-width: 680px;
                     height: auto;
                     object-fit: contain;
                 }
 
             .menu-shell .menu-panel {
                 position: relative;
-                flex: 0 1 460px;
-                min-height: 440px;
-                max-height: 86vh;
-                padding: 34px 38px;
+                flex: 0 0 40%;
+                height: 100%;
+                padding: 48px 44px;
                 display: flex;
                 flex-direction: column;
                 justify-content: center;
-                gap: 18px;
+                gap: 30px;
                 background: rgba(12, 16, 28, 0.42);
                 backdrop-filter: blur(18px) saturate(150%);
                 -webkit-backdrop-filter: blur(18px) saturate(150%);
-                border: 1px solid rgba(100, 180, 255, 0.18);
-                border-top: 2px solid rgba(245, 158, 11, 0.72);
+                border: none;
+                border-left: 1px solid rgba(150, 200, 255, 0.28);
                 box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
             }
 
@@ -93,29 +93,31 @@
         .menu-line {
             background: none;
             border: none;
-            padding: 6px 0;
+            padding: 12px 0;
             text-align: left;
             font-family: 'Archivo Narrow', sans-serif;
-            font-weight: 700;
-            letter-spacing: 0.09em;
+            font-weight: 600;
+            letter-spacing: 0.12em;
             text-transform: uppercase;
             font-size: 22px;
-            color: #e8f0ff;
+            color: #eaf3ff;
             text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
             cursor: pointer;
-            transition: color .14s ease, transform .14s ease;
+            transition: color .14s ease, transform .14s ease, text-shadow .14s ease;
         }
 
             .menu-line:hover {
-                color: #f59e0b;
-                transform: translateX(4px);
+                color: #bfe0ff;
+                transform: translateX(6px);
+                text-shadow: 0 0 16px rgba(150, 200, 255, 0.65);
             }
 
             .menu-line:disabled,
             .menu-shell.is-loading .menu-line {
-                color: #64748b;
+                color: #5b6b82;
                 cursor: default;
                 transform: none;
+                text-shadow: none;
                 pointer-events: none;
             }
 
@@ -151,17 +153,36 @@
             }
 
                 .menu-overlay .menu-close:hover {
-                    color: #f59e0b;
+                    color: #bfe0ff;
                 }
 
         /* Loading bar overlay on the right panel */
         #start-menu-loading {
             position: absolute;
-            left: 38px;
-            right: 38px;
-            bottom: 26px;
+            left: 44px;
+            right: 44px;
+            bottom: 34px;
             text-align: center;
             pointer-events: none;
+        }
+
+        .glass-load-track {
+            height: 10px;
+            border-radius: 999px;
+            overflow: hidden;
+            background: rgba(12, 16, 28, 0.42);
+            backdrop-filter: blur(14px) saturate(150%);
+            -webkit-backdrop-filter: blur(14px) saturate(150%);
+            border: 1px solid rgba(150, 200, 255, 0.28);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 4px 20px rgba(0, 0, 0, 0.45);
+        }
+
+        .glass-load-fill {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, rgba(120, 180, 255, 0.85), rgba(200, 230, 255, 0.95));
+            box-shadow: 0 0 14px rgba(150, 200, 255, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+            transition: width .25s ease;
         }
 
         @media (max-width: 760px) {
@@ -291,11 +312,6 @@
                         <span class="text-[9px] font-tactical uppercase text-slate-400 leading-none">SECTOR</span>
                         <span id="hud-zone" class="text-xs font-bold uppercase tracking-wider text-white mt-0.5">CENTRAL PLAZA</span>
                     </div>
-                    <div class="h-6 w-px bg-white/15"></div>
-                    <div class="glass-panel-glossy flex flex-col p-2">
-                        <span class="text-[9px] font-tactical uppercase text-slate-400 leading-none">POV [V]</span>
-                        <span id="hud-pov" class="text-xs font-bold uppercase tracking-wider text-sky-400 mt-0.5">1ST PERSON</span>
-                    </div>
                 </div>
             </div>
 
@@ -342,21 +358,21 @@
             <!-- Health & Stamina Bars under Minimap -->
             <div class="mt-3 w-[178px] flex flex-col gap-2">
                 <div id="hud-hp-card" class="glass-panel-glossy px-3 py-2 flex flex-col justify-between">
-                    <div class="flex items-baseline justify-between gap-2">
-                        <span class="text-[9px] font-tactical font-bold uppercase tracking-wider text-emerald-400 leading-none">HEALTH</span>
+                    <div class="flex items-center justify-between gap-2">
+                        <svg class="w-4 h-4 text-rose-400" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.9-9.5-9.2C1.1 8.4 2.6 5 6 5c2.1 0 3.4 1.2 4 2.3C10.6 6.2 11.9 5 14 5c3.4 0 4.9 3.4 3.5 6.8C19.5 16.1 12 21 12 21z"/></svg>
                         <span id="hud-hp-val" class="font-display text-sm font-bold text-white leading-none">100</span>
                     </div>
-                    <div class="glass-panel-glossy w-full h-2.5 bg-slate-950 border border-white/20 overflow-hidden mt-1.5 p-0.5">
+                    <div class="glass-panel-glossy w-full h-5 bg-slate-950 border border-white/20 overflow-hidden mt-1.5 p-0.5">
                         <div id="hud-hp-bar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 100%;"></div>
                     </div>
                 </div>
 
                 <div id="hud-stam-card" class="glass-panel-glossy px-3 py-2 flex flex-col justify-between">
-                    <div class="flex items-baseline justify-between gap-2">
-                        <span class="text-[9px] font-tactical font-bold uppercase tracking-wider text-sky-400 leading-none">STAMINA</span>
+                    <div class="flex items-center justify-between gap-2">
+                        <svg class="w-4 h-4 text-sky-300" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>
                         <span id="hud-stam-val" class="font-display text-sm font-bold text-sky-300 leading-none">100%</span>
                     </div>
-                    <div class="glass-panel-glossy w-full h-2.5 bg-slate-950 border border-white/20 overflow-hidden mt-1.5 p-0.5">
+                    <div class="glass-panel-glossy w-full h-5 bg-slate-950 border border-white/20 overflow-hidden mt-1.5 p-0.5">
                         <div id="hud-stam-bar" class="h-full bg-sky-400 transition-all duration-100" style="width: 100%;"></div>
                     </div>
                 </div>
@@ -533,7 +549,7 @@
                 <button id="btn-start-play" class="menu-line" disabled>SINGLEPLAYER</button>
                 <button id="btn-open-mp-panel" class="menu-line" disabled>MULTIPLAYER</button>
                 <button id="btn-start-settings" class="menu-line" disabled>SETTINGS</button>
-                <button id="btn-start-import" class="menu-line" disabled>IMPORT SAVE (.JSON)</button>
+                <button id="btn-start-import" class="menu-line" disabled>IMPORT SAVE</button>
             </div>
 
             <!-- Settings sub-panel (slides into the right panel) -->
@@ -545,7 +561,7 @@
                 <div class="glass-panel-glossy p-4 flex flex-col gap-2">
                     <div class="flex justify-between items-center">
                         <label for="start-setting-sens" class="font-tactical text-sm font-bold uppercase text-slate-200">MOUSE SENSITIVITY</label>
-                        <span id="start-setting-sens-val" class="font-display text-sm text-amber-400">1.00x</span>
+                        <span id="start-setting-sens-val" class="font-display text-sm text-sky-300">1.00x</span>
                     </div>
                     <input id="start-setting-sens" type="range" min="0.2" max="3.0" step="0.05" value="1.0" class="pro-slider w-full" />
                 </div>
@@ -568,7 +584,7 @@
             <div id="start-mp-panel" class="menu-overlay" style="display: none;">
                 <div class="menu-overlay-head">
                     <div>
-                        <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">MULTIPLAYER LOBBY</div>
+                        <div class="text-[10px] font-tactical uppercase text-sky-300 font-bold">MULTIPLAYER LOBBY</div>
                         <div class="font-display text-lg uppercase text-white">SUNNYVALE ONLINE</div>
                     </div>
                     <button id="btn-start-mp-close" class="menu-close" aria-label="Close multiplayer">&times;</button>
@@ -590,7 +606,7 @@
                 <div id="mp-lobby-connected" class="hidden glass-panel-glossy flex flex-col gap-3 flex-1 p-4">
                     <div class="flex items-center justify-between border-b border-white/15 pb-2">
                         <div class="text-[10px] font-tactical uppercase text-slate-400">ROOM</div>
-                        <div id="mp-lobby-room-code" class="font-display text-lg tracking-[0.35em] text-amber-300">----</div>
+                        <div id="mp-lobby-room-code" class="font-display text-lg tracking-[0.35em] text-sky-200">----</div>
                     </div>
                     <div class="text-[10px] font-tactical uppercase text-slate-400">CONNECTED PLAYERS</div>
                     <div id="mp-lobby-players" class="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1 scrollbar-hide"></div>
@@ -603,8 +619,8 @@
 
             <!-- Loading bar overlay on the right panel -->
             <div id="start-menu-loading" class="pointer-events-none">
-                <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-amber-300 mb-2">Preparing game</div>
-                <div class="h-1.5 overflow-hidden bg-white/10"><div id="loading-progress" class="h-full bg-amber-400" style="width:0%"></div></div>
+                <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-sky-200 mb-2">Preparing game</div>
+                <div class="glass-load-track"><div id="loading-progress" class="glass-load-fill" style="width:0%"></div></div>
                 <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
             </div>
         </div>
@@ -617,14 +633,14 @@
 
         <div class="menu-panel">
             <div class="flex items-center justify-between">
-                <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">SIMULATION PAUSED</div>
+                <div class="text-[10px] font-tactical uppercase text-sky-300 font-bold">SIMULATION PAUSED</div>
                 <span id="pause-key-hint" class="text-xs font-tactical text-slate-400">[TAB]</span>
             </div>
             <button id="btn-pause-resume" class="menu-line">RESUME GAME</button>
             <button id="btn-pause-settings" class="menu-line">SETTINGS</button>
-            <button id="btn-pause-save" class="menu-line">SAVE GAME (.JSON)</button>
-            <button id="btn-pause-import" class="menu-line">IMPORT SAVE (.JSON)</button>
-            <button id="btn-pause-respawn" class="menu-line">RESPAWN (HEART ATTACK)</button>
+            <button id="btn-pause-save" class="menu-line">SAVE GAME</button>
+            <button id="btn-pause-import" class="menu-line">IMPORT SAVE</button>
+            <button id="btn-pause-respawn" class="menu-line">RESPAWN</button>
             <button id="btn-pause-exit" class="menu-line">EXIT TO MAIN MENU</button>
         </div>
     </div>

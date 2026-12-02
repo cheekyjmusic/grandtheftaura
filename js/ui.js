@@ -311,7 +311,7 @@ export function updateHUD(force) {
   const stamBar = getEl('hud-stam-bar');
   if (hpBar) {
     setWidth(hpBar, `${hpPct.toFixed(1)}%`);
-    const col = hpPct > 50 ? '#10b981' : hpPct > 25 ? '#f59e0b' : '#ef4444';
+    const col = hpPct > 50 ? '#10b981' : hpPct > 25 ? '#38bdf8' : '#ef4444';
     if (hpBar.__col !== col) { hpBar.__col = col; hpBar.style.backgroundColor = col; }
   }
   if (stamBar) {
