@@ -438,19 +438,6 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
     }
   });
 
-  // Add a localized crumpled scrape/dent plate right at the impact spot
-  if (clampedSev >= 0.28 && (v.dentPatchCount || 0) < 14) {
-    const { geo, mat } = getDentPatchAssets();
-    const patch = new THREE.Mesh(geo, mat);
-    patch.userData._isDentPatch = true;
-    patch.position.copy(_defLocalHit).addScaledVector(_defLocalDir, 0.04 * scale);
-    patch.lookAt(patch.position.clone().add(_defLocalDir));
-    patch.rotateZ((Math.random() - 0.5) * 1.4);
-    const ps = (0.65 + clampedSev * 0.75) * scale;
-    patch.scale.set(ps, ps * (0.7 + Math.random() * 0.5), 1);
-    v.chassis.add(patch);
-    v.dentPatchCount = (v.dentPatchCount || 0) + 1;
-  }
 }
 
 export function igniteVehicle(v, shortFuse = false) {

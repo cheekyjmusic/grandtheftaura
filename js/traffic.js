@@ -241,7 +241,11 @@ export function buildCityTraffic() {
 
   // Parked cars outside the residential houses (static, not part of the flow)
   const parkedColors = [0x1e293b, 0x7f1d1d, 0x1e3a8a, 0x065f46, 0x78350f];
-  const parkSpecial = new Set(['0,0', '0,-96', '-48,-48', '48,48']);
+  const parkSpecial = new Set([
+    '0,0', '0,-96', '-48,-48', '48,48', '0,-48', '48,-48', '0,48',
+    '-48,-96', '48,-96', '-96,-96', '96,-96',
+    '0,-144', '-48,-144', '48,-144', '-96,-144', '96,-144'
+  ]);
   const parkBlocks = [];
   for (const bx of [-96, -48, 0, 48, 96]) {
     for (let bz = -192; bz >= -528; bz -= 48) {
