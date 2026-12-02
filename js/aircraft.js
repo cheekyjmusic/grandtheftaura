@@ -36,6 +36,7 @@ const AIRCRAFT_SPECS = {
     camHeight: 5.0,
     cockpitOffset: [0, 1.1, 2.8],
     halfSpan: 2.5,
+    halfLength: 7,
     halfHeight: 1.3,
     boardRadius: 7,
     hasWeapons: true,
@@ -61,6 +62,7 @@ const AIRCRAFT_SPECS = {
     camHeight: 7.5,
     cockpitOffset: [0, 2.05, 9.6],
     halfSpan: 5.2,
+    halfLength: 16,
     halfHeight: 2.2,
     boardRadius: 10.5,
     hasWeapons: false,
@@ -264,6 +266,16 @@ function clearJetKeys() {
 }
 
 function groundHeight(x, z) {
+  // The bunker hangar, apron and taxiway are flat geometry built at AIRFIELD.y,
+  // but the Aura Hills heightfield overlaps this footprint. Carve the pad out
+  // first and feather the edges; otherwise hillsH() rises across the hangar exit
+  // corridor and the jet collides with an invisible terrain slope on the way out.
+  if (x <= -150 && x >= -412 && z >= -128 && z <= -84) {
+    const edge = Math.min(x + 412, -150 - x, z + 128, -84 - z);
+    if (edge > 8) return AIRFIELD.y;
+    const t = Math.max(0, edge) / 8;
+    return AIRFIELD.y * t + hillsH(x, z) * (1 - t);
+  }
   if (x < -196 && x > -560 && z > -172 && z < 172) return hillsH(x, z);
   if (z < -170 && z > -590 && x > -138 && x < 370) return Math.max(0.18, terrainH(x, z));
   if (x >= 368 && x <= 533 && z >= -180 && z <= 240) return 1.5;
@@ -1230,6 +1242,7 @@ export function endJetFlight() {
   jetState.flying = false;
   stopEngineAudio();
   clearJetKeys();
+  gunTimerInternal = 0;
   hooks.syncMobileControls(true);
   const hud = hudEls.root || document.getElementById('jet-hud'); if (hud) hud.style.display = 'none';
   const crosshair = hudEls.crosshair || document.getElementById('crosshair'); if (crosshair) crosshair.style.display = '';
@@ -1790,9 +1803,16 @@ function jetUpdate(dt) {
     jetState.warning = 'PULL UP (MOVE MOUSE DOWN)';
   }
 
+  // Oriented collision extents: project the aircraft's length and span onto the
+  // world axes so the hitbox matches the jet's heading instead of a fixed
+  // half-span square (which mis-reported collisions whenever the jet was yawed).
+  _vForward.copy(Z_FORWARD).applyQuaternion(jetState.q);
+  _vLeft.copy(X_LEFT).applyQuaternion(jetState.q);
+  const exX = Math.abs(_vForward.x) * sp.halfLength + Math.abs(_vLeft.x) * sp.halfSpan;
+  const exZ = Math.abs(_vForward.z) * sp.halfLength + Math.abs(_vLeft.z) * sp.halfSpan;
   for (const b of worldBoxes) {
     if ((b.type && b.type !== 'solid') || b.solid === false) continue;
-    if (b.maxY - b.minY < 2.2 || jetState.pos.x + sp.halfSpan < b.minX || jetState.pos.x - sp.halfSpan > b.maxX || jetState.pos.z + sp.halfSpan < b.minZ || jetState.pos.z - sp.halfSpan > b.maxZ || jetState.pos.y + sp.halfHeight < b.minY || jetState.pos.y - (sp.gearHeight - 0.5) > b.maxY) continue;
+    if (b.maxY - b.minY < 2.2 || jetState.pos.x + exX < b.minX || jetState.pos.x - exX > b.maxX || jetState.pos.z + exZ < b.minZ || jetState.pos.z - exZ > b.maxZ || jetState.pos.y + sp.halfHeight < b.minY || jetState.pos.y - (sp.gearHeight - 0.5) > b.maxY) continue;
     if (jetState.ground && jetState.speed < 24) {
       jetState.pos.set(px, py, pz);
       jetState.speed *= 0.2;
