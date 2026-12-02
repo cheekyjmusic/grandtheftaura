@@ -138,10 +138,9 @@ export const WATER = [
 const PI = Math.PI;
 export const ROADS = [
   { id: 'rd/sv_grid', prefab: 'road_grid', at: [0, 0], top: 0.08, thick: 0.08, solid: false,
-    ns: { at: [-120, -72, -24, 24, 72, 120], w: 12, d: 252, c: -48 },
-    ew: { at: [-168, -120, -72, -24, 24, 72], w: 12, d: 252, c: 0 },
-    dash: { span: 122, step: 6, y: 0.05 },
-    cross: { y: 0.052, off: 7.3 } },
+    surface: 'concrete', color: 0x9aa0a6, map: ['#9ca3af', '#6b7280'],
+    ns: { at: [-120, -24, 72], w: 11, d: 252, c: -48 },
+    ew: { at: [-120, -24, 72], w: 11, d: 252, c: 0 } },
 
   { id: 'rd/i88', prefab: 'freeway_i88', at: [0, 0], towerTop: 48, towerZ: [248, 332],
     gantries: [
@@ -249,10 +248,11 @@ export const DISTRICTS = [
   { id: 'sunnyvale',
     blocks: {
       xs: [-96, -48, 0, 48, 96], zs: [-144, -96, -48, 0, 48],
+      widthRule: 'bx<=-96 ? 30 : bx>=96 ? 40 : (bz<=-96 ? 34 : 37)',
       layers: [
-        { w: 36.3, h: 0.16, d: 36.3, y: 0.16, surface: 'concrete', color: 0x94a3b8, repeat: [16, 1] },
-        { w: 36, h: 0.18, d: 36, y: 0.18, surface: 'concrete', color: 0xcbd5e1, repeat: [12, 12] },
-        { w: 30.4, h: 0.20, d: 30.4, y: 0.20, rule: 'bz<=-72 ? plaza : lawn', repeat: [14, 14] }
+        { w: 'bw+0.3', h: 0.16, d: 36.3, y: 0.16, surface: 'concrete', color: 0x94a3b8, repeat: [16, 1] },
+        { w: 'bw', h: 0.18, d: 36, y: 0.18, surface: 'concrete', color: 0xcbd5e1, repeat: [12, 12] },
+        { w: 'bw-5.6', h: 0.20, d: 30.4, y: 0.20, rule: 'bz<=-72 ? plaza : lawn', repeat: [14, 14] }
       ]
     },
     detail: { lamps: { dx: 1.2, dz: 16.8 } } },        
@@ -462,9 +462,9 @@ export const PLACEMENTS = [
       [3.2, 2.2, 6.4, 47.4, 3.58, 47, 0xd97706],
       [3.2, 2.3, 6.4, 37.5, 1.33, 45, 0x0d9488]],
     catwalk: { w: 5.2, d: 1.8, at: [40.8, 45], y: 2.48 } },
-  walk('sv/house_oakwood', [-7.5, 42.0], 9.8, 8.6, 0xfef3c7, 0xb91c1c, 'OAKWOOD RESIDENCE'),
-  walk('sv/house_cedar', [-41.5, -5.5], 9.8, 8.6, 0xdbeafe, 0x1e40af, 'CEDAR COTTAGE'),
-  walk('sv/house_sage', [42.5, -5.5], 9.8, 8.6, 0xdcfce7, 0x166534, 'SAGE VILLA'),
+  walk('sv/house_oakwood', [-7.5, 42.0], 12.4, 10.2, 0xfef3c7, 0xb91c1c, 'OAKWOOD RESIDENCE'),
+  walk('sv/house_cedar', [-41.5, -5.5], 12.4, 10.2, 0xdbeafe, 0x1e40af, 'CEDAR COTTAGE'),
+  walk('sv/house_sage', [42.5, -5.5], 12.4, 10.2, 0xdcfce7, 0x166534, 'SAGE VILLA'),
   sub('sv/house_01', [7.5, 53.0], 0xfed7aa, 0x9a3412, PI),
   sub('sv/house_02', [-54.0, 8.0], 0xfce7f3, 0x831843, PI / 2),
   sub('sv/house_03', [54.0, 8.0], 0xfef08a, 0x854d0e, -PI / 2),
