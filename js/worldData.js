@@ -139,8 +139,12 @@ const PI = Math.PI;
 export const ROADS = [
   { id: 'rd/sv_grid', prefab: 'road_grid', at: [0, 0], top: 0.08, thick: 0.08, solid: false,
     surface: 'concrete', color: 0x9aa0a6, map: ['#9ca3af', '#6b7280'],
-    ns: { at: [-120, -24, 72], w: 11, d: 252, c: -48 },
-    ew: { at: [-120, -24, 72], w: 11, d: 252, c: 0 } },
+    ns: { at: [-120, -72, -24, 24, 72, 120], w: 11, d: 252, c: -48 },
+    ew: { at: [-168, -120, -72, -24, 24, 72], w: 11, d: 252, c: 0 } },
+
+  { id: 'rd/sv_cull', prefab: 'road_run', at: [-168, 96], w: 11, d: 64,
+    top: 0.08, thick: 0.08, solid: false, map: ['#9ca3af', '#6b7280'],
+    bulb: { r: 8.4 }, name: 'Enclave cul-de-sac' },
 
   { id: 'rd/i88', prefab: 'freeway_i88', at: [0, 0], towerTop: 48, towerZ: [248, 332],
     gantries: [
@@ -248,7 +252,7 @@ export const DISTRICTS = [
   { id: 'sunnyvale',
     blocks: {
       xs: [-96, -48, 0, 48, 96], zs: [-144, -96, -48, 0, 48],
-      widthRule: 'bx<=-96 ? 30 : bx>=96 ? 40 : (bz<=-96 ? 34 : 37)',
+      widthRule: 'bx<=-96 ? 32 : bx>=96 ? 42 : (bz<=-96 ? 34 : 37)',
       layers: [
         { w: 'bw+0.3', h: 0.16, d: 36.3, y: 0.16, surface: 'concrete', color: 0x94a3b8, repeat: [16, 1] },
         { w: 'bw', h: 0.18, d: 36, y: 0.18, surface: 'concrete', color: 0xcbd5e1, repeat: [12, 12] },

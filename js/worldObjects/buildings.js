@@ -76,89 +76,120 @@ export function buildWalkInHouse(o) {
 }
 
 export function buildSuburbanHouseBase(o) {
-  const w = o.w ?? 10.8, d = o.d ?? 9.4, h = o.h ?? 4.2;
-  const { x, z } = o, rotY = o.rotY || 0, y = 0.18, t = 0.28;
-  const wm = wallMat(o.wallColor ?? 0xfed7aa, 3, 2);
-  const rm = M(o.roofColor ?? 0x9a3412, { texType: 'shingles', repeatX: 4, repeatY: 4, bumpScale: 0.02 });
+  const w = o.w ?? 13.5, d = o.d ?? 11.5, h = o.h ?? 6.4;
+  const { x, z } = o, rotY = o.rotY || 0, y = 0.18, t = 0.3;
+  const wm = wallMat(o.wallColor ?? 0xf5f5f4, 3, 2);
+  const roofHex = o.roofColor ?? 0x6b7280;
+  const rm = M(roofHex, { texType: 'shingles', repeatX: 6, repeatY: 6, bumpScale: 0.015 });
+  const trim = M(0xfafaf9, { roughness: 0.6 });
+  const glass = M(0x93c5fd, { metalness: 0.9, roughness: 0.06, opacity: 0.3, transparent: true });
+  const wood = M(0x57534e, { texType: 'wood', repeatX: 2, repeatY: 1, roughness: 0.5 });
 
   const g = new THREE.Group();
   g.position.set(x, y, z);
   g.rotation.y = rotY;
-  g.userData.studioName = 'Suburban house';
+  g.userData.studioName = 'Hillside residence';
   worldRoot.add(g);
 
-  makeBox(g, w - 0.2, 0.08, d - 0.2, 0, 0.04, 0, M(0x92400e, { texType: 'wood' }));
-  makeBox(g, w, h, t, 0, h / 2, -d / 2 + t / 2, wm, { cast: true });
+  // Raised foundation + driveway apron
+  makeBox(g, w - 0.2, 0.14, d - 0.2, 0, 0.07, 0, M(0xd6d3d1, { texType: 'concrete', repeatX: 6, repeatY: 6 }));
+  makeBox(g, w, h, t, 0, h / 2, -d / 2 + t / 2, wm, { cast: true, recv: true });
+
+  // Recessed floor band between storeys
+  makeBox(g, w + 0.1, 0.22, d + 0.1, 0, h * 0.52, 0, trim, { cast: true });
 
   const front = new THREE.Group();
   front.position.set(0, 0, d / 2 - t / 2);
   for (const s of [-1, 1]) {
     const fw = new THREE.Group();
-    fw.position.x = s * w * 0.28;
-    wallWithWindow(fw, w * 0.38, h, t, 1.45, 1.25, 1.9, wm);
+    fw.position.x = s * w * 0.3;
+    wallWithWindow(fw, w * 0.34, h, t, 1.6, 1.35, h * 0.55, wm);
+    // upper-storey ribbon window with slim frame
+    makeBox(fw, w * 0.32, 1.35, 0.08, 0, h * 0.72, t / 2 + 0.02, glass);
+    makeBox(fw, w * 0.34, 0.1, 0.16, 0, h * 0.72 + 0.72, t / 2 + 0.02, trim);
     front.add(fw);
   }
-  makeBox(front, w * 0.24, h, t, 0, h / 2, 0, wm);
-  makeBox(front, 1.2, 2.2, 0.14, 0, 1.1, 0.1, M(0x78350f, { texType: 'wood' }));
+  makeBox(front, w * 0.2, h, t, 0, h / 2, 0, wm);
+  makeBox(front, 1.3, 2.4, 0.14, 0, 1.2, 0.1, wood);
+  front.add(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.5), trim));
   g.add(front);
 
   for (const s of [-1, 1]) {
     const sw = new THREE.Group();
     sw.position.set(s * (w / 2 - t / 2), 0, 0);
     sw.rotation.y = -s * Math.PI / 2;
-    wallWithWindow(sw, d - t * 2, h, t, 1.5, 1.25, 1.9, wm);
+    wallWithWindow(sw, d - t * 2, h, t, 1.7, 1.35, h * 0.55, wm);
     g.add(sw);
   }
-  makeBox(g, 1.4, 0.65, 1.0, -1.6, 0.4, 1.2, M(0x78350f, { texType: 'wood' }));
-  makeBox(g, 2.2, 0.72, 0.9, 1.6, 0.42, 0.8, M(0x334155, { texType: 'fabric' }));
 
-  gableRoof(g, w, d, h, 2.2, 0.55, rm);
-  makeBox(g, 3.4, 0.24, 1.8, 0, 2.25, d / 2 + 0.85,
-    M(o.roofColor ?? 0x9a3412, { texType: 'shingles', repeatX: 2, repeatY: 1 }), { cast: true });
+  // Low-pitch hip roof with deep eaves
+  const roofH = 1.5;
+  makeBox(g, w + 1.4, 0.3, d + 1.4, 0, h + 0.15, 0, rm, { cast: true });
+  const hip = new THREE.Mesh(new THREE.CylinderGeometry(0.2, Math.max(w, d) * 0.72, roofH, 4), rm);
+  hip.rotation.y = Math.PI / 4;
+  hip.scale.set(1, 1, d / w);
+  hip.position.set(0, h + 0.3 + roofH / 2, 0);
+  hip.castShadow = true;
+  g.add(hip);
+
+  // Two-car garage wing with flat parapet roof
+  const gw = w * 0.5, gd = d * 0.55, gh = h * 0.5;
+  const gx = -w * 0.5 - gw * 0.42, gz = d * 0.18;
+  makeBox(g, gw, gh, gd, gx, gh / 2, gz, wm, { cast: true, recv: true });
+  makeBox(g, gw + 0.3, 0.3, gd + 0.3, gx, gh + 0.15, gz, trim, { cast: true });
+  makeBox(g, gw * 0.8, gh * 0.78, 0.12, gx, gh * 0.39, gz + gd / 2 - 0.06,
+    M(0xe7e5e4, { texType: 'siding', repeatX: 3, repeatY: 1 }));
+
+  // Cantilevered balcony with glass balustrade
+  makeBox(g, w * 0.42, 0.18, 1.8, w * 0.16, h * 0.52 + 0.2, d / 2 + 0.7, trim, { cast: true });
+  makeBox(g, w * 0.42, 0.9, 0.06, w * 0.16, h * 0.52 + 0.75, d / 2 + 1.55, glass);
+
+  // Minimal landscaping: planter box + ornamental shrub
+  makeBox(g, w * 0.5, 0.5, 0.8, w * 0.12, 0.25, d / 2 + 1.0, M(0xa8a29e, { texType: 'concrete' }));
+  const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 0), M(0x166534, { roughness: 0.85 }));
+  shrub.position.set(w * 0.3, 0.75, d / 2 + 1.0);
+  shrub.castShadow = true;
+  g.add(shrub);
 
   const lod = new THREE.Group();
-  makeBox(lod, 0.85, 2.2, 0.85, w * 0.28, h + 1.4, -d * 0.15,
-    M(0x9a3412, { texType: 'brick', repeatX: 1, repeatY: 2, bumpScale: 0.02 }), { cast: true });
+  makeBox(lod, 0.9, 2.4, 0.9, w * 0.28, h + 1.5, -d * 0.15,
+    M(0xd6d3d1, { texType: 'concrete', repeatX: 1, repeatY: 2 }), { cast: true });
   g.add(lod);
   registerBuildingLod(x, z, lod);
 
   const c = Math.abs(Math.cos(rotY)), s = Math.abs(Math.sin(rotY));
   const ww = w * c + d * s, wd = w * s + d * c;
-  const boxes = [addSolidBox(x - ww / 2, x + ww / 2, y, y + h, z - wd / 2, z + wd / 2, 'house_wall', false)];
-  const ax = x + Math.sin(rotY) * (d / 2 + 0.85), az = z + Math.cos(rotY) * (d / 2 + 0.85);
-  const aw = 3.4 * c + 1.8 * s, ad = 3.4 * s + 1.8 * c;
-  boxes.push(addSolidBox(ax - aw / 2, ax + aw / 2, 2.25, 2.48, az - ad / 2, az + ad / 2, 'porch_awning', true));
-  mapRect(x, z, ww, wd, hexStr(o.wallColor ?? 0xfed7aa), '#1e293b', false);
+  const boxes = [addSolidBox(x - ww / 2, x + ww / 2, y, y + h + roofH, z - wd / 2, z + wd / 2, 'house_wall', false)];
+  const ax = x + Math.sin(rotY) * (d / 2 + 0.9), az = z + Math.cos(rotY) * (d / 2 + 0.9);
+  const aw = (w * 0.42) * c + 1.8 * s, ad = (w * 0.42) * s + 1.8 * c;
+  boxes.push(addSolidBox(ax - aw / 2, ax + aw / 2, y + h * 0.52, y + h * 0.52 + 0.2, az - ad / 2, az + ad / 2, 'balcony', true));
+  mapRect(x, z, ww, wd, hexStr(o.wallColor ?? 0xf5f5f4), '#57534e', false);
   return { object: g, boxes };
 }
 
 export function embellishHouse(o) {
-  const w = o.w ?? 10.8, d = o.d ?? 9.4;
+  const w = o.w ?? 13.5, d = o.d ?? 11.5;
   const g = new THREE.Group();
   g.position.set(o.x, 0.18, o.z);
   g.rotation.y = o.rotY || 0;
   worldRoot.add(g);
-  const wood = M(0xf1f5f9, { roughness: 0.7 }), green = M(0x14532d, { roughness: 0.8 });
+  const concrete = M(0xd6d3d1, { texType: 'concrete', repeatX: 4, repeatY: 4 });
+  const metal = M(0x44403c, { metalness: 0.7, roughness: 0.35 });
+  const green = M(0x166534, { roughness: 0.85 });
   const add = (sx, sy, sz, m, px, py, pz) => makeBox(g, sx, sy, sz, px, py, pz, m, { cast: true });
-  add(w * 0.36, 0.14, 1.4, M(0xa8a29e, { texType: 'concrete' }), 0, 0.07, d / 2 + 0.7);
-  for (const s of [-1, 1]) {
-    const wx = s * w * 0.28;
-    add(0.34, 1.25, 0.06, green, wx - 0.98, 1.9, d / 2 + 0.05);
-    add(0.34, 1.25, 0.06, green, wx + 0.98, 1.9, d / 2 + 0.05);
-    add(1.4, 0.22, 0.3, M(0x78350f, { texType: 'wood' }), wx, 1.18, d / 2 + 0.18);
-    add(1.3, 0.2, 0.24, M(0x22c55e), wx, 1.38, d / 2 + 0.18);
-    const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 0), M(0x15803d));
-    bush.position.set(s * w * 0.44, 0.4, d / 2 + 0.55);
-    bush.castShadow = true;
-    g.add(bush);
-  }
-  add(0.08, 1.0, 0.08, wood, w * 0.6, 0.5, d / 2 + 3);
-  add(0.4, 0.28, 0.25, M(0x1d4ed8), w * 0.6, 1.1, d / 2 + 3);
-  add(w + 2, 0.07, 0.07, wood, 0, 0.7, d / 2 + 4.2);
-  add(w + 2, 0.07, 0.07, wood, 0, 0.42, d / 2 + 4.2);
-  for (let fx = -w / 2 - 1; fx <= w / 2 + 1.01; fx += 0.9) {
-    if (Math.abs(fx) > 1.0) add(0.08, 0.95, 0.08, wood, fx, 0.48, d / 2 + 4.2);
-  }
+  // Driveway leading to the garage wing
+  add(w * 0.5, 0.1, d * 0.6, concrete, -w * 0.5 - w * 0.2, 0.05, d * 0.2);
+  // Low garden wall + hedge instead of picket fence
+  add(w + 1.2, 0.5, 0.4, concrete, 0, 0.25, d / 2 + 3.6);
+  add(w + 0.6, 0.6, 0.5, green, 0, 0.55, d / 2 + 3.6);
+  // Slim mailbox on a post
+  add(0.1, 1.1, 0.1, metal, w * 0.55, 0.55, d / 2 + 2.6);
+  add(0.45, 0.3, 0.3, metal, w * 0.55, 1.2, d / 2 + 2.6);
+  // Tall ornamental palm-style shrub for an LA feel
+  const shrub = new THREE.Mesh(new THREE.ConeGeometry(0.7, 2.4, 8), M(0x15803d, { roughness: 0.8 }));
+  shrub.position.set(-w * 0.42, 1.2, d / 2 + 1.4);
+  shrub.castShadow = true;
+  g.add(shrub);
   return g;
 }
 

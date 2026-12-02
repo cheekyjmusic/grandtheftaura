@@ -182,6 +182,15 @@ export function buildRoadRun(row) {
     });
   }
   for (const zz of row.zebra || []) zebraCross(zz, x, w / 2, top + 0.01);
+  if (row.bulb) {
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(row.bulb.r, row.bulb.r, thick, 32), mat);
+    cyl.position.set(x, top - thick / 2, z + d / 2 - 1.0);
+    cyl.receiveShadow = true;
+    g.add(cyl);
+    if (row.solid !== false) boxes.push(addSolidBox(x - row.bulb.r, x + row.bulb.r, top - thick, top,
+      z + d / 2 - 1.0 - row.bulb.r, z + d / 2 - 1.0 + row.bulb.r, row.tag || 'road_surface', true));
+    addKeepout(x, z + d / 2 - 1.0, row.bulb.r + 1, 'road');
+  }
   return { object: g, boxes };
 }
 
