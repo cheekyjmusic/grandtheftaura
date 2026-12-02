@@ -444,7 +444,7 @@ export function computeSupportFloor(x, z, footY, radius) {
   const base = inJungle ? 1.5 : (inNorth ? 0.18 : (inJapanIsland(x, z) ? 0.2 : (x >= 164 ? 0.02 : 0.18)));
   let highest = base + terrainHeightOffset(x, z);
 
-  if (z < -170 || x < -196 || (x >= -700 && x <= -50 && z >= 108 && z <= 320)) {
+  if (z < -585 || x < -196 || (x >= -700 && x <= -50 && z >= 108 && z <= 320)) {
     highest = Math.max(highest, terrainH(x, z));
   }
 
@@ -565,8 +565,8 @@ export function ridge(x, z, o) {
   return s;
 }
 
-export function roadC(z) { const t = -170 - z; return 116 + 64 * Math.sin(t * 0.019) + 24 * Math.sin(t * 0.052 + 1); }
-export function roadH(z) { return 0.2 + Math.min(82, (-170 - z) * 0.16); }
+export function roadC(z) { const t = -585 - z; return 116 + 64 * Math.sin(t * 0.019) + 24 * Math.sin(t * 0.052 + 1); }
+export function roadH(z) { return 0.2 + Math.min(82, (-585 - z) * 0.16); }
 
 export const AHC = { px: -480, pz: -45 };
 export const CAR_PTS = [[2.2, 0], [2.1, .9], [2.1, -.9], [0, .95], [0, -.95], [-2.1, .9], [-2.1, -.9], [-2.2, 0]];
@@ -624,9 +624,9 @@ export function alpineH(x, z) {
 export function terrainBaseH(x, z) {
   if (x < -196 && x > -560 && z > -172 && z < 172) return hillsH(x, z);
   if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return alpineH(x, z);
-  if (z > -170) return -99;
+  if (z > -585) return -99;
 
-  const t = -170 - z, env = sstep(0, 120, t);
+  const t = -585 - z, env = sstep(0, 120, t);
   const wx = x + (fbm(x * .006 + 9, z * .006) - .5) * 90;
   const wz = z + (fbm(x * .006, z * .006 + 4) - .5) * 90;
   const rise = .3 + .7 * sstep(30, 320, t);
