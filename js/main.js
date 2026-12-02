@@ -11,7 +11,7 @@ import { gameState, hooks, player, sewerLights, biomeAt } from './state.js';
 import { buildWorld } from './world.js';
 import { initGrass, updateGrass } from './grass.js';
 import { buildSewerRats, prewarmWildlife } from './npcs.js';
-import { syncEquippedMeshes, applyLevelParams } from './player.js';
+import { syncEquippedMeshes, applyLevelParams, stepSimulation, enhancePerFrame } from './player.js';
 import { initInput } from './input.js';
 import { initUI, updateHUD, renderMapCanvas, captureSatelliteSnapshot } from './ui.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
@@ -162,7 +162,7 @@ function updateEnvironment(dt) {
   envTimer += dt;
   if (envTimer < 2.5) return;
   envTimer = 0;
-  if (AT.on) return;        
+  if (AT.on) return;
   const bg = (scene.background && scene.background.isColor) ? scene.background : AT.bg;
   if (!bg || !bg.isColor) return;
   if (skyEnv) {
@@ -194,7 +194,7 @@ function animate(now) {
   lastTime = now;
   const elapsed = now * 0.001;
   hooks.syncMobileControls?.();
-  updateFoliage(dt);            
+  updateFoliage(dt);
   if (animatedWaterTex) {
     animatedWaterTex.offset.x = (elapsed * 0.08) % 1;
     animatedWaterTex.offset.y = (elapsed * 0.05) % 1;
@@ -205,6 +205,8 @@ function animate(now) {
     camera.lookAt(0, 6, -32);
     updateEnvironment(dt);
   } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
+    stepSimulation(dt, elapsed);
+    enhancePerFrame(dt, elapsed);
     updateAircraft(dt, elapsed);
     updateCityTraffic(dt);
     updateGuatemalanFestival(dt, elapsed);
@@ -299,7 +301,7 @@ async function boot() {
         new Promise((r) => { timeoutId = setTimeout(r, 2500); })
       ]).finally(() => clearTimeout(timeoutId));
     }
-  } catch (e) {          }
+  } catch (e) {}
   await initEngine();
   installDetailCull(renderer);
   configureRendererAndLighting();
