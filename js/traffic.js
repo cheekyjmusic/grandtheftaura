@@ -4,10 +4,17 @@ import { scene } from './engine.js';
 import { freeGeo } from './items.js';
 import { getPlacement } from './worldkit.js';
 import { buildNpcMeshRaw } from './npcs.js';
-import { buildSportsCar, vehicles } from './vehicles.js';
+import { buildSportsCar, buildVehicle, vehicles } from './vehicles.js';
+import { coupleTrailerToTruck } from './vehicleModels.js';
 
 const trafficCars = [];
 const ejectedDrivers = [];
+
+// Distance-based level-of-detail so a large, map-wide traffic stream stays cheap.
+// Distant cars advance along their route but skip transform/wheel work most frames.
+const TRAFFIC_LOD_DIST = 140;
+const TRAFFIC_LOD_DIST_SQ = TRAFFIC_LOD_DIST * TRAFFIC_LOD_DIST;
+const TRAFFIC_LOD_INTERVAL = 0.25;
 
 function createRoute(points) {
   const lengths = points.map((point, index) => {
@@ -177,6 +184,28 @@ function decorateShuttleBus(vehicle) {
   }
 }
 
+function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorIndex) {
+  applyRealVehicleGlass(vehicle);
+  vehicle.isTraffic = true;
+  vehicle.trafficRoute = route;
+  vehicle.trafficProgress = progress;
+  vehicle.trafficSpeed = speed;
+  vehicle.speed = speed;
+
+  const skins = [0xf1c27d, 0xb77955, 0xd99b72, 0x8d5524, 0xe0ac69];
+  const driverMesh = buildNpcMeshRaw(0x334155, 0x0f172a, null, {
+    age: 'adult',
+    id: driverId,
+    skin: skins[colorIndex % skins.length]
+  });
+  driverMesh.scale.setScalar(0.52);
+  driverMesh.position.set(-0.42, 0.08, 0.12);
+  driverMesh.userData.armL.rotation.x = -0.95;
+  driverMesh.userData.armR.rotation.x = -0.95;
+  vehicle.root.add(driverMesh);
+  vehicle.driver = { name: `${vehicle.name} DRIVER`, mesh: driverMesh, ejected: false };
+}
+
 let initialized = false;
 
 export function buildCityTraffic() {
@@ -184,33 +213,20 @@ export function buildCityTraffic() {
   initialized = true;
 
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8]];
-  [32, 272, 512, 752].forEach((progress, index) => {
+  [24, 96, 168, 240, 312, 384, 456, 528, 600, 672, 744, 816].forEach((progress, index) => {
     const point = routePoint(cityRoute, progress);
     const vehicle = buildSportsCar({
       name: `SUNNYVALE TRAFFIC ${index + 1}`,
-      bodyHex: paint[index][0], accentHex: paint[index][1],
+      bodyHex: paint[index % paint.length][0], accentHex: paint[index % paint.length][1],
       x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 0
     });
-    applyRealVehicleGlass(vehicle);
-    vehicle.isTraffic = true;
-    vehicle.trafficRoute = cityRoute;
-    vehicle.trafficProgress = progress;
-    vehicle.trafficSpeed = 6.4 + (index % 2) * 0.7;
-    vehicle.speed = vehicle.trafficSpeed;
-    const driverMesh = buildNpcMeshRaw(paint[index][0], 0x1e293b, null, {
-      age: 'adult', id: 700 + index, skin: [0xd99b72, 0xb77955, 0xf1c27d, 0x8d5524][index]
-    });
-    driverMesh.scale.setScalar(0.52);
-    driverMesh.position.set(-0.42, 0.08, 0.12);
-    driverMesh.userData.armL.rotation.x = -0.95;
-    driverMesh.userData.armR.rotation.x = -0.95;
-    vehicle.root.add(driverMesh);
-    vehicle.driver = { name: `DRIVER ${index + 1}`, mesh: driverMesh, ejected: false };
+    attachTrafficDriver(vehicle, cityRoute, progress, 6.4 + (index % 3) * 0.6, 700 + index, index);
+    vehicle.driver.name = `SUNNYVALE DRIVER ${index + 1}`;
     trafficCars.push(vehicle);
   });
 
   // Moving traffic on the southern Sunnyvale extension
-  [64, 256, 448, 640].forEach((progress, index) => {
+  [48, 160, 272, 384, 496, 608].forEach((progress, index) => {
     const point = routePoint(southRoute, progress);
     const vehicle = buildSportsCar({
       name: `SUNNYVALE SOUTH TRAFFIC ${index + 1}`,
@@ -218,21 +234,8 @@ export function buildCityTraffic() {
       accentHex: paint[(index + 2) % paint.length][1],
       x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 1
     });
-    applyRealVehicleGlass(vehicle);
-    vehicle.isTraffic = true;
-    vehicle.trafficRoute = southRoute;
-    vehicle.trafficProgress = progress;
-    vehicle.trafficSpeed = 6.1 + (index % 2) * 0.8;
-    vehicle.speed = vehicle.trafficSpeed;
-    const driverMesh = buildNpcMeshRaw(paint[(index + 2) % paint.length][0], 0x1e293b, null, {
-      age: 'adult', id: 720 + index, skin: [0xd99b72, 0xb77955, 0xf1c27d, 0x8d5524][index]
-    });
-    driverMesh.scale.setScalar(0.52);
-    driverMesh.position.set(-0.42, 0.08, 0.12);
-    driverMesh.userData.armL.rotation.x = -0.95;
-    driverMesh.userData.armR.rotation.x = -0.95;
-    vehicle.root.add(driverMesh);
-    vehicle.driver = { name: `SOUTH DRIVER ${index + 1}`, mesh: driverMesh, ejected: false };
+    attachTrafficDriver(vehicle, southRoute, progress, 6.1 + (index % 3) * 0.6, 720 + index, index + 2);
+    vehicle.driver.name = `SOUTH DRIVER ${index + 1}`;
     trafficCars.push(vehicle);
   });
 
@@ -326,6 +329,66 @@ export function buildCityTraffic() {
     trafficCars.push(vehicle);
   });
 
+  // --- Map-wide moving traffic streams ---
+  const streamColors = [[0x0ea5e9, 0xf8fafc], [0xdc2626, 0x111827], [0x16a34a, 0xf8fafc], [0xf59e0b, 0x111827]];
+
+  // Downtown Los Aura street grid stream
+  const dtRoute = createRoute([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
+  [40, 150, 260, 370, 480].forEach((progress, index) => {
+    const point = routePoint(dtRoute, progress);
+    const vehicle = buildSportsCar({
+      name: `DOWNTOWN TRAFFIC ${index + 1}`,
+      bodyHex: streamColors[index % streamColors.length][0],
+      accentHex: streamColors[index % streamColors.length][1],
+      x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 0
+    });
+    attachTrafficDriver(vehicle, dtRoute, progress, 6.8 + (index % 3) * 0.5, 760 + index, index);
+    trafficCars.push(vehicle);
+  });
+
+  // I-88 freeway stream (looping both carriageways)
+  const fwyRoute = createRoute([[-40, -560], [-40, 700], [40, 700], [40, -560]]);
+  [60, 220, 380, 540, 700, 860].forEach((progress, index) => {
+    const point = routePoint(fwyRoute, progress);
+    const vehicle = buildSportsCar({
+      name: `I-88 TRAFFIC ${index + 1}`,
+      bodyHex: streamColors[(index + 2) % streamColors.length][0],
+      accentHex: streamColors[(index + 2) % streamColors.length][1],
+      x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 1
+    });
+    attachTrafficDriver(vehicle, fwyRoute, progress, 9.5 + (index % 3), 780 + index, index + 2);
+    trafficCars.push(vehicle);
+  });
+
+  // Properly implemented 18-wheeler hauling the freeway stream
+  const semiPoint = routePoint(fwyRoute, 300);
+  const semiTruck = buildVehicle({
+    type: 'semi',
+    name: 'I-88 FREIGHT 18-WHEELER',
+    bodyHex: 0xb91c1c,
+    accentHex: 0xf8fafc,
+    x: semiPoint.x,
+    z: semiPoint.z,
+    yaw: semiPoint.yaw,
+    hasSleeper: true
+  });
+  attachTrafficDriver(semiTruck, fwyRoute, 300, 8.6, 790, 0);
+  trafficCars.push(semiTruck);
+
+  // Coupled tractor + cargo trailer parked at the LAX freight hangars
+  const parkedSemi = buildVehicle({
+    type: 'semi', name: 'LAX FREIGHT TRACTOR',
+    bodyHex: 0x1e3a8a, accentHex: 0xf8fafc, x: 470, z: 664, yaw: Math.PI
+  });
+  const parkedTrailer = buildVehicle({
+    type: 'trailer', name: 'LAX CARGO TRAILER',
+    bodyHex: 0xf8fafc, accentHex: 0xb91c1c, x: 470, z: 664, yaw: Math.PI
+  });
+  coupleTrailerToTruck(parkedSemi, parkedTrailer, 0);
+  parkedSemi.isTraffic = false;
+  parkedTrailer.isTraffic = false;
+  trafficCars.push(parkedSemi, parkedTrailer);
+
   return trafficCars;
 }
 
@@ -364,7 +427,10 @@ export function updateCityTraffic(dt) {
   const guest = hooks.mpIsGuest();
   for (const vehicle of trafficCars) {
     if (guest) {
-      vehicle.wheelSpinners.forEach((wheel) => { wheel.rotation.x += ((vehicle.speed || 0) * dt) / 0.38; });
+      const gdx = vehicle.x - player.x, gdz = vehicle.z - player.z;
+      if (gdx * gdx + gdz * gdz <= TRAFFIC_LOD_DIST_SQ) {
+        vehicle.wheelSpinners.forEach((wheel) => { wheel.rotation.x += ((vehicle.speed || 0) * dt) / 0.38; });
+      }
       continue;
     }
     if (!vehicle.isTraffic || (gameState.inCar && vehicles[gameState.activeCarIndex] === vehicle)) continue;
@@ -373,6 +439,16 @@ export function updateCityTraffic(dt) {
     if (owner && owner !== hooks.mpLocalId()) continue;
 
     const route = vehicle.trafficRoute || cityRoute;
+
+    // Cheap LOD: distant cars keep streaming but skip heavy per-frame work.
+    const ldx = vehicle.x - player.x, ldz = vehicle.z - player.z;
+    vehicle._lodAcc = (vehicle._lodAcc || 0) + dt;
+    if (ldx * ldx + ldz * ldz > TRAFFIC_LOD_DIST_SQ && vehicle._lodAcc < TRAFFIC_LOD_INTERVAL) {
+      vehicle.trafficProgress = (vehicle.trafficProgress + vehicle.trafficSpeed * dt) % route.totalLength;
+      continue;
+    }
+    vehicle._lodAcc = 0;
+
     vehicle.trafficProgress = (vehicle.trafficProgress + vehicle.trafficSpeed * dt) % route.totalLength;
     const point = routePoint(route, vehicle.trafficProgress);
     vehicle.x = point.x;

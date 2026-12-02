@@ -11,12 +11,16 @@ import {
   BUS_DEFAULT_SCALE,
   BUS_SEAT_ANCHORS,
   DEFAULT_SCALE,
+  TRUCK_DEFAULT_SCALE,
+  TRAILER_DEFAULT_SCALE,
   buildBusMesh,
   buildEntryProxyMesh,
-  buildSportsCarMesh
+  buildSemiTruckMesh,
+  buildSportsCarMesh,
+  buildTrailerMesh
 } from './vehicleModels.js';
 
-export { buildBusMesh, buildSportsCarMesh } from './vehicleModels.js';
+export { buildBusMesh, buildSportsCarMesh, buildSemiTruckMesh, buildTrailerMesh } from './vehicleModels.js';
 
 export const vehicles = [];
 
@@ -138,48 +142,58 @@ function tune(key, fallback = 1) {
 }
 
 function footprintScale(v) {
-  return (v.carScale || DEFAULT_SCALE) * (v.isTank ? 1.28 : 1);
+  return (v.carScale || DEFAULT_SCALE) * (v.isTank ? 1.28 : v.isSemiTruck ? 1.5 : v.isTrailer ? 1.6 : 1);
 }
 function wheelHalfX(v) {
   if (v.isBus) return 1.08 * (v.carScale || BUS_DEFAULT_SCALE);
+  if (v.isSemiTruck) return 1.22 * (v.carScale || TRUCK_DEFAULT_SCALE);
+  if (v.isTrailer) return 1.22 * (v.carScale || TRAILER_DEFAULT_SCALE);
   return (v.isTank ? 1.55 : 0.98) * (v.carScale || DEFAULT_SCALE);
 }
 function wheelHalfZ(v) {
   if (v.isBus) return 2.80 * (v.carScale || BUS_DEFAULT_SCALE);
+  if (v.isSemiTruck) return 3.35 * (v.carScale || TRUCK_DEFAULT_SCALE);
+  if (v.isTrailer) return 5.55 * (v.carScale || TRAILER_DEFAULT_SCALE);
   return (v.isTank ? 2.05 : 1.38) * (v.carScale || DEFAULT_SCALE);
 }
 function wheelRadius(v) { return v.wheelRadius || 0.38; }
 function chaseDistance(v) {
-  return 11.4 * (v.carScale || DEFAULT_SCALE) * (v.isBus ? 1.45 : 1);
+  return 11.4 * (v.carScale || DEFAULT_SCALE) * (v.isBus ? 1.45 : v.isSemiTruck || v.isTrailer ? 1.7 : 1);
 }
-function chaseLookHeight(v) { return v.isBus ? 1.70 : 0.95; }
+function chaseLookHeight(v) { return v.isBus ? 1.70 : (v.isSemiTruck ? 2.30 : 0.95); }
 
 function footprintLayout(v) {
   const scale = footprintScale(v);
   if (v.isBus) return { d: 2.35 * scale, r: 1.18 * scale, offsets: [1.35, 0.45, -0.45, -1.35] };
+  if (v.isSemiTruck) return { d: 3.0 * scale, r: 1.2 * scale, offsets: [1.6, 0.5, -0.6, -1.7] };
+  if (v.isTrailer) return { d: 3.4 * scale, r: 1.2 * scale, offsets: [1.8, 0.6, -0.6, -1.8] };
   return { d: 1.02 * scale, r: 0.96 * scale, offsets: [1.15, 0, -1.15] };
 }
 
 function roofTopLocal(v) {
   if (v.isBus) return 3.05;
+  if (v.isSemiTruck) return 3.60;
+  if (v.isTrailer) return 3.94;
   if (v.isTank) return 1.90;
   return v.isSupercar ? 1.29 : 1.65;
 }
 function roofHeight(v) { return roofTopLocal(v) * (v.carScale || DEFAULT_SCALE); }
 function bodyHalfWidth(v) {
   const s = v.carScale || DEFAULT_SCALE;
-  return (v.isBus ? 1.20 : v.isTank ? 1.62 : 1.06) * s;
+  return (v.isBus ? 1.20 : v.isTank ? 1.62 : (v.isSemiTruck || v.isTrailer) ? 1.26 : 1.06) * s;
 }
 function bodyHalfLength(v) {
   const s = v.carScale || DEFAULT_SCALE;
-  return (v.isBus ? 4.40 : v.isTank ? 2.90 : 2.30) * s;
+  return (v.isBus ? 4.40 : v.isTank ? 2.90 : v.isSemiTruck ? 4.20 : v.isTrailer ? 6.30 : 2.30) * s;
 }
 
 function defaultVehicleMaxHp(v) {
-  if (v.isTank) return 450;
-  if (v.isBus) return 240;
-  if (v.isSupercar) return 115;
-  return 135;
+  if (v.isTank) return 900;
+  if (v.isTrailer) return 520;
+  if (v.isSemiTruck) return 720;
+  if (v.isBus) return 520;
+  if (v.isSupercar) return 260;
+  return 320;
 }
 
 function roofDownFactor(v) {
@@ -570,7 +584,7 @@ export function explodeVehicle(v) {
 export function damageVehicle(v, amount, worldContact = null, worldInwardNormal = null) {
   if (!v || v.destroyed || !Number.isFinite(amount) || amount <= 0) return;
 
-  const resistance = v.isTank ? 0.35 : v.isBus ? 0.65 : 1.0;
+  const resistance = v.isTank ? 0.30 : v.isSemiTruck ? 0.50 : v.isTrailer ? 0.70 : v.isBus ? 0.55 : 0.85;
   const dmg = amount * resistance;
   v.hp = Math.max(0, (v.hp ?? v.maxHp) - dmg);
 
@@ -756,8 +770,10 @@ function stepVehicleSinking(v, dt, w) {
 
 export function seatCapacity(v) {
   if (!v) return 0;
+  if (v.isTrailer) return 0;
   if (v.isBus) return BUS_SEAT_COUNT;
   if (v.isTank) return 2;
+  if (v.isSemiTruck) return 2;
   if (v.isSupercar) return 2;
   return v.isCoupe === false ? 4 : 2;
 }
@@ -776,6 +792,9 @@ function seatLocalPos(v, seatIndex, out = _seatTmp) {
   if (v.isBus) {
     const a = BUS_SEAT_ANCHORS[Math.max(0, Math.min(BUS_SEAT_ANCHORS.length - 1, seatIndex))];
     return out.set(a[0], a[1], a[2]);
+  }
+  if (v.isSemiTruck) {
+    return seatIndex === 0 ? out.set(-0.58, 2.26, 0.62) : out.set(0.58, 2.26, 0.62);
   }
   const y = v.isSupercar ? 1.02 : 1.30;
   switch (seatIndex) {
@@ -852,6 +871,8 @@ function createVehicleRecord(cfg, parts, spawnY) {
     isCoupe: parts.isCoupe,
     isBus: Boolean(parts.isBus),
     isTank: Boolean(cfg.isTank),
+    isSemiTruck: Boolean(parts.isSemiTruck),
+    isTrailer: Boolean(parts.isTrailer),
     x,
     y: spawnY,
     z,
@@ -941,8 +962,28 @@ export function buildBus(cfg = {}) {
   return createVehicleRecord(merged, parts, spawnY);
 }
 
+export function buildSemiTruck(cfg = {}) {
+  const merged = { name: '18-WHEELER TRACTOR', scale: TRUCK_DEFAULT_SCALE, ...cfg, isSemiTruck: true };
+  const { x = 0, z = 0 } = merged;
+  const spawnY = Number.isFinite(merged.y) ? merged.y : getVehicleSupportY(x, z, 1.9, 1.6) + 0.02;
+  const parts = buildSemiTruckMesh({ ...merged, y: spawnY });
+  worldRoot.add(parts.root);
+  return createVehicleRecord(merged, parts, spawnY);
+}
+
+export function buildTrailer(cfg = {}) {
+  const merged = { name: 'SEMI TRAILER', scale: TRAILER_DEFAULT_SCALE, ...cfg, isTrailer: true };
+  const { x = 0, z = 0 } = merged;
+  const spawnY = Number.isFinite(merged.y) ? merged.y : getVehicleSupportY(x, z, 1.6, 1.5) + 0.02;
+  const parts = buildTrailerMesh({ ...merged, y: spawnY });
+  worldRoot.add(parts.root);
+  return createVehicleRecord(merged, parts, spawnY);
+}
+
 export function buildVehicle(cfg = {}) {
   const t = String(cfg.type || '').toLowerCase();
+  if (t === 'trailer' || cfg.isTrailer) return buildTrailer(cfg);
+  if (t === 'semi' || t === 'truck' || t === 'semi_truck' || cfg.isSemiTruck || /\b(18[\s-]?wheeler|semi|tractor)\b/i.test(cfg.name || '')) return buildSemiTruck(cfg);
   if (t === 'bus' || cfg.isBus || /\b(bus|coach)\b/i.test(cfg.name || '')) return buildBus(cfg);
   return buildSportsCar(cfg);
 }
@@ -1464,6 +1505,8 @@ function sweptFootprintHit(v, fromX, fromZ, toX, toZ, tx, tz, extraRadius) {
 
 function vehicleMass(v) {
   if (v.isTank) return 3.6;
+  if (v.isSemiTruck) return 4.4;
+  if (v.isTrailer) return 4.0;
   if (v.isBus) return 3.2;
   return v.carScale || DEFAULT_SCALE;
 }
