@@ -408,19 +408,17 @@ export function upgradeSceneFog(scene, { density = 0.0042 } = {}) {
  * Height-based fog modifier - call each frame for atmospheric depth.
  * Creates the illusion of volumetric fog without the performance cost.
  */
-export function updateHeightFog(camera, fog, { baseDensity = 0.0042, heightFalloff = 0.0015, maxHeight = 120 } = {}) {
-  if (!fog || !fog.isFogExp2) return;
-  const camHeight = camera.position.y;
-  if (camHeight > maxHeight) {
-    // Above fog layer - reduce density significantly
-    fog.density = baseDensity * 0.15;
-  } else if (camHeight > 20) {
-    // In the fog layer - exponential falloff
-    fog.density = baseDensity * Math.exp(-(camHeight - 20) * heightFalloff);
-  } else {
-    // Ground level - full density
-    fog.density = baseDensity;
-  }
+export function updateHeightFog(camera, fog, { baseDensity = 0.0042, heightFalloff = 0.0009, minFactor = 0.45 } = {}) {
+  if (!fog || !fog.isFogExp2) return 1;
+  const camHeight = Math.max(0, camera.position.y);
+  // Never fully clear the air: keep a floor factor so biome haze and
+  // atmosphere stay readable even from high altitude. `baseDensity` is the
+  // biome ground density, so this scales it rather than overwriting it.
+  const factor = camHeight <= 20
+    ? 1
+    : minFactor + (1 - minFactor) * Math.exp(-(camHeight - 20) * heightFalloff);
+  fog.density = baseDensity * factor;
+  return factor;
 }
 
 /**

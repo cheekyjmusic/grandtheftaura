@@ -26,6 +26,7 @@ import { prewarmLods } from './worldStream.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, upgradeSceneFog, tuneBaseLighting, updateHeightFog
 } from './worldObjects/shell.js';
+import { bio } from './worldSystems/atmosphere.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -39,6 +40,7 @@ let windowFocused = true;
 
 let composer = null;
 let bloomPass = null;
+let vignettePass = null;
 let skyEnv = null;
 let envTimer = 0;
 let envReady = false;
@@ -81,7 +83,8 @@ function initComposer() {
       uniforms: {
         tDiffuse: { value: null },
         intensity: { value: 0.18 },
-        smoothness: { value: 0.45 }
+        smoothness: { value: 0.45 },
+        uAltitude: { value: 0 }
       },
       vertexShader: `
         varying vec2 vUv;
@@ -94,6 +97,7 @@ function initComposer() {
         uniform sampler2D tDiffuse;
         uniform float intensity;
         uniform float smoothness;
+        uniform float uAltitude;
         varying vec2 vUv;
         void main() {
           vec4 tex = texture2D(tDiffuse, vUv);
@@ -105,11 +109,15 @@ function initComposer() {
           float falloff = pow(max(smoothstep(0.5, 1.0, dist), 1e-5), smoothness);
           float vignette = falloff * intensity;
           c = mix(c, c * 0.3, vignette);
+          // High-altitude sky blackening: thin air scatters far less light,
+          // so the sky fades toward a deep near-black blue like a jet view.
+          vec3 highSky = vec3(0.015, 0.02, 0.045);
+          c = mix(c, highSky, clamp(uAltitude, 0.0, 1.0));
           gl_FragColor = vec4(c, tex.a);
         }
       `
     };
-    const vignettePass = new ShaderPass(vignetteShader);
+    vignettePass = new ShaderPass(vignetteShader);
     composer.addPass(vignettePass);
 
     bloomPass = new UnrealBloomPass(
@@ -123,6 +131,7 @@ function initComposer() {
     console.warn('[boot] Bloom post-processing unavailable; using direct render.', e);
     composer = null;
     bloomPass = null;
+    vignettePass = null;
   }
 }
 
@@ -244,7 +253,13 @@ function animate(now) {
   updateDetailCull(camera);
 
   if (scene.fog && scene.fog.isFogExp2) {
-    updateHeightFog(camera, scene.fog, { baseDensity: 0.0042 });
+    // Scale the biome-set ground density by altitude so biome fog stays visible.
+    updateHeightFog(camera, scene.fog, { baseDensity: bio.groundDensity });
+  }
+  if (vignettePass) {
+    // Fade the sky toward black at very high altitude (thin-air effect).
+    vignettePass.uniforms.uAltitude.value =
+      THREE.MathUtils.clamp((camera.position.y - 350) / 900, 0, 1) * 0.85;
   }
 
   stepProgressiveTextures(1);

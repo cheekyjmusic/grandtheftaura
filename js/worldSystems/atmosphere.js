@@ -11,7 +11,7 @@ import { camera, scene, worldRoot } from '../engine.js';
 import { getWaterHeightAt } from '../water.js';
 import { streetFX } from '../worldObjects/street.js';
 
-export const bio = { base: null, snow: null, last: 'city' };
+export const bio = { base: null, snow: null, last: 'city', groundDensity: 0.0032 };
 export const bioC = {};
 
 let cfg = {
@@ -27,6 +27,7 @@ export function install({ spec = {} } = {}) {
   cfg = { ...cfg, ...spec, fog: { ...cfg.fog, ...(spec.fog || {}) } };
   bio.base = null;
   bio.last = 'city';
+  bio.groundDensity = cfg.fog.defaultDensity ?? 0.0032;
 }
 
 function makeSnow() {
@@ -58,7 +59,10 @@ export function update(dt, elapsed) {
     const col = Array.isArray(tgt) ? (bioC[tgt[0]] || (bioC[tgt[0]] = new THREE.Color(tgt[0]))) : bio.base;
     scene.fog.color.lerp(col, k);
     const density = Array.isArray(tgt) ? tgt[1] : (cfg.fog.defaultDensity ?? 0.0032);
-    scene.fog.density += (density - scene.fog.density) * k;
+    // Track the biome's ground-level density here; the altitude pass in
+    // shell.js scales this by a height factor so biome fog survives at altitude.
+    bio.groundDensity += (density - bio.groundDensity) * k;
+    scene.fog.density = bio.groundDensity;
   }
 
   if (b !== bio.last) {
@@ -98,5 +102,5 @@ export function update(dt, elapsed) {
   }
 }
 
-export function reset() { bio.base = null; bio.snow = null; bio.last = 'city'; }
+export function reset() { bio.base = null; bio.snow = null; bio.last = 'city'; bio.groundDensity = 0.0032; }
 export default { install, update, reset, bio, bioC };
