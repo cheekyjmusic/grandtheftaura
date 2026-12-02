@@ -882,7 +882,7 @@ html.mobile-device #hud-pov {
     font-size: 10px;
 }
 
-html.mobile-device #interact-key, html.mobile-device #mantle-prompt, html.mobile-device #vehicle-hud > div:last-child, html.mobile-device #watch-keybind-strip, html.mobile-device #jh-help, html.mobile-device #pause-key-hint, html.mobile-device #ao-tip, html.mobile-device #sniper-scope svg text:last-child {
+html.mobile-device #interact-key, html.mobile-device #mantle-prompt, html.mobile-device #watch-keybind-strip, html.mobile-device #jh-help, html.mobile-device #pause-key-hint, html.mobile-device #ao-tip, html.mobile-device #sniper-scope svg text:last-child {
     display: none !important;
 }
 
