@@ -303,6 +303,7 @@ export const NPC_ROSTER = [
 NPC_ROSTER.push(...makeExtraRoster());
 NPC_ROSTER.push(...makeNorthernRoster());
 NPC_ROSTER.push(...makeSewerRoster());
+NPC_ROSTER.push(...makeSunnyvaleResidents());
 
 NPC_ROSTER.forEach((def, idx) => {
   const clan = def.clanId ? CLAN_DEFS[def.clanId] : null;
@@ -1066,6 +1067,48 @@ export function npcBlocked(nx, nz, selfIdx = -1) {
   return false;
 }
 
+export function makeSunnyvaleResidents() {
+  const L = [];
+  const blocksX = [-96, -48, 0, 48, 96];
+  const blocksZ = [];
+  for (let bz = -192; bz >= -528; bz -= 48) blocksZ.push(bz);
+  const special = new Set(['0,0', '0,-96', '-48,-48', '48,48']);
+  const shirts = [0x2563eb, 0x16a34a, 0x7c3aed, 0xdc2626, 0x0891b2, 0xf59e0b];
+  const pants = [0x1e293b, 0x0f172a, 0x57534e];
+  const firstNames = ['ADA', 'BRUNO', 'CARA', 'DREW', 'ELLA', 'FINN', 'GAIL', 'HUGO'];
+  const lines = [
+    '"Lovely neighborhood, isn\'t it?"',
+    '"Watch out for the bears in the forest south of town."',
+    '"The new supermarket is just down the block."',
+    '"You should visit the park pool sometime!"',
+    '"Quiet street. Please keep the noise down."',
+    '"I just moved into Sunnyvale. Great mountain air down here."'
+  ];
+  let n = 0;
+  for (const bx of blocksX) {
+    for (const bz of blocksZ) {
+      if (special.has(`${bx},${bz}`)) continue;
+      const occupied = (n + bx) % 3 === 0;
+      n++;
+      if (!occupied) continue;
+      const idx = L.length;
+      L.push({
+        name: `RESIDENT ${firstNames[idx % firstNames.length]} ${Math.abs(bz) + Math.abs(bx)}`,
+        age: idx % 4 === 0 ? 'senior' : idx % 5 === 0 ? 'teen' : 'adult',
+        aggro: 'passive',
+        role: 'patrol',
+        x: bx + 6,
+        z: bz + 6,
+        yaw: hash01(idx * 3.3 + 1.7) * 6.283,
+        shirt: shirts[idx % shirts.length],
+        pants: pants[idx % pants.length],
+        line: lines[idx % lines.length]
+      });
+    }
+  }
+  return L;
+}
+
 export function makeExtraRoster() {
   const L = [];
   const add = (name, age, aggro, x, z, shirt, pants, line, role = 'patrol') =>
@@ -1807,9 +1850,9 @@ export const bears = [];
 export const deer = [];
 export const deerHerds = [];
 
-const SOUTHERN_FOREST_BOUNDS = { minX: -200, maxX: 200, minZ: -400, maxZ: -150 };
-const BEAR_ZONE = { minX: -150, maxX: 150, minZ: -380, maxZ: -200, minH: 2.0, maxH: 18.0 };
-const DEER_ZONE = { minX: -180, maxX: 180, minZ: -390, maxZ: -180, minH: 0.5, maxH: 12.0 };
+const SOUTHERN_FOREST_BOUNDS = { minX: -200, maxX: 420, minZ: -1015, maxZ: -580 };
+const BEAR_ZONE = { minX: -150, maxX: 400, minZ: -985, maxZ: -615, minH: 2.0, maxH: 18.0 };
+const DEER_ZONE = { minX: -180, maxX: 410, minZ: -995, maxZ: -595, minH: 0.5, maxH: 12.0 };
 
 function distToSegment2D(px, pz, ax, az, bx, bz) {
   const vx = bx - ax, vz = bz - az;
@@ -1837,8 +1880,8 @@ function isSouthernForestExcluded(x, z, h = terrainH(x, z)) {
   if (!Number.isFinite(h)) return true;
   if (h <= 0.3) return true;
   if (terrainSlopeGradient(x, z, 1.5) > 0.65) return true;
-  if (Math.abs(z + 280) < 8 && x > -200 && x < 200) return true;
-  const rsx = x - 0, rsz = z + 220;
+  if (Math.abs(z + 695) < 8 && x > -200 && x < 420) return true;
+  const rsx = x - 0, rsz = z + 635;
   if (rsx * rsx + rsz * rsz < 20 * 20) return true;
   return false;
 }

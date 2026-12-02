@@ -19,6 +19,7 @@ function createRoute(points) {
 }
 
 const cityRoute = createRoute([[-120, -168], [120, -168], [120, 72], [-120, 72]]);
+const southRoute = createRoute([[-120, -528], [120, -528], [120, -192], [-120, -192]]);
 
 function routePoint(route, distance) {
   const { points, lengths, totalLength } = route;
@@ -205,6 +206,57 @@ export function buildCityTraffic() {
     driverMesh.userData.armR.rotation.x = -0.95;
     vehicle.root.add(driverMesh);
     vehicle.driver = { name: `DRIVER ${index + 1}`, mesh: driverMesh, ejected: false };
+    trafficCars.push(vehicle);
+  });
+
+  // Moving traffic on the southern Sunnyvale extension
+  [64, 256, 448, 640].forEach((progress, index) => {
+    const point = routePoint(southRoute, progress);
+    const vehicle = buildSportsCar({
+      name: `SUNNYVALE SOUTH TRAFFIC ${index + 1}`,
+      bodyHex: paint[(index + 2) % paint.length][0],
+      accentHex: paint[(index + 2) % paint.length][1],
+      x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 1
+    });
+    applyRealVehicleGlass(vehicle);
+    vehicle.isTraffic = true;
+    vehicle.trafficRoute = southRoute;
+    vehicle.trafficProgress = progress;
+    vehicle.trafficSpeed = 6.1 + (index % 2) * 0.8;
+    vehicle.speed = vehicle.trafficSpeed;
+    const driverMesh = buildNpcMeshRaw(paint[(index + 2) % paint.length][0], 0x1e293b, null, {
+      age: 'adult', id: 720 + index, skin: [0xd99b72, 0xb77955, 0xf1c27d, 0x8d5524][index]
+    });
+    driverMesh.scale.setScalar(0.52);
+    driverMesh.position.set(-0.42, 0.08, 0.12);
+    driverMesh.userData.armL.rotation.x = -0.95;
+    driverMesh.userData.armR.rotation.x = -0.95;
+    vehicle.root.add(driverMesh);
+    vehicle.driver = { name: `SOUTH DRIVER ${index + 1}`, mesh: driverMesh, ejected: false };
+    trafficCars.push(vehicle);
+  });
+
+  // Parked cars outside the residential houses (static, not part of the flow)
+  const parkedColors = [0x1e293b, 0x7f1d1d, 0x1e3a8a, 0x065f46, 0x78350f];
+  const parkSpecial = new Set(['0,0', '0,-96', '-48,-48', '48,48']);
+  const parkBlocks = [];
+  for (const bx of [-96, -48, 0, 48, 96]) {
+    for (let bz = -192; bz >= -528; bz -= 48) {
+      if (parkSpecial.has(`${bx},${bz}`)) continue;
+      parkBlocks.push([bx, bz]);
+    }
+  }
+  parkBlocks.forEach(([bx, bz], index) => {
+    if (index % 2 !== 0) return;
+    const vehicle = buildSportsCar({
+      name: `PARKED RESIDENCE ${index + 1}`,
+      bodyHex: parkedColors[index % parkedColors.length],
+      accentHex: 0xe2e8f0,
+      x: bx + 10, z: bz + 15, yaw: 0, isCoupe: index % 2 === 0
+    });
+    applyRealVehicleGlass(vehicle);
+    vehicle.isTraffic = false;
+    vehicle.speed = 0;
     trafficCars.push(vehicle);
   });
 
