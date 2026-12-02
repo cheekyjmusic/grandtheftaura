@@ -622,8 +622,20 @@ export function alpineH(x, z) {
 }
 
 export function terrainBaseH(x, z) {
-  if (x < -196 && x > -560 && z > -172 && z < 172) return hillsH(x, z);
   if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return alpineH(x, z);
+
+  // Aura Hills: expanded southward (away from the ocean) with a smooth edge
+  // blend so the ground never hard-drops to the -99 void at the borders.
+  const hx0 = -600, hx1 = -196, hz0 = -340, hz1 = 172, fade = 44;
+  if (x > hx0 && x < hx1 && z > hz0 && z < hz1) {
+    const edge = Math.min(
+      sstep(hx0, hx0 + fade, x),
+      sstep(hx1, hx1 - fade, x),
+      sstep(hz0, hz0 + fade, z),
+      sstep(hz1, hz1 - fade, z)
+    );
+    return hillsH(x, z) * edge;
+  }
   if (z > -585) return -99;
 
   const t = -585 - z, env = sstep(0, 120, t);
