@@ -394,7 +394,9 @@ export function addWorldBox(minX, maxX, minY, maxY, minZ, maxZ, tag = 'solid', c
   if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
   const box = { minX, maxX, minY, maxY, minZ, maxZ, tag, climbable };
   worldBoxes.push(box);
-  expandWorldBounds(minX, maxX, minZ, maxZ);
+  // Do NOT expand WORLD_BOUNDS here: a tall thin prop (lamp, mast, tower) would
+  // push the invisible playable boundary far past anything the player can see.
+  // recomputeWorldBounds() is the single authority and pads by WORLD_BOUNDS_PAD.
   return box;
 }
 
@@ -473,10 +475,13 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
   if (nx < WORLD_BOUNDS.minX + radius || nx > WORLD_BOUNDS.maxX - radius
     || nz < WORLD_BOUNDS.minZ + radius || nz > WORLD_BOUNDS.maxZ - radius) return true;
 
+  // Only block the Aura Hills interior where nothing has been built yet.
+  // hasDetectedMapRegionAt() is true for any road/box/zone/ramp, so this no
+  // longer walls off areas the world compiler actually filled (invisible wall).
   if (nx < -196 && nx > -560
     && (nz < -502 + radius || nz > 170 - radius)
     && !(nx >= -700 && nx <= -50 && nz >= 108 && nz <= 320)
-    && !hasDetectedMapRegionAt(nx, nz)) return true;
+    && !hasDetectedMapRegionAt(nx, nz, 40)) return true;
 
   if (footY < -1.0 && !isInWater(nx, nz) && !sewerOK(nx, nz, radius)) return true;
 

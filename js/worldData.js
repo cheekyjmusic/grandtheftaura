@@ -151,6 +151,13 @@ export const ROADS = [
     top: 0.08, thick: 0.08, solid: false, map: ['#9ca3af', '#6b7280'],
     bulb: { r: 8.4 }, name: 'Enclave cul-de-sac' },
 
+  { id: 'rd/sv_cull_w', prefab: 'road_run', at: [-120, 120], w: 11, d: 44,
+    top: 0.08, thick: 0.08, solid: false, map: ['#9ca3af', '#6b7280'],
+    bulb: { r: 8.4 }, name: 'Westglen cul-de-sac' },
+  { id: 'rd/sv_cull_e', prefab: 'road_run', at: [120, -144], w: 11, d: 44,
+    top: 0.08, thick: 0.08, solid: false, map: ['#9ca3af', '#6b7280'],
+    bulb: { r: 8.4 }, name: 'Eastgate cul-de-sac' },
+
   { id: 'rd/i88', prefab: 'freeway_i88', at: [0, 0], towerTop: 48, towerZ: [248, 332],
     gantries: [
       { z: -110, y: 'ground', text: 'AURA HILLS   EXIT 12' },
@@ -367,7 +374,7 @@ const umb = (id, at, color, towel) => ({ id, prefab: 'prop_umbrella', at, color,
 const SV_BLOCK_XS = [-96, -48, 0, 48, 96];
 const SV_BLOCK_ZS = [-528, -480, -432, -384, -336, -288, -240, -192, -144, -96, -48, 0, 48];
 const SV_SPECIAL = new Set([
-  '0,0', '0,-96', '-48,-48', '48,48', '0,-48', '48,-48', '0,48',
+  '0,0', '0,-96', '-48,-48', '48,48', '0,-48', '48,-48', '0,48', '-48,48',
   '-48,-96', '48,-96', '-96,-96', '96,-96',
   '0,-144', '-48,-144', '48,-144', '-96,-144', '96,-144'
 ]);
@@ -486,6 +493,8 @@ export const PLACEMENTS = [
   { id: 'sv/diner', prefab: 'shop_diner', at: [-54.5, -53.5], w: 9.6, d: 9.2, h: 4.4,
     wall: 0xfde68a, name: 'SUNNYVALE DINER', sign: { bg: '#7f1d1d', fg: '#fef08a' } },
   { id: 'sv/bank', prefab: 'shop_bank', at: [0, -96] },
+  { id: 'sv/police_station', prefab: 'police_station', at: [-48, 48], y: 0.18,
+    name: 'SUNNYVALE POLICE PRECINCT', zoneName: 'SUNNYVALE POLICE PRECINCT' },
   { id: 'sv/containers', prefab: 'container_stack', at: [0, 0],
     rows: [
       [3.2, 2.3, 6.8, 44, 1.33, 45, 0xdc2626],
@@ -776,10 +785,7 @@ export const SYSTEMS = {
       { bounds: [208, 330, 108, 208], y: 0.17, surface: 'sand', name: 'Cove-woods connecting shore' },
       { bounds: [368, 533, 240, 320], y: 0.17, surface: 'sand', name: 'North jungle shore' }
     ],
-    lips: [
-      { w: 165, h: 1.5, d: 0.6, at: [450.5, 240.3],
-        mat: { hex: 0x4a3f2c, texType: 'redrock', repeatX: 16, repeatY: 1, roughness: 0.95 } }
-    ],
+    lips: [],
     backstops: [
       { bounds: [-760, 580, -1040, -580], name: 'Northern backstop' },
       { bounds: [-760, -196, -168, 108], name: 'Western backstop' },
