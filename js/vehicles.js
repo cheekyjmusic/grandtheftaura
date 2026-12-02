@@ -17,7 +17,8 @@ import {
   buildEntryProxyMesh,
   buildSemiTruckMesh,
   buildSportsCarMesh,
-  buildTrailerMesh
+  buildTrailerMesh,
+  buildVehicleLodProxy
 } from './vehicleModels.js';
 
 export { buildBusMesh, buildSportsCarMesh, buildSemiTruckMesh, buildTrailerMesh } from './vehicleModels.js';
@@ -51,6 +52,11 @@ const ROLL_CONTACT_BLEND = 0.55;
 const ROOF_DOWN_FACTOR   = 0.30;
 const ROOF_SCRAPE_DRAG   = 3.6;
 const ROOF_RIGHT_SPEED   = 1.5;
+
+// Distance-based vehicle LOD: full detail up close, a low-poly proxy in the mid
+// band, and nothing once the car is beyond the scene fog (invisible anyway).
+const VEHICLE_LOD_MID2 = 240 * 240;
+const VEHICLE_LOD_FAR2 = 600 * 600;
 
 // Vehicle damage, fire & explosion constants
 const FIRE_HP_RATIO      = 0.30;
@@ -1022,6 +1028,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
     lastImpactLocal: null,
     dentPatchCount: 0
   };
+  carObj._lodProxyCfg = { bodyHex: cfg.bodyHex, accentHex: cfg.accentHex };
   const maxHp = Number.isFinite(cfg.hp) ? cfg.hp : defaultVehicleMaxHp(carObj);
   carObj.maxHp = maxHp;
   carObj.hp = maxHp;
@@ -2459,6 +2466,69 @@ function stepVehicleFire(v, dt, t) {
   }
 }
 
+function ensureVehicleLodCache(v) {
+  if (v._lodFull) return;
+  const full = [];
+  if (v.chassis) full.push(v.chassis);
+  if (Array.isArray(v.wheelPivots)) for (const w of v.wheelPivots) full.push(w);
+  v._lodFull = full;
+  v._lodProxy = null;
+  v._lodShadow = null;
+}
+
+function buildVehicleProxy(v) {
+  const c = v._lodProxyCfg || {};
+  const proxy = buildVehicleLodProxy({
+    bodyHex: c.bodyHex,
+    accentHex: c.accentHex,
+    isBus: v.isBus,
+    isSemiTruck: v.isSemiTruck,
+    isTrailer: v.isTrailer,
+    isSupercar: v.isSupercar,
+    carScale: v.carScale
+  });
+  proxy.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+  proxy.visible = false;
+  v.root.add(proxy);
+  v._lodProxy = proxy;
+}
+
+function setVehicleFullVisible(v, on) {
+  for (const n of v._lodFull) n.visible = on;
+}
+
+function setVehicleShadows(v, on) {
+  for (const n of v._lodFull) n.traverse((o) => { if (o.isMesh) o.castShadow = on; });
+  v._lodShadow = on;
+}
+
+function updateVehicleLod(v, activeHere) {
+  ensureVehicleLodCache(v);
+  const dx = v.x - camera.position.x;
+  const dy = v.y - camera.position.y;
+  const dz = v.z - camera.position.z;
+  const d2 = dx * dx + dy * dy + dz * dz;
+
+  if (activeHere || d2 < VEHICLE_LOD_MID2) {
+    setVehicleFullVisible(v, true);
+    if (v._lodProxy) v._lodProxy.visible = false;
+    if (v._lodShadow !== true) setVehicleShadows(v, true);
+    return;
+  }
+
+  if (d2 >= VEHICLE_LOD_FAR2) {
+    setVehicleFullVisible(v, false);
+    if (v._lodProxy) v._lodProxy.visible = false;
+    return;
+  }
+
+  // Mid band: swap to the low-poly silhouette and skip its shadow pass.
+  if (!v._lodProxy) buildVehicleProxy(v);
+  setVehicleFullVisible(v, false);
+  v._lodProxy.visible = true;
+  if (v._lodShadow !== false) setVehicleShadows(v, false);
+}
+
 export function suspFrame(dt, t) {
   updateDriftMarks(dt);
   if (!gameState.inCar) {
@@ -2469,6 +2539,8 @@ export function suspFrame(dt, t) {
     const v = vehicles[vi];
     const ch = v.chassis;
     if (!ch) continue;
+
+    updateVehicleLod(v, gameState.inCar && gameState.activeCarIndex === vi);
 
     stepVehicleFire(v, dt, t);
 

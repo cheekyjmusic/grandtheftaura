@@ -466,6 +466,40 @@ export function damageNpcBase(npc, amount, knockYaw) {
 export let activeClanAlertText = '';
 const npcSpawnQueue = [];
 
+// Distance-based NPC LOD: full detail + shadows up close, shadows dropped in the
+// mid band, and hidden once past the fog (they despawn shortly after anyway).
+const NPC_LOD_MID2 = 55 * 55;
+const NPC_LOD_FAR2 = 118 * 118;
+function ensureNpcLodCache(npc) {
+  if (npc._lodMeshes) return;
+  const meshes = [];
+  npc.mesh.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  npc._lodMeshes = meshes;
+  npc._lodShadow = null;
+}
+function updateNpcLod(npc) {
+  ensureNpcLodCache(npc);
+  const dx = npc.x - camera.position.x;
+  const dy = (npc.y || 0) - camera.position.y;
+  const dz = npc.z - camera.position.z;
+  const d2 = dx * dx + dy * dy + dz * dz;
+  if (d2 < NPC_LOD_MID2) {
+    if (!npc.mesh.visible) npc.mesh.visible = true;
+    if (npc._lodShadow !== true) {
+      for (const m of npc._lodMeshes) m.castShadow = true;
+      npc._lodShadow = true;
+    }
+  } else if (d2 >= NPC_LOD_FAR2) {
+    if (npc.mesh.visible) npc.mesh.visible = false;
+  } else {
+    if (!npc.mesh.visible) npc.mesh.visible = true;
+    if (npc._lodShadow !== false) {
+      for (const m of npc._lodMeshes) m.castShadow = false;
+      npc._lodShadow = false;
+    }
+  }
+}
+
 const _targets = [];
 const _targetPool = [];
 const _nearResult = { tgt: null, dist: Infinity };
@@ -571,6 +605,8 @@ export function updateNPCs(dt, elapsed) {
       }
     }
     if (!npc.spawned || !npc.mesh) continue;
+
+    updateNpcLod(npc);
 
     if (Math.abs(npc.kvx) + Math.abs(npc.kvz) > 0.05) {
       const kx = npc.x + npc.kvx * dt, kz = npc.z + npc.kvz * dt;
@@ -1187,7 +1223,7 @@ export function makeNorthernRoster() {
   add('BEACH LIFEGUARD TORI', 'patrol', 'fighter', 100, 428, 0xdc2626, 0xfacc15,
     '"Watch your oxygen bar out there. I am not swimming after you twice."');
   add('SANDCASTLE KID NEMO', 'patrol', 'passive', 0, 394, 0x38bdf8, 0xf59e0b,
-    '"My moat has a working drawbridge. It is made of sand.",', { age: 'child' });
+    '"My moat has a working drawbridge. It is made of sand."', { age: 'child' });
   add('BOARDWALK THUG SLICK', 'patrol', 'thug', -160, 428, 0x3f3f46, 0x111827,
     '"Nice boardwalk. Be a shame if you paid a walking fee."');
 

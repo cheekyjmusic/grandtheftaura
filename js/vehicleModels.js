@@ -2895,6 +2895,54 @@ export function coupleTrailerToTruck(truck, trailer, articulationYaw = 0) {
   trailer.root.updateMatrixWorld(true);
 }
 
+/**
+ * Cheap silhouette used as a distance LOD stand-in for a full vehicle.
+ * A couple of boxes read as the correct shape through fog at range, for a
+ * fraction of the draw cost of the detailed mesh.
+ */
+export function buildVehicleLodProxy({
+  bodyHex = 0xdc2626,
+  accentHex = 0x0f172a,
+  isBus = false,
+  isSemiTruck = false,
+  isTrailer = false,
+  isSupercar = false,
+  carScale = DEFAULT_SCALE
+} = {}) {
+  const g = new THREE.Group();
+  g.userData.studioName = 'Vehicle LOD proxy';
+
+  const bodyMat = makeMat(bodyHex, { roughness: 0.72, metalness: 0.2, flatShading: true });
+  const cabMat = makeMat(accentHex, { roughness: 0.5, metalness: 0.3, flatShading: true });
+
+  let bodyW, bodyH, bodyL, bodyY, cabW, cabH, cabL, cabY, cabZ;
+  if (isBus) {
+    bodyW = 2.4; bodyH = 2.5; bodyL = 8.6; bodyY = 1.5;
+    cabW = 2.2; cabH = 0.35; cabL = 8.2; cabY = 2.85; cabZ = 0;
+  } else if (isTrailer) {
+    bodyW = 2.5; bodyH = 2.8; bodyL = 12.4; bodyY = 2.0;
+    cabW = 2.4; cabH = 0.4; cabL = 12.0; cabY = 3.5; cabZ = 0;
+  } else if (isSemiTruck) {
+    bodyW = 2.4; bodyH = 2.6; bodyL = 7.6; bodyY = 1.6;
+    cabW = 2.2; cabH = 1.2; cabL = 2.4; cabY = 2.4; cabZ = 1.4;
+  } else if (isSupercar) {
+    bodyW = 2.0; bodyH = 0.8; bodyL = 4.5; bodyY = 0.7;
+    cabW = 1.5; cabH = 0.55; cabL = 2.1; cabY = 1.28; cabZ = -0.2;
+  } else {
+    bodyW = 2.1; bodyH = 0.95; bodyL = 4.6; bodyY = 0.78;
+    cabW = 1.6; cabH = 0.7; cabL = 2.3; cabY = 1.4; cabZ = -0.2;
+  }
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyL), bodyMat);
+  body.position.set(0, bodyY, 0);
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, cabL), cabMat);
+  cab.position.set(0, cabY, cabZ);
+  g.add(body, cab);
+
+  g.scale.setScalar(carScale);
+  return g;
+}
+
 export function buildEntryProxyMesh() {
   const pp = levelData?.params?.player || {};
   const toHex = (c, d) => (c === undefined || c === null || c === '')
