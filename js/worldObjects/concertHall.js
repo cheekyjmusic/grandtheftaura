@@ -109,41 +109,22 @@ export function buildConcertHall(row) {
     X + x0, X + x1, Y + y0, Y + y1, Z + z0, Z + z1, tag, climb));
 
   // --- Cloth Carpet Texture (assets/textures/cloth.png via assets.js) ------
-  const clothClones = [];
+  // Single shared texture; per-material tiling via mapTransform (no clones).
   const baseClothTex = loadTexture('assets/textures/cloth.png', { repeatX: 1, repeatY: 1 });
   baseClothTex.wrapS = THREE.RepeatWrapping;
   baseClothTex.wrapT = THREE.RepeatWrapping;
   baseClothTex.colorSpace = THREE.SRGBColorSpace;
   baseClothTex.anisotropy = 8;
-  const syncClothImage = () => {
-    if (!baseClothTex.image) return;
-    for (const tex of clothClones) {
-      if (tex.image !== baseClothTex.image) {
-        tex.image = baseClothTex.image;
-        tex.needsUpdate = true;
-      }
-    }
-  };
   if (!baseClothTex.image) {
     new THREE.ImageLoader().load('assets/textures/cloth.png', (img) => {
       baseClothTex.image = img;
       baseClothTex.needsUpdate = true;
-      syncClothImage();
     });
   }
   const makeCarpetMat = (hex, rx, ry) => {
-    const tex = baseClothTex.clone();
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    tex.repeat.set(rx, ry);
-    if (baseClothTex.image) tex.image = baseClothTex.image;
-    tex.needsUpdate = true;
-    clothClones.push(tex);
-    const mat = M(hex, { map: tex, roughness: 0.92, metalness: 0.02 });
-    mat.map = tex;
-    mat.needsUpdate = true;
+    const mat = M(hex, { map: baseClothTex, roughness: 0.92, metalness: 0.02 });
+    // Use mapTransform to scale UVs per material without cloning the texture.
+    mat.mapTransform = new THREE.Matrix3().makeScale(rx, ry);
     return mat;
   };
 
@@ -193,14 +174,14 @@ export function buildConcertHall(row) {
   B(g, 6.0, WALL_H - 4.8, T, 0, 4.8 + (WALL_H - 4.8) / 2, HD, limestone);
   S(-3.0, 3.0, 4.8, WALL_H, HD - T / 2, HD + T / 2, 'wall', false);
 
-  // Exterior architectural pilasters
+  // Exterior architectural pilasters — thin decorative elements, no shadow cast
   for (let px = -HW + 2; px <= HW - 2; px += 4.0) {
-    if (Math.abs(px) > 3.2) B(g, 0.36, WALL_H, 0.32, px, WALL_H / 2, HD + 0.16, limestone, { cast: true });
-    B(g, 0.36, WALL_H, 0.32, px, WALL_H / 2, -HD - 0.16, limestone, { cast: true });
+    if (Math.abs(px) > 3.2) B(g, 0.36, WALL_H, 0.32, px, WALL_H / 2, HD + 0.16, limestone, { cast: false });
+    B(g, 0.36, WALL_H, 0.32, px, WALL_H / 2, -HD - 0.16, limestone, { cast: false });
   }
   for (let pz = -HD + 2; pz <= HD - 2; pz += 4.0) {
-    B(g, 0.32, WALL_H, 0.36, -HW - 0.16, WALL_H / 2, pz, limestone, { cast: true });
-    B(g, 0.32, WALL_H, 0.36, HW + 0.16, WALL_H / 2, pz, limestone, { cast: true });
+    B(g, 0.32, WALL_H, 0.36, -HW - 0.16, WALL_H / 2, pz, limestone, { cast: false });
+    B(g, 0.32, WALL_H, 0.36, HW + 0.16, WALL_H / 2, pz, limestone, { cast: false });
   }
 
   // Front curtain glazing + mullions
@@ -214,21 +195,21 @@ export function buildConcertHall(row) {
     }
   }
 
-  // Grand Portal Framing & Cantilevered Steel Canopy
+  // Grand Portal Framing & Cantilevered Steel Canopy — no shadow cast (high, decorative)
   for (const s of [-1, 1]) {
-    B(g, 0.45, 4.8, 0.65, s * 3.0, 2.4, HD + 0.25, steel, { cast: true });
+    B(g, 0.45, 4.8, 0.65, s * 3.0, 2.4, HD + 0.25, steel, { cast: false });
     B(g, 0.22, 4.4, 0.22, s * 1.5, 2.2, HD + 0.10, brass);
   }
-  B(g, 6.8, 0.42, 1.1, 0, 4.8, HD + 0.3, steel, { cast: true });
-  B(g, 13.0, 0.32, 2.4, 0, 5.6, HD + 1.1, sail, { cast: true, name: 'Entrance canopy' });
+  B(g, 6.8, 0.42, 1.1, 0, 4.8, HD + 0.3, steel, { cast: false });
+  B(g, 13.0, 0.32, 2.4, 0, 5.6, HD + 1.1, sail, { cast: false, name: 'Entrance canopy' });
   B(g, 11.6, 0.06, 0.14, 0, 5.42, HD + 2.0, warmGlow);
 
   // Full Wall-to-Wall Interior Floor Slab
   B(g, W, 0.10, D, 0, 0.05, 0, marble, { recv: true, name: 'Concert floor' });
   S(-IN_X, IN_X, 0, 0.10, -IN_Z, IN_Z, 'concert_floor', true);
 
-  // Roof deck + clerestory light band
-  B(g, W + 0.8, 0.5, D + 0.8, 0, WALL_H + 0.25, 0, sail, { cast: true, recv: true });
+  // Roof deck + clerestory light band — no shadow cast (high, non-gameplay)
+  B(g, W + 0.8, 0.5, D + 0.8, 0, WALL_H + 0.25, 0, sail, { cast: false, recv: true });
   S(-HW, HW, WALL_H, WALL_H + 0.5, -HD, HD, 'concert_roof', true);
   for (const s of [-1, 1]) {
     B(g, W - 1.6, 1.2, 0.12, 0, WALL_H - 0.9, s * (HD + 0.24), curtain, { order: 3 });
@@ -236,6 +217,7 @@ export function buildConcertHall(row) {
   }
 
   // --- Sculptural Gehry Sails (Decor only — solids stay axis-aligned) --------
+  // Sails are high architectural accents; disable shadow cast to save shadow map bandwidth.
   const sails = row.sails || [
     { w: 14.5, h: 18.0, d: 0.45, at: [-9.5, 18.2, 9.5],  rot: [0.24, 0.36, -0.28] },
     { w: 16.0, h: 20.5, d: 0.45, at: [7.5, 19.4, 8.0],   rot: [-0.22, -0.38, 0.30] },
@@ -247,7 +229,7 @@ export function buildConcertHall(row) {
   ];
   for (const s of sails) {
     B(g, s.w, s.h, s.d, s.at[0], s.at[1], s.at[2], sail,
-      { cast: true, rx: s.rot[0], ry: s.rot[1], rz: s.rot[2], name: 'Steel sail' });
+      { cast: false, rx: s.rot[0], ry: s.rot[1], rz: s.rot[2], name: 'Steel sail' });
   }
   neon(g, row.name || 'WALT AURA CONCERT HALL', 0, 13.8, HD + 0.42, '#0f172a', '#e0f2fe', 20.0, 1.8);
   neon(g, row.marquee || 'AURA PHILHARMONIC · LIVE IN CONCERT', 0, 6.4, HD + 0.42, '#0f172a', '#fde047', 14.0, 0.85);
@@ -438,10 +420,10 @@ export function buildConcertHall(row) {
   };
   balcSeatBank(8.00, 3.05);
   balcSeatBank(8.40, 4.15);
-  B(inn, BALC_W, 1.05, 0.10, BALC_CX, 8.52, BALC_Z0 + 0.05, glass, { order: 3 });
-  B(inn, BALC_W, 0.12, 0.18, BALC_CX, 9.08, BALC_Z0 + 0.05, brass);
+  B(inn, BALC_W, 1.05, 0.10, BALC_CX, 8.52, BALC_Z0 + 0.05, glass, { order: 3, cast: false });
+  B(inn, BALC_W, 0.12, 0.18, BALC_CX, 9.08, BALC_Z0 + 0.05, brass, { cast: false });
   S(BALC_X0, BALC_X1, 8.0, 9.1, BALC_Z0, BALC_Z0 + 0.16, 'balcony_rail', true);
-  B(inn, 0.12, 1.05, 1.60, BALC_X0, 8.52, 3.95, brass);
+  B(inn, 0.12, 1.05, 1.60, BALC_X0, 8.52, 3.95, brass, { cast: false });
   S(BALC_X0 - 0.08, BALC_X0 + 0.08, 8.0, 9.1, 3.15, BALC_Z1, 'balcony_rail', true);
   flushInstances(inn, UNIT_BOX, seatMat, seatT, { recv: true, name: 'Auditorium seats' });
   flushInstances(inn, UNIT_BOX, seatMat, backT, { name: 'Seat backs' });
@@ -455,7 +437,7 @@ export function buildConcertHall(row) {
   B(inn, HB_W, 0.02, HALL_B_SOUTH - (-4.00), HB_CX, 0.11, (-4.00 + HALL_B_SOUTH) / 2, carpetHallB, { recv: true });
   B(inn, HB_W, 0.02, 1.20, HB_CX, 0.11, -11.80, carpetHallB, { recv: true });
   B(inn, HB_W, 0.50, 3.35, HB_CX, 0.35, -14.075, stageWood, { cast: true, recv: true, name: 'Hall B stage' });
-  B(inn, HB_W, 6.2, 0.14, HB_CX, 3.7, -IN_Z + 0.07, firWood, { recv: true });
+  B(inn, HB_W, 6.2, 0.14, HB_CX, 3.7, -IN_Z + 0.07, firWood, { recv: true, cast: false });
   S(HALL_B_WEST, IN_X, 0.10, 0.60, -IN_Z, -12.40, 'recital_stage', true);
   const pianoB = pianoA.clone();
   pianoB.scale.set(0.82, 0.82, 0.82);
@@ -489,9 +471,9 @@ export function buildConcertHall(row) {
   B(inn, 0.6, 0.10, 10, HB_CX, 7.4, -8, warmGlow);
 
   // Gallery Corridor Cloth Carpet Runner + Framed Posters
-  B(inn, 4.4, 0.02, FOYER_NORTH - CORR_NORTH, 11.5, 0.11, (CORR_NORTH + FOYER_NORTH) / 2, carpetCorridor, { recv: true });
-  B(inn, 0.10, 0.024, FOYER_NORTH - CORR_NORTH, 9.28, 0.112, (CORR_NORTH + FOYER_NORTH) / 2, brass);
-  B(inn, 0.10, 0.024, FOYER_NORTH - CORR_NORTH, 13.72, 0.112, (CORR_NORTH + FOYER_NORTH) / 2, brass);
+  B(inn, 4.4, 0.02, FOYER_NORTH - CORR_NORTH, 11.5, 0.11, (CORR_NORTH + FOYER_NORTH) / 2, carpetCorridor, { recv: true, cast: false });
+  B(inn, 0.10, 0.024, FOYER_NORTH - CORR_NORTH, 9.28, 0.112, (CORR_NORTH + FOYER_NORTH) / 2, brass, { cast: false });
+  B(inn, 0.10, 0.024, FOYER_NORTH - CORR_NORTH, 13.72, 0.112, (CORR_NORTH + FOYER_NORTH) / 2, brass, { cast: false });
   for (const [pz, txt] of [[0.2, 'SEASON 2026 · MAHLER CYCLE'], [2.8, 'CHAMBER SERIES · SUNDAYS']]) {
     B(inn, 0.08, 1.8, 1.4, HALL_B_WEST + 0.04, 2.4, pz, brass);
     neon(inn, txt, HALL_B_WEST + 0.10, 2.4, pz, '#0f172a', '#fde047', 1.25, 1.65, { ry: Math.PI / 2 });
@@ -540,7 +522,7 @@ export function buildConcertHall(row) {
   }
 
   // Architectural Concentric Ring & Crystal Chandelier
-  // (emissive crystals replace the former foyer PointLight)
+  // (emissive crystals replace the former foyer PointLight) — no shadow cast
   const chGroup = new THREE.Group();
   chGroup.position.set(0, 11.8, 10.2);
   const chT = [];
@@ -548,6 +530,7 @@ export function buildConcertHall(row) {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(ringR, 0.045, 10, 36), brass);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = ringY;
+    ring.castShadow = false;
     chGroup.add(ring);
     for (let i = 0; i < dropCount; i++) {
       const a = (i / dropCount) * Math.PI * 2;
@@ -555,25 +538,25 @@ export function buildConcertHall(row) {
     }
   }
   inn.add(chGroup);
-  flushInstances(inn, geo('cyl'), warmGlow, chT, { name: 'Foyer chandelier crystals' });
-  B(inn, 0.08, 3.6, 0.08, 0, 14.2, 10.2, brass);
+  flushInstances(inn, geo('cyl'), warmGlow, chT, { name: 'Foyer chandelier crystals', cast: false });
+  B(inn, 0.08, 3.6, 0.08, 0, 14.2, 10.2, brass, { cast: false });
 
   // =========================================================================
   // TROPHY GALLERY — flush against east foyer wall, carpeted viewing gallery
   // =========================================================================
-  B(inn, 2.8, 0.02, 7.6, IN_X - 1.4, 0.11, 9.8, carpetLounge, { recv: true });
+  B(inn, 2.8, 0.02, 7.6, IN_X - 1.4, 0.11, 9.8, carpetLounge, { recv: true, cast: false });
   const trophies = [];
   const CASE_X = IN_X - 0.425;
   TROPHIES.forEach((t, i) => {
     const zc = 7.4 + i * 2.45;
-    B(inn, 0.85, 0.92, 2.1, CASE_X, 0.56, zc, darkMarble, { recv: true });
-    B(inn, 0.90, 0.06, 2.2, CASE_X, 1.05, zc, brass);
-    B(inn, 0.78, 1.55, 2.0, CASE_X, 1.85, zc, glass, { order: 3 });
+    B(inn, 0.85, 0.92, 2.1, CASE_X, 0.56, zc, darkMarble, { recv: true, cast: false });
+    B(inn, 0.90, 0.06, 2.2, CASE_X, 1.05, zc, brass, { cast: false });
+    B(inn, 0.78, 1.55, 2.0, CASE_X, 1.85, zc, glass, { order: 3, cast: false });
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      B(inn, 0.05, 1.55, 0.05, CASE_X + sx * 0.37, 1.85, zc + sz * 0.98, brass);
+      B(inn, 0.05, 1.55, 0.05, CASE_X + sx * 0.37, 1.85, zc + sz * 0.98, brass, { cast: false });
     }
-    B(inn, 0.85, 0.08, 2.15, CASE_X, 2.65, zc, darkMarble);
-    B(inn, 0.45, 0.04, 1.6, CASE_X, 2.59, zc, warmGlow);
+    B(inn, 0.85, 0.08, 2.15, CASE_X, 2.65, zc, darkMarble, { cast: false });
+    B(inn, 0.45, 0.04, 1.6, CASE_X, 2.59, zc, warmGlow, { cast: false });
     S(IN_X - 0.85, IN_X, 0.10, 2.65, zc - 1.05, zc + 1.05, 'trophy_case', true);
     const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.14, 14), brass);
     stand.position.set(CASE_X, 1.15, zc);

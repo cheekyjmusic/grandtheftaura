@@ -41,7 +41,7 @@ const K = {
 export function buildEstateWall(row) {
   const { x, z } = resolveRowXZ(row);
   const w = row.w ?? 96, d = row.d ?? 0.8, y = row.y ?? 39.7, h = row.h ?? 3.4;
-  const m = makeBox(worldRoot, w, h, d, x, y, z, K.stone, { name: row.name || 'Estate wall' });
+  const m = makeBox(worldRoot, w, h, d, x, y, z, K.stone, { name: row.name || 'Estate wall', cast: false });
   const box = addSolidBox(x - w / 2, x + w / 2, y - h / 2, y + h / 2, z - d / 2, z + d / 2, 'solid', false);
   return { object: m, boxes: [box] };
 }
@@ -58,12 +58,12 @@ export function buildEstateGate(row) {
   g.userData.studioName = 'Aura Estates gate';
   worldRoot.add(g);
 
-  const l1 = makeBox(g, 0.3, 3, 4, 0, 0, -2, K.metal);
-  const l2 = makeBox(g, 0.3, 3, 4, 0, 0, 2, K.metal);
+  const l1 = makeBox(g, 0.3, 3, 4, 0, 0, -2, K.metal, { cast: false });
+  const l2 = makeBox(g, 0.3, 3, 4, 0, 0, 2, K.metal, { cast: false });
   const leafBox = (lz) => addSolidBox(x - 0.3, x + 0.3, y - 1.5, y + 1.5, z + lz - 2, z + lz + 2, 'solid', false);
   const b1 = leafBox(-2), b2 = leafBox(2);
 
-  makeBox(g, 0.9, 1.4, 10, -0.6, 2.4, 0, K.stone);
+  makeBox(g, 0.9, 1.4, 10, -0.6, 2.4, 0, K.stone, { cast: false });
   const sg = new THREE.Group();
   sg.position.set(0, 2.4, 0);
   sg.rotation.y = Math.PI / 2;
@@ -111,8 +111,8 @@ export function buildEstateHouse(row) {
     B(g, K.glass, sd * (1.3 + sw / 2), 2.3, fz + dir * 0.22, sw * 0.6, 1.6, 0.05);
   }
   B(g, wm, 0, HT - 0.5, fz, 2.6, 1, 0.4);
-  B(g, K.roof, 0, HT + 0.2, 0, HW + 1.4, 0.4, HD + 1.4);
-  B(g, K.drive, 0, 0.05, fz + dir * 5.5, 4, 0.1, 11);
+  B(g, K.roof, 0, HT + 0.2, 0, HW + 1.4, 0.4, HD + 1.4, { cast: false });
+  B(g, K.drive, 0, 0.05, fz + dir * 5.5, 4, 0.1, 11, { cast: false });
 
   B(inn, K.wood, 0, 0.02, 0, HW - 0.6, 0.05, HD - 0.6);
   B(inn, K.sofa, -3, 0.45, -dir * 2.5, 4, 0.9, 1.2);
@@ -171,12 +171,12 @@ export function buildHospital(row) {
     B(g, K.white, sd * W / 2, HH / 2, 0, T, HH, D); S(sd * W / 2, HH / 2, 0, T, HH, D);
     B(g, K.white, sd * (3 + sw / 2), HH / 2, D / 2, sw, HH, T); S(sd * (3 + sw / 2), HH / 2, D / 2, sw, HH, T);
   }
-  B(g, K.white, 0, HH - 1, D / 2, 6, 2, T);
-  B(g, K.roof, 0, HH + 0.25, 0, W + 1, 0.5, D + 1);
-  B(g, K.white, 0, 4.6, D / 2 + 2.5, 10, 0.3, 5);
+  B(g, K.white, 0, HH - 1, D / 2, 6, 2, T, { cast: false });
+  B(g, K.roof, 0, HH + 0.25, 0, W + 1, 0.5, D + 1, { cast: false });
+  B(g, K.white, 0, 4.6, D / 2 + 2.5, 10, 0.3, 5, { cast: false });
   for (const sx of [-11, 11]) {
-    B(g, K.red, sx, 4.5, D / 2 + 0.3, 1, 4, 0.15);
-    B(g, K.red, sx, 4.5, D / 2 + 0.3, 4, 1, 0.15);
+    B(g, K.red, sx, 4.5, D / 2 + 0.3, 1, 4, 0.15, { cast: false });
+    B(g, K.red, sx, 4.5, D / 2 + 0.3, 4, 1, 0.15, { cast: false });
   }
   neon(g, 'AURA GENERAL HOSPITAL', 0, 6.3, D / 2 + 0.3, '#ffffff', '#dc2626', 12, 1.4);
 
@@ -245,8 +245,9 @@ function westsideBlock(row, tower) {
   g.position.set(x, ground, z);
   g.userData.studioName = row.name || (tower ? 'Westside tower' : 'Westside block');
   worldRoot.add(g);
-  makeBox(g, w, h, d, 0, h / 2, 0, tower ? facadeMat(tint) : lowMat(tint), { cast: true, recv: true });
-  makeBox(g, w + 0.5, 0.48, d + 0.5, 0, h + 0.24, 0, roofMat());
+  // Tower facades and low blocks: receive shadows but don't cast (high up, non-gameplay)
+  makeBox(g, w, h, d, 0, h / 2, 0, tower ? facadeMat(tint) : lowMat(tint), { cast: false, recv: true });
+  makeBox(g, w + 0.5, 0.48, d + 0.5, 0, h + 0.24, 0, roofMat(), { cast: false });
   const box = addSolidBox(x - w / 2, x + w / 2, ground, ground + h, z - d / 2, z + d / 2, 'westcity_building', false);
   return { object: g, boxes: [box], anchors: { roof: [x, ground + h + 0.48, z] } };
 }
