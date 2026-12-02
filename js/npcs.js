@@ -356,7 +356,14 @@ NPC_ROSTER.forEach((def, idx) => {
     asleep: false,
     sleepTimer: 0,
     sleepZGroup: null,
-    isKnockedElder: false
+    isKnockedElder: false,
+    temperament: npcTemperamentFor(def, clan),
+    phoneTimer: 0,
+    calledCops: false,
+    chatTimer: 3 + hash01(idx * 2.7) * 6,
+    chatTarget: null,
+    chatLine: '',
+    chatGesture: 0
   });
 });
 
@@ -414,25 +421,16 @@ export function damageNpcBase(npc, amount, knockYaw) {
     pushFeed(`${npc.name} WENT TO SLEEP! (Zzz)`, 'border-l-sky-400');
     return;
   }
-  if (npc.aggro === 'passive') {
-    if (rnd() < 0.85) {
-      npc.aggro = 'fighter';
-      npc.hostile = true;
-      npc.alertState = 'chasing';
-      pushFeed(`${npc.name} SQUARED UP! "YOU WANT SOME?!"`, 'border-l-rose-500');
-    } else {
-      npc.fleeTimer = 8;
-    }
-  } else if (npc.aggro === 'crackhead') {
-    npc.fleeTimer = 10;
-    npc.hostile = false;
-    pushFeed(`${npc.name} SCREAMED AND BOLTED!`, 'border-l-amber-400');
-  } else if (npc.aggro === 'fighter' || npc.aggro === 'clan' || npc.aggro === 'thug') {
-    if (!npc.hostile) {
-      npc.hostile = true;
-      npc.alertState = 'chasing';
-      pushFeed(`${npc.name} IS FIGHTING BACK!`, 'border-l-rose-500');
-    }
+  const temper = npc.temperament
+    || (npc.clanId || npc.aggro === 'fighter' || npc.aggro === 'thug' ? 'fighter' : 'flee');
+
+  if (temper === 'fighter') {
+    npc.aggro = npc.clanId ? 'clan' : 'fighter';
+    npc.hostile = true;
+    npc.alertState = 'chasing';
+    npc.phoneTimer = 0;
+    npc.chatTarget = null;
+    pushFeed(`${npc.name} SQUARED UP! "YOU WANT SOME?!"`, 'border-l-rose-500');
     if (npc.clanId) {
       for (const ally of npcs) {
         if (ally.clanId !== npc.clanId || ally.asleep) continue;
@@ -445,6 +443,22 @@ export function damageNpcBase(npc, amount, knockYaw) {
         }
       }
     }
+  } else if (temper === 'callcops') {
+    npc.hostile = false;
+    npc.alertState = 'patrol';
+    npc.fleeTimer = 0;
+    npc.phoneTimer = 2.4;
+    npc.calledCops = false;
+    npc.chatTarget = null;
+    sfx.tone(880, 660, 0.12, 'square', 0.04);
+    pushFeed(`${npc.name} IS CALLING THE POLICE!`, 'border-l-sky-500');
+  } else {
+    npc.hostile = false;
+    npc.alertState = 'patrol';
+    npc.phoneTimer = 0;
+    npc.fleeTimer = 9;
+    npc.chatTarget = null;
+    pushFeed(`${npc.name} SCREAMED AND BOLTED!`, 'border-l-amber-400');
   }
 }
 
@@ -573,7 +587,7 @@ export function updateNPCs(dt, elapsed) {
       npc.sleepTimer -= dt;
       npc.mesh.position.set(npc.x, groundY + 0.06, npc.z);
       npc.mesh.rotation.order = 'YXZ';
-      npc.mesh.rotation.y = npc.yaw;
+      npc.mesh.rotation.y = npc.yaw + Math.PI;
       npc.mesh.rotation.x = -Math.PI / 2;
       npc.mesh.rotation.z = 0;
       u.legL.rotation.x = 0.08;
@@ -625,6 +639,36 @@ export function updateNPCs(dt, elapsed) {
       continue;
     }
     npc.mesh.rotation.z = 0;
+
+    if (npc.phoneTimer > 0) {
+      npc.phoneTimer -= dt;
+      npc.moving = false;
+      npc.yaw = Math.atan2(tgt.x - npc.x, tgt.z - npc.z);
+      u.armR.rotation.order = 'YXZ';
+      u.armR.rotation.x = -2.35;
+      u.armR.rotation.y = 0;
+      u.armR.rotation.z = -0.18;
+      if (u.elbowR) u.elbowR.rotation.x = -1.95;
+      u.armL.rotation.order = 'YXZ';
+      u.armL.rotation.x = -0.25;
+      u.armL.rotation.y = 0;
+      u.armL.rotation.z = 0.12;
+      if (u.elbowL) u.elbowL.rotation.x = -0.35;
+      u.legL.rotation.x = 0; u.legR.rotation.x = 0;
+      if (u.kneeL) u.kneeL.rotation.x = 0;
+      if (u.kneeR) u.kneeR.rotation.x = 0;
+      u.torso.rotation.y = 0;
+      if (u.head) { u.head.rotation.y = 0; u.head.rotation.z = 0.14; }
+      if (npc.phoneTimer <= 0 && !npc.calledCops) {
+        npc.calledCops = true;
+        crime(0.7);
+        sfx.tone(1200, 900, 0.1, 'square', 0.04);
+        pushFeed(`${npc.name} REPORTED YOU — POLICE DISPATCHED!`, 'border-l-sky-500');
+      }
+      npc.mesh.position.set(npc.x, groundY, npc.z);
+      npc.mesh.rotation.y = npc.yaw + Math.PI;
+      continue;
+    }
 
     if (npc.aggro === 'clan' && !meteorDrop.active) {
       const clan = CLAN_DEFS[npc.clanId];
@@ -811,10 +855,63 @@ export function updateNPCs(dt, elapsed) {
           if (u.elbowR) u.elbowR.rotation.x = -0.45;
           u.torso.rotation.y = Math.sin(elapsed * 7.0 + npc.id) * 0.18;
         } else {
-          u.armL.rotation.x = 0; u.armR.rotation.x = 0;
-          u.armL.rotation.z = 0; u.armR.rotation.z = 0; u.torso.rotation.y = 0;
-          if (u.elbowL) u.elbowL.rotation.x = -0.06;
-          if (u.elbowR) u.elbowR.rotation.x = -0.06;
+          const br = Math.sin(elapsed * 1.6 + npc.id * 1.3);
+          u.armL.rotation.order = 'YXZ';
+          u.armR.rotation.order = 'YXZ';
+          u.armL.rotation.x = br * 0.05;
+          u.armR.rotation.x = -br * 0.05;
+          u.armL.rotation.z = 0.07;
+          u.armR.rotation.z = -0.07;
+          u.torso.rotation.y = Math.sin(elapsed * 0.9 + npc.id) * 0.05;
+          if (u.elbowL) u.elbowL.rotation.x = -0.14;
+          if (u.elbowR) u.elbowR.rotation.x = -0.14;
+          if (u.head) {
+            u.head.rotation.y = Math.sin(elapsed * 0.55 + npc.id * 1.7) * 0.3;
+            u.head.rotation.z = 0;
+          }
+
+          npc.chatTimer -= dt;
+          if (npc.chatTarget) {
+            const o = npc.chatTarget;
+            if (!o.spawned || o.asleep || o.hostile || o.moving || o.phoneTimer > 0) {
+              npc.chatTarget = null;
+              npc.chatTimer = 6 + Math.random() * 6;
+            } else {
+              npc.yaw = Math.atan2(o.x - npc.x, o.z - npc.z);
+              if (npc.chatGesture > 0) {
+                npc.chatGesture -= dt;
+                const g = Math.sin((1.2 - npc.chatGesture) * 12) * 0.5 + 0.5;
+                u.armR.rotation.x = -0.9 - g * 0.5;
+                u.armR.rotation.z = -0.25;
+                if (u.elbowR) u.elbowR.rotation.x = -0.9;
+                if (u.head) u.head.rotation.y = 0;
+              }
+            }
+          } else if (npc.chatTimer <= 0) {
+            let partner = null, bestD = 6.5 * 6.5;
+            for (let j = 0; j < npcs.length; j++) {
+              if (j === i) continue;
+              const o = npcs[j];
+              if (!o.spawned || o.asleep || o.hostile || o.moving || o.phoneTimer > 0 || o.chatTarget) continue;
+              if (o.age === 'child' && npc.age !== 'child') continue;
+              const ddx = o.x - npc.x, ddz = o.z - npc.z;
+              const dd2 = ddx * ddx + ddz * ddz;
+              if (dd2 < bestD) { bestD = dd2; partner = o; }
+            }
+            if (partner) {
+              npc.chatTarget = partner;
+              partner.chatTarget = npc;
+              npc.chatTimer = 4 + Math.random() * 4;
+              partner.chatTimer = 4 + Math.random() * 4;
+              npc.chatGesture = 1.2;
+              partner.chatGesture = 1.2;
+              npc.chatLine = NPC_CHAT_LINES[(Math.random() * NPC_CHAT_LINES.length) | 0];
+              partner.chatLine = NPC_CHAT_LINES[(Math.random() * NPC_CHAT_LINES.length) | 0];
+              pushFeed(`${npc.name}: ${npc.chatLine}`, 'border-l-slate-300');
+            } else {
+              npc.chatTimer = 5 + Math.random() * 6;
+            }
+          }
         }
       }
     }
@@ -850,7 +947,7 @@ export function updateNPCs(dt, elapsed) {
     }
 
     npc.mesh.position.set(npc.x, npc.y, npc.z);
-    npc.mesh.rotation.y = npc.yaw;
+    npc.mesh.rotation.y = npc.yaw + Math.PI;
   }
 
   for (let k = 0; k < 2 && npcSpawnQueue.length; k++) {
@@ -865,7 +962,7 @@ export function updateNPCs(dt, elapsed) {
     if (!Number.isFinite(npc.y)) npc.y = 0.18;
     npc.mesh = buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
     npc.mesh.position.set(npc.x, npc.y, npc.z);
-    npc.mesh.rotation.y = npc.yaw;
+    npc.mesh.rotation.y = npc.yaw + Math.PI;
     worldRoot.add(npc.mesh);
     npc.spawned = true;
     if (npc.asleep && !npc.sleepZGroup) {
@@ -892,6 +989,8 @@ function despawnNpc(npc) {
     npc.sleepZGroup = null;
   }
   npc.spawned = false;
+  npc.chatTarget = null;
+  npc.phoneTimer = 0;
 }
 function snapNpcGround(npc) {
   const y = computeSupportFloor(npc.x, npc.z, (npc.y || 1) + 0.8, 0.4);
@@ -907,6 +1006,28 @@ export function npcHpFor(def, clan) {
   const base = clan ? 120 : 100;
   return def.age === 'child' ? 40 : def.age === 'elder' ? 70 : def.age === 'teen' ? 85 : base;
 }
+
+export function npcTemperamentFor(def, clan) {
+  if (clan || def.aggro === 'fighter' || def.aggro === 'thug') return 'fighter';
+  if (def.aggro === 'crackhead') return 'flee';
+  const r = hash01((def.x || 0) * 3.13 + (def.z || 0) * 7.71 + String(def.name || '').length * 1.37);
+  if (r < 0.34) return 'fighter';
+  if (r < 0.68) return 'flee';
+  return 'callcops';
+}
+
+const NPC_CHAT_LINES = [
+  '"Nice weather we\'re having, huh?"',
+  '"Did you try the hotdog cart by the plaza?"',
+  '"I heard the Reserve Bank vault is open today."',
+  '"Watch your step near the fountain, it gets busy."',
+  '"You catch the game last night?"',
+  '"They say the harbor syndicate is getting restless."',
+  '"Lovely day for a stroll."',
+  '"I could really use an ice-cold soda right now."',
+  '"Downtown is no place to wander after dark."',
+  '"My knees are not what they used to be."'
+];
 
 let _wallSubset = null;
 let _wallSubsetLen = -1;
