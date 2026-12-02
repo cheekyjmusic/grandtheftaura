@@ -1098,6 +1098,15 @@ function finalizeExitCar(idx, v, exitSpot, silent = false) {
   player.grounded = !(surf !== null && player.y < surf - 0.15);
   player.peakAirY = player.y;
   player.pitch = 0;
+  // Clear any stale locomotion state so the player can move/drive right after
+  // exiting (otherwise mantle/slide/crouch flags can leave movement locked).
+  player.pvx = 0;
+  player.pvz = 0;
+  player.mantle.active = false;
+  player.slideTimer = 0;
+  player.airSlideReady = false;
+  player.crouching = false;
+  player.crouchJumped = false;
 
   sfx.updateEngine(false, 0, false);
   if (!silent) pushFeed(wasPassenger ? 'LEFT VEHICLE (PASSENGER)' : 'EXITED VEHICLE', 'border-l-slate-400');

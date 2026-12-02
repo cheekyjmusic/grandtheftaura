@@ -662,6 +662,11 @@ function updateCinematicRespawn(dt) {
 
   cinematicRespawnTimer += dt;
 
+  // Keep the collapse animation anchored to the player's real location so it
+  // never plays at a stale/origin transform left over from first-person play.
+  tpRig.position.set(player.x, player.y, player.z);
+  tpRig.rotation.y = player.yaw;
+
   // Phase 0: Heart attack collapse (0-2.5s)
   if (cinematicRespawnPhase === 0) {
     const t = Math.min(1, cinematicRespawnTimer / 2.5);
@@ -900,6 +905,7 @@ export function stepSimulation(dt, elapsed) {
     const meteorPosition = clampMeteorPosition(meteorDrop.x + meteorDrop.vx * dt, meteorDrop.z + meteorDrop.vz * dt);
     meteorDrop.x = meteorPosition.x;
     meteorDrop.z = meteorPosition.z;
+    const prevMeteorY = meteorDrop.y;
     meteorDrop.y += meteorDrop.vy * dt;
     player.x = meteorDrop.x;
     player.y = meteorDrop.y;
@@ -959,7 +965,14 @@ export function stepSimulation(dt, elapsed) {
       Math.max(0.2, player.y + sinPitch * 14 - 4),
       player.z - cosYaw * 14
     );
-    const surfaceAtMeteor = computeSupportFloor(player.x, player.z, player.y + 1.2, 0.5);
+    // Probe from the previous (higher) altitude so a fast dive can't tunnel
+    // through the ground between frames.
+    const surfaceAtMeteor = computeSupportFloor(
+      player.x,
+      player.z,
+      Math.max(prevMeteorY, player.y) + 1.2,
+      0.5
+    );
     if (player.y <= surfaceAtMeteor + 0.2) {
       meteorDrop.active = false;
       meteorGroup.visible = false;
