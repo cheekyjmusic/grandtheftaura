@@ -186,7 +186,7 @@ function updateEnvironment(dt) {
 
 function animate(now) {
   requestAnimationFrame(animate);
-  if (document.hidden) {
+  if (document.hidden && multiplayer.mode === 'single') {
     lastTime = now;
     return;
   }
@@ -209,18 +209,20 @@ function animate(now) {
     updateCityTraffic(dt);
     updateGuatemalanFestival(dt, elapsed);
     updateRemoteWorld(dt, elapsed);
-    minimapTimer += dt;
-    if (minimapTimer >= 0.05) {
-      minimapTimer = 0;
-      if (!minimapCanvas || !minimapCanvas.isConnected) {
-        minimapCanvas = document.getElementById('minimap-canvas');
-      }
-      if (minimapCanvas) {
-        renderMapCanvas(minimapCanvas, true);
+    if (!document.hidden) {
+      minimapTimer += dt;
+      if (minimapTimer >= 0.05) {
+        minimapTimer = 0;
+        if (!minimapCanvas || !minimapCanvas.isConnected) {
+          minimapCanvas = document.getElementById('minimap-canvas');
+        }
+        if (minimapCanvas) {
+          renderMapCanvas(minimapCanvas, true);
+        }
       }
     }
     updateRemotePlayers(dt);
-    sendMultiplayerState(performance.now());
+    sendMultiplayerState(now);
     updateEnvironment(dt);
     pbrTimer += dt;
     if (pbrTimer >= 4.0) {
@@ -264,12 +266,14 @@ function animate(now) {
 
   stepProgressiveTextures(1);
 
-  const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low';
-  if (useComposer) {
-    syncComposerSize();
-    composer.render();
-  } else {
-    renderer.render(scene, camera);
+  if (!document.hidden) {
+    const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low';
+    if (useComposer) {
+      syncComposerSize();
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
   }
 }
 
