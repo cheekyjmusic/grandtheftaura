@@ -624,7 +624,20 @@ export function alpineH(x, z) {
 export function terrainBaseH(x, z) {
   if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return alpineH(x, z);
 
-  if (x < -196 && x > -560 && z > -172 && z < 172) return hillsH(x, z);
+  // Aura Hills continues south and east into the Emerald Woods (no cliff / void):
+  // full hills height in the core, easing down to the forest floor to the south.
+  if (x < -196 && x > -600 && z > -502 && z < 172) {
+    const core = hillsH(x, z);
+    if (z >= -172) return core;
+    const t = Math.min(1, (-172 - z) / 300);
+    const s = t * t * (3 - 2 * t);
+    return core * (1 - s) + 0.17 * s;
+  }
+  if (x >= -196 && x < 248 && z > -502 && z < 10) {
+    const t = Math.min(1, (10 - z) / 300);
+    const s = t * t * (3 - 2 * t);
+    return 0.17 + (hillsH(-210, z) - 0.17) * (1 - s) * Math.min(1, (248 - x) / 120);
+  }
   if (z > -585) return -99;
 
   const t = -585 - z, env = sstep(0, 120, t);
