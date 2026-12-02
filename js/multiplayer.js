@@ -2268,7 +2268,7 @@ export function updateLobbyPlayersUI() {
 const updateLobbyPlayerList = updateLobbyPlayersUI;
 
 function showLobbyPanel(show) {
-  const panel = document.getElementById('mp-lobby-panel');
+  const panel = document.getElementById('start-mp-panel');
   if (!panel) return;
   if (show) {
     panel.classList.remove('hidden');
@@ -2331,8 +2331,6 @@ export function initMultiplayer() {
 
   // Start-menu Multiplayer Lobby panel wiring
   const openPanelBtn = document.getElementById('btn-open-mp-panel');
-  const closePanelBtn = document.getElementById('btn-close-mp-panel');
-  const legacyClosePanelBtn = document.getElementById('btn-mp-panel-close');
   const hostLobbyBtn = document.getElementById('btn-mp-host');
   const joinLobbyBtn = document.getElementById('btn-mp-join');
   const connectBtn = document.getElementById('btn-mp-connect');
@@ -2347,7 +2345,6 @@ export function initMultiplayer() {
   }
 
   openPanelBtn?.addEventListener('click', () => {
-    showLobbyPanel(true);
     if (isActive()) {
       showLobbyStep('connected');
       syncLobbyRoomCodeUI();
@@ -2358,20 +2355,6 @@ export function initMultiplayer() {
     updateLobbyPlayersUI();
     usernameInput?.focus();
   });
-
-  const handleCloseLobby = () => showLobbyPanel(false);
-  closePanelBtn?.addEventListener('click', handleCloseLobby);
-  legacyClosePanelBtn?.addEventListener('click', handleCloseLobby);
-
-  // Also close panel when clicking outside (on the backdrop)
-  const panel = document.getElementById('mp-lobby-panel');
-  if (panel) {
-    panel.addEventListener('click', (e) => {
-      if (e.target === panel) {
-        showLobbyPanel(false);
-      }
-    });
-  }
 
   const handleUsernameUpdate = () => {
     multiplayer.username = sanitizeUsername(usernameInput?.value, 'PLAYER');
