@@ -1284,7 +1284,7 @@ export function stepSimulation(dt, elapsed) {
         player.x = nextX;
       } else if (player.grounded && !collidesHorizontally(nextX, player.z, player.y + stepH, bodyH - stepH, player.radius)) {
         player.x = nextX;
-        player.y += stepH;
+        player.y = Math.max(player.y, computeSupportFloor(player.x, player.z, player.y, player.radius));
         player.vy = 0;
       } else {
         player.pvx = 0;
@@ -1293,7 +1293,7 @@ export function stepSimulation(dt, elapsed) {
         player.z = nextZ;
       } else if (player.grounded && !collidesHorizontally(player.x, nextZ, player.y + stepH, bodyH - stepH, player.radius)) {
         player.z = nextZ;
-        player.y += stepH;
+        player.y = Math.max(player.y, computeSupportFloor(player.x, player.z, player.y, player.radius));
         player.vy = 0;
       } else {
         player.pvz = 0;

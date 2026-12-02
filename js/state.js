@@ -520,7 +520,7 @@ export function resolvePlayerOverlap(pos, bodyH, radius) {
     } else {
       pos.z += Math.max(-0.6, Math.min(0.6, pushZ));
     }
-    return;
+    break;
   }
 
   pos.x = Math.max(WORLD_BOUNDS.minX + radius, Math.min(WORLD_BOUNDS.maxX - radius, pos.x));
@@ -662,10 +662,10 @@ export function terrainBaseH(x, z) {
     const s = t * t * (3 - 2 * t);
     return core * (1 - s) + 0.17 * s;
   }
-  if (x >= -196 && x < 248 && z > -502 && z < 10) {
-    const t = Math.min(1, (10 - z) / 300);
+  if (x >= -196 && x < 248 && z > -502 && z < -172) {
+    const t = Math.min(1, (-172 - z) / 300);
     const s = t * t * (3 - 2 * t);
-    return 0.17 + (hillsH(-210, z) - 0.17) * (1 - s) * Math.min(1, (248 - x) / 120);
+    return 0.18 + (0.17 - 0.18) * s;
   }
   if (z > -585) return -99;
 
