@@ -34,8 +34,8 @@ export const BOOT = [
 ];
 
 export const TERRAIN = [
-  { id: 'gnd/city', prefab: 'terrain_plane', at: [-16, 0, -30], w: 360, d: 440,
-    surface: 'grass', repeat: [52, 64], roughness: 0.94, name: 'City ground' },
+  { id: 'gnd/city', prefab: 'terrain_plane', at: [-16, 0, -200], w: 360, d: 800,
+    surface: 'grass', repeat: [52, 116], roughness: 0.94, name: 'City ground' },
   { id: 'gnd/desert', prefab: 'terrain_plane', at: [120, 0.02, -10], w: 520, d: 460,
     surface: 'sand', repeat: [76, 64], roughness: 0.95, name: 'Redrock desert ground' },
 
@@ -79,7 +79,7 @@ export const TERRAIN = [
   { id: 'gnd/jungle_trail_e', prefab: 'terrain_plane', at: [417, 1.52, 40], w: 50, d: 10,
     surface: 'sand', color: 0x5c4033, repeat: [10, 2], roughness: 0.95 },
 
-  { id: 'gnd/north_range', prefab: 'terrain_heightfield', at: [114, 0, -385],
+  { id: 'gnd/north_range', prefab: 'terrain_heightfield', at: [114, 0, -800],
     w: 620, d: 430, seg: [310, 215], mode: 'mountains', name: 'Northern mountains' },
 
   { id: 'gnd/aura_hills', prefab: 'terrain_heightfield', at: [-378, 0, 0],
@@ -117,7 +117,7 @@ export const WATER = [
   { id: 'wat/ocean_strait', prefab: 'water_surface', bounds: [-260, 562, 320, 380],
     y: 0.10, bed: 'ocean', wave: 0.4, current: [0.55, 0], ocean: true, seg: 4 },
   { id: 'wat/aura_river', prefab: 'river_system', center: 'riverX',
-    z: [-584, -176], halfW: 5, lift: 0.24, wave: 0.14, current: [0, 0.9], flow: 0.5,
+    z: [-999, -591], halfW: 5, lift: 0.24, wave: 0.14, current: [0, 0.9], flow: 0.5,
     shallow: 0x67e8f9, deep: 0x0c4a6e, foam: 0xe0f2fe, mapStep: 60, keepoutStep: 12 },
   { id: 'wat/tk_sea_w', prefab: 'water_surface', bounds: [562, 1060, 220, 1060],
     y: 0.10, bed: 'ocean', wave: 0.55, current: [0.35, 0.1], ocean: true, seg: 7,
@@ -139,8 +139,8 @@ const PI = Math.PI;
 export const ROADS = [
   { id: 'rd/sv_grid', prefab: 'road_grid', at: [0, 0], top: 0.08, thick: 0.08, solid: false,
     surface: 'concrete', color: 0x9aa0a6, map: ['#9ca3af', '#6b7280'],
-    ns: { at: [-120, -72, -24, 24, 72, 120], w: 12, d: 360, c: -96 },
-    ew: { at: [-240, -192, -168, -120, -72, -24, 24, 72], w: 12, d: 264, c: 0 } },
+    ns: { at: [-120, -72, -24, 24, 72, 120], w: 12, d: 648, c: -240 },
+    ew: { at: [72, 24, -24, -72, -120, -168, -216, -264, -312, -360, -408, -456, -504, -552], w: 12, d: 264, c: 0 } },
 
   { id: 'rd/sv_cull', prefab: 'road_run', at: [-168, 96], w: 11, d: 64,
     top: 0.08, thick: 0.08, solid: false, map: ['#9ca3af', '#6b7280'],
@@ -205,11 +205,11 @@ export const ROADS = [
     rails: 0.85, tag: 'jungle_bridge' },
 
   { id: 'rd/mtn_hwy', prefab: 'road_ribbon', at: [0, 0], path: 'mountain',
-    from: -168, to: -584, step: 2.5, halfW: 5.2, dy: 0.05,
+    from: -583, to: -999, step: 2.5, halfW: 5.2, dy: 0.05,
     color: 0x23262b, center: 0xe9c33a },
-  { id: 'br/aura_1', prefab: 'bridge_river', at: ['riverX', -260], river: 'wat/aura_river',
+  { id: 'br/aura_1', prefab: 'bridge_river', at: ['riverX', -675], river: 'wat/aura_river',
     deckY: 'river+0.3', span: 16, deckW: 4.2 },
-  { id: 'br/aura_2', prefab: 'bridge_river', at: ['riverX', -430], river: 'wat/aura_river',
+  { id: 'br/aura_2', prefab: 'bridge_river', at: ['riverX', -845], river: 'wat/aura_river',
     deckY: 'river+0.3', span: 16, deckW: 4.2 },
 
   { id: 'rd/hills', prefab: 'road_ribbon', at: [0, 0], path: 'hills',
@@ -251,7 +251,7 @@ export const ROADS = [
 export const DISTRICTS = [
   { id: 'sunnyvale',
     blocks: {
-      xs: [-96, -48, 0, 48, 96], zs: [-240, -192, -144, -96, -48, 0, 48],
+      xs: [-96, -48, 0, 48, 96], zs: [-528, -480, -432, -384, -336, -288, -240, -192, -144, -96, -48, 0, 48],
       widthRule: 'bx<=-96 ? 40 : bx>=96 ? 44 : (bz<=-96 ? 40 : 42)',
       layers: [
         { w: 'bw+0.3', h: 0.16, d: 42.3, y: 0.16, surface: 'concrete', color: 0x94a3b8, repeat: [16, 1] },
@@ -321,15 +321,15 @@ export const SCATTERS = [
     every: { 3: 'prop_bloom', 4: 'prop_boulder' },
     filter: { avoid: 'jungleClear' } },
 
-  { id: 'sc/mtn_pines', prefab: 'prop_pine', tall: true, bounds: [-188, -590, 416, -175],
+  { id: 'sc/mtn_pines', prefab: 'prop_pine', tall: true, bounds: [-188, -1005, 416, -590],
     count: 4000, tries: 46000, s: [0.8, 2.1], yScale: [0.9, 1.5],
     filter: { hMin: 4, hMax: 112, slopeMax: 0.58, groveMin: 0.36,
       avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
-  { id: 'sc/mtn_snow', prefab: 'prop_pine', tall: true, snow: true, bounds: [-188, -590, 416, -175],
+  { id: 'sc/mtn_snow', prefab: 'prop_pine', tall: true, snow: true, bounds: [-188, -1005, 416, -590],
     count: 700, tries: 46000, s: [0.7, 1.6], yScale: [0.9, 1.3],
     filter: { hMin: 108, hMax: 168, slopeMax: 0.52, groveMin: 0.40,
       avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
-  { id: 'sc/mtn_rocks', prefab: 'prop_boulder', bounds: [-188, -590, 416, -175],
+  { id: 'sc/mtn_rocks', prefab: 'prop_boulder', bounds: [-188, -1005, 416, -590],
     count: 420, tries: 46000, s: [0.6, 2.8], yScale: [0.7, 0.7],
     filter: { slopeMin: 0.3, avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
 
@@ -346,6 +346,14 @@ const walk = (id, at, w, d, wall, roof, name, extra = {}) =>
 const sub = (id, at, wall, roof, ry = 0) =>
   ({ id, prefab: 'house_suburban', at, wall, roof, ry });
 const umb = (id, at, color, towel) => ({ id, prefab: 'prop_umbrella', at, color, towel });
+
+// Sunnyvale residential layout: one house per non-special block, deterministic
+// colors/orientation so blocks never overlap and the grid stays regular.
+const SV_BLOCK_XS = [-96, -48, 0, 48, 96];
+const SV_BLOCK_ZS = [-528, -480, -432, -384, -336, -288, -240, -192, -144, -96, -48, 0, 48];
+const SV_SPECIAL = new Set(['0,0', '0,-96', '-48,-48', '48,48']);
+const SV_WALLS = [0xfef3c7, 0xdbeafe, 0xdcfce7, 0xfce7f3, 0xffedd5, 0xe0e7ff];
+const SV_ROOFS = [0x9a3412, 0x1e40af, 0x166534, 0x831843, 0xc2410c, 0x3730a3];
 
 const tw = (id, at, w, d, h, style, glass, frame, name, o = {}) => {
   const lobbyH = 4.6;
@@ -466,26 +474,13 @@ export const PLACEMENTS = [
       [3.2, 2.2, 6.4, 47.4, 3.58, 47, 0xd97706],
       [3.2, 2.3, 6.4, 37.5, 1.33, 45, 0x0d9488]],
     catwalk: { w: 5.2, d: 1.8, at: [40.8, 45], y: 2.48 } },
-  walk('sv/house_oakwood', [-7.5, 42.0], 15.0, 12.5, 0xfef3c7, 0xb91c1c, 'OAKWOOD RESIDENCE'),
-  walk('sv/house_cedar', [-41.5, -5.5], 15.0, 12.5, 0xdbeafe, 0x1e40af, 'CEDAR COTTAGE'),
-  walk('sv/house_sage', [42.5, -5.5], 15.0, 12.5, 0xdcfce7, 0x166534, 'SAGE VILLA'),
-  sub('sv/house_01', [7.5, 53.0], 0xfed7aa, 0x9a3412, PI),
-  sub('sv/house_02', [-54.0, 8.0], 0xfce7f3, 0x831843, PI / 2),
-  sub('sv/house_03', [54.0, 8.0], 0xfef08a, 0x854d0e, -PI / 2),
-  sub('sv/house_04', [-54.5, 42.5], 0xe0e7ff, 0x3730a3, 0),
-  sub('sv/house_05', [-41.5, 54.5], 0xffedd5, 0xc2410c, PI),
-  sub('sv/house_06', [55.5, 54.5], 0xd1fae5, 0x065f46, PI),
-  sub('sv/house_07', [-96.0, -48.0], 0xfde68a, 0x92400e, 0),
-  sub('sv/house_08', [-96.0, 0.0], 0xdbeafe, 0x1e3a8a, PI / 2),
-  sub('sv/house_09', [-96.0, 48.0], 0xfce7f3, 0x9d174d, PI),
-  sub('sv/house_10', [96.0, -48.0], 0xdcfce7, 0x14532d, 0),
-  sub('sv/house_11', [96.0, 0.0], 0xffedd5, 0x9a3412, -PI / 2),
-  sub('sv/house_12', [96.0, 48.0], 0xe0e7ff, 0x312e81, PI),
-  sub('sv/house_13', [-48.0, -192.0], 0xfed7aa, 0x9a3412, 0),
-  sub('sv/house_14', [0.0, -192.0], 0xdbeafe, 0x1e3a8a, PI),
-  sub('sv/house_15', [48.0, -192.0], 0xdcfce7, 0x14532d, 0),
-  sub('sv/house_16', [-48.0, -240.0], 0xfce7f3, 0x9d174d, PI),
-  sub('sv/house_17', [48.0, -240.0], 0xe0e7ff, 0x312e81, -PI / 2),
+  ...SV_BLOCK_XS.flatMap((bx, xi) =>
+    SV_BLOCK_ZS.map((bz, zi) => ({ bx, bz, xi, zi }))
+      .filter(({ bx, bz }) => !SV_SPECIAL.has(`${bx},${bz}`))
+      .map(({ bx, bz, xi, zi }) => sub(
+        `sv/house_${bx < 0 ? 'w' : bx > 0 ? 'e' : 'c'}${Math.abs(bx)}_${bz}`,
+        [bx, bz], SV_WALLS[(xi + zi) % SV_WALLS.length],
+        SV_ROOFS[(xi * 2 + zi) % SV_ROOFS.length], ((xi + zi) % 4) * (PI / 2)))),
   { id: 'sv/fence', prefab: 'prop_fence', at: [7.5, 43.5], y: 0.18, w: 8.5, h: 1.15 },
   { id: 'sv/shelter_1', prefab: 'prop_shelter', at: [-16.2, -6.5], ry: PI / 2 },
   { id: 'sv/shelter_2', prefab: 'prop_shelter', at: [16.2, 6.5], ry: -PI / 2 },
@@ -503,13 +498,13 @@ export const PLACEMENTS = [
     .map(([x, z], i) => ({ id: `sv/stoplight_${i + 1}`, prefab: 'prop_traffic_light',
       at: [x - 7, z - 7], baseY: 0.2 })),
 
-  { id: 'mtn/rock_1', prefab: 'prop_boulder', at: ['riverX-2', -220], y: 'terrain', r: 1.0 },
-  { id: 'mtn/rock_2', prefab: 'prop_boulder', at: ['riverX+2', -300], y: 'terrain', r: 1.25 },
-  { id: 'mtn/rock_3', prefab: 'prop_boulder', at: ['riverX-2', -380], y: 'terrain', r: 1.5 },
-  { id: 'mtn/rock_4', prefab: 'prop_boulder', at: ['riverX+2', -460], y: 'terrain', r: 1.0 },
-  { id: 'mtn/rock_5', prefab: 'prop_boulder', at: ['riverX-2', -520], y: 'terrain', r: 1.25 },
-  { id: 'mtn/log_1', prefab: 'prop_log', at: ['riverX+1', -340] },
-  { id: 'mtn/log_2', prefab: 'prop_log', at: ['riverX-1', -480] },
+  { id: 'mtn/rock_1', prefab: 'prop_boulder', at: ['riverX-2', -635], y: 'terrain', r: 1.0 },
+  { id: 'mtn/rock_2', prefab: 'prop_boulder', at: ['riverX+2', -715], y: 'terrain', r: 1.25 },
+  { id: 'mtn/rock_3', prefab: 'prop_boulder', at: ['riverX-2', -795], y: 'terrain', r: 1.5 },
+  { id: 'mtn/rock_4', prefab: 'prop_boulder', at: ['riverX+2', -875], y: 'terrain', r: 1.0 },
+  { id: 'mtn/rock_5', prefab: 'prop_boulder', at: ['riverX-2', -935], y: 'terrain', r: 1.25 },
+  { id: 'mtn/log_1', prefab: 'prop_log', at: ['riverX+1', -755] },
+  { id: 'mtn/log_2', prefab: 'prop_log', at: ['riverX-1', -895] },
 
   { id: 'ah/wall_1', prefab: 'estate_wall', at: [-480, -85], w: 96, d: 0.8, y: 39.7, h: 3.4 },
   { id: 'ah/wall_2', prefab: 'estate_wall', at: [-480, -5], w: 96, d: 0.8, y: 39.7, h: 3.4 },
@@ -767,7 +762,7 @@ export const SYSTEMS = {
         mat: { hex: 0x4a3f2c, texType: 'redrock', repeatX: 16, repeatY: 1, roughness: 0.95 } }
     ],
     backstops: [
-      { bounds: [-760, 580, -640, -168], name: 'Northern backstop' },
+      { bounds: [-760, 580, -1040, -580], name: 'Northern backstop' },
       { bounds: [-760, -196, -168, 108], name: 'Western backstop' },
 
       { bounds: [-730, -260, 320, 382], y: 0.12, color: 0x4a5d3a, name: 'NW apron (strait side)' },
