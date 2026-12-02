@@ -108,6 +108,97 @@ function getDentPatchAssets() {
   return { geo: _dentPatchGeo, mat: _dentPatchMat };
 }
 
+// -----------------------------------------------------------------------------
+// DRIFT MARKS (pooled, fading ground decals laid down while skidding)
+// -----------------------------------------------------------------------------
+const DRIFT_MARK_MAX = 180;
+const DRIFT_MARK_LIFE = 6.5;
+const driftMarks = [];
+let driftMarkCursor = 0;
+let _driftGeo = null;
+let _driftBaseMat = null;
+
+function ensureDriftAssets() {
+  if (_driftGeo) return;
+  _driftGeo = new THREE.PlaneGeometry(0.32, 0.95);
+  _driftGeo.rotateX(-Math.PI / 2);
+  _driftBaseMat = new THREE.MeshBasicMaterial({
+    color: 0x0b0f14,
+    transparent: true,
+    opacity: 0.5,
+    depthWrite: false
+  });
+}
+
+function spawnDriftMark(x, y, z, yaw) {
+  ensureDriftAssets();
+  let mark;
+  if (driftMarks.length < DRIFT_MARK_MAX) {
+    mark = new THREE.Mesh(_driftGeo, _driftBaseMat.clone());
+    mark.renderOrder = 2;
+    worldRoot.add(mark);
+    driftMarks.push(mark);
+  } else {
+    mark = driftMarks[driftMarkCursor];
+    driftMarkCursor = (driftMarkCursor + 1) % DRIFT_MARK_MAX;
+  }
+  mark.position.set(x, y + 0.03, z);
+  mark.rotation.y = yaw;
+  mark.material.opacity = 0.5;
+  mark.userData.life = DRIFT_MARK_LIFE;
+  mark.visible = true;
+}
+
+function updateDriftMarks(dt) {
+  for (const mark of driftMarks) {
+    if (mark.userData.life <= 0) continue;
+    mark.userData.life -= dt;
+    if (mark.userData.life <= 0) {
+      mark.visible = false;
+      mark.material.opacity = 0;
+    } else {
+      mark.material.opacity = 0.5 * (mark.userData.life / DRIFT_MARK_LIFE);
+    }
+  }
+}
+
+function clearDriftMarks() {
+  for (const mark of driftMarks) {
+    mark.visible = false;
+    mark.userData.life = 0;
+    if (mark.parent) mark.parent.remove(mark);
+    if (mark.material) mark.material.dispose();
+  }
+  driftMarks.length = 0;
+  driftMarkCursor = 0;
+}
+
+function breakVehicleGlass(v, contact = null) {
+  if (!v || v.glassBroken) return;
+  const mat = v.windowMaterial;
+  if (mat) {
+    if (!v._glassOrig) {
+      v._glassOrig = {
+        color: mat.color ? mat.color.getHex() : 0xa5d8ff,
+        opacity: mat.opacity,
+        roughness: mat.roughness,
+        metalness: mat.metalness
+      };
+    }
+    if (mat.color) mat.color.setHex(0xdbeafe);
+    mat.opacity = 0.07;
+    mat.roughness = 0.92;
+    mat.metalness = 0.15;
+    mat.transparent = true;
+    mat.depthWrite = false;
+    mat.needsUpdate = true;
+  }
+  v.glassBroken = true;
+  if (contact) {
+    spawnParticles(contact.x, contact.y, contact.z, 0xbae6fd, 14, 6.0);
+  }
+}
+
 function wrapPi(a) {
   let x = a % (Math.PI * 2);
   if (x > Math.PI) x -= Math.PI * 2;
@@ -578,6 +669,9 @@ export function damageVehicle(v, amount, worldContact = null, worldInwardNormal 
   if (worldContact) {
     const severity = Math.min(1.5, Math.max(0.15, dmg / 26));
     deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity);
+    if (severity > 0.5) {
+      breakVehicleGlass(v, worldContact);
+    }
   }
 
   if (v.hp <= 0) {
@@ -597,6 +691,15 @@ export function repairVehicle(v) {
   v.onFire = false;
   v.fireTimer = 0;
   if (v.fireGroup) v.fireGroup.visible = false;
+  if (v.glassBroken && v.windowMaterial && v._glassOrig) {
+    const mat = v.windowMaterial;
+    if (mat.color) mat.color.setHex(v._glassOrig.color);
+    mat.opacity = v._glassOrig.opacity;
+    mat.roughness = v._glassOrig.roughness;
+    mat.metalness = v._glassOrig.metalness;
+    mat.needsUpdate = true;
+    v.glassBroken = false;
+  }
   if (v.chassis) {
     v.chassis.traverse((obj) => {
       if (obj.isMesh && obj.userData && obj.userData._origPos && obj.geometry?.attributes?.position) {
@@ -992,6 +1095,7 @@ export function resetVehicles() {
   }
   vehicles.length = 0;
   carCollisionCooldowns.clear();
+  clearDriftMarks();
 }
 
 function disposeEntryProxy(anim) {
@@ -1911,6 +2015,16 @@ export function stepVehicleDriving(dt, elapsed) {
     const rWheelX = v.x - headX * wheelHalfZ(v) * 0.75;
     const rWheelZ = v.z - headZ * wheelHalfZ(v) * 0.75;
     spawnParticles(rWheelX, v.y + 0.14, rWheelZ, handbrake && v.isSupercar ? 0xf8fafc : 0xcbd5e1, 1, 1.8);
+
+    // Lay fading drift marks at both rear tires (throttled so the pool isn't flooded).
+    v._driftMarkT = (v._driftMarkT || 0) - dt;
+    if (v._driftMarkT <= 0) {
+      v._driftMarkT = 0.045;
+      const halfTrack = wheelHalfX(v) * 0.92;
+      const markY = v.y + 0.02;
+      spawnDriftMark(rWheelX + sideX * halfTrack, markY, rWheelZ + sideZ * halfTrack, v.yaw);
+      spawnDriftMark(rWheelX - sideX * halfTrack, markY, rWheelZ - sideZ * halfTrack, v.yaw);
+    }
   }
 
   const nextX = v.x + v.velX * dt;
@@ -2346,6 +2460,7 @@ function stepVehicleFire(v, dt, t) {
 }
 
 export function suspFrame(dt, t) {
+  updateDriftMarks(dt);
   if (!gameState.inCar) {
     resolveVehicleCollisions(dt);
   }

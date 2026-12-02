@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { computeSupportFloor, gameState, hooks, player, pushFeed } from './state.js';
+import { collidesHorizontally, computeSupportFloor, gameState, hooks, player, pushFeed } from './state.js';
 import { scene } from './engine.js';
 import { freeGeo } from './items.js';
 import { getPlacement } from './worldkit.js';
@@ -15,6 +15,15 @@ const ejectedDrivers = [];
 const TRAFFIC_LOD_DIST = 140;
 const TRAFFIC_LOD_DIST_SQ = TRAFFIC_LOD_DIST * TRAFFIC_LOD_DIST;
 const TRAFFIC_LOD_INTERVAL = 0.25;
+
+// Forward look-ahead so traffic stops for houses/walls and keeps spacing instead
+// of phasing through geometry. A couple of cheap probes per nearby car keeps this
+// light even with a large map-wide stream (distant cars are skipped by the LOD).
+const TRAFFIC_PROBE_DIST = 7.0;
+const TRAFFIC_PROBE_HEIGHT = 1.5;
+const TRAFFIC_PROBE_RADIUS = 0.9;
+const TRAFFIC_FOLLOW_GAP = 6.5;
+const TRAFFIC_LATERAL_CLEAR = 1.7;
 
 function createRoute(points) {
   const lengths = points.map((point, index) => {
@@ -45,6 +54,35 @@ function routePoint(route, distance) {
     remaining -= length;
   }
   return { x: points[0][0], z: points[0][1], yaw: Math.PI / 2 };
+}
+
+function trafficBlockedAhead(vehicle, bucket) {
+  const fx = Math.sin(vehicle.yaw);
+  const fz = Math.cos(vehicle.yaw);
+  const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.4;
+
+  // Static world probe (houses, walls, etc.) just ahead of the bumper.
+  for (let d = 2.2; d <= TRAFFIC_PROBE_DIST; d += 2.2) {
+    const px = vehicle.x + fx * d;
+    const pz = vehicle.z + fz * d;
+    if (collidesHorizontally(px, pz, baseY, TRAFFIC_PROBE_HEIGHT, TRAFFIC_PROBE_RADIUS)) {
+      return true;
+    }
+  }
+
+  // Keep a safe gap from the car directly ahead on the same route (cheap, world-space).
+  if (bucket) {
+    for (const other of bucket) {
+      if (other === vehicle || !other.isTraffic) continue;
+      const dx = other.x - vehicle.x;
+      const dz = other.z - vehicle.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0.5 || ahead > TRAFFIC_FOLLOW_GAP) continue;
+      const lateral = Math.abs(dx * fz - dz * fx);
+      if (lateral < TRAFFIC_LATERAL_CLEAR) return true;
+    }
+  }
+  return false;
 }
 
 function makeAutoGlassMaterial() {
@@ -458,6 +496,20 @@ hooks.onVehicleEnter = ejectTrafficDriver;
 
 export function updateCityTraffic(dt) {
   const guest = hooks.mpIsGuest();
+
+  // Bucket traffic by route once per frame so the leader look-ahead stays O(n).
+  let routeBuckets = null;
+  if (!guest) {
+    routeBuckets = new Map();
+    for (const vehicle of trafficCars) {
+      if (!vehicle.isTraffic) continue;
+      const route = vehicle.trafficRoute || cityRoute;
+      let arr = routeBuckets.get(route);
+      if (!arr) routeBuckets.set(route, arr = []);
+      arr.push(vehicle);
+    }
+  }
+
   for (const vehicle of trafficCars) {
     if (guest) {
       const gdx = vehicle.x - player.x, gdz = vehicle.z - player.z;
@@ -482,7 +534,11 @@ export function updateCityTraffic(dt) {
     }
     vehicle._lodAcc = 0;
 
-    vehicle.trafficProgress = (vehicle.trafficProgress + vehicle.trafficSpeed * dt) % route.totalLength;
+    const bucket = routeBuckets ? routeBuckets.get(route) : null;
+    const blocked = trafficBlockedAhead(vehicle, bucket);
+    if (!blocked) {
+      vehicle.trafficProgress = (vehicle.trafficProgress + vehicle.trafficSpeed * dt) % route.totalLength;
+    }
     const point = routePoint(route, vehicle.trafficProgress);
     vehicle.x = point.x;
     vehicle.z = point.z;
@@ -492,7 +548,7 @@ export function updateCityTraffic(dt) {
     vehicle.yaw += yawDiff * Math.min(1, dt * 5);
     vehicle.root.position.set(vehicle.x, vehicle.y, vehicle.z);
     vehicle.root.rotation.y = vehicle.yaw;
-    vehicle.wheelSpinners.forEach((wheel) => { wheel.rotation.x += (vehicle.trafficSpeed * dt) / 0.38; });
+    vehicle.wheelSpinners.forEach((wheel) => { wheel.rotation.x += ((blocked ? 0 : vehicle.trafficSpeed) * dt) / 0.38; });
   }
   for (let index = ejectedDrivers.length - 1; index >= 0; index--) {
     const driver = ejectedDrivers[index];
