@@ -36,8 +36,8 @@ export const BOOT = [
 export const TERRAIN = [
   { id: 'gnd/city', prefab: 'terrain_plane', at: [-16, 0, -200], w: 360, d: 800,
     surface: 'grass', repeat: [52, 116], roughness: 0.94, name: 'City ground' },
-  { id: 'gnd/desert', prefab: 'terrain_plane', at: [120, 0.02, -10], w: 520, d: 460,
-    surface: 'sand', repeat: [76, 64], roughness: 0.95, name: 'Redrock desert ground' },
+  { id: 'gnd/desert', prefab: 'terrain_plane', at: [142, 0.02, -182], w: 564, d: 806,
+    surface: 'sand', repeat: [84, 116], roughness: 0.95, name: 'Redrock desert ground' },
 
   { id: 'gnd/frostpine', prefab: 'terrain_heightfield', at: [-375, 0, 214],
     w: 650, d: 210, seg: [130, 42], mode: 'alpine', cast: true, roughness: 0.9,
@@ -82,12 +82,8 @@ export const TERRAIN = [
   { id: 'gnd/north_range', prefab: 'terrain_heightfield', at: [114, 0, -800],
     w: 620, d: 430, seg: [310, 215], mode: 'mountains', name: 'Northern mountains' },
 
-  { id: 'gnd/aura_hills', prefab: 'terrain_heightfield', at: [-398, 0, -84],
-    w: 404, d: 512, seg: [128, 168], mode: 'hills', name: 'Aura Hills terrain' },
-
-  { id: 'gnd/aura_hills_link', prefab: 'terrain_plane', at: [-146, 0.17, -116],
-    w: 100, d: 448, surface: 'grass', color: 0x5b7d3c, repeat: [18, 64], roughness: 0.95,
-    name: 'Aura Hills south connector' },
+  { id: 'gnd/aura_hills', prefab: 'terrain_heightfield', at: [-378, 0, 0],
+    w: 364, d: 344, seg: [114, 114], mode: 'hills', name: 'Aura Hills terrain' },
 
   { id: 'gnd/tk_beach', prefab: 'terrain_plane', at: [1240, 0.12, 650], w: 360, d: 380,
     surface: 'sand', repeat: [46, 48], roughness: 0.96, name: 'Japan shoreline' },
@@ -773,8 +769,6 @@ export const SYSTEMS = {
       { bounds: [-730, -262, 382, 958], y: 0.12, color: 0x4a5d3a, name: 'NW apron' },
       { bounds: [-730, -700, 108, 320], y: 0.12, color: 0x4a5d3a, name: 'West alpine apron' },
       { bounds: [-730, -556, -172, 110], y: 0.12, color: 0x4a5d3a, name: 'West hills apron' },
-      { bounds: [-600, -196, -340, -172], y: 0.12, color: 0x4a5d3a, name: 'Aura Hills south apron' },
-      { bounds: [-196, -96, -340, 108], y: 0.12, color: 0x4a5d3a, name: 'Hills connector apron' },
       { bounds: [-262, -248, 382, 958], y: 0.12, color: 0x4a5d3a, name: 'Northland west apron' },
       { bounds: [-250, 490, 928, 958], y: 0.12, color: 0x4a5d3a, name: 'Northland far apron' },
       { bounds: [-250, -226, 382, 408], y: 0.12, color: 0x4a5d3a, name: 'Strait west-end apron' },
