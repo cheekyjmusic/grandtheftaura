@@ -39,6 +39,11 @@ export const TERRAIN = [
   { id: 'gnd/desert', prefab: 'terrain_plane', at: [142, 0.02, -182], w: 564, d: 806,
     surface: 'sand', repeat: [84, 116], roughness: 0.95, name: 'Redrock desert ground' },
 
+  { id: 'gnd/aura_hills_south', prefab: 'terrain_plane', at: [-458, 0.17, -384], w: 524, d: 432,
+    surface: 'grass', repeat: [72, 60], roughness: 0.94, name: 'Aura Hills south connector' },
+  { id: 'gnd/aura_hills_link_e', prefab: 'terrain_plane', at: [-120, 0.17, -300], w: 152, d: 120,
+    surface: 'grass', repeat: [24, 20], roughness: 0.94, name: 'Aura Hills east connector' },
+
   { id: 'gnd/frostpine', prefab: 'terrain_heightfield', at: [-375, 0, 214],
     w: 650, d: 210, seg: [130, 42], mode: 'alpine', cast: true, roughness: 0.9,
     name: 'Frostpine mountains' },
@@ -164,6 +169,16 @@ export const ROADS = [
   { id: 'rd/desert_hwy', prefab: 'road_run', at: [120, 40], w: 480, d: 12,
     top: 0.10, thick: 0.09, solid: false, map: ['#334155', '#facc15'],
     dash: { axis: 'x', from: -120, to: 360, step: 7, y: 0.065, len: 3.2, wide: 0.26, thick: 0.10 } },
+
+  { id: 'rd/desert_fwy_ew', prefab: 'road_run', at: [150, -96], w: 580, d: 16,
+    top: 0.13, thick: 0.10, solid: false, map: ['#1f2937', '#f59e0b'],
+    dash: { axis: 'x', from: -140, to: 440, step: 8, y: 0.08, len: 3.4, wide: 0.28, thick: 0.10 } },
+  { id: 'rd/desert_fwy_split', prefab: 'road_run', at: [300, -20], w: 16, d: 168,
+    top: 0.13, thick: 0.10, solid: false, map: ['#1f2937', '#f59e0b'],
+    dash: { axis: 'z', from: -100, to: 60, step: 8, y: 0.08, len: 3.4, wide: 0.28, thick: 0.10 } },
+  { id: 'rd/desert_fwy_forest', prefab: 'road_run', at: [372, -96], w: 144, d: 14,
+    top: 0.14, thick: 0.10, solid: false, map: ['#1f2937', '#f59e0b'],
+    dash: { axis: 'x', from: 304, to: 440, step: 8, y: 0.09, len: 3.4, wide: 0.28, thick: 0.10 } },
 
   { id: 'rd/frost_loop', prefab: 'road_loop', at: [0, 0], samples: 420, halfW: 4.5, dy: 0.12,
     name: 'Frostpine Loop Road',
