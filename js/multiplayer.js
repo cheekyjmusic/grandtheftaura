@@ -1930,10 +1930,12 @@ function hostData(id, data, conn = null) {
 
   switch (data.type) {
     case 'hello': {
-      if (data.s) feedRemoteState(id, data.s);
-      else if (data.name) setRemotePlayerName(id, data.name);
-      const guestState = multiplayer.remotePlayers.get(id) || { name: sanitizeUsername(data.name, id) };
-      broadcast({ type: 'pstate', id, s: { ...currentState(), ...guestState, name: guestState.name } }, id);
+      if (data.s) {
+        feedRemoteState(id, data.s);
+        broadcast({ type: 'pstate', id, s: data.s }, id);
+      } else if (data.name) {
+        setRemotePlayerName(id, data.name);
+      }
       sendWelcomeToGuest(id, activeConn);
       updateLobbyPlayersUI();
       break;
