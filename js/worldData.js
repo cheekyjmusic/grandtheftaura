@@ -366,7 +366,7 @@ const umb = (id, at, color, towel) => ({ id, prefab: 'prop_umbrella', at, color,
 // colors/orientation so blocks never overlap and the grid stays regular.
 const SV_BLOCK_XS = [-96, -48, 0, 48, 96];
 const SV_BLOCK_ZS = [-528, -480, -432, -384, -336, -288, -240, -192, -144, -96, -48, 0, 48];
-const SV_SPECIAL = new Set(['0,0', '0,-96', '-48,-48', '48,48']);
+const SV_SPECIAL = new Set(['0,0', '0,-96', '-48,-48', '48,48', '0,-48', '48,-48']);
 const SV_WALLS = [0xfef3c7, 0xdbeafe, 0xdcfce7, 0xfce7f3, 0xffedd5, 0xe0e7ff];
 const SV_ROOFS = [0x9a3412, 0x1e40af, 0x166534, 0x831843, 0xc2410c, 0x3730a3];
 

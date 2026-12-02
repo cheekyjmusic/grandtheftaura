@@ -375,6 +375,35 @@ export function buildCityTraffic() {
   attachTrafficDriver(semiTruck, fwyRoute, 300, 8.6, 790, 0);
   trafficCars.push(semiTruck);
 
+  // 18-wheelers actually driving the Sunnyvale streets so they're visible near spawn
+  const svSemiPoint = routePoint(cityRoute, 200);
+  const svSemi = buildVehicle({
+    type: 'semi',
+    name: 'SUNNYVALE FREIGHT 18-WHEELER',
+    bodyHex: 0x1d4ed8,
+    accentHex: 0xf8fafc,
+    x: svSemiPoint.x,
+    z: svSemiPoint.z,
+    yaw: svSemiPoint.yaw,
+    hasSleeper: true
+  });
+  attachTrafficDriver(svSemi, cityRoute, 200, 7.2, 792, 1);
+  trafficCars.push(svSemi);
+
+  const svSouthSemiPoint = routePoint(southRoute, 320);
+  const svSouthSemi = buildVehicle({
+    type: 'semi',
+    name: 'SUNNYVALE SOUTH FREIGHT 18-WHEELER',
+    bodyHex: 0x047857,
+    accentHex: 0xf8fafc,
+    x: svSouthSemiPoint.x,
+    z: svSouthSemiPoint.z,
+    yaw: svSouthSemiPoint.yaw,
+    hasSleeper: false
+  });
+  attachTrafficDriver(svSouthSemi, southRoute, 320, 6.8, 793, 2);
+  trafficCars.push(svSouthSemi);
+
   // Coupled tractor + cargo trailer parked at the LAX freight hangars
   const parkedSemi = buildVehicle({
     type: 'semi', name: 'LAX FREIGHT TRACTOR',
