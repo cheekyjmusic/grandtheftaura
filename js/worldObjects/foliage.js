@@ -1,19 +1,18 @@
 // =============================================================================
-// worldObjects/foliage.js — VOLUMETRIC TREE MATERIALS WITH PER-TREE VARIATION & WIND
+// worldObjects/foliage.js — VOLUMETRIC FOLIAGE MATERIALS WITH PER-MESH VARIATION & WIND
 //
-// bark.png + lushfoliage.png, extended via onBeforeCompile so the shared 'leaf'
-// material varies UV rotation/scale/offset and subtle color tint per tree,
-// renders parallax-offset interior leaf layers + core self-occlusion so tree
-// crowns look dense and volumetric instead of hollow, and adds gentle breeze
-// motion without extra draw calls.
+// bark.png + lushfoliage.png, extended via onBeforeCompile so the shared 'leaf',
+// 'foliage', and 'foliageDark' materials vary UV rotation/scale/offset and
+// subtle color tint per mesh, render parallax-offset interior leaf layers +
+// core self-occlusion so crowns and bushes look dense and volumetric instead of
+// hollow, and add gentle breeze motion without extra draw calls.
 //
 // Registered as NAMED kit materials so data prefabs resolve them by name:
-//   'bark'      trunk material        (prop_tree/pine/palm/kapok, logs)
-//   'barkBirch' white-tinted bark     (birch trunks)
-//   'leaf'      lush foliage canopy   (all tree crowns, pine layers, fronds)
-//
-// 'foliage' / 'foliageDark' stay FLAT palette greens — ferns, cacti, vines and
-// mushroom bushes were flat colours in the original and must not get textures.
+//   'bark'        trunk material          (prop_tree/pine/palm/kapok, logs)
+//   'barkBirch'   white-tinted bark       (birch trunks)
+//   'leaf'        lush foliage canopy     (all tree crowns, pine layers, fronds)
+//   'foliage'     lush bush/shrub foliage (bushes, hedges, ferns, vines)
+//   'foliageDark' shaded underbrush       (dark shrubs, deep forest undergrowth)
 //
 // Lifecycle: created once, marked shared (disposeTree skips them on rebuild),
 // released only by disposeFoliage() on full teardown. registerFoliage() is
@@ -24,7 +23,7 @@ import { loadTexture } from '../assets.js';
 import { defineMaterial } from '../worldkit.js';
 
 let barkTex = null, leafTex = null;
-let barkM = null, leafM = null, birchM = null;
+let barkM = null, leafM = null, birchM = null, foliageDarkM = null;
 
 const windUniforms = {
   uTime: { value: 0 }
@@ -65,7 +64,7 @@ export function updateFoliage(dt) {
 }
 
 function applyFoliageShader(material) {
-  material.customProgramCacheKey = () => 'gta-leaf-volumetric-wind-v2';
+  material.customProgramCacheKey = () => 'gta-leaf-volumetric-wind-v3';
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = windUniforms.uTime;
@@ -105,7 +104,7 @@ function applyFoliageShader(material) {
         '#include <begin_vertex>',
         `#include <begin_vertex>
 
-        // Resolve world-space origin of this tree (supports Mesh, InstancedMesh, or merged chunks)
+        // Resolve world-space origin of this tree or bush (supports Mesh, InstancedMesh, or merged chunks)
         vec4 treeOrigin4 = vec4(0.0, 0.0, 0.0, 1.0);
         #ifdef USE_INSTANCING
           treeOrigin4 = instanceMatrix * treeOrigin4;
@@ -124,7 +123,7 @@ function applyFoliageShader(material) {
           treeSeed = floor(leafWorldPos * 0.15) * 6.66;
         }
 
-        // 1. Per-tree UV rotation, tiling scale, and offset
+        // 1. Per-mesh UV rotation, tiling scale, and offset
         float randAngle = leafHash13(treeSeed) * 6.2831853;
         vec2 randOffset = leafHash23(treeSeed + 17.3) * 4.0;
         float randScale = mix(0.78, 1.32, leafHash13(treeSeed + 41.7));
@@ -138,7 +137,7 @@ function applyFoliageShader(material) {
         ) + 0.5;
         vLeafUv = rotatedUv * (2.0 * randScale) + randOffset;
 
-        // 2. Subtle per-tree hue/brightness shift + intra-canopy depth variation
+        // 2. Subtle per-mesh hue/brightness shift + intra-canopy depth variation
         float tintRand = leafHash13(treeSeed + 73.1);
         float shadeRand = leafHash13(treeSeed + 19.8);
         vec3 warmTint = vec3(1.06, 1.03, 0.88);
@@ -181,15 +180,13 @@ function applyFoliageShader(material) {
       .replace(
         '#include <map_fragment>',
         `#ifdef USE_MAP
-          vec3 N = normalize(vLeafWorldNormal);
-          vec3 V = normalize(vLeafWorldPos - cameraPosition);
+          // Sample base outer-shell foliage first and discard transparent pixels early
+          vec4 tex0 = texture2D(map, vLeafUv);
+          #ifdef USE_ALPHATEST
+            if (diffuseColor.a * tex0.a < alphaTest) discard;
+          #endif
 
-          // Build tangent frame on the canopy shell for 3D interior leaf parallax
-          vec3 upRef = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-          vec3 T = normalize(cross(upRef, N));
-          vec3 B = cross(N, T);
-          float NdotV = max(abs(dot(N, -V)), 0.38);
-          vec2 parallaxDir = vec2(dot(V, T), dot(V, B)) / NdotV;
+          vec3 N = normalize(vLeafWorldNormal);
 
           // Subtle hemisphere canopy occlusion (brighter crown top, shaded underside)
           float crownLight = mix(0.78, 1.06, clamp(N.y * 0.5 + 0.5, 0.0, 1.0));
@@ -200,11 +197,18 @@ function applyFoliageShader(material) {
 
           if (gl_FrontFacing) {
             // Layer 0: outer sunlit foliage shell
-            vec4 tex0 = texture2D(map, vLeafUv);
             if (tex0.a >= 0.36) {
               finalLeafSample = tex0;
               layerDepthShade = crownLight;
             } else {
+              // Build tangent frame on the canopy shell for 3D interior leaf parallax
+              vec3 V = normalize(vLeafWorldPos - cameraPosition);
+              vec3 upRef = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+              vec3 T = normalize(cross(upRef, N));
+              vec3 B = cross(N, T);
+              float NdotV = max(abs(dot(N, -V)), 0.38);
+              vec2 parallaxDir = vec2(dot(V, T), dot(V, B)) / NdotV;
+
               // Layer 1: mid-canopy interior leaves seen through outer gaps
               vec2 uvInner1 = vLeafUv * 1.12 + parallaxDir * 0.14 + vec2(0.37, 0.61);
               vec4 tex1 = texture2D(map, uvInner1);
@@ -250,31 +254,46 @@ export function registerFoliage() {
       color: 0xffffff, map: leafTex, roughness: 0.88, flatShading: true,
       side: THREE.DoubleSide, alphaTest: 0.35
     });
+    foliageDarkM = new THREE.MeshStandardMaterial({
+      color: 0x9ec0ae, map: leafTex, roughness: 0.90, flatShading: true,
+      side: THREE.DoubleSide, alphaTest: 0.35
+    });
     birchM = new THREE.MeshStandardMaterial({
       color: 0xf1f5f9, map: barkTex, roughness: 0.92, flatShading: true
     });
 
     applyFoliageShader(leafM);
+    applyFoliageShader(foliageDarkM);
     startWindLoop();
   }
 
   defineMaterial('bark', barkM);
   defineMaterial('barkBirch', birchM);
   defineMaterial('leaf', leafM);
+  defineMaterial('foliage', leafM);
+  defineMaterial('foliageDark', foliageDarkM);
 }
 
-/** Direct getters for the legacy mesh builders (street trees, river logs). */
+/** Direct getters for the legacy mesh builders (street trees, bushes, river logs). */
 export function barkMaterial() { registerFoliage(); return barkM; }
 export function leafMaterial() { registerFoliage(); return leafM; }
+export function foliageDarkMaterial() { registerFoliage(); return foliageDarkM; }
 
 /** Full teardown only. Lazy getters re-create everything on the next build. */
 export function disposeFoliage() {
   stopWindLoop();
-  for (const m of [barkM, leafM, birchM]) if (m) m.dispose();
+  for (const m of [barkM, leafM, birchM, foliageDarkM]) if (m) m.dispose();
   if (barkTex) barkTex.dispose();
   if (leafTex) leafTex.dispose();
-  barkM = leafM = birchM = null;
+  barkM = leafM = birchM = foliageDarkM = null;
   barkTex = leafTex = null;
 }
 
-export default { registerFoliage, barkMaterial, leafMaterial, updateFoliage, disposeFoliage };
+export default {
+  registerFoliage,
+  barkMaterial,
+  leafMaterial,
+  foliageDarkMaterial,
+  updateFoliage,
+  disposeFoliage
+};

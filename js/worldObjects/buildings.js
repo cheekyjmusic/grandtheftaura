@@ -7,6 +7,7 @@ import {
 import {
   flatRoof, foundY, gableRoof, hexStr, mapRect, neon, shell, wallMat, wallWithWindow, zone
 } from './shell.js';
+import { leafMaterial } from './foliage.js';
 
 const M = (hex, opts) => makeMat(hex, opts);
 
@@ -146,7 +147,7 @@ export function buildSuburbanHouseBase(o) {
 
   // Minimal landscaping: planter box + ornamental shrub
   makeBox(g, w * 0.5, 0.5, 0.8, w * 0.12, 0.25, d / 2 + 1.0, M(0xa8a29e, { texType: 'concrete' }));
-  const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 0), M(0x166534, { roughness: 0.85 }));
+  const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 0), leafMaterial());
   shrub.position.set(w * 0.3, 0.75, d / 2 + 1.0);
   shrub.castShadow = true;
   g.add(shrub);
@@ -175,7 +176,7 @@ export function embellishHouse(o) {
   worldRoot.add(g);
   const concrete = M(0xd6d3d1, { texType: 'concrete', repeatX: 4, repeatY: 4 });
   const metal = M(0x44403c, { metalness: 0.7, roughness: 0.35 });
-  const green = M(0x166534, { roughness: 0.85 });
+  const green = leafMaterial();
   const add = (sx, sy, sz, m, px, py, pz) => makeBox(g, sx, sy, sz, px, py, pz, m, { cast: true });
   // Driveway leading to the garage wing
   add(w * 0.5, 0.1, d * 0.6, concrete, -w * 0.5 - w * 0.2, 0.05, d * 0.2);
@@ -186,7 +187,7 @@ export function embellishHouse(o) {
   add(0.1, 1.1, 0.1, metal, w * 0.55, 0.55, d / 2 + 2.6);
   add(0.45, 0.3, 0.3, metal, w * 0.55, 1.2, d / 2 + 2.6);
   // Tall ornamental palm-style shrub for an LA feel
-  const shrub = new THREE.Mesh(new THREE.ConeGeometry(0.7, 2.4, 8), M(0x15803d, { roughness: 0.8 }));
+  const shrub = new THREE.Mesh(new THREE.ConeGeometry(0.7, 2.4, 8), leafMaterial());
   shrub.position.set(-w * 0.42, 1.2, d / 2 + 1.4);
   shrub.castShadow = true;
   g.add(shrub);
@@ -484,9 +485,9 @@ export function buildCarDealership(x, z) {
   planterPot.position.set(loungeX - 5.0, 0.43, loungeZ - 4.9);
   const planterBand = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.43, 0.08, 14), goldMat);
   planterBand.position.set(loungeX - 5.0, 0.78, loungeZ - 4.9);
-  const foliageLow = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 1), M(0x15803d, { roughness: 0.8 }));
+  const foliageLow = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 1), leafMaterial());
   foliageLow.position.set(loungeX - 5.0, 1.15, loungeZ - 4.9);
-  const foliageHigh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 1), M(0x16a34a, { roughness: 0.75 }));
+  const foliageHigh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 1), leafMaterial());
   foliageHigh.position.set(loungeX - 4.9, 1.62, loungeZ - 4.8);
   g.add(planterPot, planterBand, foliageLow, foliageHigh);
 
@@ -537,7 +538,7 @@ export function buildCarDealership(x, z) {
   for (const [px, pz] of [[-12, d / 2 - 3], [12, d / 2 - 3]]) {
     const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.3, 0.8, 12), M(0x0f172a, { metalness: 0.8 }));
     pot.position.set(px, 0.4, pz);
-    const plant = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 1), M(0x15803d, { roughness: 0.8 }));
+    const plant = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 1), leafMaterial());
     plant.position.set(px, 1.1, pz);
     g.add(pot, plant);
   }

@@ -304,7 +304,7 @@
             display: none;
         }
 
-        .menu-btn, .menu-btn-primary, .glass-panel, .glass-panel-amber {
+        .menu-btn, .menu-btn-primary, .glass-panel, .glass-panel-amber, .glass-panel-glossy, .glass-panel-glossy-amber {
             font-variant-numeric: tabular-nums;
         }
     </style>
@@ -319,7 +319,7 @@
 
     <input type="file" id="save-file-input" accept=".json,application/json" class="hidden" />
 
-    <div id="screen-flash" class="fixed inset-0 opacity-0 z-10"></div>
+    <div id="screen-flash" class="fixed inset-0 opacity-0 z-10 pointer-events-none"></div>
     <div id="wasted-screen" class="fixed inset-0 z-30 items-center justify-center text-center glass-panel-glossy-amber" role="alert" aria-live="assertive"><div class="px-6"><div class="font-display text-7xl sm:text-9xl uppercase italic tracking-widest text-rose-600">WASTED</div><div id="wasted-cause" class="mt-3 font-tactical text-sm sm:text-lg uppercase tracking-[.28em] text-slate-200"></div><div class="mt-8 font-tactical text-xs uppercase tracking-[.22em] text-slate-400">MEDICAL RESPONSE IN PROGRESS</div></div></div>
 
     <div id="error-banner" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 glass-panel-glossy-amber px-5 py-3 text-xs text-rose-300 max-w-md text-center"></div>
@@ -464,7 +464,7 @@
                 </svg>
             </div>
 
-            <div id="radial-menu" class="fixed inset-0 z-35 flex items-center justify-center pointer-events-none">
+            <div id="radial-menu" class="fixed inset-0 z-[35] flex items-center justify-center pointer-events-none">
                 <div id="weapon-wheel-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm opacity-0 transition-opacity duration-200"></div>
                 <div id="weapon-wheel-panel" class="relative glass-panel-glossy-amber p-6 w-full max-w-md mx-4 transform scale-95 opacity-0 transition-all duration-200 ease-out">
                     <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-4">
@@ -595,7 +595,7 @@
                     <button id="btn-start-mp-close" class="menu-close" aria-label="Close multiplayer">&times;</button>
                 </div>
                 <div id="mp-username-step" class="glass-panel-glossy flex flex-col gap-3 p-4">
-                    <label class="text-[10px] font-tactical uppercase text-slate-400">ENTER USERNAME</label>
+                    <label for="mp-username-input" class="text-[10px] font-tactical uppercase text-slate-400">ENTER USERNAME</label>
                     <input id="mp-username-input" type="text" maxlength="16" placeholder="ENTER USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
                     <div class="flex gap-2">
                         <button id="btn-mp-host" class="menu-btn-primary flex-1 py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">HOST</button>
@@ -603,7 +603,7 @@
                     </div>
                 </div>
                 <div id="mp-join-step" class="hidden glass-panel-glossy flex flex-col gap-3 p-4">
-                    <label class="text-[10px] font-tactical uppercase text-slate-400">ROOM CODE</label>
+                    <label for="mp-join-code-input" class="text-[10px] font-tactical uppercase text-slate-400">ROOM CODE</label>
                     <input id="mp-join-code-input" type="text" maxlength="4" placeholder="CODE" class="menu-btn px-3 py-2 text-center font-display text-xl uppercase tracking-[0.35em] text-white outline-none" autocomplete="off" />
                     <button id="btn-mp-connect" class="menu-btn-primary py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">CONNECT</button>
                     <button id="btn-mp-back-to-hostjoin" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white cursor-pointer">BACK</button>
@@ -801,7 +801,7 @@
         </div>
     </div>
 
-    <div id="multiplayer-hud" class="fixed top-4 left-1/2 -translate-x-1/2 z-28 hidden px-3 py-1.5 glass-panel-glossy text-[10px] font-tactical font-bold uppercase text-slate-200 pointer-events-none"><span class="text-amber-400">ROOM</span> <span id="mp-room-label">----</span> &bull; <span id="mp-player-count">1 PLAYER</span></div>
+    <div id="multiplayer-hud" class="fixed top-4 left-1/2 -translate-x-1/2 z-[28] hidden px-3 py-1.5 glass-panel-glossy text-[10px] font-tactical font-bold uppercase text-slate-200 pointer-events-none"><span class="text-amber-400">ROOM</span> <span id="mp-room-label">----</span> &bull; <span id="mp-player-count">1 PLAYER</span></div>
 
     <script type="module" src="js/main.js"></script>
     <script>
@@ -814,33 +814,17 @@
             const loadingProgress = document.getElementById('loading-progress');
             const loadingPercent = document.getElementById('loading-percent');
             const loadingStatus = document.getElementById('loading-status');
-            
-            // Show the start menu immediately in its loading state (title + locked right panel)
-            if (startMenu) {
-                startMenu.style.display = 'flex';
-                startMenu.classList.add('is-loading');
-            }
-            if (loadingScreen) {
-                loadingScreen.classList.remove('is-hidden');
-            }
-            
-            // Listen for loading progress updates from main.js
-            window.addEventListener('loading-progress', function(e) {
-                const { percent, status } = e.detail;
-                if (loadingProgress) loadingProgress.style.width = percent + '%';
-                if (loadingPercent) loadingPercent.textContent = percent + '%';
-                if (loadingStatus) loadingStatus.textContent = status;
-            });
-            
-            // Listen for game ready signal from main.js
-            window.addEventListener('game-ready', function() {
+
+            function revealMenu(withAnimation) {
                 if (loadingScreen) {
                     loadingScreen.classList.add('is-hidden');
                 }
                 if (startMenu) {
                     startMenu.style.display = 'flex';
                     startMenu.classList.remove('is-loading');
-                    startMenu.classList.add('is-revealing');
+                    if (withAnimation) {
+                        startMenu.classList.add('is-revealing');
+                    }
                 }
                 if (startMenuLoading) {
                     startMenuLoading.style.display = 'none';
@@ -850,20 +834,39 @@
                         btn.disabled = false;
                     });
                 }
+            }
+
+            // Show the start menu immediately in its loading state (title + locked right panel)
+            if (startMenu) {
+                startMenu.style.display = 'flex';
+                startMenu.classList.add('is-loading');
+            }
+            if (loadingScreen) {
+                loadingScreen.classList.remove('is-hidden');
+            }
+
+            // Listen for loading progress updates from main.js
+            window.addEventListener('loading-progress', function(e) {
+                const { percent, status } = e.detail;
+                if (loadingProgress) loadingProgress.style.width = percent + '%';
+                if (loadingPercent) loadingPercent.textContent = percent + '%';
+                if (loadingStatus) loadingStatus.textContent = status;
             });
-            
+
             // Fallback: if game-ready doesn't fire within 15 seconds, show menu anyway
-            setTimeout(function() {
+            const fallbackTimer = setTimeout(function() {
                 if (startMenu && startMenu.classList.contains('is-loading')) {
-                    if (loadingScreen) loadingScreen.classList.add('is-hidden');
-                    startMenu.style.display = 'flex';
-                    startMenu.classList.remove('is-loading');
-                    if (startMenuLoading) startMenuLoading.style.display = 'none';
-                    if (startMenuButtons) {
-                        startMenuButtons.querySelectorAll('button').forEach(btn => { btn.disabled = false; });
-                    }
+                    revealMenu(false);
                 }
             }, 15000);
+
+            // Listen for game ready signal from main.js
+            window.addEventListener('game-ready', function() {
+                clearTimeout(fallbackTimer);
+                if (loadingProgress) loadingProgress.style.width = '100%';
+                if (loadingPercent) loadingPercent.textContent = '100%';
+                revealMenu(true);
+            });
         })();
     </script>
 </body>

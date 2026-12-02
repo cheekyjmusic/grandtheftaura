@@ -114,6 +114,7 @@ export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = In
 
     positions.needsUpdate = true;
     mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingBox();
     mesh.geometry.computeBoundingSphere();
 
     const dirtyOpts = partial ? { centerX, centerZ, radius: dirtyR } : null;
@@ -327,6 +328,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
 }
 
 const singleTexMicroCache = new WeakMap();
+const singleTexMicroClones = new Set();
 
 function applyTextureMicrodepth(mat, depthScale = 0.045) {
   if (!mat || !mat.map || !mat.isMeshStandardMaterial) return mat;
@@ -384,6 +386,7 @@ function applyTextureMicrodepth(mat, depthScale = 0.045) {
   };
 
   singleTexMicroCache.set(mat, m);
+  singleTexMicroClones.add(m);
   return m;
 }
 
@@ -631,6 +634,409 @@ function ensureVertexColors(geo) {
   geo.setAttribute('color', new THREE.BufferAttribute(white, 3));
 }
 
+// ============================================================================
+// Surrounding Out-of-Bounds Ocean (eliminates void past map edges)
+// ============================================================================
+
+const OUTER_OCEAN_EXTENT = 16000;
+const OUTER_OCEAN_DEFAULT_Y = 0.20;
+const OUTER_OCEAN_BED_Y = -18;
+
+const outerOceanState = {
+  autoMinX: Infinity,
+  autoMaxX: -Infinity,
+  autoMinZ: Infinity,
+  autoMaxZ: -Infinity,
+  manualBounds: null,
+  surfaceY: OUTER_OCEAN_DEFAULT_Y,
+  extent: OUTER_OCEAN_EXTENT,
+  shallowColor: 0x38bdf8,
+  deepColor: 0x062c49,
+  foamColor: 0xe0f2fe,
+  group: null,
+  mat: null,
+  map: null,
+  uniforms: null,
+  seabedMat: null,
+  skirtMat: null,
+  strips: [],
+  seabeds: [],
+  skirts: [],
+  bodies: [],
+  zones: []
+};
+
+function createOuterOceanShaderMaterial({
+  shallowColor = 0x38bdf8,
+  deepColor = 0x062c49,
+  foamColor = 0xe0f2fe
+} = {}) {
+  const baseMat = makeMat(0xffffff, {
+    texType: 'water',
+    repeatX: 1,
+    repeatY: 1,
+    roughness: 0.12,
+    metalness: 0.16,
+    transparent: true,
+    opacity: 0.92,
+    flatShading: false
+  });
+  const mat = baseMat.clone();
+  mat.side = THREE.DoubleSide;
+  mat.depthWrite = false;
+  mat.fog = true;
+
+  let clonedMap = null;
+  if (mat.map) {
+    clonedMap = mat.map.clone();
+    clonedMap.needsUpdate = true;
+    clonedMap.wrapS = clonedMap.wrapT = THREE.RepeatWrapping;
+    mat.map = clonedMap;
+  }
+
+  const uniforms = {
+    uTime: { value: riverElapsed },
+    uMapBounds: { value: new THREE.Vector4(-500, 500, -500, 500) },
+    uShallowColor: { value: new THREE.Color(shallowColor) },
+    uDeepColor: { value: new THREE.Color(deepColor) },
+    uFoamColor: { value: new THREE.Color(foamColor) },
+    uSkyColor: { value: new THREE.Color(0x60a5fa) },
+    uHorizonColor: { value: new THREE.Color(0xbbe6fb) }
+  };
+
+  mat.customProgramCacheKey = () => 'aura-outer-ocean-v1';
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        uniform float uTime;
+        uniform vec4 uMapBounds;
+        varying vec3 vWorldPosO;
+        varying vec3 vWorldNormO;
+        varying vec3 vToCamO;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec4 wpO0 = modelMatrix * vec4(transformed, 1.0);
+        vec2 clampedXZ0 = clamp(wpO0.xz, vec2(uMapBounds.x, uMapBounds.z), vec2(uMapBounds.y, uMapBounds.w));
+        float dShore0 = length(wpO0.xz - clampedXZ0);
+        float waveAtten = exp(-dShore0 * 0.0035) * smoothstep(0.0, 3.0, dShore0);
+        float swell = (
+          sin(wpO0.x * 0.045 + uTime * 1.15) * 0.12 +
+          cos(wpO0.z * 0.038 + uTime * 0.92) * 0.12 +
+          sin((wpO0.x + wpO0.z) * 0.025 - uTime * 0.75) * 0.08
+        ) * waveAtten;
+        transformed.y += swell;
+        vec4 wpO = modelMatrix * vec4(transformed, 1.0);
+        vWorldPosO = wpO.xyz;
+        vWorldNormO = normalize(mat3(modelMatrix) * objectNormal);
+        vToCamO = cameraPosition - wpO.xyz;`);
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uTime;
+        uniform vec4 uMapBounds;
+        uniform vec3 uShallowColor;
+        uniform vec3 uDeepColor;
+        uniform vec3 uFoamColor;
+        uniform vec3 uSkyColor;
+        uniform vec3 uHorizonColor;
+        varying vec3 vWorldPosO;
+        varying vec3 vWorldNormO;
+        varying vec3 vToCamO;`)
+      .replace('#include <map_fragment>', `
+        #ifdef USE_MAP
+          vec2 oceanUv = vWorldPosO.xz * 0.022 + vec2(uTime * 0.014, -uTime * 0.011);
+          diffuseColor *= texture2D(map, oceanUv);
+        #endif`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 clampedXZ = clamp(vWorldPosO.xz, vec2(uMapBounds.x, uMapBounds.z), vec2(uMapBounds.y, uMapBounds.w));
+        float dShore = length(vWorldPosO.xz - clampedXZ);
+        float camDistO = length(vToCamO);
+        float detailFade = smoothstep(950.0, 120.0, camDistO);
+
+        float depthFactor = smoothstep(0.0, 52.0, dShore);
+        vec3 baseOcean = mix(uShallowColor, uDeepColor, depthFactor);
+
+        // Multi-scale world-space ocean swells
+        float w1 = sin(vWorldPosO.x * 0.09 + sin(vWorldPosO.z * 0.06 + uTime * 0.9) * 1.6 + uTime * 1.2) * 0.5 + 0.5;
+        float w2 = cos(vWorldPosO.z * 0.11 - cos(vWorldPosO.x * 0.07 - uTime * 0.75) * 1.4 - uTime * 1.05) * 0.5 + 0.5;
+        float w3 = sin((vWorldPosO.x - vWorldPosO.z) * 0.24 + uTime * 1.7) * 0.5 + 0.5;
+        float waveCrest = pow(w1 * w2, 1.35) * detailFade;
+
+        // Animated shoreline surf where the outer ocean meets the map coast
+        float surfBand = 1.0 - smoothstep(0.0, 7.5, dShore);
+        float surfRoll = sin(dShore * 1.6 - uTime * 2.4 + w1 * 2.2) * 0.5 + 0.5;
+        float shoreFoam = surfBand * smoothstep(0.42, 0.92, surfRoll + (1.0 - smoothstep(0.0, 1.8, dShore)) * 0.55) * 0.85;
+        float openCap = smoothstep(0.76, 0.98, waveCrest * 0.75 + w3 * 0.35 * detailFade) * 0.24;
+        float totalFoamO = clamp(shoreFoam + openCap, 0.0, 1.0);
+
+        baseOcean += vec3(0.05, 0.11, 0.15) * waveCrest;
+        baseOcean = mix(baseOcean, uFoamColor, totalFoamO);
+
+        diffuseColor.rgb *= baseOcean;
+        diffuseColor.a = mix(0.84, 0.98, depthFactor);
+        diffuseColor.a = max(diffuseColor.a, totalFoamO * 0.94);`)
+      .replace('#include <opaque_fragment>', `
+        vec3 V_o = normalize(vToCamO);
+        vec3 N_o = normalize(vWorldNormO * (gl_FrontFacing ? 1.0 : -1.0));
+        float oNdotV = max(dot(N_o, V_o), 0.0);
+        float oFresnel = 0.03 + 0.97 * pow(max(1.0 - oNdotV, 0.0), 4.2);
+        vec3 R_o = reflect(-V_o, N_o);
+        vec3 skyReflO = mix(uHorizonColor, uSkyColor, pow(clamp(R_o.y, 0.0, 1.0), 0.55));
+
+        vec3 sunDirO = normalize(vec3(0.44, 0.66, -0.61));
+        float specO = pow(max(dot(R_o, sunDirO), 0.0), 190.0) * 1.4;
+        outgoingLight = mix(outgoingLight, skyReflO, clamp(oFresnel * 0.62, 0.0, 0.85));
+        outgoingLight += vec3(1.0, 0.97, 0.90) * specO;
+
+        vec3 oCol = outgoingLight.rgb;
+        if (any(isnan(oCol)) || any(isinf(oCol))) oCol = vec3(0.03, 0.18, 0.30);
+        outgoingLight.rgb = clamp(oCol, vec3(0.0), vec3(8.0));
+        #include <opaque_fragment>`);
+  };
+
+  return { mat, map: clonedMap, uniforms };
+}
+
+function getActiveMapBounds() {
+  if (outerOceanState.manualBounds) {
+    const [minX, maxX, minZ, maxZ] = outerOceanState.manualBounds;
+    return {
+      minX: Math.min(minX, maxX),
+      maxX: Math.max(minX, maxX),
+      minZ: Math.min(minZ, maxZ),
+      maxZ: Math.max(minZ, maxZ)
+    };
+  }
+  if (!Number.isFinite(outerOceanState.autoMinX) ||
+      !Number.isFinite(outerOceanState.autoMaxX) ||
+      !Number.isFinite(outerOceanState.autoMinZ) ||
+      !Number.isFinite(outerOceanState.autoMaxZ)) {
+    return null;
+  }
+  return {
+    minX: outerOceanState.autoMinX,
+    maxX: outerOceanState.autoMaxX,
+    minZ: outerOceanState.autoMinZ,
+    maxZ: outerOceanState.autoMaxZ
+  };
+}
+
+function ensureOuterOceanObjects(parent = worldRoot) {
+  if (outerOceanState.group) return;
+
+  const grp = new THREE.Group();
+  grp.userData.studioName = 'Surrounding ocean';
+  grp.userData.studioSelectable = false;
+  parent.add(grp);
+
+  const { mat, map, uniforms } = createOuterOceanShaderMaterial({
+    shallowColor: outerOceanState.shallowColor,
+    deepColor: outerOceanState.deepColor,
+    foamColor: outerOceanState.foamColor
+  });
+
+  const seabedMat = new THREE.MeshStandardMaterial({
+    color: 0x072438,
+    roughness: 1,
+    metalness: 0,
+    fog: true
+  });
+  seabedMat.userData.studioSelectable = false;
+
+  const skirtMat = resolveMat('redrock');
+
+  const strips = [];
+  const seabeds = [];
+  const skirts = [];
+  const bodies = [];
+  const zones = [];
+
+  for (let i = 0; i < 4; i++) {
+    const waterGeo = new THREE.PlaneGeometry(1, 1, 32, 32);
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMesh = new THREE.Mesh(waterGeo, mat);
+    waterMesh.renderOrder = 1;
+    waterMesh.userData.studioName = `Outer ocean [${i}]`;
+    waterMesh.userData.studioSelectable = false;
+    grp.add(waterMesh);
+    strips.push(waterMesh);
+
+    const bedGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
+    bedGeo.rotateX(-Math.PI / 2);
+    const bedMesh = new THREE.Mesh(bedGeo, seabedMat);
+    bedMesh.renderOrder = -2;
+    bedMesh.userData.studioName = `Outer seabed [${i}]`;
+    bedMesh.userData.studioSelectable = false;
+    grp.add(bedMesh);
+    seabeds.push(bedMesh);
+
+    const skirtGeo = new THREE.BoxGeometry(1, 1, 1);
+    const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+    skirtMesh.receiveShadow = true;
+    skirtMesh.userData.studioName = `Coastal shelf [${i}]`;
+    skirtMesh.userData.studioSelectable = false;
+    grp.add(skirtMesh);
+    skirts.push(skirtMesh);
+
+    const body = {
+      id: `outer_ocean_${i}`,
+      minX: 0,
+      maxX: 0,
+      minZ: 0,
+      maxZ: 0,
+      surfaceY: outerOceanState.surfaceY,
+      bedY: OUTER_OCEAN_BED_Y,
+      bedFn: () => OUTER_OCEAN_BED_Y,
+      waveScale: 0.45,
+      currentX: 0,
+      currentZ: 0,
+      isOcean: true,
+      mesh: waterMesh
+    };
+    const zone = { minX: 0, maxX: 0, minZ: 0, maxZ: 0 };
+    waterBodies.push(body);
+    waterZones.push(zone);
+    bodies.push(body);
+    zones.push(zone);
+  }
+
+  outerOceanState.group = grp;
+  outerOceanState.mat = mat;
+  outerOceanState.map = map;
+  outerOceanState.uniforms = uniforms;
+  outerOceanState.seabedMat = seabedMat;
+  outerOceanState.skirtMat = skirtMat;
+  outerOceanState.strips = strips;
+  outerOceanState.seabeds = seabeds;
+  outerOceanState.skirts = skirts;
+  outerOceanState.bodies = bodies;
+  outerOceanState.zones = zones;
+}
+
+function syncSurroundingOcean() {
+  const b = getActiveMapBounds();
+  if (!b || b.maxX - b.minX < 1 || b.maxZ - b.minZ < 1) return;
+
+  ensureOuterOceanObjects(worldRoot);
+
+  const { minX, maxX, minZ, maxZ } = b;
+  const ext = outerOceanState.extent;
+  const seaY = outerOceanState.surfaceY;
+  const bedY = OUTER_OCEAN_BED_Y;
+  const mapW = maxX - minX;
+  const mapD = maxZ - minZ;
+  const fullD = mapD + ext * 2;
+
+  outerOceanState.uniforms.uMapBounds.value.set(minX, maxX, minZ, maxZ);
+  outerOceanState.uniforms.uShallowColor.value.set(outerOceanState.shallowColor);
+  outerOceanState.uniforms.uDeepColor.value.set(outerOceanState.deepColor);
+  outerOceanState.uniforms.uFoamColor.value.set(outerOceanState.foamColor);
+
+  // 4 non-overlapping ocean quadrants surrounding [minX, maxX, minZ, maxZ]:
+  // 0: West, 1: East, 2: North, 3: South
+  const rects = [
+    [minX - ext, minX,       minZ - ext, maxZ + ext],
+    [maxX,       maxX + ext, minZ - ext, maxZ + ext],
+    [minX,       maxX,       minZ - ext, minZ],
+    [minX,       maxX,       maxZ,       maxZ + ext]
+  ];
+
+  // Underwater coastal skirts sealing the perimeter from just below seaY down to bedY
+  const skirtTop = seaY - 0.04;
+  const skirtH = skirtTop - bedY;
+  const skirtMidY = (skirtTop + bedY) * 0.5;
+  const skirtThick = 3.0;
+  const skirtSpecs = [
+    [minX - skirtThick * 0.5, skirtMidY, (minZ + maxZ) * 0.5, skirtThick, skirtH, mapD + skirtThick * 2],
+    [maxX + skirtThick * 0.5, skirtMidY, (minZ + maxZ) * 0.5, skirtThick, skirtH, mapD + skirtThick * 2],
+    [(minX + maxX) * 0.5, skirtMidY, minZ - skirtThick * 0.5, mapW, skirtH, skirtThick],
+    [(minX + maxX) * 0.5, skirtMidY, maxZ + skirtThick * 0.5, mapW, skirtH, skirtThick]
+  ];
+
+  for (let i = 0; i < 4; i++) {
+    const [x0, x1, z0, z1] = rects[i];
+    const w = Math.max(1, x1 - x0);
+    const d = Math.max(1, z1 - z0);
+    const cx = (x0 + x1) * 0.5;
+    const cz = (z0 + z1) * 0.5;
+
+    const strip = outerOceanState.strips[i];
+    strip.position.set(cx, seaY, cz);
+    strip.scale.set(w, 1, d);
+
+    const bed = outerOceanState.seabeds[i];
+    bed.position.set(cx, bedY, cz);
+    bed.scale.set(w, 1, d);
+
+    const [sx, sy, sz, sw, sh, sd] = skirtSpecs[i];
+    const skirt = outerOceanState.skirts[i];
+    skirt.position.set(sx, sy, sz);
+    skirt.scale.set(sw, sh, sd);
+
+    const body = outerOceanState.bodies[i];
+    body.minX = x0;
+    body.maxX = x1;
+    body.minZ = z0;
+    body.maxZ = z1;
+    body.surfaceY = seaY;
+
+    const zone = outerOceanState.zones[i];
+    zone.minX = x0;
+    zone.maxX = x1;
+    zone.minZ = z0;
+    zone.maxZ = z1;
+  }
+
+  // Keep fullD referenced to silence unused-var linters if any
+  void fullD;
+}
+
+function expandMapBounds(x0, x1, z0, z1) {
+  if (!Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(z0) || !Number.isFinite(z1)) return;
+  const loX = Math.min(x0, x1);
+  const hiX = Math.max(x0, x1);
+  const loZ = Math.min(z0, z1);
+  const hiZ = Math.max(z0, z1);
+  if (hiX - loX < 1 || hiZ - loZ < 1) return;
+
+  const changed =
+    loX < outerOceanState.autoMinX ||
+    hiX > outerOceanState.autoMaxX ||
+    loZ < outerOceanState.autoMinZ ||
+    hiZ > outerOceanState.autoMaxZ;
+
+  if (changed) {
+    outerOceanState.autoMinX = Math.min(outerOceanState.autoMinX, loX);
+    outerOceanState.autoMaxX = Math.max(outerOceanState.autoMaxX, hiX);
+    outerOceanState.autoMinZ = Math.min(outerOceanState.autoMinZ, loZ);
+    outerOceanState.autoMaxZ = Math.max(outerOceanState.autoMaxZ, hiZ);
+  }
+  if (!outerOceanState.manualBounds && (changed || !outerOceanState.group)) {
+    syncSurroundingOcean();
+  }
+}
+
+export function buildSurroundingOcean({
+  bounds = null,
+  y = OUTER_OCEAN_DEFAULT_Y,
+  extent = OUTER_OCEAN_EXTENT,
+  shallow = 0x38bdf8,
+  deep = 0x062c49,
+  foam = 0xe0f2fe
+} = {}) {
+  if (Array.isArray(bounds) && bounds.length === 4) {
+    outerOceanState.manualBounds = [bounds[0], bounds[1], bounds[2], bounds[3]];
+  }
+  outerOceanState.surfaceY = y;
+  outerOceanState.extent = Math.max(500, extent);
+  outerOceanState.shallowColor = shallow;
+  outerOceanState.deepColor = deep;
+  outerOceanState.foamColor = foam;
+  syncSurroundingOcean();
+  return outerOceanState.group;
+}
+
 export function buildTerrainPlane(row) {
   const [x, y, z] = row.at;
   const w = row.w, d = row.d;
@@ -663,6 +1069,7 @@ export function buildTerrainPlane(row) {
 
   registerSculptableTerrain(mesh);
   if (row.splat) paintMeshTerrainSplat(mesh, row.splat);
+  expandMapBounds(x - w / 2, x + w / 2, z - d / 2, z + d / 2);
   return mesh;
 }
 
@@ -748,10 +1155,13 @@ export function buildHeightfield(row) {
         });
       }
     }
+    expandMapBounds(cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2);
     return grp;
   }
 
-  return buildSingleHeightfieldTile({ row, mode, cx, cy, cz, w, d, sx, sz, parent });
+  const mesh = buildSingleHeightfieldTile({ row, mode, cx, cy, cz, w, d, sx, sz, parent });
+  expandMapBounds(cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2);
+  return mesh;
 }
 
 export function buildTerrainBed(row) {
@@ -808,6 +1218,7 @@ export function buildGroundPatch(row) {
     (x0 + x1) / 2, y - thick / 2, (z0 + z1) / 2, mat,
     { recv: true, name: row.name || 'Ground patch' });
   const box = addSolidBox(x0, x1, y - thick, y, z0, z1, row.tag || 'ground_patch', true);
+  expandMapBounds(x0, x1, z0, z1);
   return { object: m, boxes: [box] };
 }
 
@@ -886,6 +1297,9 @@ export function riverSurfaceAt(id, z) {
 
 export function updateRiverFlow(dt) {
   riverElapsed += dt;
+  if (outerOceanState.uniforms) {
+    outerOceanState.uniforms.uTime.value = riverElapsed;
+  }
   for (const r of riverFlowMats) {
     if (r.map) r.map.offset.y = (r.map.offset.y - dt * r.speed) % 1;
     if (r.uniforms) r.uniforms.uTime.value = riverElapsed;
@@ -1021,6 +1435,8 @@ export function buildRiverSystem({
   shallowColor = 0x67e8f9, deepColor = 0x0c4a6e, foamColor = 0xe0f2fe,
   flowSpeed = 0.4, segment = 8, mapStep = 0, keepoutStep = 12
 }) {
+  if (z1 < z0) [z0, z1] = [z1, z0];
+
   const pts = [];
   for (let z = z0; z <= z1 + 0.001; z += step) {
     const cx = centerX(z);
@@ -1160,6 +1576,7 @@ function resolveBed(spec) {
 
 export function buildWaterSurfaceRow(row) {
   const [minX, maxX, minZ, maxZ] = row.bounds;
+  expandMapBounds(minX, maxX, minZ, maxZ);
   return createWaterSurface({
     id: row.id, parent: row.parent || worldRoot,
     minX, maxX, minZ, maxZ,
@@ -1238,8 +1655,8 @@ export function buildBridgeApproaches(parent, cx, z, deckY, span, deckW, roadDY 
   const run = 3.2;
   const mat = makeMat(0x8a8f94, { texType: 'cobblestone', repeatX: 1, repeatY: 2, roughness: 0.9 });
   for (const s of [-1, 1]) {
-    const rx = cx + s * (span / 2 + 1.6);
-    const gy = terrainH(rx, z) + roadDY;
+    const toeX = cx + s * (span / 2 + run);
+    const gy = terrainH(toeX, z) + roadDY;
     const rise = deckY - gy;
     makeBox(parent, run, 0.24, deckW, cx + s * (span / 2 + run / 2), (deckY + gy) / 2 - 0.12, z, mat,
       { recv: true, rz: -s * Math.atan2(rise, run) });
@@ -1406,7 +1823,7 @@ export function buildGroundIntegrity(spec = {}, parent = worldRoot) {
     buildHeightfield({
       id: p.id || `panel_${x0}_${z0}`, parent: grp, mode: 'range',
       at: [(x0 + x1) / 2, 0, (z0 + z1) / 2],
-      w: x1 - x0, d: Math.abs(z1 - z0), seg: p.seg, name: p.name
+      w: Math.abs(x1 - x0), d: Math.abs(z1 - z0), seg: p.seg, name: p.name
     });
   }
   for (const p of spec.patches || []) {
@@ -1419,6 +1836,7 @@ export function buildGroundIntegrity(spec = {}, parent = worldRoot) {
   for (const b of spec.backstops || []) {
     buildBackstop({ ...b, parent: grp });
   }
+  syncSurroundingOcean();
   return grp;
 }
 
@@ -1455,6 +1873,10 @@ export function registerTerrainPrefabs() {
     doc: 'center: riverX|frostCreekX|roadC|fn'
   });
   registerBuilder('ocean_seabed', (row) => buildOceanSeabed(P(row)), { params: [] });
+  registerBuilder('surrounding_ocean', (row) => buildSurroundingOcean(row), {
+    params: ['bounds', 'y', 'extent', 'shallow', 'deep', 'foam'],
+    doc: 'Infinite horizon ocean surrounding out-of-bounds map edges.'
+  });
 
   registerBuilder('bridge_river', (row) => {
     const { x, z } = resolveRowXZ(row);
@@ -1466,7 +1888,7 @@ export function registerTerrainPrefabs() {
     if (!Number.isFinite(deckY)) deckY = Math.max(terrainH(x, z), 0.26) + 0.5;
     const span = row.span ?? 16, deckW = row.deckW ?? 4.4;
     const rec = buildRiverBridge(P(row), x, z, deckY, span, { stone: !!row.stone, deckW });
-    if (row.approachRamps) buildBridgeApproaches(P(row), x, z, deckY, span, row.deckW ?? 5.2);
+    if (row.approachRamps) buildBridgeApproaches(P(row), x, z, deckY, span, deckW);
     return { object: null, boxes: [], anchors: { deck: [x, deckY, z] }, ...rec };
   }, { params: ['at', 'deckY', 'span', 'deckW', 'stone', 'approachRamps'] });
 
@@ -1504,7 +1926,7 @@ export function registerTerrainPrefabs() {
     });
   }, { params: ['center', 'z', 'halfW', 'step'] });
 
-  return 15;
+  return 16;
 }
 
 export function resetTerrain() {
@@ -1519,6 +1941,35 @@ export function resetTerrain() {
       if (rec.mesh.geometry) rec.mesh.geometry.dispose();
     }
   }
+  if (outerOceanState.group) {
+    if (outerOceanState.group.parent) outerOceanState.group.parent.remove(outerOceanState.group);
+    for (const m of outerOceanState.strips) m.geometry?.dispose();
+    for (const m of outerOceanState.seabeds) m.geometry?.dispose();
+    for (const m of outerOceanState.skirts) m.geometry?.dispose();
+  }
+  if (outerOceanState.map) outerOceanState.map.dispose();
+  if (outerOceanState.mat) outerOceanState.mat.dispose();
+  if (outerOceanState.seabedMat) outerOceanState.seabedMat.dispose();
+
+  outerOceanState.autoMinX = Infinity;
+  outerOceanState.autoMaxX = -Infinity;
+  outerOceanState.autoMinZ = Infinity;
+  outerOceanState.autoMaxZ = -Infinity;
+  outerOceanState.manualBounds = null;
+  outerOceanState.surfaceY = OUTER_OCEAN_DEFAULT_Y;
+  outerOceanState.extent = OUTER_OCEAN_EXTENT;
+  outerOceanState.group = null;
+  outerOceanState.mat = null;
+  outerOceanState.map = null;
+  outerOceanState.uniforms = null;
+  outerOceanState.seabedMat = null;
+  outerOceanState.skirtMat = null;
+  outerOceanState.strips.length = 0;
+  outerOceanState.seabeds.length = 0;
+  outerOceanState.skirts.length = 0;
+  outerOceanState.bodies.length = 0;
+  outerOceanState.zones.length = 0;
+
   sculptableTerrainMeshes.length = 0;
   riverFlowMats.length = 0;
   riverById.clear();
@@ -1531,6 +1982,8 @@ export function disposeTerrain() {
   resetTerrain();
   for (const m of blendCache.values()) m.dispose();
   blendCache.clear();
+  for (const m of singleTexMicroClones) m.dispose();
+  singleTexMicroClones.clear();
   if (plainVertexMat) { plainVertexMat.dispose(); plainVertexMat = null; }
 }
 
@@ -1543,6 +1996,7 @@ export default {
   frostCreekX, coord, resolveRowXZ, maxTerrainOver,
   sculptableTerrainMeshes, registerSculptableTerrain, refreshTerrainSculpt,
   makeTerrainBlendMaterial, paintTerrainSplat, paintMeshTerrainSplat,
+  buildSurroundingOcean,
   buildTerrainPlane, buildHeightfield, buildTerrainBed, buildTerrainSkirt,
   buildGroundPatch, buildBackstop,
   ribbonGeometry, loopNormals,

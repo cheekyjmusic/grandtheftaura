@@ -28,6 +28,7 @@ import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
 import { JP_BAMBOO_BUILDERS } from './jpBambooShrine.js';
 import { JP_HILLTOWN_BUILDERS } from './jpHillTown.js';
 import { TOKYO_BUILDERS } from './tokyoMetropolis.js';
+import './policeStation.js';
 registerFoliage();
 
 // =============================================================================
