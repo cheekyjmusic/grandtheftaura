@@ -11,7 +11,7 @@ import {
 const M = (hex, opts) => makeMat(hex, opts);
 
 export function buildWalkInHouse(o) {
-  const w = o.w ?? 12.4, d = o.d ?? 10.2, h = o.h ?? 4.8;
+  const w = o.w ?? 15.0, d = o.d ?? 12.5, h = o.h ?? 5.6;
   const { x, z } = o;
   const y = foundY(o.baseY, x, z, w, d, 0.18);
   const wm = wallMat(o.wallColor ?? 0xe2e8f0);
@@ -76,7 +76,7 @@ export function buildWalkInHouse(o) {
 }
 
 export function buildSuburbanHouseBase(o) {
-  const w = o.w ?? 13.5, d = o.d ?? 11.5, h = o.h ?? 6.4;
+  const w = o.w ?? 16.0, d = o.d ?? 13.5, h = o.h ?? 7.4;
   const { x, z } = o, rotY = o.rotY || 0, y = 0.18, t = 0.3;
   const wm = wallMat(o.wallColor ?? 0xf5f5f4, 3, 2);
   const roofHex = o.roofColor ?? 0x6b7280;
@@ -168,7 +168,7 @@ export function buildSuburbanHouseBase(o) {
 }
 
 export function embellishHouse(o) {
-  const w = o.w ?? 13.5, d = o.d ?? 11.5;
+  const w = o.w ?? 16.0, d = o.d ?? 13.5;
   const g = new THREE.Group();
   g.position.set(o.x, 0.18, o.z);
   g.rotation.y = o.rotY || 0;

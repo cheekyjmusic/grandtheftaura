@@ -139,8 +139,8 @@ const PI = Math.PI;
 export const ROADS = [
   { id: 'rd/sv_grid', prefab: 'road_grid', at: [0, 0], top: 0.08, thick: 0.08, solid: false,
     surface: 'concrete', color: 0x9aa0a6, map: ['#9ca3af', '#6b7280'],
-    ns: { at: [-120, -72, -24, 24, 72, 120], w: 11, d: 252, c: -48 },
-    ew: { at: [-168, -120, -72, -24, 24, 72], w: 11, d: 252, c: 0 } },
+    ns: { at: [-120, -72, -24, 24, 72, 120], w: 12, d: 360, c: -96 },
+    ew: { at: [-240, -192, -168, -120, -72, -24, 24, 72], w: 12, d: 264, c: 0 } },
 
   { id: 'rd/sv_cull', prefab: 'road_run', at: [-168, 96], w: 11, d: 64,
     top: 0.08, thick: 0.08, solid: false, map: ['#9ca3af', '#6b7280'],
@@ -251,12 +251,12 @@ export const ROADS = [
 export const DISTRICTS = [
   { id: 'sunnyvale',
     blocks: {
-      xs: [-96, -48, 0, 48, 96], zs: [-144, -96, -48, 0, 48],
-      widthRule: 'bx<=-96 ? 32 : bx>=96 ? 42 : (bz<=-96 ? 34 : 37)',
+      xs: [-96, -48, 0, 48, 96], zs: [-240, -192, -144, -96, -48, 0, 48],
+      widthRule: 'bx<=-96 ? 40 : bx>=96 ? 44 : (bz<=-96 ? 40 : 42)',
       layers: [
-        { w: 'bw+0.3', h: 0.16, d: 36.3, y: 0.16, surface: 'concrete', color: 0x94a3b8, repeat: [16, 1] },
-        { w: 'bw', h: 0.18, d: 36, y: 0.18, surface: 'concrete', color: 0xcbd5e1, repeat: [12, 12] },
-        { w: 'bw-5.6', h: 0.20, d: 30.4, y: 0.20, rule: 'bz<=-72 ? plaza : lawn', repeat: [14, 14] }
+        { w: 'bw+0.3', h: 0.16, d: 42.3, y: 0.16, surface: 'concrete', color: 0x94a3b8, repeat: [16, 1] },
+        { w: 'bw', h: 0.18, d: 42, y: 0.18, surface: 'concrete', color: 0xcbd5e1, repeat: [12, 12] },
+        { w: 'bw-5.6', h: 0.20, d: 36.4, y: 0.20, rule: 'bz<=-72 ? plaza : (bz>=0 ? sand : lawn)', repeat: [14, 14] }
       ]
     },
     detail: { lamps: { dx: 1.2, dz: 16.8 } } },        
@@ -466,9 +466,9 @@ export const PLACEMENTS = [
       [3.2, 2.2, 6.4, 47.4, 3.58, 47, 0xd97706],
       [3.2, 2.3, 6.4, 37.5, 1.33, 45, 0x0d9488]],
     catwalk: { w: 5.2, d: 1.8, at: [40.8, 45], y: 2.48 } },
-  walk('sv/house_oakwood', [-7.5, 42.0], 12.4, 10.2, 0xfef3c7, 0xb91c1c, 'OAKWOOD RESIDENCE'),
-  walk('sv/house_cedar', [-41.5, -5.5], 12.4, 10.2, 0xdbeafe, 0x1e40af, 'CEDAR COTTAGE'),
-  walk('sv/house_sage', [42.5, -5.5], 12.4, 10.2, 0xdcfce7, 0x166534, 'SAGE VILLA'),
+  walk('sv/house_oakwood', [-7.5, 42.0], 15.0, 12.5, 0xfef3c7, 0xb91c1c, 'OAKWOOD RESIDENCE'),
+  walk('sv/house_cedar', [-41.5, -5.5], 15.0, 12.5, 0xdbeafe, 0x1e40af, 'CEDAR COTTAGE'),
+  walk('sv/house_sage', [42.5, -5.5], 15.0, 12.5, 0xdcfce7, 0x166534, 'SAGE VILLA'),
   sub('sv/house_01', [7.5, 53.0], 0xfed7aa, 0x9a3412, PI),
   sub('sv/house_02', [-54.0, 8.0], 0xfce7f3, 0x831843, PI / 2),
   sub('sv/house_03', [54.0, 8.0], 0xfef08a, 0x854d0e, -PI / 2),
@@ -481,6 +481,11 @@ export const PLACEMENTS = [
   sub('sv/house_10', [96.0, -48.0], 0xdcfce7, 0x14532d, 0),
   sub('sv/house_11', [96.0, 0.0], 0xffedd5, 0x9a3412, -PI / 2),
   sub('sv/house_12', [96.0, 48.0], 0xe0e7ff, 0x312e81, PI),
+  sub('sv/house_13', [-48.0, -192.0], 0xfed7aa, 0x9a3412, 0),
+  sub('sv/house_14', [0.0, -192.0], 0xdbeafe, 0x1e3a8a, PI),
+  sub('sv/house_15', [48.0, -192.0], 0xdcfce7, 0x14532d, 0),
+  sub('sv/house_16', [-48.0, -240.0], 0xfce7f3, 0x9d174d, PI),
+  sub('sv/house_17', [48.0, -240.0], 0xe0e7ff, 0x312e81, -PI / 2),
   { id: 'sv/fence', prefab: 'prop_fence', at: [7.5, 43.5], y: 0.18, w: 8.5, h: 1.15 },
   { id: 'sv/shelter_1', prefab: 'prop_shelter', at: [-16.2, -6.5], ry: PI / 2 },
   { id: 'sv/shelter_2', prefab: 'prop_shelter', at: [16.2, 6.5], ry: -PI / 2 },
@@ -494,6 +499,12 @@ export const PLACEMENTS = [
       [58.5, -11.5], [36.5, 11.5], [-36.5, 38.5], [58.5, 38.5],
       [-82.0, -82.0], [82.0, -82.0], [-82.0, -130.0], [82.0, -130.0]]
     .map(([x, z], i) => ({ id: `sv/sttree_${i + 1}`, prefab: 'prop_tree', at: [x, z], s: 0.95 })),
+  ...[[-24, -24], [72, -24], [-24, 72], [72, 72], [-120, -24], [-120, 72], [-24, -192], [72, -192]]
+    .map(([x, z], i) => ({ id: `sv/streetlight_${i + 1}`, prefab: 'prop_street_light',
+      at: [x + 8, z + 8], h: 9, style: 'modern', baseY: 0.2 })),
+  ...[[-24, -24], [72, -24], [-24, 72], [72, 72], [-24, -192], [72, -192]]
+    .map(([x, z], i) => ({ id: `sv/stoplight_${i + 1}`, prefab: 'prop_traffic_light',
+      at: [x - 7, z - 7], baseY: 0.2 })),
 
   { id: 'mtn/rock_1', prefab: 'prop_boulder', at: ['riverX-2', -220], y: 'terrain', r: 1.0 },
   { id: 'mtn/rock_2', prefab: 'prop_boulder', at: ['riverX+2', -300], y: 'terrain', r: 1.25 },
