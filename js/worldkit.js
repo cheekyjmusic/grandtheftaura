@@ -26,7 +26,7 @@ import * as THREE from 'three';
 import { colorToHex } from './levelData.js';
 import {
   addDriveableRamp, addWorldBox, collidesHorizontally, driveableRamps, hooks,
-  manholes, terrainH, worldBoxes
+  manholes, player, terrainH, worldBoxes
 } from './state.js';
 import { makeMat, worldRoot } from './engine.js';
 import { loadTexture, onTextureUpgrade } from './assets.js';
@@ -1361,8 +1361,24 @@ export function updateWorldStreaming(px, pz, opts = {}) {
         _wsBoxes = _wsCell.boxes;
         if (_wsBoxes) {
           for (let j = 0, bLen = _wsBoxes.length; j < bLen; j++) {
-            if (_wsShouldShow) registerBox(_wsBoxes[j]);
-            else removeSolidBox(_wsBoxes[j]);
+            if (_wsShouldShow) {
+              const b = _wsBoxes[j];
+              registerBox(b);
+              if (player.y + 0.42 < b.maxY && player.y + 1.75 > b.minY &&
+                  player.x + player.radius > b.minX && player.x - player.radius < b.maxX &&
+                  player.z + player.radius > b.minZ && player.z - player.radius < b.maxZ) {
+                const pushLeft = b.minX - (player.x + player.radius);
+                const pushRight = b.maxX - (player.x - player.radius);
+                const pushBack = b.minZ - (player.z + player.radius);
+                const pushFront = b.maxZ - (player.z - player.radius);
+                const pushX = Math.abs(pushLeft) < Math.abs(pushRight) ? pushLeft : pushRight;
+                const pushZ = Math.abs(pushBack) < Math.abs(pushFront) ? pushBack : pushFront;
+                if (Math.abs(pushX) <= Math.abs(pushZ)) player.x += Math.max(-0.6, Math.min(0.6, pushX));
+                else player.z += Math.max(-0.6, Math.min(0.6, pushZ));
+              }
+            } else {
+              removeSolidBox(_wsBoxes[j]);
+            }
           }
         }
       }

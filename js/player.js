@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
-import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
+import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
 import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, renderer, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
@@ -1275,11 +1275,29 @@ export function stepSimulation(dt, elapsed) {
         }
       }
       vx = player.pvx; vz = player.pvz;
+      const bodyH = player.crouching ? 1.22 : player.height;
+      resolvePlayerOverlap(player, bodyH, player.radius);
       const nextX = player.x + vx * dt;
       const nextZ = player.z + vz * dt;
-      const bodyH = player.crouching ? 1.22 : player.height;
-      if (!collidesHorizontally(nextX, player.z, player.y, bodyH, player.radius)) player.x = nextX; else player.pvx = 0;
-      if (!collidesHorizontally(player.x, nextZ, player.y, bodyH, player.radius)) player.z = nextZ; else player.pvz = 0;
+      const stepH = 0.42;
+      if (!collidesHorizontally(nextX, player.z, player.y, bodyH, player.radius)) {
+        player.x = nextX;
+      } else if (player.grounded && !collidesHorizontally(nextX, player.z, player.y + stepH, bodyH - stepH, player.radius)) {
+        player.x = nextX;
+        player.y += stepH;
+        player.vy = 0;
+      } else {
+        player.pvx = 0;
+      }
+      if (!collidesHorizontally(player.x, nextZ, player.y, bodyH, player.radius)) {
+        player.z = nextZ;
+      } else if (player.grounded && !collidesHorizontally(player.x, nextZ, player.y + stepH, bodyH - stepH, player.radius)) {
+        player.z = nextZ;
+        player.y += stepH;
+        player.vy = 0;
+      } else {
+        player.pvz = 0;
+      }
       if (wbHere && swimState.wading) {
         const driftX = wbHere.currentX * dt * 0.2;
         const driftZ = wbHere.currentZ * dt * 0.2;
@@ -1298,7 +1316,8 @@ export function stepSimulation(dt, elapsed) {
       }
       player.y += player.vy * dt;
       if (!player.grounded && player.y > player.peakAirY) player.peakAirY = player.y;
-      let supportY = computeSupportFloor(player.x, player.z, previousY - 0.46, player.radius);
+      const wasGrounded = player.grounded;
+      let supportY = computeSupportFloor(player.x, player.z, previousY, player.radius);
       if (inWaterColumn && bedHere < supportY) {
         supportY = bedHere;
       }
@@ -1326,6 +1345,12 @@ export function stepSimulation(dt, elapsed) {
         player._airTime = 0;
       } else {
         player.grounded = false;
+      }
+      if (wasGrounded && !keys['Space'] && player.vy <= 0 && player.y > supportY && player.y - supportY <= 0.35) {
+        player.y = supportY;
+        player.vy = 0;
+        player.grounded = true;
+        player.peakAirY = supportY;
       }
     }
     if (player.landingDip > 0) player.landingDip = Math.max(0, player.landingDip - dt * 1.4);

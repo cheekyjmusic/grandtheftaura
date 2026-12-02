@@ -443,10 +443,8 @@ export function computeSupportFloor(x, z, footY, radius) {
   const inNorth = x >= -250 && x <= 490 && z >= 380 && z <= 930;
   const base = inJungle ? 1.5 : (inNorth ? 0.18 : (inJapanIsland(x, z) ? 0.2 : (x >= 164 ? 0.02 : 0.18)));
   let highest = base + terrainHeightOffset(x, z);
-
-  if (z < -585 || x < -196 || (x >= -700 && x <= -50 && z >= 108 && z <= 320)) {
-    highest = Math.max(highest, terrainH(x, z));
-  }
+  const groundH = terrainH(x, z);
+  if (groundH > -90) highest = Math.max(highest, groundH);
 
   for (let r = 0; r < driveableRamps.length; r++) {
     const rm = driveableRamps[r];
@@ -463,7 +461,7 @@ export function computeSupportFloor(x, z, footY, radius) {
   for (let i = 0; i < cands.length; i++) {
     const b = cands[i];
     if (x + radius > b.minX && x - radius < b.maxX && z + radius > b.minZ && z - radius < b.maxZ) {
-      if (b.maxY <= footY + 0.46 && b.maxY > highest) highest = b.maxY;
+      if (b.maxY <= footY + 0.42 && b.maxY > highest) highest = b.maxY;
     }
   }
   return highest;
@@ -476,7 +474,7 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
     || nz < WORLD_BOUNDS.minZ + radius || nz > WORLD_BOUNDS.maxZ - radius) return true;
 
   if (nx < -196 && nx > -560
-    && (nz < -170 + radius || nz > 170 - radius)
+    && (nz < -502 + radius || nz > 170 - radius)
     && !(nx >= -700 && nx <= -50 && nz >= 108 && nz <= 320)
     && !hasDetectedMapRegionAt(nx, nz)) return true;
 
@@ -484,7 +482,7 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
 
   if (footY > -0.5) {
     const th = terrainH(nx, nz);
-    if (th > -90 && th - footY > 1.0) return true;
+    if (th > -90 && th - footY > 0.45) return true;
   }
 
   const cands = boxCandidates(nx, nz, radius);
@@ -496,6 +494,37 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
     }
   }
   return false;
+}
+
+/** Push a player cylinder out of any solid it is embedded in. */
+export function resolvePlayerOverlap(pos, bodyH, radius) {
+  const candidates = boxCandidates(pos.x, pos.z, radius + 0.25);
+  const minX = pos.x - radius, maxX = pos.x + radius;
+  const minZ = pos.z - radius, maxZ = pos.z + radius;
+  const minY = pos.y + 0.42, maxY = pos.y + bodyH - 0.08;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const b = candidates[i];
+    if (b.maxY <= minY || b.minY >= maxY) continue;
+    if (maxX <= b.minX || minX >= b.maxX || maxZ <= b.minZ || minZ >= b.maxZ) continue;
+
+    const pushLeft = b.minX - maxX;
+    const pushRight = b.maxX - minX;
+    const pushBack = b.minZ - maxZ;
+    const pushFront = b.maxZ - minZ;
+    const pushX = Math.abs(pushLeft) < Math.abs(pushRight) ? pushLeft : pushRight;
+    const pushZ = Math.abs(pushBack) < Math.abs(pushFront) ? pushBack : pushFront;
+
+    if (Math.abs(pushX) <= Math.abs(pushZ)) {
+      pos.x += Math.max(-0.6, Math.min(0.6, pushX));
+    } else {
+      pos.z += Math.max(-0.6, Math.min(0.6, pushZ));
+    }
+    return;
+  }
+
+  pos.x = Math.max(WORLD_BOUNDS.minX + radius, Math.min(WORLD_BOUNDS.maxX - radius, pos.x));
+  pos.z = Math.max(WORLD_BOUNDS.minZ + radius, Math.min(WORLD_BOUNDS.maxZ - radius, pos.z));
 }
 
 export let _seed = 1337;
