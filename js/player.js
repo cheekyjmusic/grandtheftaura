@@ -358,7 +358,7 @@ function updateSwimFeedback(dt) {
 }
 
 export function findMantleTarget() {
-  if (gameState.inCar || player.mantle.active || meteorDrop.active || legBreak.active) return null;
+  if (gameState.inCar || player.mantle.active || meteorDrop.active || legBreak.active || player.ragdoll) return null;
   if (swimState.active && swimState.submerged) return null;
   const fwdX = -Math.sin(player.yaw);
   const fwdZ = -Math.cos(player.yaw);
@@ -510,26 +510,29 @@ export function applyPlayerDamage(amount, sourceLabel) {
     if (gameState.inCar) exitCurrentCar(true);
     if (hooks.mpIsGuest()) {
       hooks.mpWorldEvent({ t: 'died' });
+      gameState.hp = gameState.maxHp;
+      gameState.stamina = 100;
+      gameState.cash = Math.max(0, gameState.cash - 50);
+      climb.on = false;
+      clearSwimPosture();
+      clearLegBreak();
+      player.ragdoll = false;
+      player.x = aura.hospitalSpawn ? aura.hospitalSpawn.x : -11.5;
+      player.y = 0.18;
+      player.z = aura.hospitalSpawn ? aura.hospitalSpawn.z : 18.5;
+      player.vy = 0;
+      player.pvx = 0;
+      player.pvz = 0;
+      player.grounded = true;
+      player.peakAirY = 0.18;
+      player.slideTimer = 0;
+      player.airSlideReady = false;
     } else {
+      // Play the full zoom-out / black & white cardiac sequence before respawning.
       clearWantedLevel();
       hooks.mpWorldEvent({ t: 'player_died' });
+      triggerCinematicRespawn();
     }
-    gameState.hp = gameState.maxHp;
-    gameState.stamina = 100;
-    gameState.cash = Math.max(0, gameState.cash - 50);
-    climb.on = false;
-    clearSwimPosture();
-    clearLegBreak();
-    player.x = aura.hospitalSpawn ? aura.hospitalSpawn.x : -11.5;
-    player.y = 0.18;
-    player.z = aura.hospitalSpawn ? aura.hospitalSpawn.z : 18.5;
-    player.vy = 0;
-    player.pvx = 0;
-    player.pvz = 0;
-    player.grounded = true;
-    player.peakAirY = 0.18;
-    player.slideTimer = 0;
-    player.airSlideReady = false;
     const wasted = getEl('wasted-screen');
     if (wasted) {
       const cause = getEl('wasted-cause');
@@ -566,6 +569,7 @@ export function triggerMeteorLanding(targetX, targetZ, startAlt = 260) {
   player.airSlideReady = false;
   player.crouching = false;
   player.coyote = 0;
+  player.ragdoll = false;
   inputState.isPrimaryFireHeld = false;
   gameState.isAiming = false;
   clearLegBreak();
@@ -635,6 +639,7 @@ export function triggerCinematicRespawn() {
   player.airSlideReady = false;
   player.crouching = false;
   player.coyote = 0;
+  player.ragdoll = false;
   clearLegBreak();
   clearSwimPosture();
 
@@ -669,58 +674,68 @@ function updateCinematicRespawn(dt) {
 
   // Phase 0: Heart attack collapse (0-2.5s)
   if (cinematicRespawnPhase === 0) {
-    const t = Math.min(1, cinematicRespawnTimer / 2.5);
-    const ease = t * t * (3 - 2 * t);
+    const t = Math.min(1, cinematicRespawnTimer / 2.6);
+    // Hands fly up to clutch the chest over the heart, then the body gives out.
+    const clutch = Math.min(1, t / 0.32);
+    const clutchEase = clutch * clutch * (3 - 2 * clutch);
+    const fallT = t < 0.42 ? 0 : (t - 0.42) / 0.58;
+    const fall = fallT * fallT * (3 - 2 * fallT);
 
-    tpHip.rotation.x = -1.57 * ease;
-    tpHip.position.y = 0.90 - 0.64 * ease;
-    tpTorso.rotation.x = -0.8 * ease;
-    tpHead.rotation.x = 0.5 * ease;
-    tpArmL.rotation.set(-0.5 * ease, 0, -0.3 * ease);
-    tpArmR.rotation.set(-0.5 * ease, 0, 0.3 * ease);
-    tpElbowL.rotation.x = 1.2 * ease;
-    tpElbowR.rotation.x = 1.2 * ease;
-    tpLegL.rotation.x = 0.8 * ease;
-    tpLegR.rotation.x = 0.8 * ease;
-    tpKneeL.rotation.x = 1.0 * ease;
-    tpKneeR.rotation.x = 1.0 * ease;
+    tpArmL.rotation.set(1.25 * clutchEase - 0.4 * fall, 0, -0.55 * clutchEase);
+    tpArmR.rotation.set(1.25 * clutchEase - 0.4 * fall, 0, 0.55 * clutchEase);
+    tpElbowL.rotation.x = 1.6 * clutchEase;
+    tpElbowR.rotation.x = 1.6 * clutchEase;
+    tpTorso.rotation.x = -0.25 * clutchEase - 0.55 * fall;
+    tpHead.rotation.x = -0.15 * clutchEase + 0.55 * fall;
+    tpHip.rotation.x = -1.5 * fall;
+    tpHip.position.y = 0.90 - 0.62 * fall;
+    tpLegL.rotation.x = 0.7 * fall;
+    tpLegR.rotation.x = 0.7 * fall;
+    tpKneeL.rotation.x = 0.9 * fall;
+    tpKneeR.rotation.x = 0.9 * fall;
 
-    const zoomFactor = 1 + ease * 3;
-    const camDist = 3.65 * zoomFactor;
+    // Camera pushes IN on the face, then eases back a touch as they collapse.
+    const camDist = 3.65 - 2.55 * clutchEase + 1.1 * fall;
+    const faceY = player.y + 1.42 - 0.9 * fall;
     const cosP = Math.cos(player.pitch);
     const camX = player.x + Math.sin(player.yaw) * cosP * camDist;
-    const camY = player.y + 1.56 + camDist * 0.5 * ease;
+    const camY = player.y + 1.56 + 0.25 * clutchEase - 0.5 * fall;
     const camZ = player.z + Math.cos(player.yaw) * cosP * camDist;
     camera.position.set(camX, camY, camZ);
-    camera.lookAt(player.x, player.y + 0.5, player.z);
+    camera.lookAt(player.x, faceY, player.z);
 
-    if (ease > 0.3 && scene.fog) {
-      const bwFactor = (ease - 0.3) / 0.7;
+    // Fade toward black & white as the heart gives out.
+    if (clutchEase > 0.25 && scene.fog) {
+      const bwFactor = (clutchEase - 0.25) / 0.75;
       if (scene.fog.color) scene.fog.color.setRGB(0.5, 0.5, 0.5);
-      if ('density' in scene.fog) scene.fog.density = 0.01 + bwFactor * 0.02;
+      if ('density' in scene.fog) scene.fog.density = 0.008 + bwFactor * 0.018;
     }
 
     if (t >= 1) {
       cinematicRespawnPhase = 1;
       cinematicRespawnTimer = 0;
-      flashEdge('rgba(255, 255, 255, 1)');
+      flashEdge('rgba(0, 0, 0, 0.85)');
       if (typeof sfx.meteorDive === 'function') sfx.meteorDive();
     }
   }
   // Phase 1: White flash hold / transition (2.5-3.5s)
   else if (cinematicRespawnPhase === 1) {
-    const t = Math.min(1, cinematicRespawnTimer / 1.0);
-    const flashIntensity = 1 - t;
-    flashEdge(`rgba(255, 255, 255, ${flashIntensity})`);
+    const t = Math.min(1, cinematicRespawnTimer / 1.2);
+    // Zoom back out while the world drains to black & white, then to black.
+    flashEdge(`rgba(0, 0, 0, ${t})`);
 
-    const zoomFactor = 4 + t * 6;
+    const zoomFactor = 1 + t * 6;
     const camDist = 3.65 * zoomFactor;
     const cosP = Math.cos(player.pitch);
     const camX = player.x + Math.sin(player.yaw) * cosP * camDist;
-    const camY = player.y + 1.56 + camDist * 0.8;
+    const camY = player.y + 1.0 + camDist * 0.6;
     const camZ = player.z + Math.cos(player.yaw) * cosP * camDist;
     camera.position.set(camX, camY, camZ);
     camera.lookAt(player.x, player.y + 0.5, player.z);
+    if (scene.fog) {
+      if (scene.fog.color) scene.fog.color.setRGB(0.5, 0.5, 0.5);
+      if ('density' in scene.fog) scene.fog.density = 0.03;
+    }
 
     if (t >= 1) {
       cinematicRespawnPhase = 2;
@@ -1148,6 +1163,7 @@ export function stepSimulation(dt, elapsed) {
       player.crouching = false;
       player.slideTimer = 0;
       player.airSlideReady = false;
+      player.ragdoll = false;
       player.grounded = false;
       player.coyote = 0;
       player.pvx = swimState.vx;
@@ -1155,7 +1171,14 @@ export function stepSimulation(dt, elapsed) {
       player.peakAirY = player.y;
       player.walkCycle = swimState.strokePhase;
     } else {
-      const locked = legBreak.active;
+      // Track genuine airtime so a spawn/teleport settle is never mistaken for a fall.
+      if (player.grounded) player._airTime = 0;
+      else player._airTime = (player._airTime || 0) + dt;
+      // Big, fast drops send the player into a mid-air ragdoll until they hit the floor.
+      player.ragdoll = !player.grounded && !legBreak.active
+        && player.vy < -6.5 && (player.peakAirY - player.y) > 4.5;
+      const locked = legBreak.active || player.ragdoll;
+      const realFall = (player._airTime || 0) > 0.2;
       const crouchInput = !locked && Boolean(keys['KeyC'] || keys['ControlLeft']);
       if (!crouchInput) {
         player.crouchJumped = false;
@@ -1282,11 +1305,11 @@ export function stepSimulation(dt, elapsed) {
       if (player.y <= supportY && player.vy <= 0) {
         if (!player.grounded) {
           const fallDist = player.peakAirY - supportY;
-          if (fallDist > 3.6 && !inWaterColumn) {
+          if (fallDist > 3.6 && !inWaterColumn && realFall) {
             const fallDmg = Math.min(65, (fallDist - 3.6) * 8.5);
             const survived = gameState.hp > fallDmg;
             applyPlayerDamage(fallDmg, 'FALL IMPACT');
-            if (survived && gameState.hp > 0 && fallDist > LEG_BREAK_FALL) {
+            if (survived && gameState.hp > 0 && fallDist > LEG_BREAK_FALL && realFall) {
               triggerLegBreak(fallDist);
             }
           }
@@ -1299,6 +1322,8 @@ export function stepSimulation(dt, elapsed) {
         player.vy = 0;
         player.grounded = true;
         player.peakAirY = supportY;
+        player.ragdoll = false;
+        player._airTime = 0;
       } else {
         player.grounded = false;
       }
@@ -1369,6 +1394,14 @@ export function stepSimulation(dt, elapsed) {
     } else if (gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter') {
       fpRight.pivot.visible = false;
       fpLeft.pivot.visible = false;
+    } else if (player.ragdoll) {
+      fpRight.pivot.visible = true;
+      fpLeft.pivot.visible = true;
+      const tumble = elapsed * 6.5;
+      fpRight.pivot.position.set(0.30 + Math.sin(tumble) * 0.05, -0.20 + Math.cos(tumble) * 0.06, -0.30);
+      fpRight.pivot.rotation.set(1.2 + Math.sin(tumble) * 0.7, 0, 0.3 + Math.cos(tumble) * 0.3);
+      fpLeft.pivot.position.set(-0.30 + Math.cos(tumble) * 0.05, -0.20 + Math.sin(tumble) * 0.06, -0.30);
+      fpLeft.pivot.rotation.set(1.2 + Math.cos(tumble) * 0.7, 0, -0.3 - Math.sin(tumble) * 0.3);
     } else {
       fpRight.pivot.visible = true;
       fpLeft.pivot.visible = true;
@@ -1470,6 +1503,20 @@ export function stepSimulation(dt, elapsed) {
         tpElbowL.rotation.x = 0.22;
         tpArmR.rotation.x = -0.45;
         tpElbowR.rotation.x = 0.22;
+      } else if (player.ragdoll) {
+        const tumble = elapsed * 6.5;
+        tpHip.rotation.x = -0.5 + Math.sin(tumble) * 0.4;
+        tpHip.rotation.z = Math.cos(tumble * 0.8) * 0.3;
+        tpTorso.rotation.y = Math.sin(tumble * 1.1) * 0.25;
+        tpHead.rotation.x = 0.3 + Math.sin(tumble * 1.3) * 0.25;
+        tpArmL.rotation.set(1.4 + Math.sin(tumble) * 0.9, 0, -0.9 - Math.cos(tumble) * 0.4);
+        tpArmR.rotation.set(1.4 + Math.sin(tumble + 2.1) * 0.9, 0, 0.9 + Math.cos(tumble + 2.1) * 0.4);
+        tpElbowL.rotation.x = 0.7 + Math.abs(Math.sin(tumble)) * 0.6;
+        tpElbowR.rotation.x = 0.7 + Math.abs(Math.cos(tumble)) * 0.6;
+        tpLegL.rotation.x = Math.sin(tumble * 1.2) * 0.8;
+        tpLegR.rotation.x = Math.sin(tumble * 1.2 + Math.PI) * 0.8;
+        tpKneeL.rotation.x = 0.6 + Math.max(0, Math.sin(tumble)) * 0.7;
+        tpKneeR.rotation.x = 0.6 + Math.max(0, -Math.sin(tumble)) * 0.7;
       } else if (!player.grounded) {
         const airBlend = Math.max(-1, Math.min(1, player.vy / 6.5));
         if (airBlend > 0.1) {
