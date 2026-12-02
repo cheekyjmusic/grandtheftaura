@@ -286,6 +286,10 @@ export function updateHUD(force) {
     hideWeaponWheel();
   }
 
+  if (gameState.mapOpen) {
+    renderMapCanvas(getEl('fullmap-canvas'), false);
+  }
+
   checkCashDelta();
   checkZoneChange();
 
@@ -1143,6 +1147,9 @@ export function setScreen(nextScreen) {
   closeSubModals();
   hooks.setAircraftScreen(nextScreen);
   hooks.syncMobileControls(true);
+  if (nextScreen === 'start') {
+    setDisp(getEl('start-mp-panel'), 'none');
+  }
   setDisp(getEl('start-menu'), nextScreen === 'start' ? 'flex' : 'none');
   setDisp(getEl('hud'), nextScreen === 'playing' ? 'block' : 'none');
   setDisp(getEl('pause-menu'), nextScreen === 'paused' ? 'flex' : 'none');
@@ -1505,7 +1512,7 @@ export function exportSaveFile() {
 
 export function importSaveFromFile(file) {
   if (!file) return;
-  if (hooks.mpActive()) {
+  if (hooks.mpActive?.()) {
     pushFeed('SAVE IMPORT IS DISABLED WHILE ONLINE — EXIT THE ROOM FIRST', 'border-l-rose-500');
     return;
   }
@@ -1798,9 +1805,22 @@ export function renderMapCanvas(cv, center) {
     ctx.restore();
   }
 
-  hooks.drawMapOverlay(ctx, cv, center);
-  hooks.drawAircraftMapOverlay(cv, center);
-  hooks.mpDrawMap(ctx, X, Y);
+  hooks.drawMapOverlay?.(ctx, cv, center);
+  hooks.drawAircraftMapOverlay?.(cv, center);
+
+  if (center) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, cv.width, cv.height);
+    ctx.clip();
+    ctx.translate(cv.width / 2, cv.height / 2);
+    ctx.rotate(-player.yaw);
+    ctx.translate(-cv.width / 2, -cv.height / 2);
+    hooks.mpDrawMap?.(ctx, X, Y);
+    ctx.restore();
+  } else {
+    hooks.mpDrawMap?.(ctx, X, Y);
+  }
 }
 
 export function initUI() {
@@ -1887,6 +1907,11 @@ export function initUI() {
 
   getEl('btn-pause-respawn').onclick = () => {
     sfx.uiClick();
+    if (hooks.mpIsGuest?.()) {
+      hooks.mpWorldEvent?.({ t: 'died' });
+    } else if (hooks.mpActive?.()) {
+      hooks.mpWorldEvent?.({ t: 'player_died' });
+    }
     setScreen('playing');
     triggerCinematicRespawn();
   };
@@ -1894,7 +1919,7 @@ export function initUI() {
   getEl('btn-pause-exit').onclick = () => {
     sfx.uiClick();
     if (gameState.inCar) exitCurrentCar(true);
-    hooks.mpShutdown();
+    hooks.mpShutdown?.();
     meteorDrop.active = false;
     meteorGroup.visible = false;
     meteorReticle.visible = false;
