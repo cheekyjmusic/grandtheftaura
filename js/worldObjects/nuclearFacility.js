@@ -133,13 +133,17 @@ export function buildNuclearFacility(row) {
   // =========================================================================
   // 1. PERIMETER WALL, WEST WALL BREACH, BUTTRESSES & GUARD TOWERS
   // =========================================================================
+  // The collider is padded ~1.6 m beyond the visible wall on each face so the
+  // player/camera can never be pressed flush into a 10 m opaque concrete face
+  // (which fills the whole frustum and reads as a black screen until you leave).
+  const WALL_PAD = 1.6;
   const wallX = (z, x0, x1, y0 = 0, y1 = WALL_H, mat = concrete) => {
     B(g, x1 - x0, y1 - y0, WALL_T, (x0 + x1) / 2, (y0 + y1) / 2, z, mat, { cast: true, recv: true });
-    S(x0, x1, y0, y1, z - WALL_T / 2, z + WALL_T / 2, 'nuclear_wall', false);
+    S(x0, x1, y0, y1, z - WALL_T / 2 - WALL_PAD, z + WALL_T / 2 + WALL_PAD, 'nuclear_wall', false);
   };
   const wallZ = (x, z0, z1, y0 = 0, y1 = WALL_H, mat = concrete) => {
     B(g, WALL_T, y1 - y0, z1 - z0, x, (y0 + y1) / 2, (z0 + z1) / 2, mat, { cast: true, recv: true });
-    S(x - WALL_T / 2, x + WALL_T / 2, y0, y1, z0, z1, 'nuclear_wall', false);
+    S(x - WALL_T / 2 - WALL_PAD, x + WALL_T / 2 + WALL_PAD, y0, y1, z0, z1, 'nuclear_wall', false);
   };
 
   const OUT_X = HW + WALL_T / 2; // 62
