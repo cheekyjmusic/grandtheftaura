@@ -1432,6 +1432,17 @@ export function syncSettingsButtons() {
       : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer');
   }
 
+  const startSfxBtn = getEl('btn-start-setting-sfx');
+  if (startSfxBtn) {
+    setText(startSfxBtn, gameState.settings.sfx ? 'ENABLED' : 'MUTED');
+    setClass(startSfxBtn, gameState.settings.sfx
+      ? 'menu-btn px-4 py-2 font-display text-xs uppercase text-emerald-400 border-emerald-500/40 cursor-pointer'
+      : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer');
+  }
+
+  const startGfxDesc = getEl('start-setting-gfx-desc');
+  if (startGfxDesc) setText(startGfxDesc, (GFX_DESC_MAP[tier] || GFX_DESC_MAP.medium)[0]);
+
   const mobileBtn = getEl('btn-setting-mobile');
   if (mobileBtn) {
     setText(mobileBtn, gameState.settings.mobileControls ? 'ENABLED' : 'DISABLED');
@@ -1813,8 +1824,49 @@ export function initUI() {
   getEl('btn-start-settings').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
-    openSettingsModal();
+    const panel = getEl('start-settings-panel');
+    if (panel) panel.style.display = 'flex';
+    syncSettingsButtons();
   };
+
+  getEl('btn-start-settings-close').onclick = () => {
+    sfx.uiClick();
+    const panel = getEl('start-settings-panel');
+    if (panel) panel.style.display = 'none';
+  };
+
+  getEl('btn-open-mp-panel').onclick = () => {
+    sfx.unlock();
+    sfx.uiClick();
+    const panel = getEl('start-mp-panel');
+    if (panel) panel.style.display = 'flex';
+  };
+
+  getEl('btn-start-mp-close').onclick = () => {
+    sfx.uiClick();
+    const panel = getEl('start-mp-panel');
+    if (panel) panel.style.display = 'none';
+  };
+
+  const startSens = getEl('start-setting-sens');
+  if (startSens) {
+    startSens.value = gameState.settings.sensitivity;
+    setText(getEl('start-setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
+    startSens.oninput = (e) => {
+      gameState.settings.sensitivity = parseFloat(e.target.value);
+      setText(getEl('start-setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
+    };
+  }
+
+  const startSfxBtn = getEl('btn-start-setting-sfx');
+  if (startSfxBtn) {
+    startSfxBtn.onclick = () => {
+      gameState.settings.sfx = !gameState.settings.sfx;
+      sfx.enabled = gameState.settings.sfx;
+      sfx.uiClick();
+      syncSettingsButtons();
+    };
+  }
 
   getEl('btn-start-import').onclick = () => {
     sfx.unlock();

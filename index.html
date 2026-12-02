@@ -43,6 +43,151 @@
             transition: width .25s ease;
         }
 
+        /* ---- Shared menu shell: title left, translucent panel right ---- */
+        .menu-shell {
+            position: fixed;
+            inset: 0;
+            z-index: 30;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 40px;
+            padding: 6px 6vw;
+            background: linear-gradient(90deg, rgba(2, 6, 23, 0.35), rgba(2, 6, 23, 0.15));
+        }
+
+            .menu-shell .menu-title {
+                flex: 1 1 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                min-width: 0;
+            }
+
+                .menu-shell .menu-title img {
+                    width: 100%;
+                    max-width: 640px;
+                    height: auto;
+                    object-fit: contain;
+                }
+
+            .menu-shell .menu-panel {
+                position: relative;
+                flex: 0 1 460px;
+                min-height: 440px;
+                max-height: 86vh;
+                padding: 34px 38px;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                gap: 18px;
+                background: rgba(12, 16, 28, 0.42);
+                backdrop-filter: blur(18px) saturate(150%);
+                -webkit-backdrop-filter: blur(18px) saturate(150%);
+                border: 1px solid rgba(100, 180, 255, 0.18);
+                border-top: 2px solid rgba(245, 158, 11, 0.72);
+                box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+            }
+
+        /* Text-only menu lines (no button outline) */
+        .menu-line {
+            background: none;
+            border: none;
+            padding: 6px 0;
+            text-align: left;
+            font-family: 'Archivo Narrow', sans-serif;
+            font-weight: 700;
+            letter-spacing: 0.09em;
+            text-transform: uppercase;
+            font-size: 22px;
+            color: #e8f0ff;
+            text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7);
+            cursor: pointer;
+            transition: color .14s ease, transform .14s ease;
+        }
+
+            .menu-line:hover {
+                color: #f59e0b;
+                transform: translateX(4px);
+            }
+
+            .menu-line:disabled,
+            .menu-shell.is-loading .menu-line {
+                color: #64748b;
+                cursor: default;
+                transform: none;
+                pointer-events: none;
+            }
+
+        /* Overlay sub-panels (settings / multiplayer) inside the right panel */
+        .menu-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            padding: 34px 38px;
+            background: rgba(10, 14, 24, 0.82);
+            backdrop-filter: blur(18px) saturate(150%);
+            -webkit-backdrop-filter: blur(18px) saturate(150%);
+            overflow-y: auto;
+        }
+
+            .menu-overlay .menu-overlay-head {
+                display: flex;
+                align-items: flex-start;
+                justify-content: space-between;
+                gap: 12px;
+            }
+
+            .menu-overlay .menu-close {
+                background: none;
+                border: none;
+                color: #e2e8f0;
+                font-size: 26px;
+                line-height: 1;
+                cursor: pointer;
+                transition: color .14s ease;
+            }
+
+                .menu-overlay .menu-close:hover {
+                    color: #f59e0b;
+                }
+
+        /* Loading bar overlay on the right panel */
+        #start-menu-loading {
+            position: absolute;
+            left: 38px;
+            right: 38px;
+            bottom: 26px;
+            text-align: center;
+            pointer-events: none;
+        }
+
+        @media (max-width: 760px) {
+            .menu-shell {
+                flex-direction: column;
+                justify-content: center;
+                gap: 22px;
+                padding: 20px;
+            }
+
+                .menu-shell .menu-title {
+                    flex: 0 0 auto;
+                }
+
+                    .menu-shell .menu-title img {
+                        max-height: 26vh;
+                    }
+
+                .menu-shell .menu-panel {
+                    flex: 1 1 auto;
+                    width: 100%;
+                    min-height: 0;
+                    max-height: none;
+                }
+        }
+
         #ps3-filter {
             position: fixed;
             inset: 0;
@@ -120,15 +265,8 @@
     </style>
 </head>
 <body class="menu-active">
-    <!-- Loading bar integrated into start menu (shown while game initializes) -->
-    <div id="loading-screen" class="fixed inset-0 z-[80] flex items-center justify-center glass-panel-glossy-amber" role="status" aria-live="polite">
-        <div class="w-full max-w-lg px-8 text-center">
-            <img src="assets/images/title.png" alt="Grand Theft Aura" class="w-full max-w-[520px] h-auto object-contain mx-auto mb-10" />
-            <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-amber-300">Preparing game</div>
-            <div class="mt-4 h-1 overflow-hidden bg-white/10"><div id="loading-progress" class="h-full bg-amber-400" style="width:0%"></div></div>
-            <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
-        </div>
-    </div>
+    <!-- Loading uses the start menu itself; the right panel shows the bar and locked buttons -->
+    <div id="loading-screen" class="is-hidden" aria-hidden="true"></div>
     <div id="orientation-lock" aria-live="polite" class="glass-panel-glossy-amber"><div><div class="rotate-icon" aria-hidden="true">&#8635;</div><div class="font-display text-3xl uppercase text-amber-300 mt-4">Rotate to Play</div><p class="text-sm text-slate-300 mt-2">Grand Theft Aura is designed for landscape mode.</p></div></div>
     <canvas id="game-canvas"></canvas>
     <div id="ps3-filter" aria-hidden="true"></div>
@@ -385,48 +523,56 @@
         </div>
     </div>
 
-    <div id="start-menu" class="fixed inset-0 z-30 flex items-center justify-between bg-gradient-to-r from-slate-950/88 via-slate-950/55 to-transparent p-6 sm:p-14" style="display: none;">
-        <div class="max-w-lg w-full flex flex-col justify-between h-full max-h-[640px]">
-            <div>
-                <h1 class="drop-shadow-lg">
-                    <img src="assets/images/title.png" alt="Grand Theft Aura" class="w-full max-w-[520px] h-auto object-contain" />
-                </h1>
+    <div id="start-menu" class="menu-shell is-loading" style="display: none;">
+        <div class="menu-title">
+            <img src="assets/images/title.png" alt="Grand Theft Aura" />
+        </div>
+
+        <div class="menu-panel">
+            <div id="start-menu-buttons" class="flex flex-col gap-2 w-full">
+                <button id="btn-start-play" class="menu-line" disabled>SINGLEPLAYER</button>
+                <button id="btn-open-mp-panel" class="menu-line" disabled>MULTIPLAYER</button>
+                <button id="btn-start-settings" class="menu-line" disabled>SETTINGS</button>
+                <button id="btn-start-import" class="menu-line" disabled>IMPORT SAVE (.JSON)</button>
             </div>
 
-            <div class="flex flex-col gap-3 w-full max-w-xs my-6" id="start-menu-buttons">
-                <button id="btn-start-play" class="menu-btn-glass py-3.5 px-6 text-left flex items-center justify-between font-display text-xl uppercase cursor-pointer" disabled>
-                    <span>SINGLEPLAYER</span>
-                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
-                </button>
-                <button id="btn-open-mp-panel" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer" disabled><span>MULTIPLAYER</span><span class="text-xs text-slate-400">LOBBY</span></button>
-                <button id="btn-start-settings" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-white cursor-pointer" disabled>
-                    <span>SETTINGS</span>
-                    <span class="text-xs text-amber-400">GFX / SENS</span>
-                </button>
-                <button id="btn-start-import" class="menu-btn-glass py-3 px-6 text-left flex items-center justify-between font-tactical text-base font-bold uppercase text-sky-300 cursor-pointer" disabled>
-                    <span>IMPORT SAVE (.JSON)</span>
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" /></svg>
-                </button>
+            <!-- Settings sub-panel (slides into the right panel) -->
+            <div id="start-settings-panel" class="menu-overlay" style="display: none;">
+                <div class="menu-overlay-head">
+                    <div class="font-display text-2xl uppercase text-white">SETTINGS</div>
+                    <button id="btn-start-settings-close" class="menu-close" aria-label="Close settings">&times;</button>
+                </div>
+                <div class="glass-panel-glossy p-4 flex flex-col gap-2">
+                    <div class="flex justify-between items-center">
+                        <label for="start-setting-sens" class="font-tactical text-sm font-bold uppercase text-slate-200">MOUSE SENSITIVITY</label>
+                        <span id="start-setting-sens-val" class="font-display text-sm text-amber-400">1.00x</span>
+                    </div>
+                    <input id="start-setting-sens" type="range" min="0.2" max="3.0" step="0.05" value="1.0" class="pro-slider w-full" />
+                </div>
+                <div class="glass-panel-glossy p-4 flex flex-col gap-2">
+                    <span class="font-tactical text-sm font-bold uppercase text-slate-200">GRAPHICS QUALITY</span>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button data-gfx="low" class="gfx-choice menu-btn py-2.5 px-3 text-center font-display text-sm uppercase cursor-pointer">LOW</button>
+                        <button data-gfx="medium" class="gfx-choice menu-btn py-2.5 px-3 text-center font-display text-sm uppercase cursor-pointer">MEDIUM</button>
+                        <button data-gfx="high" class="gfx-choice menu-btn py-2.5 px-3 text-center font-display text-sm uppercase cursor-pointer">HIGH</button>
+                    </div>
+                    <p id="start-setting-gfx-desc" class="text-xs text-slate-400 leading-relaxed">MEDIUM &bull; PBR TEXTURES</p>
+                </div>
+                <div class="glass-panel-glossy p-4 flex items-center justify-between">
+                    <span class="font-tactical text-sm font-bold uppercase text-slate-200">SFX AUDIO</span>
+                    <button id="btn-start-setting-sfx" class="menu-btn px-4 py-2 font-display text-xs uppercase text-emerald-400 border-emerald-500/40 cursor-pointer">ENABLED</button>
+                </div>
             </div>
 
-            <!-- Loading bar overlay on start menu (shown during initial load) -->
-            <div id="start-menu-loading" class="absolute bottom-8 left-1/2 -translate-x-1/2 w-full max-w-xs text-center pointer-events-none glass-panel-glossy p-4">
-                <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-amber-300 mb-2">Preparing game</div>
-                <div class="h-1.5 overflow-hidden bg-white/10"><div id="loading-progress" class="h-full bg-amber-400 transition-all duration-200" style="width:0%"></div></div>
-                <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
-            </div>
-
-            <!-- Multiplayer Lobby Panel (Right Side) -->
-            <div id="mp-lobby-panel" class="hidden fixed right-6 top-1/2 -translate-y-1/2 z-35 w-[320px] max-h-[80vh] glass-panel-glossy-amber p-4 flex flex-col gap-4 overflow-y-auto">
-                <div class="flex items-center justify-between border-b border-white/15 pb-3">
+            <!-- Multiplayer sub-panel (slides into the right panel) -->
+            <div id="start-mp-panel" class="menu-overlay" style="display: none;">
+                <div class="menu-overlay-head">
                     <div>
                         <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">MULTIPLAYER LOBBY</div>
                         <div class="font-display text-lg uppercase text-white">SUNNYVALE ONLINE</div>
                     </div>
-                    <button id="btn-mp-panel-close" class="menu-btn px-3 py-1.5 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white" aria-label="Close lobby">CLOSE</button>
+                    <button id="btn-start-mp-close" class="menu-close" aria-label="Close multiplayer">&times;</button>
                 </div>
-
-                <!-- Username Entry -->
                 <div id="mp-username-step" class="glass-panel-glossy flex flex-col gap-3 p-4">
                     <label class="text-[10px] font-tactical uppercase text-slate-400">ENTER USERNAME</label>
                     <input id="mp-username-input" type="text" maxlength="16" placeholder="ENTER USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
@@ -435,75 +581,51 @@
                         <button id="btn-mp-join" class="menu-btn flex-1 py-2.5 px-4 font-tactical text-sm font-bold uppercase text-sky-300 cursor-pointer">JOIN</button>
                     </div>
                 </div>
-
-                <!-- Join Code Entry (hidden initially) -->
                 <div id="mp-join-step" class="hidden glass-panel-glossy flex flex-col gap-3 p-4">
                     <label class="text-[10px] font-tactical uppercase text-slate-400">ROOM CODE</label>
                     <input id="mp-join-code-input" type="text" maxlength="4" placeholder="CODE" class="menu-btn px-3 py-2 text-center font-display text-xl uppercase tracking-[0.35em] text-white outline-none" autocomplete="off" />
                     <button id="btn-mp-connect" class="menu-btn-primary py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">CONNECT</button>
                     <button id="btn-mp-back-to-hostjoin" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white cursor-pointer">BACK</button>
                 </div>
-
-                <!-- Lobby Connected State (hidden initially) -->
                 <div id="mp-lobby-connected" class="hidden glass-panel-glossy flex flex-col gap-3 flex-1 p-4">
                     <div class="flex items-center justify-between border-b border-white/15 pb-2">
                         <div class="text-[10px] font-tactical uppercase text-slate-400">ROOM</div>
                         <div id="mp-lobby-room-code" class="font-display text-lg tracking-[0.35em] text-amber-300">----</div>
                     </div>
                     <div class="text-[10px] font-tactical uppercase text-slate-400">CONNECTED PLAYERS</div>
-                    <div id="mp-lobby-players" class="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1 scrollbar-hide">
-                        <!-- Player entries injected here -->
-                    </div>
+                    <div id="mp-lobby-players" class="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1 scrollbar-hide"></div>
                     <div class="h-px bg-white/10 my-1"></div>
                     <button id="btn-mp-lobby-play" class="menu-btn-primary py-3 px-4 font-tactical text-sm font-bold uppercase cursor-pointer w-full">PLAY</button>
                     <button id="btn-mp-leave-lobby" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-rose-400 hover:text-white cursor-pointer w-full">LEAVE LOBBY</button>
                 </div>
-
-                <!-- Status / Error Message -->
                 <div id="mp-lobby-status" class="text-[10px] font-tactical uppercase text-center h-5 min-h-5"></div>
             </div>
 
+            <!-- Loading bar overlay on the right panel -->
+            <div id="start-menu-loading" class="pointer-events-none">
+                <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-amber-300 mb-2">Preparing game</div>
+                <div class="h-1.5 overflow-hidden bg-white/10"><div id="loading-progress" class="h-full bg-amber-400" style="width:0%"></div></div>
+                <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
+            </div>
         </div>
     </div>
 
-    <div id="pause-menu" class="fixed inset-0 z-40 items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-        <div class="glass-panel-glossy-amber w-full max-w-md p-6">
-            <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-5">
-                <div>
-                    <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">SIMULATION PAUSED</div>
-                    <h2><img src="assets/images/title.png" alt="Grand Theft Aura" class="w-[220px] max-w-full h-auto object-contain mt-1" /></h2>
-                </div>
-                <span id="pause-key-hint" class="text-xs font-tactical text-slate-400 border border-white/15 px-2 py-0.5">[TAB]</span>
-            </div>
+    <div id="pause-menu" class="menu-shell" style="display: none;">
+        <div class="menu-title">
+            <img src="assets/images/title.png" alt="Grand Theft Aura" />
+        </div>
 
-            <div class="glass-panel-glossy flex flex-col gap-2.5 p-4">
-                <button id="btn-pause-resume" class="menu-btn-primary py-3 px-5 text-left flex items-center justify-between font-display text-lg uppercase cursor-pointer">
-                    <span>RESUME GAME</span>
-                    <span>&rarr;</span>
-                </button>
-                <button id="btn-pause-settings" class="menu-btn py-2.5 px-5 text-left flex items-center justify-between font-tactical text-sm font-bold uppercase text-white cursor-pointer">
-                    <span>SETTINGS (SENSITIVITY &amp; GRAPHICS)</span>
-                    <span class="text-amber-400">CFG</span>
-                </button>
-                <button id="btn-pause-save" class="menu-btn py-2.5 px-5 text-left flex items-center justify-between font-tactical text-sm font-bold uppercase text-emerald-300 cursor-pointer">
-                    <span>SAVE GAME (.JSON)</span>
-                    <span>DOWNLOAD</span>
-                </button>
-                <button id="btn-pause-import" class="menu-btn py-2.5 px-5 text-left flex items-center justify-between font-tactical text-sm font-bold uppercase text-sky-300 cursor-pointer">
-                    <span>IMPORT SAVE (.JSON)</span>
-                    <span>UPLOAD</span>
-                </button>
-                <div class="h-px bg-white/10 my-1"></div>
-                <button id="btn-pause-respawn" class="menu-btn py-2.5 px-5 text-left flex items-center justify-between font-tactical text-sm font-bold uppercase text-amber-400 cursor-pointer">
-                    <span>RESPAWN (HEART ATTACK)</span>
-                    <span>CINEMATIC</span>
-                </button>
-                <div class="h-px bg-white/10 my-1"></div>
-                <button id="btn-pause-exit" class="menu-btn py-2.5 px-5 text-left flex items-center justify-between font-tactical text-sm font-bold uppercase text-rose-400 cursor-pointer">
-                    <span>EXIT TO MAIN MENU</span>
-                    <span>QUIT</span>
-                </button>
+        <div class="menu-panel">
+            <div class="flex items-center justify-between">
+                <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">SIMULATION PAUSED</div>
+                <span id="pause-key-hint" class="text-xs font-tactical text-slate-400">[TAB]</span>
             </div>
+            <button id="btn-pause-resume" class="menu-line">RESUME GAME</button>
+            <button id="btn-pause-settings" class="menu-line">SETTINGS</button>
+            <button id="btn-pause-save" class="menu-line">SAVE GAME (.JSON)</button>
+            <button id="btn-pause-import" class="menu-line">IMPORT SAVE (.JSON)</button>
+            <button id="btn-pause-respawn" class="menu-line">RESPAWN (HEART ATTACK)</button>
+            <button id="btn-pause-exit" class="menu-line">EXIT TO MAIN MENU</button>
         </div>
     </div>
 
@@ -672,9 +794,13 @@
             const loadingPercent = document.getElementById('loading-percent');
             const loadingStatus = document.getElementById('loading-status');
             
-            // Initially hide the start menu (loading screen shows instead)
+            // Show the start menu immediately in its loading state (title + locked right panel)
             if (startMenu) {
-                startMenu.style.display = 'none';
+                startMenu.style.display = 'flex';
+                startMenu.classList.add('is-loading');
+            }
+            if (loadingScreen) {
+                loadingScreen.classList.remove('is-hidden');
             }
             
             // Listen for loading progress updates from main.js
@@ -687,42 +813,32 @@
             
             // Listen for game ready signal from main.js
             window.addEventListener('game-ready', function() {
-                // Hide the full-screen loading screen
                 if (loadingScreen) {
                     loadingScreen.classList.add('is-hidden');
                 }
-                // Show the start menu
                 if (startMenu) {
                     startMenu.style.display = 'flex';
+                    startMenu.classList.remove('is-loading');
                 }
-                // Hide the loading bar on start menu
                 if (startMenuLoading) {
                     startMenuLoading.style.display = 'none';
                 }
-                // Enable buttons
                 if (startMenuButtons) {
-                    const buttons = startMenuButtons.querySelectorAll('button');
-                    buttons.forEach(btn => {
+                    startMenuButtons.querySelectorAll('button').forEach(btn => {
                         btn.disabled = false;
-                        btn.style.opacity = '1';
-                        btn.style.pointerEvents = 'auto';
                     });
                 }
             });
             
             // Fallback: if game-ready doesn't fire within 15 seconds, show menu anyway
             setTimeout(function() {
-                if (loadingScreen && !loadingScreen.classList.contains('is-hidden')) {
-                    loadingScreen.classList.add('is-hidden');
-                    if (startMenu) startMenu.style.display = 'flex';
+                if (startMenu && startMenu.classList.contains('is-loading')) {
+                    if (loadingScreen) loadingScreen.classList.add('is-hidden');
+                    startMenu.style.display = 'flex';
+                    startMenu.classList.remove('is-loading');
                     if (startMenuLoading) startMenuLoading.style.display = 'none';
                     if (startMenuButtons) {
-                        const buttons = startMenuButtons.querySelectorAll('button');
-                        buttons.forEach(btn => {
-                            btn.disabled = false;
-                            btn.style.opacity = '1';
-                            btn.style.pointerEvents = 'auto';
-                        });
+                        startMenuButtons.querySelectorAll('button').forEach(btn => { btn.disabled = false; });
                     }
                 }
             }, 15000);
