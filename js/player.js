@@ -1463,6 +1463,12 @@ export function stepSimulation(dt, elapsed) {
       const isMoving = movingSpeed || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || player.mantle.active || player.slideTimer > 0;
       if (isMoving || !gameState.thirdPerson) {
         player.bodyYaw += wrapAngleDiff(player.yaw, player.bodyYaw) * Math.min(1, dt * 18);
+      } else {
+        // Standing still: the head tracks the camera up to a limit, then the body turns
+        // in place to follow (otherwise the head ends up wrenched sideways on a fixed torso).
+        const idleDiff = wrapAngleDiff(player.yaw, player.bodyYaw);
+        const LIM = 0.6;
+        if (Math.abs(idleDiff) > LIM) player.bodyYaw += (idleDiff - Math.sign(idleDiff) * LIM) * Math.min(1, dt * 9);
       }
       tpRig.rotation.y = player.bodyYaw;
 

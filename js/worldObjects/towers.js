@@ -721,7 +721,7 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
   const zMax = effD / 2 - T;
   const inW = xMax - xMin;
   const inD = zMax - zMin;
-  const floorWorldY = sk.baseY + baseOffsetY;
+  const floorWorldY = (Number.isFinite(sk.baseY) ? sk.baseY : 0.18) + baseOffsetY;
 
   /** Place a box in local floor space; batches non-solid axis-aligned props. */
   function box(lx, ly, lz, sx, sy, sz, mat, opts = {}) {
@@ -1637,6 +1637,7 @@ export function buildTower(p) {
   const rec = {
     group: g, boxes,
     x, z, w, d, h, baseY, roofY, name: p.name, minX, maxX, minZ, maxZ,
+    lobbyH, floorH: m.floorH,
     archetype: p.a, interiorKind: A.lobby, crown: crownKey,
     metrics: { ...m, h, lobbyH },
     lobbyPad: { x, y: baseY, z: z - d / 2 + 2.55 },
@@ -1663,6 +1664,9 @@ export function buildTower(p) {
 
 /** Lobby interior maker — worldStream calls this through adoptSkyscraperInteriors. */
 export function makeTowerLobby(sk, group) {
+  // Guard: interior math reads sk.lobbyH directly; never let it be undefined (NaN colliders = invisible walls).
+  if (!Number.isFinite(sk.lobbyH)) sk.lobbyH = (sk.metrics && sk.metrics.lobbyH) || TOWER_MIN_LOBBY_H;
+  if (!Number.isFinite(sk.floorH)) sk.floorH = (sk.metrics && sk.metrics.floorH) || TOWER_DEFAULT_FLOOR_H;
   const maker = INTERIORS[sk.interiorKind] || INTERIORS.corporate;
   return maker(sk, group);
 }

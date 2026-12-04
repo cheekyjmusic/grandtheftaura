@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withoutRenderFade } from './renderDistance.js';
 
 const state = {
   enabled: true,
@@ -6,6 +7,7 @@ const state = {
   kShadow: 0.012,               
   cx: 0, cy: 0, cz: 0,
   inShadow: false,
+  maxDist: Infinity,           // objects wholly beyond this are skipped (render distance)
   suspended: 0,                
   adds: 0
 };
@@ -33,10 +35,25 @@ export function installDetailCull(renderer) {
     if (!bs || bs.radius <= 0) return true;
     if (object.userData && object.userData.noDetailCull) return true;
 
-    const e = object.matrixWorld.elements;
-    const dx = e[12] - state.cx, dy = e[13] - state.cy, dz = e[14] - state.cz;
+    // Measure to the bounding-sphere CENTRE, not the object origin: meshes with baked
+    // world-space geometry (roads, rivers, merged props) have origins far from their
+    // geometry and could be culled while the camera is right next to them.
+    const c = bs.center;
+    let wx, wy, wz;
+    if (c.x === 0 && c.y === 0 && c.z === 0) {
+      const e = object.matrixWorld.elements;
+      wx = e[12]; wy = e[13]; wz = e[14];
+    } else {
+      _v.copy(c).applyMatrix4(object.matrixWorld);
+      wx = _v.x; wy = _v.y; wz = _v.z;
+    }
+    const dx = wx - state.cx, dy = wy - state.cy, dz = wz - state.cz;
     const d2 = dx * dx + dy * dy + dz * dz;
     const r = bs.radius * object.matrixWorld.getMaxScaleOnAxis();
+    if (!state.inShadow && state.maxDist < 1e8) {
+      const lim = state.maxDist + r;
+      if (d2 > lim * lim) return false;
+    }
     const k = state.inShadow ? state.kShadow : state.kMain;
     return r * r > k * k * d2;
   };
@@ -57,10 +74,12 @@ export function updateDetailCull(camera) {
 }
 
 export function setDetailCullEnabled(on) { state.enabled = !!on; }
+export function setCullMaxDist(d) { state.maxDist = Number.isFinite(d) && d > 0 ? d : Infinity; }
 
 export function withoutDetailCull(fn) {
   state.suspended++;
-  try { return fn(); } finally { state.suspended--; }
+  // Map/satellite captures also need the render-distance fade off, so wrap in that too.
+  try { return withoutRenderFade(fn); } finally { state.suspended--; }
 }
 
 export function sceneAddCount() { return state.adds; }

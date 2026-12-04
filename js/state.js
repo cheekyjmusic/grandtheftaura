@@ -118,6 +118,7 @@ export const gameState = {
   settings: {
     sensitivity: 1.0,
     graphics: 'medium',
+    renderDistance: 700,
     sfx: true,
     mobileControls: false
   }
@@ -388,7 +389,13 @@ function hasDetectedMapRegionAt(x, z, pad = 28) {
   return false;
 }
 
+let _badBoxWarned = 0;
 export function addWorldBox(minX, maxX, minY, maxY, minZ, maxZ, tag = 'solid', climbable = true) {
+  if (!(Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY) && Number.isFinite(minZ) && Number.isFinite(maxZ))) {
+    // A NaN/Infinity bound fails every AABB comparison and behaves like an infinite invisible wall.
+    if (_badBoxWarned++ < 8) console.warn('[collision] rejected non-finite box', tag, minX, maxX, minY, maxY, minZ, maxZ);
+    return { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0, tag, climbable: false, dead: true };
+  }
   if (minX > maxX) { const t = minX; minX = maxX; maxX = t; }
   if (minY > maxY) { const t = minY; minY = maxY; maxY = t; }
   if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
@@ -720,7 +727,15 @@ export function sewerOK(x, z, r) {
   return false;
 }
 
-export const under = () => player.y < -1.2 && !isInWater(player.x, player.z);
+// "Underground" (black sky, no sun, sewer fog) only when something is actually overhead.
+// Previously any dry spot below y=-1.2 blacked out the whole screen, e.g. on a low shoreline
+// or seabed that a water zone didn't quite cover.
+export const under = () => {
+  if (player.y >= -1.2 || isInWater(player.x, player.z)) return false;
+  const th = terrainH(player.x, player.z);
+  // th <= -90 means "no heightfield here" (the city grid, where the sewers live).
+  return th <= -90 || th > player.y + 0.4;
+};
 export const climb = { on: false, dir: 0, t: 0, i: 0 };
 
 export const AO = { heat: 0, calm: 0, cops: [], cars: [], spawnT: 0, shotT: 0, lastAtk: 0 };

@@ -270,8 +270,11 @@ function groundHeight(x, z) {
   // but the Aura Hills heightfield overlaps this footprint. Carve the pad out
   // first and feather the edges; otherwise hillsH() rises across the hangar exit
   // corridor and the jet collides with an invisible terrain slope on the way out.
-  if (x <= -150 && x >= -412 && z >= -128 && z <= -84) {
-    const edge = Math.min(x + 412, -150 - x, z + 128, -84 - z);
+  // The pad ends at the runway threshold (AIRFIELD.rx1); east of that the visible
+  // terrain already feathers down through hillsH(), so the carve must stop there too.
+  // (It used to run on to x = -150, leaving a phantom 38-unit-high floor over the city.)
+  if (x <= AIRFIELD.rx1 && x >= -412 && z >= -128 && z <= -84) {
+    const edge = Math.min(x + 412, z + 128, -84 - z);
     if (edge > 8) return AIRFIELD.y;
     const t = Math.max(0, edge) / 8;
     return AIRFIELD.y * t + hillsH(x, z) * (1 - t);
@@ -1812,6 +1815,8 @@ function jetUpdate(dt) {
   const exZ = Math.abs(_vForward.z) * sp.halfLength + Math.abs(_vLeft.z) * sp.halfSpan;
   for (const b of worldBoxes) {
     if ((b.type && b.type !== 'solid') || b.solid === false) continue;
+    // Sea-boundary walls keep people and boats in; aircraft are not stopped by them (invisible wall).
+    if (b.tag === 'ocean_wall') continue;
     if (b.maxY - b.minY < 2.2 || jetState.pos.x + exX < b.minX || jetState.pos.x - exX > b.maxX || jetState.pos.z + exZ < b.minZ || jetState.pos.z - exZ > b.maxZ || jetState.pos.y + sp.halfHeight < b.minY || jetState.pos.y - (sp.gearHeight - 0.5) > b.maxY) continue;
     if (jetState.ground && jetState.speed < 24) {
       jetState.pos.set(px, py, pz);

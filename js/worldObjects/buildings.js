@@ -1,3 +1,17 @@
+// =============================================================================
+// worldObjects/buildings.js — WALK-IN SHOPS, HOUSES, CIVIC BLOCKS & LANDMARKS
+//
+// PERF (aligned with concertHall.js):
+//   • Repetitive static boxes batch through makeBoxBatcher() -> ONE
+//     InstancedMesh per (parent, material, shadow policy, renderOrder).
+//     Every solid(...) / addSolidBox(...) collider is preserved verbatim.
+//   • Module-level material & primitive geometry caches eliminate per-instance
+//     shader/buffer churn across repeated houses, blocks, and props.
+//   • All interior PointLights replaced with emissive fixtures (warmGlow /
+//     vipGlow) — zero dynamic-light toggles or shader recompiles on approach.
+//   • Interior props, trim, and high/small accents never cast shadows, and
+//     walk-in interiors cull at distance via aura.culls after batcher.flush().
+// =============================================================================
 import * as THREE from 'three';
 import { aura, aviationBeacons, enterableZones, mapShapes, registerBuildingLod } from '../state.js';
 import { makeMat, regHigh, worldRoot } from '../engine.js';
@@ -9,7 +23,76 @@ import {
 } from './shell.js';
 import { leafMaterial } from './foliage.js';
 
-const M = (hex, opts) => makeMat(hex, opts);
+// --- Module-Scoped Material & Geometry Caches (Zero Per-Call Churn) ----------
+const matCache = new Map();
+const M = (hex, opts = {}) => {
+  const key = `${hex}|${JSON.stringify(opts)}`;
+  let mat = matCache.get(key);
+  if (!mat) {
+    mat = makeMat(hex, opts);
+    if (opts.side !== undefined) mat.side = opts.side;
+    if (opts.depthWrite !== undefined) mat.depthWrite = opts.depthWrite;
+    matCache.set(key, mat);
+  }
+  return mat;
+};
+
+const basicMatCache = new Map();
+const basicMat = (hex, side = THREE.FrontSide) => {
+  const key = `${hex}|${side}`;
+  let mat = basicMatCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color: hex, side });
+    basicMatCache.set(key, mat);
+  }
+  return mat;
+};
+
+const geoCache = new Map();
+const sharedGeo = (key, factory) => {
+  let g = geoCache.get(key);
+  if (!g) {
+    g = factory();
+    geoCache.set(key, g);
+  }
+  return g;
+};
+
+// Shared emissive fixture material (replaces interior PointLights)
+const WARM_GLOW = () => M(0xfef3c7, { emissive: 0xfbbf24, emissiveIntensity: 1.7, roughness: 0.2 });
+
+/**
+ * Static box batcher — identical contract to concertHall.js / airport.js.
+ * Accumulates unit-box transforms keyed by (parent, material, cast, recv, order)
+ * and flushes each bucket into a single InstancedMesh. Colliders are NEVER
+ * created here; callers keep their explicit solid(...) / addSolidBox(...) calls.
+ */
+function makeBoxBatcher() {
+  const buckets = new Map();
+  return {
+    add(parent, w, h, d, x, y, z, mat, o = {}) {
+      const cast = !!o.cast, recv = !!o.recv, order = o.order ?? 0;
+      const key = `${parent.uuid}|${mat.uuid}|${cast ? 1 : 0}|${recv ? 1 : 0}|${order}`;
+      let b = buckets.get(key);
+      if (!b) {
+        b = { parent, mat, cast, recv, order, name: o.name || null, t: [] };
+        buckets.set(key, b);
+      }
+      if (!b.name && o.name) b.name = o.name;
+      xform(b.t, x, y, z, w, h, d, o.rx || 0, o.ry || 0, o.rz || 0);
+    },
+    flush() {
+      let meshes = 0, instances = 0;
+      for (const b of buckets.values()) {
+        const im = flushInstances(b.parent, UNIT_BOX, b.mat, b.t,
+          { cast: b.cast, recv: b.recv, name: b.name });
+        if (im) { im.renderOrder = b.order; meshes++; instances += b.t.length; }
+      }
+      buckets.clear();
+      return { meshes, instances };
+    }
+  };
+}
 
 export function buildWalkInHouse(o) {
   const w = o.w ?? 15.0, d = o.d ?? 12.5, h = o.h ?? 5.6;
@@ -26,49 +109,65 @@ export function buildWalkInHouse(o) {
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
 
+  const batcher = makeBoxBatcher();
+  const B = (p, bw, bh, bd, lx, ly, lz, m, opt = {}) =>
+    Array.isArray(m) ? makeBox(p, bw, bh, bd, lx, ly, lz, m, opt) : batcher.add(p, bw, bh, bd, lx, ly, lz, m, opt);
+
   if (o.foundation) {
     const f = o.foundation, fw = f.w ?? w + 1.6, fd = f.d ?? d + 1.6, fh = f.h ?? 2.4;
-    makeBox(worldRoot, fw, fh, fd, x, y - fh / 2, z,
+    B(worldRoot, fw, fh, fd, x, y - fh / 2, z,
       M(0x57534e, { texType: 'redrock', repeatX: 3, repeatY: 1 }),
       { cast: true, recv: true, name: `${o.label || 'House'} foundation` });
     solid(x - fw / 2, x + fw / 2, y - fh, y, z - fd / 2, z + fd / 2, 'lodge_foundation', true);
   }
 
+  const inn = new THREE.Group();
+  inn.userData.studioName = `${o.label || 'Walk-in house'} interior`;
+  g.add(inn);
+
   const trim = M(0x78350f, { texType: 'wood' });
-  for (const s of [-1, 1]) makeBox(g, 0.14, 2.85, 0.44, s * 1.3, 1.425, d / 2 - 0.18, trim);
+  for (const s of [-1, 1]) B(g, 0.14, 2.85, 0.44, s * 1.3, 1.425, d / 2 - 0.18, trim);
 
   const sofa = M(0x334155, { texType: 'fabric', repeatX: 2, repeatY: 4, roughness: 0.95 });
-  makeBox(g, 1.1, 0.72, 2.5, -w / 2 + 1.0, 0.42, -0.2, sofa);
+  B(inn, 1.1, 0.72, 2.5, -w / 2 + 1.0, 0.42, -0.2, sofa);
   solid(x - w / 2 + 0.45, x - w / 2 + 1.55, y, y + 0.72, z - 1.45, z + 1.05, 'sofa', true);
-  makeBox(g, 1.1, 0.62, 1.6, -1.5, 0.38, -0.2, trim);
+  B(inn, 1.1, 0.62, 1.6, -1.5, 0.38, -0.2, trim);
   solid(x - 2.05, x - 0.95, y, y + 0.62, z - 1.0, z + 0.6, 'table', true);
 
-  makeBox(g, 2.8, 0.94, 1.1, w / 2 - 1.9, 0.54, -d / 2 + 1.0, M(0xe2e8f0, { texType: 'siding' }));
-  makeBox(g, 2.9, 0.09, 1.18, w / 2 - 1.9, 1.05, -d / 2 + 1.0,
+  B(inn, 2.8, 0.94, 1.1, w / 2 - 1.9, 0.54, -d / 2 + 1.0, M(0xe2e8f0, { texType: 'siding' }));
+  B(inn, 2.9, 0.09, 1.18, w / 2 - 1.9, 1.05, -d / 2 + 1.0,
     M(0x334155, { texType: 'granite', repeatX: 3, repeatY: 1, roughness: 0.16, clearcoat: 0.9, flatShading: false }));
   solid(x + w / 2 - 3.3, x + w / 2 - 0.5, y, y + 1.02, z - d / 2 + 0.45, z - d / 2 + 1.55, 'counter', true);
-  makeBox(g, 0.95, 2.05, 0.95, w / 2 - 0.9, 1.1, -d / 2 + 2.3,
+  B(inn, 0.95, 2.05, 0.95, w / 2 - 0.9, 1.1, -d / 2 + 2.3,
     M(0xdbeafe, { texType: 'brushedsteel', repeatX: 1, repeatY: 2, metalness: 0.9, roughness: 0.22, flatShading: false }));
   solid(x + w / 2 - 1.4, x + w / 2 - 0.4, y, y + 2.07, z - d / 2 + 1.8, z - d / 2 + 2.8, 'fridge', true);
 
-  makeBox(g, 2.0, 0.55, 1.4, -w / 2 + 1.45, 0.35, -d / 2 + 1.15, M(0x92400e, { texType: 'wood' }));
-  makeBox(g, 1.88, 0.22, 1.28, -w / 2 + 1.45, 0.68, -d / 2 + 1.15,
+  B(inn, 2.0, 0.55, 1.4, -w / 2 + 1.45, 0.35, -d / 2 + 1.15, M(0x92400e, { texType: 'wood' }));
+  B(inn, 1.88, 0.22, 1.28, -w / 2 + 1.45, 0.68, -d / 2 + 1.15,
     M(0xf8fafc, { texType: 'fabric', repeatX: 2, repeatY: 2, roughness: 0.95 }));
   solid(x - w / 2 + 0.45, x - w / 2 + 2.45, y, y + 0.77, z - d / 2 + 0.45, z - d / 2 + 1.85, 'bed', true);
-  makeBox(g, 3.4, 0.03, 2.5, -1.5, 0.09, -0.2,
-    M(0x0284c7, { texType: 'fabric', repeatX: 4, repeatY: 3, roughness: 0.96 }));
+  B(inn, 3.4, 0.03, 2.5, -1.5, 0.09, -0.2,
+    M(0x0284c7, { texType: 'fabric', repeatX: 4, repeatY: 3, roughness: 0.96 }), { recv: true });
 
   gableRoof(g, w, d, h, 2.3, 0.55, rm);
   solid(minX, maxX, y + h - 0.2, y + h, minZ, maxZ, 'roof', true);
 
   const lod = new THREE.Group();
-  const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 1.5, 8), M(0xfbbf24, { metalness: 0.85 }));
+  const stand = new THREE.Mesh(
+    sharedGeo('house_lamp_stand', () => new THREE.CylinderGeometry(0.05, 0.14, 1.5, 8)),
+    M(0xfbbf24, { metalness: 0.85 })
+  );
   stand.position.set(-w / 2 + 0.9, 0.85, d / 2 - 1.2);
-  const shade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.32, 10),
-    M(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.6 }));
+  const shade = new THREE.Mesh(
+    sharedGeo('house_lamp_shade', () => new THREE.ConeGeometry(0.28, 0.32, 10)),
+    M(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.6 })
+  );
   shade.position.set(-w / 2 + 0.9, 1.65, d / 2 - 1.2);
   lod.add(stand, shade);
   g.add(lod);
+
+  batcher.flush();
+  (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 65 });
   registerBuildingLod(x, z, lod);
 
   zone(o.label, minX + 0.3, maxX - 0.3, minZ + 0.3, maxZ - 0.2);
@@ -92,12 +191,16 @@ export function buildSuburbanHouseBase(o) {
   g.userData.studioName = 'Hillside residence';
   worldRoot.add(g);
 
-  // Raised foundation + driveway apron
-  makeBox(g, w - 0.2, 0.14, d - 0.2, 0, 0.07, 0, M(0xd6d3d1, { texType: 'concrete', repeatX: 6, repeatY: 6 }));
-  makeBox(g, w, h, t, 0, h / 2, -d / 2 + t / 2, wm, { cast: true, recv: true });
+  const batcher = makeBoxBatcher();
+  const B = (p, bw, bh, bd, lx, ly, lz, m, opt = {}) =>
+    Array.isArray(m) ? makeBox(p, bw, bh, bd, lx, ly, lz, m, opt) : batcher.add(p, bw, bh, bd, lx, ly, lz, m, opt);
+
+  // Raised foundation + back wall
+  B(g, w - 0.2, 0.14, d - 0.2, 0, 0.07, 0, M(0xd6d3d1, { texType: 'concrete', repeatX: 6, repeatY: 6 }));
+  B(g, w, h, t, 0, h / 2, -d / 2 + t / 2, wm, { cast: true, recv: true });
 
   // Recessed floor band between storeys
-  makeBox(g, w + 0.1, 0.22, d + 0.1, 0, h * 0.52, 0, trim, { cast: true });
+  B(g, w + 0.1, 0.22, d + 0.1, 0, h * 0.52, 0, trim, { cast: false });
 
   const front = new THREE.Group();
   front.position.set(0, 0, d / 2 - t / 2);
@@ -106,13 +209,13 @@ export function buildSuburbanHouseBase(o) {
     fw.position.x = s * w * 0.3;
     wallWithWindow(fw, w * 0.34, h, t, 1.6, 1.35, h * 0.55, wm);
     // upper-storey ribbon window with slim frame
-    makeBox(fw, w * 0.32, 1.35, 0.08, 0, h * 0.72, t / 2 + 0.02, glass);
-    makeBox(fw, w * 0.34, 0.1, 0.16, 0, h * 0.72 + 0.72, t / 2 + 0.02, trim);
+    B(fw, w * 0.32, 1.35, 0.08, 0, h * 0.72, t / 2 + 0.02, glass);
+    B(fw, w * 0.34, 0.1, 0.16, 0, h * 0.72 + 0.72, t / 2 + 0.02, trim);
     front.add(fw);
   }
-  makeBox(front, w * 0.2, h, t, 0, h / 2, 0, wm);
-  makeBox(front, 1.3, 2.4, 0.14, 0, 1.2, 0.1, wood);
-  front.add(new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.5), trim));
+  B(front, w * 0.2, h, t, 0, h / 2, 0, wm);
+  B(front, 1.3, 2.4, 0.14, 0, 1.2, 0.1, wood);
+  B(front, 1.4, 0.08, 0.5, 0, 0, 0, trim);
   g.add(front);
 
   for (const s of [-1, 1]) {
@@ -125,8 +228,11 @@ export function buildSuburbanHouseBase(o) {
 
   // Low-pitch hip roof with deep eaves
   const roofH = 1.5;
-  makeBox(g, w + 1.4, 0.3, d + 1.4, 0, h + 0.15, 0, rm, { cast: true });
-  const hip = new THREE.Mesh(new THREE.CylinderGeometry(0.2, Math.max(w, d) * 0.72, roofH, 4), rm);
+  B(g, w + 1.4, 0.3, d + 1.4, 0, h + 0.15, 0, rm, { cast: true });
+  const hip = new THREE.Mesh(
+    sharedGeo(`sub_hip_${w}_${d}_${roofH}`, () => new THREE.CylinderGeometry(0.2, Math.max(w, d) * 0.72, roofH, 4)),
+    rm
+  );
   hip.rotation.y = Math.PI / 4;
   hip.scale.set(1, 1, d / w);
   hip.position.set(0, h + 0.3 + roofH / 2, 0);
@@ -136,26 +242,30 @@ export function buildSuburbanHouseBase(o) {
   // Two-car garage wing with flat parapet roof
   const gw = w * 0.5, gd = d * 0.55, gh = h * 0.5;
   const gx = -w * 0.5 - gw * 0.42, gz = d * 0.18;
-  makeBox(g, gw, gh, gd, gx, gh / 2, gz, wm, { cast: true, recv: true });
-  makeBox(g, gw + 0.3, 0.3, gd + 0.3, gx, gh + 0.15, gz, trim, { cast: true });
-  makeBox(g, gw * 0.8, gh * 0.78, 0.12, gx, gh * 0.39, gz + gd / 2 - 0.06,
+  B(g, gw, gh, gd, gx, gh / 2, gz, wm, { cast: true, recv: true });
+  B(g, gw + 0.3, 0.3, gd + 0.3, gx, gh + 0.15, gz, trim, { cast: false });
+  B(g, gw * 0.8, gh * 0.78, 0.12, gx, gh * 0.39, gz + gd / 2 - 0.06,
     M(0xe7e5e4, { texType: 'siding', repeatX: 3, repeatY: 1 }));
 
   // Cantilevered balcony with glass balustrade
-  makeBox(g, w * 0.42, 0.18, 1.8, w * 0.16, h * 0.52 + 0.2, d / 2 + 0.7, trim, { cast: true });
-  makeBox(g, w * 0.42, 0.9, 0.06, w * 0.16, h * 0.52 + 0.75, d / 2 + 1.55, glass);
+  B(g, w * 0.42, 0.18, 1.8, w * 0.16, h * 0.52 + 0.2, d / 2 + 0.7, trim, { cast: true });
+  B(g, w * 0.42, 0.9, 0.06, w * 0.16, h * 0.52 + 0.75, d / 2 + 1.55, glass);
 
   // Minimal landscaping: planter box + ornamental shrub
-  makeBox(g, w * 0.5, 0.5, 0.8, w * 0.12, 0.25, d / 2 + 1.0, M(0xa8a29e, { texType: 'concrete' }));
-  const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.6, 0), leafMaterial());
+  B(g, w * 0.5, 0.5, 0.8, w * 0.12, 0.25, d / 2 + 1.0, M(0xa8a29e, { texType: 'concrete' }));
+  const shrub = new THREE.Mesh(
+    sharedGeo('sub_shrub_ico', () => new THREE.IcosahedronGeometry(0.6, 0)),
+    leafMaterial()
+  );
   shrub.position.set(w * 0.3, 0.75, d / 2 + 1.0);
-  shrub.castShadow = true;
   g.add(shrub);
 
   const lod = new THREE.Group();
-  makeBox(lod, 0.9, 2.4, 0.9, w * 0.28, h + 1.5, -d * 0.15,
+  B(lod, 0.9, 2.4, 0.9, w * 0.28, h + 1.5, -d * 0.15,
     M(0xd6d3d1, { texType: 'concrete', repeatX: 1, repeatY: 2 }), { cast: true });
   g.add(lod);
+
+  batcher.flush();
   registerBuildingLod(x, z, lod);
 
   const c = Math.abs(Math.cos(rotY)), s = Math.abs(Math.sin(rotY));
@@ -174,23 +284,32 @@ export function embellishHouse(o) {
   g.position.set(o.x, 0.18, o.z);
   g.rotation.y = o.rotY || 0;
   worldRoot.add(g);
+
+  const batcher = makeBoxBatcher();
   const concrete = M(0xd6d3d1, { texType: 'concrete', repeatX: 4, repeatY: 4 });
   const metal = M(0x44403c, { metalness: 0.7, roughness: 0.35 });
   const green = leafMaterial();
-  const add = (sx, sy, sz, m, px, py, pz) => makeBox(g, sx, sy, sz, px, py, pz, m, { cast: true });
+  const add = (sx, sy, sz, m, px, py, pz, cast = false) => batcher.add(g, sx, sy, sz, px, py, pz, m, { cast });
+
   // Driveway leading to the garage wing
-  add(w * 0.5, 0.1, d * 0.6, concrete, -w * 0.5 - w * 0.2, 0.05, d * 0.2);
-  // Low garden wall + hedge instead of picket fence
-  add(w + 1.2, 0.5, 0.4, concrete, 0, 0.25, d / 2 + 3.6);
-  add(w + 0.6, 0.6, 0.5, green, 0, 0.55, d / 2 + 3.6);
-  // Slim mailbox on a post
-  add(0.1, 1.1, 0.1, metal, w * 0.55, 0.55, d / 2 + 2.6);
-  add(0.45, 0.3, 0.3, metal, w * 0.55, 1.2, d / 2 + 2.6);
-  // Tall ornamental palm-style shrub for an LA feel
-  const shrub = new THREE.Mesh(new THREE.ConeGeometry(0.7, 2.4, 8), leafMaterial());
+  add(w * 0.5, 0.1, d * 0.6, concrete, -w * 0.5 - w * 0.2, 0.05, d * 0.2, false);
+  // Low garden wall + hedge
+  add(w + 1.2, 0.5, 0.4, concrete, 0, 0.25, d / 2 + 3.6, true);
+  add(w + 0.6, 0.6, 0.5, green, 0, 0.55, d / 2 + 3.6, false);
+  // Slim mailbox on a post (small prop — no shadow cast)
+  add(0.1, 1.1, 0.1, metal, w * 0.55, 0.55, d / 2 + 2.6, false);
+  add(0.45, 0.3, 0.3, metal, w * 0.55, 1.2, d / 2 + 2.6, false);
+
+  // Tall ornamental palm-style shrub
+  const shrub = new THREE.Mesh(
+    sharedGeo('embellish_palm_cone', () => new THREE.ConeGeometry(0.7, 2.4, 8)),
+    green
+  );
   shrub.position.set(-w * 0.42, 1.2, d / 2 + 1.4);
   shrub.castShadow = true;
   g.add(shrub);
+
+  batcher.flush();
   return g;
 }
 
@@ -212,44 +331,73 @@ export function buildHotdogStore(x, z) {
   const red = M(0xdc2626, { roughness: 0.45 });
   flatRoof(S, red, { over: 0.6, thick: 0.36 });
 
+  const batcher = makeBoxBatcher();
+  const B = (p, bw, bh, bd, lx, ly, lz, m, opt = {}) =>
+    Array.isArray(m) ? makeBox(p, bw, bh, bd, lx, ly, lz, m, opt) : batcher.add(p, bw, bh, bd, lx, ly, lz, m, opt);
+
   const mascot = new THREE.Group();
   mascot.position.set(0, h + 1.15, 0.5);
-  const bun = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 2.6, 6, 10), M(0xd97706, { roughness: 0.6 }));
+  const bunGeo = sharedGeo('hd_bun', () => new THREE.CapsuleGeometry(0.45, 2.6, 6, 10));
+  const bunMat = M(0xd97706, { roughness: 0.6 });
+  const bun = new THREE.Mesh(bunGeo, bunMat);
   bun.rotation.z = Math.PI / 2;
   bun.position.set(0, 0, 0.24);
-  const bun2 = bun.clone();
-  bun2.position.z = -0.24;
-  const wiener = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 3.1, 6, 10), M(0xb91c1c, { roughness: 0.35 }));
+  const bun2 = new THREE.Mesh(bunGeo, bunMat);
+  bun2.rotation.z = Math.PI / 2;
+  bun2.position.set(0, 0, -0.24);
+  const wiener = new THREE.Mesh(
+    sharedGeo('hd_wiener', () => new THREE.CapsuleGeometry(0.36, 3.1, 6, 10)),
+    M(0xb91c1c, { roughness: 0.35 })
+  );
   wiener.rotation.z = Math.PI / 2;
   wiener.position.y = 0.12;
-  makeBox(mascot, 2.9, 0.08, 0.12, 0, 0.48, 0, M(0xfacc15));
+  B(mascot, 2.9, 0.08, 0.12, 0, 0.48, 0, M(0xfacc15));
   mascot.add(bun, bun2, wiener);
   g.add(mascot);
   neon(g, 'AURA HOTDOGS', 0, 3.55, d / 2 + 0.08, '#991b1b', '#fef08a', 5.2, 1.05);
 
-  makeBox(g, 4.4, 1.0, 1.0, -2.4, 0.55, -0.5, red);
-  makeBox(g, 4.5, 0.1, 1.1, -2.4, 1.08, -0.5, M(0xf8fafc, { metalness: 0.7 }));
+  const inn = new THREE.Group();
+  inn.userData.studioName = 'Hotdog store interior';
+  g.add(inn);
+
+  B(inn, 4.4, 1.0, 1.0, -2.4, 0.55, -0.5, red);
+  B(inn, 4.5, 0.1, 1.1, -2.4, 1.08, -0.5, M(0xf8fafc, { metalness: 0.7 }));
   solid(x - 4.6, x - 0.2, y, 1.25, z - 1.05, z + 0.05, 'hd_counter', true);
-  makeBox(g, 6.8, 0.96, 1.1, 0, 0.54, -d / 2 + 1.15,
+  B(inn, 6.8, 0.96, 1.1, 0, 0.54, -d / 2 + 1.15,
     M(0x334155, { texType: 'brushedsteel', metalness: 0.85 }));
   solid(x - 3.4, x + 3.4, y, 1.25, minZ + 0.6, minZ + 1.75, 'hd_back_counter', true);
 
-  const vat = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.44, 0.65, 14),
-    M(0xe2e8f0, { metalness: 0.92, roughness: 0.18 }));
+  const vat = new THREE.Mesh(
+    sharedGeo('hd_vat', () => new THREE.CylinderGeometry(0.48, 0.44, 0.65, 14)),
+    M(0xe2e8f0, { metalness: 0.92, roughness: 0.18 })
+  );
   vat.position.set(2.4, 1.32, -d / 2 + 1.15);
-  const liquid = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 14),
-    M(0xf97316, { emissive: 0xea580c, emissiveIntensity: 0.55 }));
+  const liquid = new THREE.Mesh(
+    sharedGeo('hd_liquid', () => new THREE.CylinderGeometry(0.42, 0.42, 0.06, 14)),
+    M(0xf97316, { emissive: 0xea580c, emissiveIntensity: 0.55 })
+  );
   liquid.position.set(2.4, 1.63, -d / 2 + 1.15);
-  neon(g, 'SAUSAGE REFILL VAT  [E]', 2.4, 2.35, -d / 2 + 0.45, '#7f1d1d', '#fef08a', 3.4, 0.62);
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.15, 22),
-    new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide }));
+  neon(inn, 'SAUSAGE REFILL VAT  [E]', 2.4, 2.35, -d / 2 + 0.45, '#7f1d1d', '#fef08a', 3.4, 0.62);
+  const ring = new THREE.Mesh(
+    sharedGeo('hd_ring', () => new THREE.RingGeometry(0.85, 1.15, 22)),
+    basicMat(0xfacc15, THREE.DoubleSide)
+  );
   ring.rotation.x = -Math.PI / 2;
   ring.position.set(2.4, 0.10, -2.2);
-  g.add(vat, liquid, ring);
+  inn.add(vat, liquid, ring);
+
+  batcher.flush();
+  (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 65 });
 
   zone('AURA HOTDOGS STORE', minX + 0.3, maxX - 0.3, minZ + 0.3, maxZ - 0.2);
   mapRect(x, z, w, d, '#ef4444', '#facc15', true);
-  return { object: g, boxes: S.boxes, anchors: { refill: [x + 2.4, y, z - 2.2] }, refill: { x: x + 2.4, y, z: z - 2.2, label: 'AURA HOTDOGS SAUSAGE VAT' } };
+  return {
+    object: g,
+    boxes: S.boxes,
+    interior: inn,
+    anchors: { refill: [x + 2.4, y, z - 2.2] },
+    refill: { x: x + 2.4, y, z: z - 2.2, label: 'AURA HOTDOGS SAUSAGE VAT' }
+  };
 }
 
 export function buildCarDealership(x, z) {
@@ -260,6 +408,7 @@ export function buildCarDealership(x, z) {
   const glass = M(0x88ccff, { texType: 'glass', metalness: 0.95, roughness: 0.05, opacity: 0.22, transparent: true });
   const marbleFloor = M(0xf8fafc, { texType: 'marble', repeatX: 12, repeatY: 8, roughness: 0.12, clearcoat: 0.95, flatShading: false });
   const woodTrim = M(0x451a03, { texType: 'wood', roughness: 0.4 });
+  const warmGlow = WARM_GLOW();
 
   const S = shell({
     x, z, y, w, d, h, t: 0.45, doorW: 10.0, doorH: 4.8, wallMat: dark,
@@ -269,116 +418,127 @@ export function buildCarDealership(x, z) {
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
   flatRoof(S, dark, { over: 1.0, thick: 0.45 });
-  makeBox(g, w + 1.2, 0.35, d + 1.2, 0, h + 0.05, 0, trim);
+
+  const batcher = makeBoxBatcher();
+  const B = (p, bw, bh, bd, lx, ly, lz, m, opt = {}) =>
+    Array.isArray(m) ? makeBox(p, bw, bh, bd, lx, ly, lz, m, opt) : batcher.add(p, bw, bh, bd, lx, ly, lz, m, opt);
+
+  B(g, w + 1.2, 0.35, d + 1.2, 0, h + 0.05, 0, trim, { cast: false });
+
+  const inn = new THREE.Group();
+  inn.userData.studioName = 'Dealership showroom interior';
+  g.add(inn);
 
   for (const cx of [-22, -8, 8, 22]) {
     for (const cz of [-d / 2 + 2, d / 2 - 2]) {
-      makeBox(g, 0.6, h, 0.6, cx, h / 2, cz, trim);
+      B(inn, 0.6, h, 0.6, cx, h / 2, cz, trim, { cast: false });
     }
   }
 
   const driveLaneMat = M(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.4 });
-  makeBox(g, 0.15, 0.02, d - 4, -4.8, 0.02, 0, driveLaneMat);
-  makeBox(g, 0.15, 0.02, d - 4, 4.8, 0.02, 0, driveLaneMat);
+  B(inn, 0.15, 0.02, d - 4, -4.8, 0.02, 0, driveLaneMat);
+  B(inn, 0.15, 0.02, d - 4, 4.8, 0.02, 0, driveLaneMat);
 
-  const turntable1 = new THREE.Group();
-  turntable1.position.set(-18, 0.2, -3);
-  const ttBase1 = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.25, 32),
-    M(0x0f172a, { metalness: 0.85, roughness: 0.2 }));
-  ttBase1.position.y = 0.125;
-  const ttRing1 = new THREE.Mesh(new THREE.RingGeometry(4.8, 5.1, 32),
-    new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }));
-  ttRing1.rotation.x = -Math.PI / 2;
-  ttRing1.position.y = 0.26;
-  turntable1.add(ttBase1, ttRing1);
-  g.add(turntable1);
+  // Shared geometries for both display turntables
+  const ttBaseGeo = sharedGeo('dealer_tt_base', () => new THREE.CylinderGeometry(4.8, 4.8, 0.25, 32));
+  const ttBaseMat = M(0x0f172a, { metalness: 0.85, roughness: 0.2 });
+  const ttRingGeo = sharedGeo('dealer_tt_ring', () => new THREE.RingGeometry(4.8, 5.1, 32));
+  const ttRingMat = basicMat(0xf59e0b, THREE.DoubleSide);
+
+  for (const tx of [-18, 18]) {
+    const tt = new THREE.Group();
+    tt.position.set(tx, 0.2, -3);
+    const ttBase = new THREE.Mesh(ttBaseGeo, ttBaseMat);
+    ttBase.position.y = 0.125;
+    const ttRing = new THREE.Mesh(ttRingGeo, ttRingMat);
+    ttRing.rotation.x = -Math.PI / 2;
+    ttRing.position.y = 0.26;
+    tt.add(ttBase, ttRing);
+    inn.add(tt);
+  }
   solid(x - 22.8, x - 13.2, y, y + 0.5, z - 7.8, z + 1.8, 'turntable_1', true);
-
-  const turntable2 = new THREE.Group();
-  turntable2.position.set(18, 0.2, -3);
-  const ttBase2 = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 0.25, 32),
-    M(0x0f172a, { metalness: 0.85, roughness: 0.2 }));
-  ttBase2.position.y = 0.125;
-  const ttRing2 = new THREE.Mesh(new THREE.RingGeometry(4.8, 5.1, 32),
-    new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide }));
-  ttRing2.rotation.x = -Math.PI / 2;
-  ttRing2.position.y = 0.26;
-  turntable2.add(ttBase2, ttRing2);
-  g.add(turntable2);
   solid(x + 13.2, x + 22.8, y, y + 0.5, z - 7.8, z + 1.8, 'turntable_2', true);
 
+  // Concentric Gold & Emissive Crystal Chandelier (replaces centralLight PointLight)
   const chandelier = new THREE.Group();
   chandelier.position.set(0, h - 0.6, -2);
   const goldMat = M(0xf59e0b, { metalness: 0.95, roughness: 0.1, clearcoat: 0.9 });
 
-  const ringOuter = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.05, 12, 36), goldMat);
+  const ringOuter = new THREE.Mesh(
+    sharedGeo('dealer_ch_outer', () => new THREE.TorusGeometry(2.6, 0.05, 12, 36)),
+    goldMat
+  );
   ringOuter.rotation.x = Math.PI / 2;
   ringOuter.position.y = -0.5;
-  const ringInner = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.04, 12, 28), goldMat);
+  const ringInner = new THREE.Mesh(
+    sharedGeo('dealer_ch_inner', () => new THREE.TorusGeometry(1.4, 0.04, 12, 28)),
+    goldMat
+  );
   ringInner.rotation.x = Math.PI / 2;
   ringInner.position.y = -1.1;
   chandelier.add(ringOuter, ringInner);
 
-  const crystalMat = M(0xfffbeb, { emissive: 0xfef08a, emissiveIntensity: 0.8, opacity: 0.85, transparent: true });
+  const crystalMat = M(0xfffbeb, { emissive: 0xfef08a, emissiveIntensity: 1.5, opacity: 0.9, transparent: true });
+  const orbT = [];
   for (let i = 0; i < 12; i++) {
     const angle = (i / 12) * Math.PI * 2;
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 12), crystalMat);
-    orb.position.set(Math.cos(angle) * 2.6, -0.65, Math.sin(angle) * 2.6);
-    chandelier.add(orb);
+    xform(orbT, Math.cos(angle) * 2.6, h - 1.25, -2 + Math.sin(angle) * 2.6, 0.24, 0.24, 0.24);
   }
   for (let i = 0; i < 8; i++) {
     const angle = (i / 8) * Math.PI * 2;
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 10), crystalMat);
-    orb.position.set(Math.cos(angle) * 1.4, -1.22, Math.sin(angle) * 1.4);
-    chandelier.add(orb);
+    xform(orbT, Math.cos(angle) * 1.4, h - 1.82, -2 + Math.sin(angle) * 1.4, 0.20, 0.20, 0.20);
+  }
+  flushInstances(inn, sharedGeo('dealer_orb', () => new THREE.SphereGeometry(0.5, 10, 10)),
+    crystalMat, orbT, { name: 'Dealership chandelier crystals', cast: false });
+  inn.add(chandelier);
+
+  // Overhead emissive showroom light strips (zero dynamic-light cost)
+  for (const lx of [-18, 0, 18]) {
+    B(inn, 0.45, 0.08, 18, lx, h - 0.32, 0, warmGlow, { cast: false });
   }
 
-  const centralLight = new THREE.PointLight(0xfff4e0, 3.8, 24, 2);
-  centralLight.position.set(0, -1.5, 0);
-  chandelier.add(centralLight);
-  g.add(chandelier);
-
+  // Executive Office Suite
   const offW = 10, offD = 10;
-  const officeX = w / 2 - offW / 2 - 1;     
-  const officeZ = -d / 2 + offD / 2 + 1;     
+  const officeX = w / 2 - offW / 2 - 1;
+  const officeZ = -d / 2 + offD / 2 + 1;
   const offH = h - 0.2;
   const wallThick = 0.28;
 
-  makeBox(g, wallThick, offH, offD, officeX - offW / 2, y + offH / 2, officeZ, wallMatOffice);
+  B(inn, wallThick, offH, offD, officeX - offW / 2, y + offH / 2, officeZ, wallMatOffice);
   solid(x + officeX - offW / 2 - wallThick / 2, x + officeX - offW / 2 + wallThick / 2, y, y + offH, z + officeZ - offD / 2, z + officeZ + offD / 2, 'office_wall_left', true);
 
   const doorW = 2.2, doorH = 3.2;
   const frontZ = officeZ + offD / 2;
-  const leftSegW = (offW - doorW) / 2;     
+  const leftSegW = (offW - doorW) / 2;
   const leftSegX = officeX - offW / 2 + leftSegW / 2;
-  makeBox(g, leftSegW, offH, wallThick, leftSegX, y + offH / 2, frontZ, wallMatOffice);
+  B(inn, leftSegW, offH, wallThick, leftSegX, y + offH / 2, frontZ, wallMatOffice);
   solid(x + leftSegX - leftSegW / 2, x + leftSegX + leftSegW / 2, y, y + offH, z + frontZ - wallThick / 2, z + frontZ + wallThick / 2, 'office_wall_front_l', true);
 
   const rightSegX = officeX + offW / 2 - leftSegW / 2;
-  makeBox(g, leftSegW, offH, wallThick, rightSegX, y + offH / 2, frontZ, wallMatOffice);
+  B(inn, leftSegW, offH, wallThick, rightSegX, y + offH / 2, frontZ, wallMatOffice);
   solid(x + rightSegX - leftSegW / 2, x + rightSegX + leftSegW / 2, y, y + offH, z + frontZ - wallThick / 2, z + frontZ + wallThick / 2, 'office_wall_front_r', true);
 
   const doorCenterX = officeX;
-  makeBox(g, doorW + 0.2, offH - doorH, wallThick, doorCenterX, y + doorH + (offH - doorH) / 2, frontZ, wallMatOffice);
+  B(inn, doorW + 0.2, offH - doorH, wallThick, doorCenterX, y + doorH + (offH - doorH) / 2, frontZ, wallMatOffice);
   solid(x + doorCenterX - doorW / 2, x + doorCenterX + doorW / 2, y + doorH, y + offH, z + frontZ - wallThick / 2, z + frontZ + wallThick / 2, 'office_door_header', true);
 
-  makeBox(g, 0.12, doorH, wallThick + 0.08, doorCenterX - doorW / 2, y + doorH / 2, frontZ, woodTrim);
-  makeBox(g, 0.12, doorH, wallThick + 0.08, doorCenterX + doorW / 2, y + doorH / 2, frontZ, woodTrim);
-  makeBox(g, doorW + 0.24, 0.14, wallThick + 0.08, doorCenterX, y + doorH, frontZ, woodTrim);
+  B(inn, 0.12, doorH, wallThick + 0.08, doorCenterX - doorW / 2, y + doorH / 2, frontZ, woodTrim);
+  B(inn, 0.12, doorH, wallThick + 0.08, doorCenterX + doorW / 2, y + doorH / 2, frontZ, woodTrim);
+  B(inn, doorW + 0.24, 0.14, wallThick + 0.08, doorCenterX, y + doorH, frontZ, woodTrim);
+  B(inn, offW, 0.2, offD, officeX, y + offH, officeZ, dark);
 
-  makeBox(g, offW, 0.2, offD, officeX, y + offH, officeZ, dark);
-
-  makeBox(g, 3.2, 0.78, 1.4, officeX, y + 0.39, officeZ - 1.5, woodTrim, { cast: true });
-  makeBox(g, 3.3, 0.08, 1.5, officeX, y + 0.82, officeZ - 1.5, M(0x0f172a, { roughness: 0.2 }), { cast: true });
-  makeBox(g, 0.9, 0.52, 0.08, officeX, y + 1.12, officeZ - 1.4, resolveMat('screen'));
-  makeBox(g, 0.8, 1.15, 0.8, officeX, y + 0.58, officeZ - 2.8, M(0x1e293b, { texType: 'leather', roughness: 0.4 }));
+  B(inn, 3.2, 0.78, 1.4, officeX, y + 0.39, officeZ - 1.5, woodTrim);
+  B(inn, 3.3, 0.08, 1.5, officeX, y + 0.82, officeZ - 1.5, M(0x0f172a, { roughness: 0.2 }));
+  B(inn, 0.9, 0.52, 0.08, officeX, y + 1.12, officeZ - 1.4, resolveMat('screen'));
+  B(inn, 0.8, 1.15, 0.8, officeX, y + 0.58, officeZ - 2.8, M(0x1e293b, { texType: 'leather', roughness: 0.4 }));
 
   for (const cs of [-1.1, 1.1]) {
-    makeBox(g, 0.7, 0.85, 0.7, officeX + cs, y + 0.42, officeZ - 0.2, M(0x334155, { texType: 'leather', roughness: 0.5 }));
+    B(inn, 0.7, 0.85, 0.7, officeX + cs, y + 0.42, officeZ - 0.2, M(0x334155, { texType: 'leather', roughness: 0.5 }));
   }
-  makeBox(g, 2.8, 2.4, 0.6, officeX - offW / 2 + 1.8, y + 1.2, officeZ - offD / 2 + 0.4, woodTrim);
-  neon(g, 'EXECUTIVE SUITE', doorCenterX, y + doorH + 0.4, frontZ + 0.16, '#0f172a', '#f59e0b', 3.8, 0.45);
+  B(inn, 2.8, 2.4, 0.6, officeX - offW / 2 + 1.8, y + 1.2, officeZ - offD / 2 + 0.4, woodTrim);
+  neon(inn, 'EXECUTIVE SUITE', doorCenterX, y + doorH + 0.4, frontZ + 0.16, '#0f172a', '#f59e0b', 3.8, 0.45);
 
+  // VIP Lounge Fit-Out
   const loungeX = -w / 2 + 7;
   const loungeZ = -d / 2 + 7;
   const leather = M(0x0f172a, { texType: 'leather', repeatX: 3, repeatY: 2, roughness: 0.3 });
@@ -387,22 +547,22 @@ export function buildCarDealership(x, z) {
   const velvetMat = M(0x991b1b, { texType: 'fabric', roughness: 0.85 });
   const pillowGold = M(0xd97706, { texType: 'fabric', roughness: 0.75 });
   const pillowSlate = M(0x1e293b, { texType: 'leather', roughness: 0.35 });
-  const vipGlowMat = M(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.7 });
+  const vipGlowMat = M(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 1.35 });
 
   // Plush VIP area rug with brushed gold trim border
-  makeBox(g, 7.6, 0.03, 7.4, loungeX - 1.2, 0.02, loungeZ - 0.8, rugMat);
-  makeBox(g, 7.8, 0.025, 0.12, loungeX - 1.2, 0.02, loungeZ - 4.5, trim);
-  makeBox(g, 7.8, 0.025, 0.12, loungeX - 1.2, 0.02, loungeZ + 2.9, trim);
-  makeBox(g, 0.12, 0.025, 7.4, loungeX - 5.05, 0.02, loungeZ - 0.8, trim);
-  makeBox(g, 0.12, 0.025, 7.4, loungeX + 2.65, 0.02, loungeZ - 0.8, trim);
+  B(inn, 7.6, 0.03, 7.4, loungeX - 1.2, 0.02, loungeZ - 0.8, rugMat, { recv: true });
+  B(inn, 7.8, 0.025, 0.12, loungeX - 1.2, 0.02, loungeZ - 4.5, trim);
+  B(inn, 7.8, 0.025, 0.12, loungeX - 1.2, 0.02, loungeZ + 2.9, trim);
+  B(inn, 0.12, 0.025, 7.4, loungeX - 5.05, 0.02, loungeZ - 0.8, trim);
+  B(inn, 0.12, 0.025, 7.4, loungeX + 2.65, 0.02, loungeZ - 0.8, trim);
 
-  // L-shaped sectional sofa, backrests, armrests, and accent throw pillows
-  makeBox(g, 7.5, 0.45, 2.2, loungeX - 1.0, 0.23, loungeZ - 3.2, fabric, { cast: true });
-  makeBox(g, 2.2, 0.45, 5.0, loungeX - 3.65, 0.23, loungeZ + 0.4, fabric, { cast: true });
-  makeBox(g, 7.5, 0.65, 0.4, loungeX - 1.0, 0.78, loungeZ - 4.1, leather);
-  makeBox(g, 0.4, 0.65, 5.0, loungeX - 4.55, 0.78, loungeZ + 0.4, leather);
-  makeBox(g, 0.35, 0.56, 2.2, loungeX + 2.85, 0.32, loungeZ - 3.2, leather, { cast: true });
-  makeBox(g, 2.2, 0.56, 0.35, loungeX - 3.65, 0.32, loungeZ + 3.0, leather, { cast: true });
+  // L-shaped sectional sofa, backrests, armrests, and accent throw pillows (batched, no shadow cast)
+  B(inn, 7.5, 0.45, 2.2, loungeX - 1.0, 0.23, loungeZ - 3.2, fabric);
+  B(inn, 2.2, 0.45, 5.0, loungeX - 3.65, 0.23, loungeZ + 0.4, fabric);
+  B(inn, 7.5, 0.65, 0.4, loungeX - 1.0, 0.78, loungeZ - 4.1, leather);
+  B(inn, 0.4, 0.65, 5.0, loungeX - 4.55, 0.78, loungeZ + 0.4, leather);
+  B(inn, 0.35, 0.56, 2.2, loungeX + 2.85, 0.32, loungeZ - 3.2, leather);
+  B(inn, 2.2, 0.56, 0.35, loungeX - 3.65, 0.32, loungeZ + 3.0, leather);
 
   const pillows = [
     [loungeX - 4.0, loungeZ - 3.55, pillowGold, 0.35],
@@ -411,137 +571,183 @@ export function buildCarDealership(x, z) {
     [loungeX - 4.05, loungeZ + 2.1, pillowGold, 0.28]
   ];
   for (const [px, pz, pMat, rotY] of pillows) {
-    const pMesh = makeBox(g, 0.52, 0.42, 0.18, px, 0.62, pz, pMat, { cast: true });
-    pMesh.rotation.set(-0.22, rotY, 0);
+    B(inn, 0.52, 0.42, 0.18, px, 0.62, pz, pMat, { rx: -0.22, ry: rotY });
   }
 
   // Glass coffee table + gold tray, decanter, crystal glasses, and luxury magazines
-  makeBox(g, 3.2, 0.38, 1.8, loungeX + 0.5, 0.19, loungeZ - 0.5, M(0x020617, { metalness: 0.9, roughness: 0.1 }), { cast: true });
-  makeBox(g, 3.3, 0.05, 1.9, loungeX + 0.5, 0.41, loungeZ - 0.5, glass);
-  makeBox(g, 0.95, 0.03, 0.65, loungeX + 0.1, 0.45, loungeZ - 0.5, goldMat);
+  B(inn, 3.2, 0.38, 1.8, loungeX + 0.5, 0.19, loungeZ - 0.5, M(0x020617, { metalness: 0.9, roughness: 0.1 }));
+  B(inn, 3.3, 0.05, 1.9, loungeX + 0.5, 0.41, loungeZ - 0.5, glass);
+  B(inn, 0.95, 0.03, 0.65, loungeX + 0.1, 0.45, loungeZ - 0.5, goldMat);
 
-  const decanter = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.32, 12),
-    M(0xd97706, { roughness: 0.15, opacity: 0.85, transparent: true }));
+  const decanter = new THREE.Mesh(
+    sharedGeo('dealer_decanter', () => new THREE.CylinderGeometry(0.11, 0.14, 0.32, 12)),
+    M(0xd97706, { roughness: 0.15, opacity: 0.85, transparent: true })
+  );
   decanter.position.set(loungeX - 0.1, 0.62, loungeZ - 0.55);
-  const stopper = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 10), goldMat);
+  const stopper = new THREE.Mesh(
+    sharedGeo('dealer_stopper', () => new THREE.SphereGeometry(0.06, 10, 10)),
+    goldMat
+  );
   stopper.position.set(loungeX - 0.1, 0.81, loungeZ - 0.55);
-  g.add(decanter, stopper);
+  inn.add(decanter, stopper);
 
+  const cupGeo = sharedGeo('dealer_cup', () => new THREE.CylinderGeometry(0.055, 0.045, 0.13, 10));
   for (const [gx, gz] of [[loungeX + 0.25, loungeZ - 0.38], [loungeX + 0.32, loungeZ - 0.66]]) {
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.13, 10), glass);
+    const cup = new THREE.Mesh(cupGeo, glass);
     cup.position.set(gx, 0.53, gz);
-    g.add(cup);
+    inn.add(cup);
   }
-  makeBox(g, 0.55, 0.03, 0.42, loungeX + 1.25, 0.45, loungeZ - 0.42, M(0xf8fafc, { roughness: 0.3 }));
-  const topBook = makeBox(g, 0.5, 0.03, 0.38, loungeX + 1.28, 0.48, loungeZ - 0.45, velvetMat);
-  topBook.rotation.y = 0.25;
+  B(inn, 0.55, 0.03, 0.42, loungeX + 1.25, 0.45, loungeZ - 0.42, M(0xf8fafc, { roughness: 0.3 }));
+  B(inn, 0.5, 0.03, 0.38, loungeX + 1.28, 0.48, loungeZ - 0.45, velvetMat, { ry: 0.25 });
 
   // Private VIP espresso & champagne bar counter + bar stools
   const barX = loungeX + 3.9, barZ = loungeZ - 3.4;
-  makeBox(g, 1.2, 1.02, 3.2, barX, 0.51, barZ, M(0x0f172a, { texType: 'granite', roughness: 0.2 }), { cast: true });
-  makeBox(g, 1.32, 0.08, 3.32, barX, 1.06, barZ, goldMat, { cast: true });
-  makeBox(g, 0.06, 0.06, 3.0, barX - 0.62, 0.92, barZ, vipGlowMat);
+  B(inn, 1.2, 1.02, 3.2, barX, 0.51, barZ, M(0x0f172a, { texType: 'granite', roughness: 0.2 }));
+  B(inn, 1.32, 0.08, 3.32, barX, 1.06, barZ, goldMat);
+  B(inn, 0.06, 0.06, 3.0, barX - 0.62, 0.92, barZ, vipGlowMat);
 
-  makeBox(g, 0.58, 0.52, 0.68, barX, 1.36, barZ - 0.85,
-    M(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.18 }), { cast: true });
-  makeBox(g, 0.46, 0.24, 0.56, barX - 0.05, 1.32, barZ - 0.85, M(0x020617, { roughness: 0.3 }));
-  const iceBucket = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.28, 14), goldMat);
+  B(inn, 0.58, 0.52, 0.68, barX, 1.36, barZ - 0.85,
+    M(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.18 }));
+  B(inn, 0.46, 0.24, 0.56, barX - 0.05, 1.32, barZ - 0.85, M(0x020617, { roughness: 0.3 }));
+  const iceBucket = new THREE.Mesh(
+    sharedGeo('dealer_ice', () => new THREE.CylinderGeometry(0.18, 0.14, 0.28, 14)),
+    goldMat
+  );
   iceBucket.position.set(barX, 1.24, barZ + 0.65);
-  const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.38, 10),
-    M(0x14532d, { roughness: 0.2, metalness: 0.3 }));
+  const bottle = new THREE.Mesh(
+    sharedGeo('dealer_bottle', () => new THREE.CylinderGeometry(0.05, 0.07, 0.38, 10)),
+    M(0x14532d, { roughness: 0.2, metalness: 0.3 })
+  );
   bottle.rotation.z = 0.32;
   bottle.position.set(barX - 0.04, 1.38, barZ + 0.65);
-  g.add(iceBucket, bottle);
+  inn.add(iceBucket, bottle);
 
+  const stoolBaseGeo = sharedGeo('dealer_stool_base', () => new THREE.CylinderGeometry(0.24, 0.28, 0.05, 14));
+  const stoolStemGeo = sharedGeo('dealer_stool_stem', () => new THREE.CylinderGeometry(0.04, 0.04, 0.72, 10));
+  const stoolRingGeo = sharedGeo('dealer_stool_ring', () => new THREE.TorusGeometry(0.18, 0.02, 8, 18));
+  const stoolSeatGeo = sharedGeo('dealer_stool_seat', () => new THREE.CylinderGeometry(0.26, 0.24, 0.1, 16));
   for (const sz of [barZ - 0.75, barZ + 0.75]) {
     const sx = barX - 1.1;
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.05, 14), goldMat);
+    const base = new THREE.Mesh(stoolBaseGeo, goldMat);
     base.position.set(sx, 0.025, sz);
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.72, 10), goldMat);
+    const stem = new THREE.Mesh(stoolStemGeo, goldMat);
     stem.position.set(sx, 0.38, sz);
-    const footRing = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.02, 8, 18), goldMat);
+    const footRing = new THREE.Mesh(stoolRingGeo, goldMat);
     footRing.rotation.x = Math.PI / 2;
     footRing.position.set(sx, 0.26, sz);
-    const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.24, 0.1, 16), leather);
+    const seat = new THREE.Mesh(stoolSeatGeo, leather);
     seat.position.set(sx, 0.77, sz);
-    g.add(base, stem, footRing, seat);
+    inn.add(base, stem, footRing, seat);
   }
 
   // Architectural wood & gold media wall, floating console, and miniature display models
-  makeBox(g, 5.4, 3.1, 0.16, loungeX, 3.2, loungeZ - 5.52, woodTrim, { cast: true });
-  makeBox(g, 5.5, 0.08, 0.2, loungeX, 4.78, loungeZ - 5.52, goldMat);
-  makeBox(g, 5.5, 0.08, 0.2, loungeX, 1.64, loungeZ - 5.52, goldMat);
-  makeBox(g, 4.2, 2.2, 0.1, loungeX, 3.2, loungeZ - 5.4, resolveMat('screen'));
-  makeBox(g, 3.6, 0.12, 0.42, loungeX, 1.72, loungeZ - 5.25, M(0x0f172a, { roughness: 0.25 }), { cast: true });
-  makeBox(g, 1.8, 0.1, 0.12, loungeX, 1.83, loungeZ - 5.18, M(0x1e293b, { metalness: 0.8 }));
+  B(inn, 5.4, 3.1, 0.16, loungeX, 3.2, loungeZ - 5.52, woodTrim);
+  B(inn, 5.5, 0.08, 0.2, loungeX, 4.78, loungeZ - 5.52, goldMat);
+  B(inn, 5.5, 0.08, 0.2, loungeX, 1.64, loungeZ - 5.52, goldMat);
+  B(inn, 4.2, 2.2, 0.1, loungeX, 3.2, loungeZ - 5.4, resolveMat('screen'));
+  B(inn, 3.6, 0.12, 0.42, loungeX, 1.72, loungeZ - 5.25, M(0x0f172a, { roughness: 0.25 }));
+  B(inn, 1.8, 0.1, 0.12, loungeX, 1.83, loungeZ - 5.18, M(0x1e293b, { metalness: 0.8 }));
+  // Emissive VIP cove strip (replaces vipLight PointLight)
+  B(inn, 5.2, 0.06, 0.14, loungeX, 4.92, loungeZ - 5.45, vipGlowMat);
 
   for (const [tx, tColor] of [[loungeX - 1.35, 0xf59e0b], [loungeX + 1.35, 0x38bdf8]]) {
-    makeBox(g, 0.38, 0.06, 0.24, tx, 1.81, loungeZ - 5.22, goldMat);
-    makeBox(g, 0.3, 0.09, 0.15, tx, 1.89, loungeZ - 5.22, M(tColor, { metalness: 0.9, roughness: 0.15 }));
+    B(inn, 0.38, 0.06, 0.24, tx, 1.81, loungeZ - 5.22, goldMat);
+    B(inn, 0.3, 0.09, 0.15, tx, 1.89, loungeZ - 5.22, M(tColor, { metalness: 0.9, roughness: 0.15 }));
   }
 
   // Corner botanical planter & arching gold floor lamp
-  const planterPot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.32, 0.85, 14), M(0x0f172a, { metalness: 0.85 }));
+  const planterPot = new THREE.Mesh(
+    sharedGeo('dealer_vip_pot', () => new THREE.CylinderGeometry(0.42, 0.32, 0.85, 14)),
+    M(0x0f172a, { metalness: 0.85 })
+  );
   planterPot.position.set(loungeX - 5.0, 0.43, loungeZ - 4.9);
-  const planterBand = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.43, 0.08, 14), goldMat);
+  const planterBand = new THREE.Mesh(
+    sharedGeo('dealer_vip_band', () => new THREE.CylinderGeometry(0.43, 0.43, 0.08, 14)),
+    goldMat
+  );
   planterBand.position.set(loungeX - 5.0, 0.78, loungeZ - 4.9);
-  const foliageLow = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 1), leafMaterial());
+  const foliageLow = new THREE.Mesh(
+    sharedGeo('dealer_foliage_low', () => new THREE.DodecahedronGeometry(0.62, 1)),
+    leafMaterial()
+  );
   foliageLow.position.set(loungeX - 5.0, 1.15, loungeZ - 4.9);
-  const foliageHigh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45, 1), leafMaterial());
+  const foliageHigh = new THREE.Mesh(
+    sharedGeo('dealer_foliage_high', () => new THREE.DodecahedronGeometry(0.45, 1)),
+    leafMaterial()
+  );
   foliageHigh.position.set(loungeX - 4.9, 1.62, loungeZ - 4.8);
-  g.add(planterPot, planterBand, foliageLow, foliageHigh);
+  inn.add(planterPot, planterBand, foliageLow, foliageHigh);
 
   const lampX = loungeX - 5.05, lampZ = loungeZ - 3.6;
-  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.06, 14), goldMat);
+  const lampBase = new THREE.Mesh(
+    sharedGeo('dealer_lamp_base', () => new THREE.CylinderGeometry(0.28, 0.32, 0.06, 14)),
+    goldMat
+  );
   lampBase.position.set(lampX, 0.03, lampZ);
-  const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 2.35, 10), goldMat);
+  const lampStem = new THREE.Mesh(
+    sharedGeo('dealer_lamp_stem', () => new THREE.CylinderGeometry(0.03, 0.035, 2.35, 10)),
+    goldMat
+  );
   lampStem.position.set(lampX, 1.2, lampZ);
-  const lampArm = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.2, 8), goldMat);
+  const lampArm = new THREE.Mesh(
+    sharedGeo('dealer_lamp_arm', () => new THREE.CylinderGeometry(0.025, 0.025, 1.2, 8)),
+    goldMat
+  );
   lampArm.rotation.z = -Math.PI / 3;
   lampArm.position.set(lampX + 0.5, 2.55, lampZ + 0.25);
   lampArm.rotation.y = -0.45;
-  const lampShade = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.24, 14),
-    M(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.75 }));
+  const lampShade = new THREE.Mesh(
+    sharedGeo('dealer_lamp_shade', () => new THREE.ConeGeometry(0.28, 0.24, 14)),
+    M(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.75 })
+  );
   lampShade.position.set(lampX + 0.95, 2.72, lampZ + 0.48);
-  g.add(lampBase, lampStem, lampArm, lampShade);
+  inn.add(lampBase, lampStem, lampArm, lampShade);
 
   // Gold VIP stanchions & crimson velvet ropes framing the lounge perimeter
+  const stBaseGeo = sharedGeo('dealer_st_base', () => new THREE.CylinderGeometry(0.18, 0.22, 0.05, 12));
+  const stPoleGeo = sharedGeo('dealer_st_pole', () => new THREE.CylinderGeometry(0.035, 0.035, 0.92, 10));
+  const stTopGeo = sharedGeo('dealer_st_top', () => new THREE.SphereGeometry(0.065, 10, 10));
   const stanchionPairs = [
     [[loungeX - 5.05, loungeZ + 4.25], [loungeX - 1.55, loungeZ + 4.25]],
     [[loungeX + 5.05, loungeZ - 5.05], [loungeX + 5.05, loungeZ - 1.25]]
   ];
   for (const [[ax, az], [bx, bz]] of stanchionPairs) {
     for (const [px, pz] of [[ax, az], [bx, bz]]) {
-      const sBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.05, 12), goldMat);
+      const sBase = new THREE.Mesh(stBaseGeo, goldMat);
       sBase.position.set(px, 0.025, pz);
-      const sPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.92, 10), goldMat);
+      const sPole = new THREE.Mesh(stPoleGeo, goldMat);
       sPole.position.set(px, 0.48, pz);
-      const sTop = new THREE.Mesh(new THREE.SphereGeometry(0.065, 10, 10), goldMat);
+      const sTop = new THREE.Mesh(stTopGeo, goldMat);
       sTop.position.set(px, 0.97, pz);
-      g.add(sBase, sPole, sTop);
+      inn.add(sBase, sPole, sTop);
     }
     const rLen = Math.hypot(bx - ax, bz - az);
-    const rope = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, rLen, 8), velvetMat);
+    const rope = new THREE.Mesh(
+      sharedGeo(`dealer_rope_${rLen.toFixed(2)}`, () => new THREE.CylinderGeometry(0.03, 0.03, rLen, 8)),
+      velvetMat
+    );
     rope.position.set((ax + bx) / 2, 0.84, (az + bz) / 2);
     rope.rotation.z = Math.PI / 2;
     rope.rotation.y = -Math.atan2(bz - az, bx - ax);
-    g.add(rope);
+    inn.add(rope);
   }
 
-  const vipLight = new THREE.PointLight(0x7dd3fc, 1.8, 14, 2);
-  vipLight.position.set(loungeX, 4.2, loungeZ - 1.5);
-  g.add(vipLight);
-
-  neon(g, 'AURA VIP LOUNGE', loungeX, 4.5, loungeZ - 5.3, '#0b0f19', '#38bdf8', 4.5, 0.5);
+  neon(inn, 'AURA VIP LOUNGE', loungeX, 4.5, loungeZ - 5.3, '#0b0f19', '#38bdf8', 4.5, 0.5);
   solid(x + loungeX - 5.5, x + loungeX + 5.5, y, y + 1.5, z + loungeZ - 5.5, z + loungeZ + 5.5, 'vip_lounge', true);
 
+  const entryPotGeo = sharedGeo('dealer_entry_pot', () => new THREE.CylinderGeometry(0.4, 0.3, 0.8, 12));
+  const entryPotMat = M(0x0f172a, { metalness: 0.8 });
+  const entryPlantGeo = sharedGeo('dealer_entry_plant', () => new THREE.DodecahedronGeometry(0.65, 1));
   for (const [px, pz] of [[-12, d / 2 - 3], [12, d / 2 - 3]]) {
-    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.3, 0.8, 12), M(0x0f172a, { metalness: 0.8 }));
+    const pot = new THREE.Mesh(entryPotGeo, entryPotMat);
     pot.position.set(px, 0.4, pz);
-    const plant = new THREE.Mesh(new THREE.DodecahedronGeometry(0.65, 1), leafMaterial());
+    const plant = new THREE.Mesh(entryPlantGeo, leafMaterial());
     plant.position.set(px, 1.1, pz);
-    g.add(pot, plant);
+    inn.add(pot, plant);
   }
+
+  batcher.flush();
+  (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 105 });
 
   solid(minX + 0.5, maxX - 0.5, y, 0.3, minZ + 0.5, maxZ - 0.5, 'dealer_floor', true);
   neon(g, 'AURA EXOTIC MOTORS', 0, 5.8, d / 2 + 0.15, '#090d14', '#f59e0b', 11, 1.5);
@@ -552,6 +758,7 @@ export function buildCarDealership(x, z) {
   return {
     object: g,
     boxes: S.boxes,
+    interior: inn,
     anchors: {
       turntable: [x - 18, y + 0.25, z - 3],
       turntable2: [x + 18, y + 0.25, z - 3],
@@ -575,36 +782,55 @@ export function buildReserveBank(x, z) {
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
   flatRoof(S, marble, { over: 1.2, thick: 0.48 });
-  makeBox(g, w + 1.5, 0.35, d + 1.9, 0, h + 0.62, 0, gold);
+
+  const batcher = makeBoxBatcher();
+  const B = (p, bw, bh, bd, lx, ly, lz, m, opt = {}) =>
+    Array.isArray(m) ? makeBox(p, bw, bh, bd, lx, ly, lz, m, opt) : batcher.add(p, bw, bh, bd, lx, ly, lz, m, opt);
+
+  B(g, w + 1.5, 0.35, d + 1.9, 0, h + 0.62, 0, gold, { cast: false });
+  const colGeo = sharedGeo('bank_col', () => new THREE.CylinderGeometry(0.42, 0.48, h, 14));
   for (const cx of [-6.6, -2.6, 2.6, 6.6]) {
-    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, h, 14), marble);
+    const col = new THREE.Mesh(colGeo, marble);
     col.position.set(cx, h / 2, d / 2 + 0.65);
     col.castShadow = true;
     g.add(col);
   }
   neon(g, 'SUNNYVALE RESERVE BANK', 0, 5.1, d / 2 + 0.92, '#0f172a', '#fbbf24', 8.4, 1.15);
 
-  makeBox(g, 7.2, 1.05, 1.1, -3.2, 0.58, -1.2, marble);
-  makeBox(g, 7.4, 0.12, 1.25, -3.2, 1.15, -1.2, granite);
-  makeBox(g, 6.8, 1.1, 0.08, -3.2, 1.75, -1.2, resolveMat('glassWarm'));
+  const inn = new THREE.Group();
+  inn.userData.studioName = 'Reserve Bank interior';
+  g.add(inn);
+
+  B(inn, 7.2, 1.05, 1.1, -3.2, 0.58, -1.2, marble);
+  B(inn, 7.4, 0.12, 1.25, -3.2, 1.15, -1.2, granite);
+  B(inn, 6.8, 1.1, 0.08, -3.2, 1.75, -1.2, resolveMat('glassWarm'));
   solid(x - 6.8, x + 0.4, y, 1.4, z - 1.8, z - 0.6, 'bank_counter', true);
 
-  makeBox(g, 5.6, 3.6, 0.4, 4.8, 1.85, -d / 2 + 0.6, steel);
-  makeBox(g, 0.4, 3.6, 4.4, 2.2, 1.85, -d / 2 + 2.6, steel);
+  B(inn, 5.6, 3.6, 0.4, 4.8, 1.85, -d / 2 + 0.6, steel);
+  B(inn, 0.4, 3.6, 4.4, 2.2, 1.85, -d / 2 + 2.6, steel);
   solid(x + 2.0, x + 2.4, y, 3.8, minZ + 0.4, minZ + 4.8, 'vault_wall', false);
-  const door = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 0.35, 20), steel);
+  const door = new THREE.Mesh(
+    sharedGeo('bank_vault_door', () => new THREE.CylinderGeometry(1.35, 1.35, 0.35, 20)),
+    steel
+  );
   door.rotation.set(Math.PI / 2, 0, 0.7);
   door.position.set(1.35, 1.75, -d / 2 + 4.8);
-  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 8, 16), gold);
+  const wheel = new THREE.Mesh(
+    sharedGeo('bank_vault_wheel', () => new THREE.TorusGeometry(0.42, 0.05, 8, 16)),
+    gold
+  );
   wheel.position.set(1.35, 1.75, -d / 2 + 5.0);
-  g.add(door, wheel);
+  inn.add(door, wheel);
   for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
-    makeBox(g, 0.42, 0.18, 0.22, 4.2 + c * 0.52, 0.24 + r * 0.19, -d / 2 + 1.5, gold);
+    B(inn, 0.42, 0.18, 0.22, 4.2 + c * 0.52, 0.24 + r * 0.19, -d / 2 + 1.5, gold);
   }
+
+  batcher.flush();
+  (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 70 });
 
   zone('SUNNYVALE RESERVE BANK', minX + 0.3, maxX - 0.3, minZ + 0.3, maxZ - 0.2);
   mapRect(x, z, w, d, '#f8fafc', '#f59e0b', true);
-  return { object: g, boxes: S.boxes };
+  return { object: g, boxes: S.boxes, interior: inn };
 }
 
 export function buildFirearmsArmory(row) {
@@ -621,7 +847,12 @@ export function buildFirearmsArmory(row) {
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
   flatRoof(S, dark, { over: 0.8, thick: 0.4 });
-  makeBox(g, w + 1.0, 0.34, d + 1.0, 0, h + 0.02, 0, trim);
+
+  const batcher = makeBoxBatcher();
+  const B = (p, bw, bh, bd, lx, ly, lz, m, opt = {}) =>
+    Array.isArray(m) ? makeBox(p, bw, bh, bd, lx, ly, lz, m, opt) : batcher.add(p, bw, bh, bd, lx, ly, lz, m, opt);
+
+  B(g, w + 1.0, 0.34, d + 1.0, 0, h + 0.02, 0, trim, { cast: false });
   neon(g, 'AURA ARMORY', 0, 4.35, d / 2 + 0.16, '#0b0b0f', '#ef4444', 9.0, 1.25);
   neon(g, 'FIREARMS  •  AMMO  •  MELEE', 0, 3.35, d / 2 + 0.16, '#0b0b0f', '#facc15', 8.0, 0.6);
 
@@ -630,31 +861,35 @@ export function buildFirearmsArmory(row) {
   g.add(inn);
   const slat = M(0x52525b, { texType: 'corrugated', repeatX: 8, repeatY: 2, metalness: 0.5, roughness: 0.6 });
   const steel = resolveMat('steel');
-  makeBox(inn, w - 1.2, 3.0, 0.14, 0, 2.0, -d / 2 + 0.55, slat);
-  makeBox(inn, 1.5, 1.05, 6.0, w / 2 - 1.5, 0.55, 0.5, M(0x1c1917, { texType: 'wood', repeatX: 3, repeatY: 1 }));
-  makeBox(inn, 1.7, 0.1, 6.2, w / 2 - 1.5, 1.12, 0.5, steel);
-  makeBox(inn, 0.7, 0.45, 0.55, w / 2 - 1.5, 1.4, 2.0, M(0x0f172a, { metalness: 0.6 }));
-  makeBox(inn, 0.5, 0.3, 0.05, w / 2 - 1.5, 1.5, 2.3, resolveMat('screen'));
+  B(inn, w - 1.2, 3.0, 0.14, 0, 2.0, -d / 2 + 0.55, slat);
+  B(inn, 1.5, 1.05, 6.0, w / 2 - 1.5, 0.55, 0.5, M(0x1c1917, { texType: 'wood', repeatX: 3, repeatY: 1 }));
+  B(inn, 1.7, 0.1, 6.2, w / 2 - 1.5, 1.12, 0.5, steel);
+  B(inn, 0.7, 0.45, 0.55, w / 2 - 1.5, 1.4, 2.0, M(0x0f172a, { metalness: 0.6 }));
+  B(inn, 0.5, 0.3, 0.05, w / 2 - 1.5, 1.5, 2.3, resolveMat('screen'));
   solid(x + w / 2 - 2.35, x + w / 2 - 0.65, y, y + 1.17, z - 2.5, z + 3.5, 'armory_counter', true);
 
-  makeBox(inn, 3.0, 2.2, 0.6, -w / 2 + 2.0, 1.1, -d / 2 + 1.0, slat);
+  B(inn, 3.0, 2.2, 0.6, -w / 2 + 2.0, 1.1, -d / 2 + 1.0, slat);
+  const crateAmber = M(0xd97706, { roughness: 0.6 });
+  const crateRed = M(0xb91c1c, { roughness: 0.6 });
   for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) {
-    makeBox(inn, 0.42, 0.3, 0.34, -w / 2 + 0.9 + c * 0.52, 0.55 + r * 0.62, -d / 2 + 1.35,
-      M(r % 2 ? 0xd97706 : 0xb91c1c, { roughness: 0.6 }));
+    B(inn, 0.42, 0.3, 0.34, -w / 2 + 0.9 + c * 0.52, 0.55 + r * 0.62, -d / 2 + 1.35,
+      r % 2 ? crateAmber : crateRed);
   }
   const ax = row.ammo?.at?.[0] ?? x - 6.8, az = row.ammo?.at?.[1] ?? z - 8.4;
-  const ammoBox = makeBox(inn, 1.1, 0.8, 0.9, ax - x, 0.4, az - z, M(0xd97706, { texType: 'wood' }), { cast: true });
+  // Keep ammoBox as a real THREE.Mesh reference for worldSystems/armory.js
+  const ammoBox = makeBox(inn, 1.1, 0.8, 0.9, ax - x, 0.4, az - z, M(0xd97706, { texType: 'wood' }), { cast: false });
   solid(ax - 0.55, ax + 0.55, y, y + 0.8, az - 0.45, az + 0.45, 'armory_ammo', true);
   neon(inn, `SAUSAGE AMMO  [E] $${row.ammo?.price ?? 60}`, ax - x, 1.5, az - z + 0.6, '#7f1d1d', '#fef08a', 2.8, 0.45);
 
+  // Emissive ceiling strips (replace shopLight PointLight)
   for (const lx of [-5.5, 0, 5.5]) {
-    makeBox(inn, 3.4, 0.1, 0.5, lx, h - 0.35, 0, resolveMat('stripLight'));
+    B(inn, 3.4, 0.1, 0.5, lx, h - 0.35, 0, resolveMat('stripLight'));
   }
-  const shopLight = new THREE.PointLight(0xfff1d6, 2.4, 26, 2);
-  shopLight.position.set(0, h - 1.0, 0);
-  inn.add(shopLight);
   neon(inn, 'LICENSED DEALER  •  NO REFUNDS', 0, 3.9, -d / 2 + 0.7, '#0b0b0f', '#a1a1aa', 7.0, 0.5);
-  (aura.culls || []).push({ g: inn, x, z, r: 80 });
+
+  // Materialise batched boxes BEFORE registering the interior cull
+  batcher.flush();
+  (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: row.cullR ?? 80 });
 
   solid(minX + 0.4, maxX - 0.4, y, y + 0.10, minZ + 0.4, maxZ - 0.4, 'armory_floor', true);
   zone('AURA ARMORY', minX + 0.4, maxX - 0.4, minZ + 0.4, maxZ - 0.3);
@@ -674,9 +909,11 @@ export function buildDiner(row) {
   const g = new THREE.Group();
   g.userData.studioName = row.name || 'Diner';
   worldRoot.add(g);
-  makeBox(g, w, h, d, x, y + h / 2, z,
+  const batcher = makeBoxBatcher();
+  batcher.add(g, w, h, d, x, y + h / 2, z,
     M(row.wall ?? 0xfde68a, { texType: 'brick', repeatX: 4, repeatY: 2, bumpScale: 0.02 }), { cast: true });
-  makeBox(g, w * 0.73, 1.8, 0.08, x, 1.5, z + d / 2 + 0.02, resolveMat('glassWarm'));
+  batcher.add(g, w * 0.73, 1.8, 0.08, x, 1.5, z + d / 2 + 0.02, resolveMat('glassWarm'));
+  batcher.flush();
   neon(g, row.name || 'DINER', x, 3.65, z + d / 2 + 0.08,
     row.sign?.bg || '#7f1d1d', row.sign?.fg || '#fef08a');
   const box = addSolidBox(x - w / 2, x + w / 2, y, y + h, z - d / 2, z + d / 2, 'diner_roof', true);
@@ -689,7 +926,8 @@ export function buildApartmentBlock(row) {
   const g = new THREE.Group();
   g.userData.studioName = row.name || 'Apartment block';
   worldRoot.add(g);
-  makeBox(g, w, h, d, x, y + h / 2, z,
+  const batcher = makeBoxBatcher();
+  batcher.add(g, w, h, d, x, y + h / 2, z,
     M(row.wall ?? 0xb45309, { texType: 'brick', repeatX: 5, repeatY: 4, bumpScale: 0.025 }),
     { cast: true, recv: true });
   const boxes = [addSolidBox(x - w / 2, x + w / 2, y, y + h, z - d / 2, z + d / 2, 'apartment_roof', true)];
@@ -699,10 +937,11 @@ export function buildApartmentBlock(row) {
   if (fe) {
     const steel = M(0x94a3b8, { texType: 'diamondplate', repeatX: 2, repeatY: 3, metalness: 0.88, roughness: 0.28, bumpScale: 0.02 });
     for (const st of fe.steps || []) {
-      makeBox(g, 2.2, 0.25, 3.4, fe.x, st.y, st.z, steel, { cast: true });
+      batcher.add(g, 2.2, 0.25, 3.4, fe.x, st.y, st.z, steel, { cast: true });
       boxes.push(addSolidBox(fe.x - 1.1, fe.x + 1.1, st.y - 0.15, st.y + 0.13, st.z - 1.7, st.z + 1.7, 'fire_escape', true));
     }
   }
+  batcher.flush();
   return { object: g, boxes };
 }
 
@@ -710,21 +949,23 @@ export function buildContainerStack(row) {
   const g = new THREE.Group();
   g.userData.studioName = row.name || 'Container stack';
   worldRoot.add(g);
+  const batcher = makeBoxBatcher();
   const boxes = [];
   const mat = (hex) => M(hex, { texType: 'corrugated', repeatX: 3, repeatY: 2, metalness: 0.82, roughness: 0.34, bumpScale: 0.03 });
   let cx = 0, cz = 0, n = 0;
   for (const [w, h, d, x, y, z, hex] of row.rows || []) {
-    makeBox(g, w, h, d, x, y, z, mat(hex), { cast: true });
+    batcher.add(g, w, h, d, x, y, z, mat(hex), { cast: true });
     boxes.push(addSolidBox(x - w / 2, x + w / 2, y - h / 2, y + h / 2, z - d / 2, z + d / 2, 'container', true));
     cx += x; cz += z; n++;
   }
   const cw = row.catwalk;
   if (cw) {
-    makeBox(g, cw.w, 0.22, cw.d, cw.at[0], cw.y, cw.at[1],
+    batcher.add(g, cw.w, 0.22, cw.d, cw.at[0], cw.y, cw.at[1],
       M(0x94a3b8, { texType: 'diamondplate', repeatX: 2, repeatY: 3, metalness: 0.88, roughness: 0.28 }), { cast: true });
     boxes.push(addSolidBox(cw.at[0] - cw.w / 2, cw.at[0] + cw.w / 2, cw.y - 0.12, cw.y + 0.11,
       cw.at[1] - cw.d / 2, cw.at[1] + cw.d / 2, 'gantry_catwalk', true));
   }
+  batcher.flush();
   if (n) mapRect(cx / n, cz / n, 7, 8, '#dc2626', '#991b1b', false);
   return { object: g, boxes };
 }
@@ -737,10 +978,12 @@ export function buildMesa(row) {
   const g = new THREE.Group();
   g.userData.studioName = `Mesa ${row.id}`;
   worldRoot.add(g);
+  const batcher = makeBoxBatcher();
   const body = M(0xb45309, { texType: 'redrock', repeatX: 6, repeatY: 3, roughness: 0.9, bumpScale: 0.03 });
   const cap = M(0xd97706, { texType: 'sand', repeatX: 4, repeatY: 4, roughness: 0.92 });
-  makeBox(g, w, h, d, x, h / 2, z, body, { cast: true, recv: true });
-  makeBox(g, w * 0.72, h * 0.55, d * 0.72, x, h + (h * 0.55) / 2, z, cap, { cast: true });
+  batcher.add(g, w, h, d, x, h / 2, z, body, { cast: true, recv: true });
+  batcher.add(g, w * 0.72, h * 0.55, d * 0.72, x, h + (h * 0.55) / 2, z, cap, { cast: true });
+  batcher.flush();
   const boxes = [
     addSolidBox(x - w / 2, x + w / 2, 0.02, h, z - d / 2, z + d / 2, 'mesa_low', true),
     addSolidBox(x - w * 0.36, x + w * 0.36, h, h * 1.55, z - d * 0.36, z + d * 0.36, 'mesa_top', true)
@@ -756,28 +999,34 @@ export function buildTemple(row) {
   const g = new THREE.Group();
   g.userData.studioName = 'Ancient Sun Temple';
   worldRoot.add(g);
+  const batcher = makeBoxBatcher();
   const stone = M(0x57534e, { texType: 'cobblestone', repeatX: 8, repeatY: 8, roughness: 0.92 });
   const moss = M(0x3f6212, { texType: 'cobblestone', repeatX: 6, repeatY: 6, roughness: 0.95 });
   const boxes = [];
-  makeBox(g, pw, ph, pd, x, y + ph / 2, z, stone, { cast: true, recv: true, name: 'Sun Temple platform' });
+  batcher.add(g, pw, ph, pd, x, y + ph / 2, z, stone, { cast: true, recv: true, name: 'Sun Temple platform' });
   boxes.push(addSolidBox(x - pw / 2, x + pw / 2, y, y + ph, z - pd / 2, z + pd / 2, 'temple_platform', true));
 
   const run = row.ramp?.run ?? 12, rw = row.ramp?.w ?? 12;
-  makeBox(g, rw, 0.3, Math.hypot(run, ph), x, y + ph / 2 - 0.1, z + pd / 2 + run / 2,
+  batcher.add(g, rw, 0.3, Math.hypot(run, ph), x, y + ph / 2 - 0.1, z + pd / 2 + run / 2,
     M(0x57534e, { texType: 'cobblestone', repeatX: 2, repeatY: 3 }), { recv: true, rx: Math.atan2(ph, run) });
   addRamp({ minX: x - rw / 2, maxX: x + rw / 2, minZ: z + pd / 2, maxZ: z + pd / 2 + run, startY: y + ph, endY: y, axis: 'z', dir: 1 });
 
   let ty = y + ph;
   (row.tiers || [[40, 40], [32, 32], [24, 24], [16, 16], [8, 8]]).forEach(([w, d], i) => {
     const th = 1.2;
-    makeBox(g, w, th, d, x, ty + th / 2, z, i % 2 === 0 ? stone : moss, { cast: true, recv: true });
+    batcher.add(g, w, th, d, x, ty + th / 2, z, i % 2 === 0 ? stone : moss, { cast: true, recv: true });
     boxes.push(addSolidBox(x - w / 2, x + w / 2, ty, ty + th, z - d / 2, z + d / 2, 'temple_tier', true));
     ty += th;
   });
-  makeBox(g, 3, 1.6, 3, x, ty + 0.8, z, stone, { cast: true });
+  batcher.add(g, 3, 1.6, 3, x, ty + 0.8, z, stone, { cast: true });
   boxes.push(addSolidBox(x - 1.5, x + 1.5, ty, ty + 1.6, z - 1.5, z + 1.5, 'temple_summit', true));
+  batcher.flush();
+
   if (row.relic) {
-    const relic = new THREE.Mesh(new THREE.OctahedronGeometry(1.2, 0), M(0xfacc15, { metalness: 0.9, roughness: 0.2 }));
+    const relic = new THREE.Mesh(
+      sharedGeo('temple_relic', () => new THREE.OctahedronGeometry(1.2, 0)),
+      M(0xfacc15, { metalness: 0.9, roughness: 0.2 })
+    );
     relic.position.set(x, ty + 2.8, z);
     relic.castShadow = true;
     g.add(relic);
@@ -793,52 +1042,63 @@ export function buildHideout(row) {
   const g = new THREE.Group();
   g.userData.studioName = 'REDROCK SCORPION HIDEOUT';
   worldRoot.add(g);
-  const shellMat = new THREE.MeshStandardMaterial({ color: 0xc28b47, roughness: 0.96, flatShading: true, side: THREE.DoubleSide });
-  const chamber = new THREE.MeshStandardMaterial({ color: 0x34383b, roughness: 0.92 });
-  const trim = new THREE.MeshStandardMaterial({ color: 0x9a6a32, roughness: 0.85 });
-  const lightMat = new THREE.MeshBasicMaterial({ color: 0xffc15a });
-  const tri = (a, b, c) => {
-    const geo = new THREE.BufferGeometry();
-    geo.setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b), new THREE.Vector3(...c)]);
-    geo.setIndex([0, 1, 2]);
-    geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, shellMat);
-    m.castShadow = true; m.receiveShadow = true;
-    g.add(m);
-  };
-  const xw = cx - half, xe = cx + half, zn = cz - half, zs = cz + half, apex = [cx, peak, cz];
-  tri([xw, baseY, zn], [xw, baseY, cz - 11], apex);
-  tri([xw, baseY, cz + 11], [xw, baseY, zs], apex);
-  tri([xw, 8.5, cz - 11], [xw, 8.5, cz + 11], apex);
-  tri([xe, baseY, zn], [xe, baseY, zs], apex);
-  tri([xw, baseY, zn], [xe, baseY, zn], apex);
-  tri([xe, baseY, zs], [xw, baseY, zs], apex);
 
+  const shellMat = M(0xc28b47, { roughness: 0.96, flatShading: true, side: THREE.DoubleSide });
+  const chamber = M(0x34383b, { roughness: 0.92 });
+  const trim = M(0x9a6a32, { roughness: 0.85 });
+  const lightMat = WARM_GLOW();
+
+  // Merge all 6 pyramidal rock shell faces into a single BufferGeometry (1 draw call)
+  const xw = cx - half, xe = cx + half, zn = cz - half, zs = cz + half, apex = [cx, peak, cz];
+  const tris = [
+    [[xw, baseY, zn], [xw, baseY, cz - 11], apex],
+    [[xw, baseY, cz + 11], [xw, baseY, zs], apex],
+    [[xw, 8.5, cz - 11], [xw, 8.5, cz + 11], apex],
+    [[xe, baseY, zn], [xe, baseY, zs], apex],
+    [[xw, baseY, zn], [xe, baseY, zn], apex],
+    [[xe, baseY, zs], [xw, baseY, zs], apex]
+  ];
+  const positions = new Float32Array(tris.length * 9);
+  let ptr = 0;
+  for (const [a, b, c] of tris) {
+    positions[ptr++] = a[0]; positions[ptr++] = a[1]; positions[ptr++] = a[2];
+    positions[ptr++] = b[0]; positions[ptr++] = b[1]; positions[ptr++] = b[2];
+    positions[ptr++] = c[0]; positions[ptr++] = c[1]; positions[ptr++] = c[2];
+  }
+  const rockGeo = new THREE.BufferGeometry();
+  rockGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  rockGeo.computeVertexNormals();
+  const rockMesh = new THREE.Mesh(rockGeo, shellMat);
+  rockMesh.castShadow = true;
+  rockMesh.receiveShadow = true;
+  g.add(rockMesh);
+
+  const batcher = makeBoxBatcher();
   const boxes = [];
-  const box = (x, y, z, w, h, d, mat, solid = false) => {
-    makeBox(g, w, h, d, x, y, z, mat, { cast: true, recv: true });
+  const box = (x, y, z, w, h, d, mat, solid = false, cast = true) => {
+    batcher.add(g, w, h, d, x, y, z, mat, { cast, recv: true });
     if (solid) boxes.push(addSolidBox(x - w / 2, x + w / 2, baseY, baseY + h, z - d / 2, z + d / 2, 'solid', false));
   };
-  box(cx, baseY + 0.06, cz, 54, 0.12, 54, chamber);
-  box(cx, 8.1, cz, 50, 0.4, 50, chamber);
+  box(cx, baseY + 0.06, cz, 54, 0.12, 54, chamber, false, false);
+  box(cx, 8.1, cz, 50, 0.4, 50, chamber, false, true);
   box(cx, 4, cz - 25, 50, 8, 2, chamber, true);
   box(cx, 4, cz + 25, 50, 8, 2, chamber, true);
   box(cx + 25, 4, cz, 2, 8, 50, chamber, true);
   box(cx - 25, 4, cz - 20, 2, 8, 10, chamber, true);
   box(cx - 25, 4, cz + 20, 2, 8, 10, chamber, true);
   box(cx - 25, 7.8, cz, 2, 0.3, 30, chamber);
-  box(cx - 42, baseY + 0.04, cz, 34, 0.08, 24, trim);
-  box(cx - 24, 4, cz, 0.3, 0.3, 20, lightMat);
-  box(cx, 4, cz - 24, 0.3, 0.3, 16, lightMat);
+  box(cx - 42, baseY + 0.04, cz, 34, 0.08, 24, trim, false, false);
+  // Emissive chamber light strips (replaces beacon PointLight)
+  box(cx - 24, 4, cz, 0.3, 0.3, 20, lightMat, false, false);
+  box(cx, 4, cz - 24, 0.3, 0.3, 16, lightMat, false, false);
+  box(cx, 7.85, cz, 18, 0.12, 0.45, lightMat, false, false);
+  batcher.flush();
 
   const sg = new THREE.Group();
   sg.position.set(xw - 0.25, 7.5, cz);
   sg.rotation.y = -Math.PI / 2;
   neon(sg, 'REDROCK SCORPION HIDEOUT', 0, 0, 0, '#1c1917', '#fbbf24', 13, 1.25);
   g.add(sg);
-  const beacon = new THREE.PointLight(0xffb14a, 55, 30, 2);
-  beacon.position.set(cx, 6.5, cz);
-  g.add(beacon);
 
   zone('REDROCK SCORPION HIDEOUT', cx - 24, cx + 24, cz - 24, cz + 24);
   mapRect(cx, cz, 60, 60, '#b77935', '#78350f', true);
@@ -851,14 +1111,20 @@ export function buildArena(row) {
   g.position.set(x, y, z);
   g.userData.studioName = row.sign || 'Arena';
   worldRoot.add(g);
-  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.9, h, 24),
-    M(0x1e293b, { metalness: 0.75, roughness: 0.25 }));
+  const bowl = new THREE.Mesh(
+    sharedGeo(`arena_bowl_${r}_${h}`, () => new THREE.CylinderGeometry(r, r * 0.9, h, 24)),
+    M(0x1e293b, { metalness: 0.75, roughness: 0.25 })
+  );
   bowl.position.y = h / 2; bowl.castShadow = true;
-  const roof = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.79, r * 1.02, 3.2, 24),
-    M(0x38bdf8, { metalness: 0.85, roughness: 0.18, emissive: 0x0284c7, emissiveIntensity: 0.22 }));
+  const roof = new THREE.Mesh(
+    sharedGeo(`arena_roof_${r}`, () => new THREE.CylinderGeometry(r * 0.79, r * 1.02, 3.2, 24)),
+    M(0x38bdf8, { metalness: 0.85, roughness: 0.18, emissive: 0x0284c7, emissiveIntensity: 0.22 })
+  );
   roof.position.y = h + 1.6;
-  const led = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.15, r + 0.15, 1.8, 24, 1, true),
-    new THREE.MeshBasicMaterial({ color: row.led ?? 0xa855f7, side: THREE.DoubleSide }));
+  const led = new THREE.Mesh(
+    sharedGeo(`arena_led_${r}`, () => new THREE.CylinderGeometry(r + 0.15, r + 0.15, 1.8, 24, 1, true)),
+    basicMat(row.led ?? 0xa855f7, THREE.DoubleSide)
+  );
   led.position.y = h * 0.75;
   g.add(bowl, roof, led);
   neon(g, row.sign || 'ARENA', 0, 4.5, r + 0.3, '#1e1b4b', '#facc15', 13.5, 1.35);
@@ -872,11 +1138,13 @@ export function buildHangar(row) {
   const g = new THREE.Group();
   g.userData.studioName = row.name || 'Hangar';
   worldRoot.add(g);
+  const batcher = makeBoxBatcher();
   const steel = resolveMat('steel');
-  makeBox(g, w, h, 0.6, x, y + h / 2, z - d / 2, steel, { cast: true });
-  makeBox(g, w, h, 0.6, x, y + h / 2, z + d / 2, steel, { cast: true });
-  makeBox(g, 0.6, h, d, x + w / 2, y + h / 2, z, steel, { cast: true });
-  makeBox(g, w + 0.8, 0.6, d + 0.8, x, y + h + 0.3, z, M(0x334155), { cast: true });
+  batcher.add(g, w, h, 0.6, x, y + h / 2, z - d / 2, steel, { cast: true });
+  batcher.add(g, w, h, 0.6, x, y + h / 2, z + d / 2, steel, { cast: true });
+  batcher.add(g, 0.6, h, d, x + w / 2, y + h / 2, z, steel, { cast: true });
+  batcher.add(g, w + 0.8, 0.6, d + 0.8, x, y + h + 0.3, z, M(0x334155), { cast: true });
+  batcher.flush();
   const boxes = [
     addSolidBox(x - w / 2, x + w / 2, y, y + h, z - d / 2, z - d / 2 + 0.6, 'hangar_wall', false),
     addSolidBox(x - w / 2, x + w / 2, y, y + h, z + d / 2 - 0.6, z + d / 2, 'hangar_wall', false),
@@ -896,18 +1164,30 @@ export function buildThemeBuilding(row) {
   g.userData.studioName = 'LAX Theme Building';
   worldRoot.add(g);
   const white = resolveMat('white');
-  const core = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.4, 15.0, 14), white);
+  const core = new THREE.Mesh(
+    sharedGeo('lax_theme_core', () => new THREE.CylinderGeometry(2.6, 3.4, 15.0, 14)),
+    white
+  );
   core.position.y = 7.5;
-  const saucer = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 6.8, 2.6, 20),
-    M(0x38bdf8, { metalness: 0.85, roughness: 0.15, emissive: 0x0284c7, emissiveIntensity: 0.3 }));
+  const saucer = new THREE.Mesh(
+    sharedGeo('lax_theme_saucer', () => new THREE.CylinderGeometry(8.5, 6.8, 2.6, 20)),
+    M(0x38bdf8, { metalness: 0.85, roughness: 0.15, emissive: 0x0284c7, emissiveIntensity: 0.3 })
+  );
   saucer.position.y = 10.2;
-  const cap = new THREE.Mesh(new THREE.ConeGeometry(8.8, 2.2, 20), white);
+  const cap = new THREE.Mesh(
+    sharedGeo('lax_theme_cap', () => new THREE.ConeGeometry(8.8, 2.2, 20)),
+    white
+  );
   cap.position.y = 12.6;
   g.add(core, saucer, cap);
-  for (const ry of [0, Math.PI / 2]) {
+
+  const archGeo = sharedGeo('lax_theme_arch', () => {
     const pts = [];
     for (let t = -1; t <= 1.001; t += 0.1) pts.push(new THREE.Vector3(t * 16.5, (1 - t * t) * 18.5, 0));
-    const arch = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 28, 0.55, 8, false), white);
+    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 28, 0.55, 8, false);
+  });
+  for (const ry of [0, Math.PI / 2]) {
+    const arch = new THREE.Mesh(archGeo, white);
     arch.rotation.y = ry;
     arch.castShadow = true;
     g.add(arch);
@@ -922,14 +1202,25 @@ export function buildATCTower(row) {
   const g = new THREE.Group();
   g.userData.studioName = 'Control tower';
   worldRoot.add(g);
+  const batcher = makeBoxBatcher();
   const white = resolveMat('white');
-  makeBox(g, 5.2, h, 5.2, x, y + h / 2, z, white, { cast: true });
-  const cab = new THREE.Mesh(new THREE.CylinderGeometry(5.4, 3.8, 4.6, 12),
-    M(0x10b981, { metalness: 0.85, roughness: 0.15, emissive: 0x059669, emissiveIntensity: 0.28 }));
+  batcher.add(g, 5.2, h, 5.2, x, y + h / 2, z, white, { cast: true });
+  batcher.flush();
+
+  const cab = new THREE.Mesh(
+    sharedGeo('atc_cab', () => new THREE.CylinderGeometry(5.4, 3.8, 4.6, 12)),
+    M(0x10b981, { metalness: 0.85, roughness: 0.15, emissive: 0x059669, emissiveIntensity: 0.28 })
+  );
   cab.position.set(x, y + h + 2.0, z);
-  const roof = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 5.8, 0.7, 12), white);
+  const roof = new THREE.Mesh(
+    sharedGeo('atc_roof', () => new THREE.CylinderGeometry(5.8, 5.8, 0.7, 12)),
+    white
+  );
   roof.position.set(x, y + h + 4.6, z);
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  const beacon = new THREE.Mesh(
+    sharedGeo('atc_beacon', () => new THREE.SphereGeometry(0.35, 8, 8)),
+    basicMat(0xef4444)
+  );
   beacon.position.set(x, y + h + 7.0, z);
   aviationBeacons.push(beacon);
   g.add(cab, roof, beacon);

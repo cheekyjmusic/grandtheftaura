@@ -1524,6 +1524,8 @@ export function buildRiverSystem({
       surfaceY: sy,
       bedY: sy - 0.6,
       bedFn: (x, z) => terrainH(x, z),
+      // Segment AABBs include the banks; `drop` lets getWaterBodyAt() tell channel from dry land.
+      drop: Math.abs(surfAt(za) - surfAt(zb)),
       waveScale: waveScale * (1 + localRapid * 0.8),
       currentX,
       currentZ: currentZ * (1 + localRapid * 1.4),

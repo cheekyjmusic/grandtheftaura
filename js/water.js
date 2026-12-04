@@ -197,6 +197,15 @@ export function getWaterBodyAt(x, z) {
   for (let i = waterBodies.length - 1; i >= 0; i--) {
     const wb = waterBodies[i];
     if (x >= wb.minX && x <= wb.maxX && z >= wb.minZ && z <= wb.maxZ) {
+      // River segments are axis-aligned boxes that also cover the banks. On mountain
+      // slopes the bank can sit BELOW the river surface, which used to flip the camera
+      // into dense underwater fog (and swimming) while standing on dry land. Only count
+      // the point as water where the carved channel bed is actually near the surface.
+      if (wb.drop !== undefined && wb.bedFn) {
+        const bed = wb.bedFn(x, z);
+        const half = wb.drop * 0.5;
+        if (bed < wb.surfaceY - half - 1.6 || bed > wb.surfaceY + half + 0.3) continue;
+      }
       return wb;
     }
   }

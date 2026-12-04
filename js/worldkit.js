@@ -844,6 +844,7 @@ function cellKey(cx, cz) { return `${cx},${cz}`; }
 /** Register a solid box in worldBoxes and index it into the 2D spatial hash grid. */
 export function addSolidBox(x0, x1, y0, y1, z0, z1, tag, climbable) {
   const box = addWorldBox(x0, x1, y0, y1, z0, z1, tag, climbable);
+  if (box.dead) return box;
   indexBox(box);
   return box;
 }

@@ -885,8 +885,13 @@ function buildHead(acc, S, lod, yOffset) {
     const row = [];
     for (let k = 0; k <= N; k++) {
       const [x, y, z] = rings[r][k];
-      const u = clampN(0.5 + x / FACE_U, 0.03, 0.97);
+      let u = clampN(0.5 + x / FACE_U, 0.03, 0.97);
       const v = clampN(0.5 + (y - FACE_YC) / FACE_V, 0.03, 0.97);
+      // The face is a planar (x,y) projection. Without this, the back of the skull sampled
+      // the same eyes/nose/mouth as the front => a second face on the back of the head.
+      // Past the head centre-line, slide u into the feature-free edge strip of the atlas.
+      const back = smoothN(0.0, 0.03, z);
+      if (back > 0) u += (0.05 - u) * back;
       const wx = x * hs, wy = y * hs + HEAD_Y + (yOffset || 0), wz = z * hs;
       row.push(acc.vert(wx, wy, wz, u, v, 1, 1, 1, W));
     }
@@ -1423,7 +1428,9 @@ function makeBodySkinMat(hex, atlas, base) {
   map.needsUpdate = false;
   m.map = map;
   // chain any hook the engine's makeMat() installed instead of replacing it
-  const prevHook = (m.onBeforeCompile && m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile && !m.onBeforeCompile.__bodySkin) ? m.onBeforeCompile : null;
+  // (_rdUser = the raw hook behind renderDistance.js's wrapper; chaining the wrapper itself would patch twice)
+  const userHook = m._rdUser || null;
+  const prevHook = (userHook && userHook !== THREE.Material.prototype.onBeforeCompile && !userHook.__bodySkin) ? userHook : null;
   const prevKey = prevHook ? String(prevHook) : '';
   const hook = function (shader, renderer) { if (prevHook) prevHook.call(this, shader, renderer); skinOnBeforeCompile(shader); };
   hook.__bodySkin = true;

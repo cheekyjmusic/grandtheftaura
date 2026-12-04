@@ -33,11 +33,61 @@ export const BOOT = [
   'recomputeBounds'
 ];
 
+// Water footprints (x0, x1, z0, z1) that dry ground must not cover. Keep in sync with WATER rows below.
+const WATER_HOLES = {
+  cove: [28, 138, 168, 208],
+  northW: [-50, 164, 208, 320],
+  northE: [164, 368, 220, 320]
+};
+
+// Split a flat ground row into rectangles that avoid the given holes. Pieces keep the
+// original tile density so textures don't stretch. Returns [row] unchanged if no hole touches it.
+function carvePlane(row, holes) {
+  const x0 = row.at[0] - row.w / 2, x1 = row.at[0] + row.w / 2;
+  const z0 = row.at[2] - row.d / 2, z1 = row.at[2] + row.d / 2;
+  const hs = holes.filter((h) => h[0] < x1 && h[1] > x0 && h[2] < z1 && h[3] > z0);
+  if (!hs.length) return [row];
+  const xs = [...new Set([x0, x1, ...hs.flatMap((h) => [h[0], h[1]]).filter((v) => v > x0 && v < x1)])].sort((a, b) => a - b);
+  const zs = [...new Set([z0, z1, ...hs.flatMap((h) => [h[2], h[3]]).filter((v) => v > z0 && v < z1)])].sort((a, b) => a - b);
+  const rep = row.repeat || [1, 1];
+  const out = [];
+  let n = 0;
+  for (let i = 0; i < xs.length - 1; i++) {
+    const cx0 = xs[i], cx1 = xs[i + 1];
+    let runStart = null;
+    for (let j = 0; j <= zs.length - 1; j++) {
+      const cell = j < zs.length - 1 ? [(cx0 + cx1) / 2, (zs[j] + zs[j + 1]) / 2] : null;
+      const blocked = !cell || hs.some((h) => cell[0] > h[0] && cell[0] < h[1] && cell[1] > h[2] && cell[1] < h[3]);
+      if (!blocked && runStart === null) runStart = zs[j];
+      if (blocked && runStart !== null) {
+        const rz1 = zs[j], w = cx1 - cx0, d = rz1 - runStart;
+        out.push({
+          ...row,
+          id: `${row.id}#${n++}`,
+          at: [(cx0 + cx1) / 2, row.at[1], (runStart + rz1) / 2],
+          w, d,
+          repeat: [Math.max(1, rep[0] * w / row.w), Math.max(1, rep[1] * d / row.d)],
+          seg: undefined
+        });
+        runStart = null;
+      }
+    }
+  }
+  return out;
+}
+
 export const TERRAIN = [
-  { id: 'gnd/city', prefab: 'terrain_plane', at: [-16, 0, -200], w: 360, d: 800,
-    surface: 'grass', repeat: [52, 116], roughness: 0.94, name: 'City ground' },
-  { id: 'gnd/desert', prefab: 'terrain_plane', at: [142, 0.02, -182], w: 564, d: 806,
-    surface: 'sand', repeat: [84, 116], roughness: 0.95, name: 'Redrock desert ground' },
+  // City + desert ground used to run straight over the sunset-cove pool and out past the
+  // north shoreline, so dry sand sat 2-10 cm under the (transparent) water and fought
+  // with the real seabed. Carve the water footprints out of them.
+  ...carvePlane(
+    { id: 'gnd/city', prefab: 'terrain_plane', at: [-16, 0, -200], w: 360, d: 800,
+      surface: 'grass', repeat: [52, 116], roughness: 0.94, name: 'City ground' },
+    [WATER_HOLES.cove]),
+  ...carvePlane(
+    { id: 'gnd/desert', prefab: 'terrain_plane', at: [142, 0.02, -182], w: 564, d: 806,
+      surface: 'sand', repeat: [84, 116], roughness: 0.95, name: 'Redrock desert ground' },
+    [WATER_HOLES.cove, WATER_HOLES.northW, WATER_HOLES.northE]),
 
   { id: 'gnd/aura_hills_south', prefab: 'terrain_plane', at: [-458, 0.17, -384], w: 524, d: 432,
     surface: 'grass', repeat: [72, 60], roughness: 0.94, name: 'Aura Hills south connector' },

@@ -548,6 +548,17 @@ function nearestTo(x, z) {
   return _nearResult;
 }
 
+// Rendered facing eases toward the AI heading along the shortest arc (the AI snaps
+// npc.yaw and adds raw wobble, which made bodies pop and spin the long way round).
+function smoothFacing(npc, dt) {
+  const target = npc.yaw + Math.PI;
+  if (!Number.isFinite(npc.visYaw)) npc.visYaw = target;
+  let d = target - npc.visYaw;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  npc.visYaw += d * (1 - Math.exp(-16 * Math.min(dt, 0.1)));
+  return npc.visYaw;
+}
+
 export function updateNPCs(dt, elapsed) {
   if (hooks.mpIsGuest()) { hooks.mpGuestNpcFrame(dt, elapsed); return; }
   const SPAWN_DIST = 82, DESPAWN_DIST = 130;
@@ -624,7 +635,7 @@ export function updateNPCs(dt, elapsed) {
       npc.sleepTimer -= dt;
       npc.mesh.position.set(npc.x, groundY + 0.06, npc.z);
       npc.mesh.rotation.order = 'YXZ';
-      npc.mesh.rotation.y = npc.yaw + Math.PI;
+      npc.mesh.rotation.y = smoothFacing(npc, dt);
       npc.mesh.rotation.x = -Math.PI / 2;
       npc.mesh.rotation.z = 0;
       u.legL.rotation.x = 0.08;
@@ -703,7 +714,7 @@ export function updateNPCs(dt, elapsed) {
         pushFeed(`${npc.name} REPORTED YOU — POLICE DISPATCHED!`, 'border-l-sky-500');
       }
       npc.mesh.position.set(npc.x, groundY, npc.z);
-      npc.mesh.rotation.y = npc.yaw + Math.PI;
+      npc.mesh.rotation.y = smoothFacing(npc, dt);
       continue;
     }
 
@@ -984,7 +995,7 @@ export function updateNPCs(dt, elapsed) {
     }
 
     npc.mesh.position.set(npc.x, npc.y, npc.z);
-    npc.mesh.rotation.y = npc.yaw + Math.PI;
+    npc.mesh.rotation.y = smoothFacing(npc, dt);
   }
 
   for (let k = 0; k < 2 && npcSpawnQueue.length; k++) {
@@ -999,7 +1010,8 @@ export function updateNPCs(dt, elapsed) {
     if (!Number.isFinite(npc.y)) npc.y = 0.18;
     npc.mesh = buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
     npc.mesh.position.set(npc.x, npc.y, npc.z);
-    npc.mesh.rotation.y = npc.yaw + Math.PI;
+    npc.visYaw = npc.yaw + Math.PI;
+    npc.mesh.rotation.y = npc.visYaw;
     worldRoot.add(npc.mesh);
     npc.spawned = true;
     if (npc.asleep && !npc.sleepZGroup) {
