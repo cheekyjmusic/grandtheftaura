@@ -9,8 +9,8 @@ import {
 import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures } from './assets.js';
 import { sfx } from './audio.js';
 import { gameState, hooks, player, sewerLights, biomeAt } from './state.js';
-import { buildWorld } from './world.js';
-import { initGrass, updateGrass } from './grass.js';
+import { buildWorld, buildWorldAsync } from './world.js';
+import { initGrass, initGrassAsync, updateGrass } from './grass.js';
 import { buildSewerRats, prewarmWildlife } from './npcs.js';
 import { syncEquippedMeshes, applyLevelParams } from './player.js';
 import { initInput } from './input.js';
@@ -320,11 +320,12 @@ async function boot() {
   preloadRegisteredTextures(levelData);
   preloadBoundAudio(levelData);
   await updateLoadingProgress(30, 'Building Sunnyvale');
-  buildWorld(levelData, {
+  await buildWorldAsync(levelData, {
     register: true,
-    afterStatic: () => applyGraphicsTier(gameState.settings?.graphics || 'medium')
+    afterStatic: () => applyGraphicsTier(gameState.settings?.graphics || 'medium'),
+    onProgress: (done, total, step) => updateLoadingProgress(30 + Math.round((done / total) * 32), `Building world (${step})`)
   });
-  initGrass();
+  await initGrassAsync({ onProgress: (done, total) => updateLoadingProgress(62 + Math.round((done / total) * 10), 'Planting foliage') });
   await updateLoadingProgress(72, 'Sunnyvale built');
   buildGuatemalanFestival();
   buildCityTraffic();

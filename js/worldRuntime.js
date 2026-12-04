@@ -670,6 +670,64 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   return lastBootReport;
 }
 
+const yieldFrame = () => new Promise((r) => requestAnimationFrame(r));
+
+/**
+ * Chunked, non-blocking variant of buildWorld(). Identical setup/finalization,
+ * but yields a frame after every BOOT step so the browser can paint and the
+ * loading screen stays responsive. Studio and legacy callers keep buildWorld().
+ */
+export async function buildWorldAsync(data = levelData, { register = true, afterStatic = null, onProgress = null } = {}) {
+  if (!foreignRoots) foreignRoots = new Set(worldRoot.children);
+
+  clearBuiltWorld();
+  registerEverything();
+
+  beginBuild({
+    chunkSize: WORLD.chunkSize ?? 128,
+    spawn: WORLD.spawn ?? [-11.5, 18.5],
+    spawnKeepout: WORLD.spawnKeepout ?? 26
+  });
+
+  camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
+  camera.updateProjectionMatrix();
+
+  const ctx = { data, register, afterStatic };
+  for (let i = 0; i < BOOT.length; i++) {
+    runStep(BOOT[i], ctx);
+    if (onProgress) await onProgress(i + 1, BOOT.length, BOOT[i]);
+    await yieldFrame();
+  }
+
+  // ---- finalise ----------------------------------------------------------
+  await yieldFrame();
+  const flushed = flushWorld(worldRoot);
+  installColliderIndex();
+
+  adoptKitCells();
+  adoptBuildingLods();
+  adoptAuraCulls();
+  adoptSkyscraperInteriors(makeTowerLobby);
+
+  for (const rec of allPlacements().values()) {
+    if (rec.data?.refill) sausageRefillPush(rec.data.refill);
+  }
+
+  systems.atmosphere?.install?.({ spec: SYSTEMS.atmosphere });
+  recomputeWorldBounds();
+  updateWorldStream();
+
+  builtOnce = true;
+  lastBootReport = {
+    ...kitStats(), ...flushed, stream: streamStats(),
+    bounds: { ...WORLD_BOUNDS }, entities: entityObjects.size, studio: studioObjects.size
+  };
+  if (lastBootReport.warnings?.length) {
+    console.warn(`[worldRuntime] ${lastBootReport.warnings.length} row warning(s)`, lastBootReport.warnings);
+  }
+  return lastBootReport;
+}
+
 function sausageRefillPush(zone) {
   const { sausageRefillZones } = requireState();
   if (zone && !sausageRefillZones.includes(zone)) sausageRefillZones.push(zone);
