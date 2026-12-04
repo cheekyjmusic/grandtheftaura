@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, riverX, roadC, sausageRefillZones, under } from './state.js';
 import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
 import { withoutDetailCull } from './perfCull.js';
+import { clampRenderDistance } from './renderDistance.js';
 import { sfx } from './audio.js';
 import { LEFT_ITEMS, RIGHT_WEAPONS, dropLeftSlot, useLeftHandItem } from './items.js';
 import { GEAR_CAPS_MPH, GEAR_LABELS, exitCurrentCar, vehicles } from './vehicles.js';
@@ -284,10 +285,6 @@ export function updateHUD(force) {
 
   if (weaponWheelOpen && gameState.wheelTimer <= 0) {
     hideWeaponWheel();
-  }
-
-  if (gameState.mapOpen) {
-    renderMapCanvas(getEl('fullmap-canvas'), false);
   }
 
   checkCashDelta();
@@ -1147,9 +1144,6 @@ export function setScreen(nextScreen) {
   closeSubModals();
   hooks.setAircraftScreen(nextScreen);
   hooks.syncMobileControls(true);
-  if (nextScreen === 'start') {
-    setDisp(getEl('start-mp-panel'), 'none');
-  }
   setDisp(getEl('start-menu'), nextScreen === 'start' ? 'flex' : 'none');
   setDisp(getEl('hud'), nextScreen === 'playing' ? 'block' : 'none');
   setDisp(getEl('pause-menu'), nextScreen === 'paused' ? 'flex' : 'none');
@@ -1396,6 +1390,17 @@ function getItemEffectText(item) {
   }
 }
 
+// Keeps both render-distance sliders (start menu + in-game) and their labels in sync.
+function syncRenderDistanceControls() {
+  const v = clampRenderDistance(gameState.settings.renderDistance);
+  gameState.settings.renderDistance = v;
+  for (const [inp, lab] of [['setting-rd', 'setting-rd-val'], ['start-setting-rd', 'start-setting-rd-val']]) {
+    const el = getEl(inp);
+    if (el) el.value = v;
+    setText(getEl(lab), `${v} m`);
+  }
+}
+
 export function openSettingsModal() {
   closeSubModals();
   gameState.settingsOpen = true;
@@ -1403,6 +1408,7 @@ export function openSettingsModal() {
   const sensSlider = getEl('setting-sens');
   if (sensSlider) sensSlider.value = gameState.settings.sensitivity;
   setText(getEl('setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
+  syncRenderDistanceControls();
   syncSettingsButtons();
   setDisp(getEl('settings-menu'), 'flex');
 }
@@ -1512,7 +1518,7 @@ export function exportSaveFile() {
 
 export function importSaveFromFile(file) {
   if (!file) return;
-  if (hooks.mpActive?.()) {
+  if (hooks.mpActive()) {
     pushFeed('SAVE IMPORT IS DISABLED WHILE ONLINE — EXIT THE ROOM FIRST', 'border-l-rose-500');
     return;
   }
@@ -1580,6 +1586,8 @@ export function importSaveFromFile(file) {
         gameState.settings.sensitivity = Number(st.settings.sensitivity) || 1.0;
         gameState.settings.graphics = ['low', 'medium', 'high'].includes(st.settings.graphics) ? st.settings.graphics : 'medium';
         gameState.settings.sfx = st.settings.sfx !== false;
+        gameState.settings.renderDistance = clampRenderDistance(st.settings.renderDistance);
+        syncRenderDistanceControls();
         if (typeof st.settings.mobileControls === 'boolean') {
           gameState.settings.mobileControls = st.settings.mobileControls;
         }
@@ -1805,22 +1813,9 @@ export function renderMapCanvas(cv, center) {
     ctx.restore();
   }
 
-  hooks.drawMapOverlay?.(ctx, cv, center);
-  hooks.drawAircraftMapOverlay?.(cv, center);
-
-  if (center) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, cv.width, cv.height);
-    ctx.clip();
-    ctx.translate(cv.width / 2, cv.height / 2);
-    ctx.rotate(-player.yaw);
-    ctx.translate(-cv.width / 2, -cv.height / 2);
-    hooks.mpDrawMap?.(ctx, X, Y);
-    ctx.restore();
-  } else {
-    hooks.mpDrawMap?.(ctx, X, Y);
-  }
+  hooks.drawMapOverlay(ctx, cv, center);
+  hooks.drawAircraftMapOverlay(cv, center);
+  hooks.mpDrawMap(ctx, X, Y);
 }
 
 export function initUI() {
@@ -1907,11 +1902,6 @@ export function initUI() {
 
   getEl('btn-pause-respawn').onclick = () => {
     sfx.uiClick();
-    if (hooks.mpIsGuest?.()) {
-      hooks.mpWorldEvent?.({ t: 'died' });
-    } else if (hooks.mpActive?.()) {
-      hooks.mpWorldEvent?.({ t: 'player_died' });
-    }
     setScreen('playing');
     triggerCinematicRespawn();
   };
@@ -1919,7 +1909,7 @@ export function initUI() {
   getEl('btn-pause-exit').onclick = () => {
     sfx.uiClick();
     if (gameState.inCar) exitCurrentCar(true);
-    hooks.mpShutdown?.();
+    hooks.mpShutdown();
     meteorDrop.active = false;
     meteorGroup.visible = false;
     meteorReticle.visible = false;
@@ -1933,6 +1923,16 @@ export function initUI() {
     gameState.settings.sensitivity = parseFloat(e.target.value);
     setText(getEl('setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
   };
+
+  for (const id of ['setting-rd', 'start-setting-rd']) {
+    const el = getEl(id);
+    if (!el) continue;
+    el.oninput = (e) => {
+      gameState.settings.renderDistance = clampRenderDistance(e.target.value);
+      syncRenderDistanceControls();
+    };
+  }
+  syncRenderDistanceControls();
 
   document.querySelectorAll('.gfx-choice').forEach((btn) => {
     btn.onclick = () => {
