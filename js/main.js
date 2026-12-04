@@ -14,7 +14,7 @@ import { initGrass, updateGrass } from './grass.js';
 import { buildSewerRats, prewarmWildlife } from './npcs.js';
 import { syncEquippedMeshes, applyLevelParams } from './player.js';
 import { initInput } from './input.js';
-import { initUI, updateHUD, renderMapCanvas, captureSatelliteSnapshot } from './ui.js';
+import { initUI, updateHUD, renderMapCanvas, scheduleSatelliteSnapshot } from './ui.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
 import { warmMuzzleRig } from './items.js';
 import { updateFoliage } from './worldObjects/foliage.js';
@@ -367,7 +367,6 @@ async function boot() {
     console.warn('[boot] Shader pre-warm skipped:', e);
   }
   await updateLoadingProgress(98, 'Surveying the map');
-  try { captureSatelliteSnapshot(); } catch (e) { console.warn('[boot] Map snapshot skipped:', e); }
 
   window.addEventListener('blur', () => {
     windowFocused = false;
@@ -391,7 +390,6 @@ async function boot() {
     composer?.dispose?.();
     skyEnv?.dispose?.();
   });
-  requestAnimationFrame(animate);
   const minimumLoadingTime = 500;
   const remainingLoadingTime = minimumLoadingTime - (performance.now() - loadingStarted);
   if (remainingLoadingTime > 0) {
@@ -400,6 +398,8 @@ async function boot() {
   await updateLoadingProgress(100, 'Ready');
   // Dispatch game-ready event for loading screen controller
   window.dispatchEvent(new Event('game-ready'));
+  requestAnimationFrame(animate);
+  scheduleSatelliteSnapshot();
 }
 
 boot().catch((err) => {

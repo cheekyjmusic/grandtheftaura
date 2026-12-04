@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, riverX, roadC, sausageRefillZones, under } from './state.js';
 import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
-import { withoutDetailCull } from './perfCull.js';
-import { clampRenderDistance } from './renderDistance.js';
+import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
 import { sfx } from './audio.js';
 import { LEFT_ITEMS, RIGHT_WEAPONS, dropLeftSlot, useLeftHandItem } from './items.js';
 import { GEAR_CAPS_MPH, GEAR_LABELS, exitCurrentCar, vehicles } from './vehicles.js';
@@ -29,6 +28,7 @@ function setAttr(el, k, v) { if (!el) return; const m = _attr.get(el) || {}; if 
 function setWidth(el, v) { if (el && el.__w !== v) { el.__w = v; el.style.width = v; } }
 
 let satelliteMapCanvas = null;
+let _snapshotScheduled = false;
 let weaponWheelOpen = false;
 let weaponWheelSelectedIndex = 0;
 let weaponWheelHideTimer = null;
@@ -63,13 +63,15 @@ export function captureSatelliteSnapshot() {
     const bounds = MAP_WORLD;
     const spanX = bounds.maxX - bounds.minX;
     const spanZ = bounds.maxZ - bounds.minZ;
-    const w = 2048;
-    const h = Math.max(512, Math.round(w * spanZ / spanX));
+    const w = 768;
+    const h = Math.max(256, Math.round(w * spanZ / spanX));
     canvasOut = document.createElement('canvas');
     canvasOut.width = w;
     canvasOut.height = h;
     const ctx = canvasOut.getContext('2d');
 
+    const prevShadows = renderer.shadowMap.enabled;
+    renderer.shadowMap.enabled = false;
     scene.fog = null;
     for (const o of [meteorGroup, meteorReticle, skyGroup]) {
       if (o) { hideList.push({ obj: o, vis: o.visible }); o.visible = false; }
@@ -88,7 +90,7 @@ export function captureSatelliteSnapshot() {
 
     renderTarget = new THREE.WebGLRenderTarget(w, h);
     const currentTarget = renderer.getRenderTarget();
-    withoutDetailCull(() => {
+    withoutRenderFade(() => {
       renderer.setRenderTarget(renderTarget);
       renderer.render(scene, orthoCam);
       renderer.setRenderTarget(currentTarget);
@@ -109,9 +111,21 @@ export function captureSatelliteSnapshot() {
     console.warn('Satellite snapshot capture failed (minimap falls back to flat shapes):', err);
   } finally {
     if (renderTarget) renderTarget.dispose();
+    renderer.shadowMap.enabled = prevShadows;
     scene.fog = oldFog;
     scene.background = oldBg;
     for (const item of hideList) item.obj.visible = item.vis;
+  }
+}
+
+export function scheduleSatelliteSnapshot() {
+  if (satelliteMapCanvas || _snapshotScheduled) return;
+  _snapshotScheduled = true;
+  const run = () => captureSatelliteSnapshot();
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(run, { timeout: 1500 });
+  } else {
+    setTimeout(run, 250);
   }
 }
 
@@ -958,8 +972,8 @@ export function cycleRightWeapon(dir = 1) {
 
 export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
   if (!canvasEl) return;
-  if (!satelliteMapCanvas && renderer && scene) {
-    captureSatelliteSnapshot();
+  if (!satelliteMapCanvas) {
+    scheduleSatelliteSnapshot();
   }
 
   const ctx = canvasEl.getContext('2d');
