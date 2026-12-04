@@ -1,3 +1,4 @@
+import './renderDistance.js'; // must evaluate before any material is created (installs the distance-dither shader hook)
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
@@ -11,7 +12,7 @@ import { gameState, hooks, player, sewerLights, biomeAt } from './state.js';
 import { buildWorld } from './world.js';
 import { initGrass, updateGrass } from './grass.js';
 import { buildSewerRats, prewarmWildlife } from './npcs.js';
-import { syncEquippedMeshes, applyLevelParams, stepSimulation, enhancePerFrame } from './player.js';
+import { syncEquippedMeshes, applyLevelParams } from './player.js';
 import { initInput } from './input.js';
 import { initUI, updateHUD, renderMapCanvas, captureSatelliteSnapshot } from './ui.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
@@ -21,7 +22,8 @@ import { initMobileControls } from './mobile.js';
 import { buildGuatemalanFestival, updateGuatemalanFestival } from './guatemala.js';
 import { buildCityTraffic, updateCityTraffic } from './traffic.js';
 import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
-import { installDetailCull, updateDetailCull, sceneAddCount } from './perfCull.js';
+import { installDetailCull, updateDetailCull, sceneAddCount, setCullMaxDist } from './perfCull.js';
+import { setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { prewarmLods } from './worldStream.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, upgradeSceneFog, tuneBaseLighting, updateHeightFog
@@ -47,7 +49,8 @@ let envReady = false;
 const envLast = new THREE.Color();
 let pbrTimer = 0;
 let pbrLastAdds = -1;
-const FAR_GROUND = 760;
+const FAR_GROUND_MIN = 520; // sky dome radius is 380; far must stay beyond it
+let _skyFlagTick = 0;
 const _sizeV = new THREE.Vector2();
 const _sunDir = new THREE.Vector3();
 
@@ -162,7 +165,7 @@ function updateEnvironment(dt) {
   envTimer += dt;
   if (envTimer < 2.5) return;
   envTimer = 0;
-  if (AT.on) return;
+  if (AT.on) return;        
   const bg = (scene.background && scene.background.isColor) ? scene.background : AT.bg;
   if (!bg || !bg.isColor) return;
   if (skyEnv) {
@@ -186,7 +189,7 @@ function updateEnvironment(dt) {
 
 function animate(now) {
   requestAnimationFrame(animate);
-  if (document.hidden && multiplayer.mode === 'single') {
+  if (document.hidden) {
     lastTime = now;
     return;
   }
@@ -194,7 +197,7 @@ function animate(now) {
   lastTime = now;
   const elapsed = now * 0.001;
   hooks.syncMobileControls?.();
-  updateFoliage(dt);
+  updateFoliage(dt);            
   if (animatedWaterTex) {
     animatedWaterTex.offset.x = (elapsed * 0.08) % 1;
     animatedWaterTex.offset.y = (elapsed * 0.05) % 1;
@@ -205,26 +208,22 @@ function animate(now) {
     camera.lookAt(0, 6, -32);
     updateEnvironment(dt);
   } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
-    stepSimulation(dt, elapsed);
-    enhancePerFrame(dt, elapsed);
     updateAircraft(dt, elapsed);
     updateCityTraffic(dt);
     updateGuatemalanFestival(dt, elapsed);
     updateRemoteWorld(dt, elapsed);
-    if (!document.hidden) {
-      minimapTimer += dt;
-      if (minimapTimer >= 0.05) {
-        minimapTimer = 0;
-        if (!minimapCanvas || !minimapCanvas.isConnected) {
-          minimapCanvas = document.getElementById('minimap-canvas');
-        }
-        if (minimapCanvas) {
-          renderMapCanvas(minimapCanvas, true);
-        }
+    minimapTimer += dt;
+    if (minimapTimer >= 0.05) {
+      minimapTimer = 0;
+      if (!minimapCanvas || !minimapCanvas.isConnected) {
+        minimapCanvas = document.getElementById('minimap-canvas');
+      }
+      if (minimapCanvas) {
+        renderMapCanvas(minimapCanvas, true);
       }
     }
     updateRemotePlayers(dt);
-    sendMultiplayerState(now);
+    sendMultiplayerState(performance.now());
     updateEnvironment(dt);
     pbrTimer += dt;
     if (pbrTimer >= 4.0) {
@@ -249,9 +248,22 @@ function animate(now) {
   }
   updateGrass(elapsed);
   updateSunLensFlare();
-  if (!isAircraftFlying() && camera.far > FAR_GROUND) {
-    camera.far = FAR_GROUND;
-    camera.updateProjectionMatrix();
+  // Render distance (settings slider): drives the dither-fade shader zone, the camera far plane
+  // on foot (never below what the sky dome needs), and whole-object distance culling.
+  const flyingNow = isAircraftFlying();
+  setRenderDistance(gameState.settings.renderDistance);
+  const rdEff = updateRenderDistanceUniform(flyingNow);
+  setCullMaxDist(rdEff * 1.03);
+  if (!flyingNow) {
+    const farGround = Math.max(FAR_GROUND_MIN, Math.ceil(rdEff * 1.06));
+    if (camera.far !== farGround) {
+      camera.far = farGround;
+      camera.updateProjectionMatrix();
+    }
+  }
+  // Keep every sky object exempt from distance culling (they ride on the camera).
+  if ((_skyFlagTick = (_skyFlagTick + 1) % 90) === 1) {
+    skyGroup.traverse((o) => { o.userData.noDetailCull = true; });
   }
   updateWorldWobble(elapsed, 1.0);
   updateDetailCull(camera);
@@ -268,14 +280,12 @@ function animate(now) {
 
   stepProgressiveTextures(1);
 
-  if (!document.hidden) {
-    const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low';
-    if (useComposer) {
-      syncComposerSize();
-      composer.render();
-    } else {
-      renderer.render(scene, camera);
-    }
+  const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low';
+  if (useComposer) {
+    syncComposerSize();
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
   }
 }
 
@@ -301,7 +311,7 @@ async function boot() {
         new Promise((r) => { timeoutId = setTimeout(r, 2500); })
       ]).finally(() => clearTimeout(timeoutId));
     }
-  } catch (e) {}
+  } catch (e) {          }
   await initEngine();
   installDetailCull(renderer);
   configureRendererAndLighting();
