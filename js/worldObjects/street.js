@@ -114,7 +114,7 @@ export function buildKnockableLamppost(x, z) {
 export function knockOverLamppostBase(lp, impactYaw, impactSpeed = 6) {
   if (lp.state !== 'standing') return;
   lp.state = 'falling';
-  lp.fallYaw = impactYaw;
+  lp.fallYaw = Number.isFinite(impactYaw) ? impactYaw : 0;
   lp.fallAngle = 0.05;
   lp.fallVel = Math.max(2.6, Math.min(7.5, impactSpeed * 0.45));
   lp.respawnTimer = 16.0;

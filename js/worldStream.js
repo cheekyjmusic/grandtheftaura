@@ -116,6 +116,10 @@ export function registerCell(cell) {
     y: 0, band: 0, off: 0, active: false, cached: false,
     boxes: [], group: null, priority: 0, ...cell
   };
+  // A non-finite cell position/radius makes dist2 NaN, so it never loads or
+  // unloads and is re-scanned every frame (a Sunnyvale stream freeze).
+  if (!Number.isFinite(c.x) || !Number.isFinite(c.z)) return null;
+  if (!Number.isFinite(c.r) || c.r <= 0) c.r = opts.defaultOn;
   if (!c.mode) c.mode = (c.prefab || c.legacy) ? 'stream' : 'lod';
   if (c.tier === 'far') c.mode = 'inverse';
   c.r = Number.isFinite(c.r) ? c.r : opts.defaultOn;
@@ -317,6 +321,7 @@ function deactivate(c, destroy = false) {
 }
 
 function wantsActive(c, d2) {
+  if (!Number.isFinite(d2)) return false;
   if (revealAll) return true;
   let inRange = c.active ? d2 < c.off * c.off : d2 < c.r * c.r;
   if (c.mode === 'inverse') inRange = !inRange;
