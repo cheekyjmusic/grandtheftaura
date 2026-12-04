@@ -64,6 +64,7 @@ export const multiplayer = {
   lastPlayerSend: 0, lastWorldSend: 0, lastVehicleSend: 0, lastJetSend: 0,
   lastHostHeard: 0, heartbeatTimer: null, connectTimer: null,
   migrating: false, grantBypass: -1, worldVersion: 0, lastDigestReq: 0,
+  hasWelcomed: false,
   remoteJet: null, remoteJetBuf: null,
   username: 'PLAYER',
 };
@@ -110,7 +111,7 @@ function syncLobbyRoomCodeUI() {
 }
 
 function setConnectionStatus(text, isError = false) {
-  const statusEl = document.getElementById('mp-status') || document.getElementById('mp-connection-status');
+  const statusEl = document.getElementById('mp-lobby-status') || document.getElementById('mp-status') || document.getElementById('mp-connection-status');
   if (statusEl) {
     statusEl.textContent = text;
     statusEl.style.color = isError ? '#fb7185' : '#fcd34d';
@@ -195,6 +196,7 @@ export function mpResetConnectionState() {
   multiplayer.migrating = false;
   multiplayer.grantBypass = -1;
   multiplayer.worldVersion = 0;
+  multiplayer.hasWelcomed = false;
   lastStreamVersion = -1;
   for (const remote of multiplayer.remotePlayers.values()) disposeRemoteVisuals(remote);
   multiplayer.remotePlayers.clear();
@@ -640,6 +642,11 @@ export function updateRemotePlayers(dt) {
         remote.proxyCopLights.lb.visible = !flash;
       }
 
+      // Unhide a previously hidden vehicle if the remote switched cars
+      if (remote.hiddenCarIdx !== undefined && remote.hiddenCarIdx >= 0 && remote.hiddenCarIdx !== remote.carIdx) {
+        if (vehicles[remote.hiddenCarIdx]?.root) vehicles[remote.hiddenCarIdx].root.visible = true;
+        remote.hiddenCarIdx = -1;
+      }
       // Keep shared world vehicle coordinates aligned without z-fighting
       if (remote.carIdx >= 0 && vehicles[remote.carIdx]) {
         const wv = vehicles[remote.carIdx];
@@ -806,7 +813,7 @@ function applyLampRow([i, state, yaw, angle, timer]) {
     lp.pivot.rotation.order = 'YXZ'; lp.pivot.rotation.y = yaw; lp.pivot.rotation.x = angle;
   }
 }
-function applyDigest(d) {
+function applyDigest(d, { fullReset = false } = {}) {
   if (!d) return;
   captureBaseline();
   multiplayer.worldVersion = d.v || 0;
@@ -814,8 +821,20 @@ function applyDigest(d) {
   setNetSeq(d.seq || 0);
   AO.heat = d.heat || 0;
   hooks.mpSetFestivalLead(d.lead);
-  (d.npcsFull || []).forEach(applyNpcFull);
-  npcBuf.clear();
+  if (fullReset) {
+    (d.npcsFull || []).forEach(applyNpcFull);
+    npcBuf.clear();
+  } else {
+    (d.npcsFull || []).forEach(row => {
+      const n = npcs[row.id];
+      if (!n) return;
+      n.hp = row.hp; n.maxHp = row.maxHp;
+      n.asleep = row.asleep; n.sleepTimer = row.sleepTimer;
+      n.hostile = row.hostile; n.alertState = row.alertState;
+      n.picked = row.picked; n.pickCool = row.pickCool;
+      n.wallet = row.wallet; n.fleeTimer = row.fleeTimer;
+    });
+  }
   (d.crates || []).forEach(id => { const rec = smashableCrates.find(c => c.netId === id); if (rec) destroyCrate(rec, false); });
   (d.barrels || []).forEach(id => { const rec = hazardBarrels.find(b => b.netId === id); if (rec) destroyBarrel(rec); });
   (d.pickupsTaken || []).forEach(id => removePickupByNetId(id));
@@ -1085,6 +1104,12 @@ export function updateRemoteWorld(dt, elapsed) {
   for (const [i, b] of carBuf) {
     if (gameState.inCar && gameState.activeCarIndex === i) continue;
     if (multiplayer.carOwners.get(i) === multiplayer.localId) continue;
+    if (multiplayer.carOwners.has(i)) continue;
+    let drivenByRemote = false;
+    for (const r of multiplayer.remotePlayers.values()) {
+      if (r.inCar && r.carIdx === i) { drivenByRemote = true; break; }
+    }
+    if (drivenByRemote) continue;
     const v = vehicles[i];
     if (!v) continue;
     const p = sampleBuf(b, renderT);
@@ -1980,6 +2005,7 @@ export function mpStartGuest(code) {
   multiplayer.hostId = '1';
   multiplayer.playerCount = 2;
   multiplayer.playerOrder = ['1', id];
+  multiplayer.hasWelcomed = false;
   setConnectionStatus(`CONNECTING TO ${roomCodeValue}...`);
   syncLobbyRoomCodeUI();
   updateHud();
@@ -1988,17 +2014,19 @@ export function mpStartGuest(code) {
   const peer = new Peer(`gta-aura-main-${roomCodeValue}-${id}`, PEER_CONFIG);
   multiplayer.peer = peer;
 
-  const deadline = performance.now() + CONNECT_TIMEOUT_MS;
-  clearConnectTimer();
-  multiplayer.connectTimer = setTimeout(() => {
-    if (multiplayer.peer === peer && !multiplayer.hostConnection?.open) {
-      setConnectionStatus('CONNECTION TIMED OUT', true);
-      pushFeed(`TIMED OUT CONNECTING TO ROOM ${roomCodeValue} — INVALID CODE OR HOST UNREACHABLE`, 'border-l-rose-500');
-      mpResetConnectionState();
-    }
-  }, CONNECT_TIMEOUT_MS);
-
-  peer.on('open', () => connectToHost(peer, 0, deadline));
+  peer.on('open', () => {
+    if (multiplayer.peer !== peer) return;
+    const deadline = performance.now() + CONNECT_TIMEOUT_MS;
+    clearConnectTimer();
+    multiplayer.connectTimer = setTimeout(() => {
+      if (multiplayer.peer === peer && !multiplayer.hostConnection?.open) {
+        setConnectionStatus('CONNECTION TIMED OUT', true);
+        pushFeed(`TIMED OUT CONNECTING TO ROOM ${roomCodeValue} — INVALID CODE OR HOST UNREACHABLE`, 'border-l-rose-500');
+        mpResetConnectionState();
+      }
+    }, CONNECT_TIMEOUT_MS);
+    connectToHost(peer, 0, deadline);
+  });
   peer.on('error', err => {
     if (multiplayer.migrating) return;
     const msg = err.type === 'peer-unavailable'
@@ -2024,7 +2052,7 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
   multiplayer.hostConnection = conn;
   let opened = false;
 
-  const attemptWindow = Math.min(2800, remaining);
+  const attemptWindow = Math.max(1, remaining);
   const timer = setTimeout(() => {
     if (!opened) {
       try { conn.close(); } catch (_) {}
@@ -2046,7 +2074,7 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
     multiplayer.lastHostHeard = performance.now();
     startHeartbeatLoop();
     setConnectionStatus(`CONNECTED · ${multiplayer.roomCode}`);
-    if (attempt === 0 && multiplayer.playerOrder.length <= 2) {
+    if (!multiplayer.hasWelcomed) {
       conn.send({ type: 'hello', id: multiplayer.localId, name: multiplayer.username, s: currentState() });
     } else {
       conn.send({ type: 'rejoin', id: multiplayer.localId, name: multiplayer.username, order: multiplayer.playerOrder.slice(), s: currentState(), carIdx: gameState.inCar ? gameState.activeCarIndex : -1 });
@@ -2066,7 +2094,18 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
   });
   conn.on('error', () => {
     clearTimeout(timer);
-    if (opened && multiplayer.mode === 'guest' && !multiplayer.migrating && multiplayer.hostConnection === conn) {
+    if (!opened) {
+      try { conn.close(); } catch (_) {}
+      if (multiplayer.peer === peer && multiplayer.hostConnection === conn && performance.now() + 600 < deadline) {
+        setTimeout(() => connectToHost(peer, attempt + 1, deadline), 600);
+      } else if (multiplayer.peer === peer && multiplayer.hostConnection === conn) {
+        setConnectionStatus('CONNECTION TIMED OUT', true);
+        pushFeed(multiplayer.migrating ? 'MIGRATION TIMED OUT — HOST DISCONNECTED' : 'CONNECTION TIMED OUT — INVALID CODE OR UNREACHABLE HOST', 'border-l-rose-500');
+        mpResetConnectionState();
+      }
+      return;
+    }
+    if (multiplayer.mode === 'guest' && !multiplayer.migrating && multiplayer.hostConnection === conn) {
       handleHostDisconnected('Host disconnected');
     }
   });
@@ -2077,6 +2116,7 @@ function guestData(data) {
   switch (data.type) {
     case 'welcome':
       multiplayer.localId = data.playerId || multiplayer.localId;
+      multiplayer.hasWelcomed = true;
       multiplayer.hostId = data.hostId || '1';
       multiplayer.roomCode = data.roomCode || multiplayer.roomCode;
       multiplayer.playerCount = Number(data.playerCount) || 2;
@@ -2084,7 +2124,7 @@ function guestData(data) {
       if (!multiplayer.playerOrder.includes(multiplayer.localId)) multiplayer.playerOrder.push(multiplayer.localId);
       if (data.hostName) setRemotePlayerName(multiplayer.hostId, data.hostName);
       if (data.hostState) feedRemoteState(multiplayer.hostId, data.hostState);
-      applyDigest(data.digest);
+      applyDigest(data.digest, { fullReset: true });
       syncLobbyRoomCodeUI();
       pushFeed('SYNCED WITH HOST — SAME CITY, SAME TIME', 'border-l-emerald-400');
       updateHud();
@@ -2125,7 +2165,7 @@ function guestData(data) {
       if (data.ev) applyWorldEvent(data.ev);
       break;
     case 'digest':
-      applyDigest(data.digest);
+      applyDigest(data.digest, { fullReset: false });
       break;
     case 'hit': {
       const dmg = Number(data.damage ?? data.amount) || 0;
@@ -2270,6 +2310,7 @@ const updateLobbyPlayerList = updateLobbyPlayersUI;
 function showLobbyPanel(show) {
   const panel = document.getElementById('start-mp-panel');
   if (!panel) return;
+  panel.style.display = show ? 'flex' : 'none';
   if (show) {
     panel.classList.remove('hidden');
   } else {
