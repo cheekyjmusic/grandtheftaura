@@ -425,6 +425,87 @@ export function prewarmLods(renderer, scene, camera) {
   return { groups: touched.length, textures };
 }
 
+/**
+ * Async variant of prewarmLods: same shader/texture warm-up, but processes cells
+ * in batches of 16 and textures in batches of 12 across animation frames so the
+ * boot-time pre-warm no longer freezes the loading screen.
+ */
+export async function prewarmLodsAsync(renderer, scene, camera, { onProgress = null } = {}) {
+  if (!renderer || !scene || !camera) return { groups: 0, textures: 0 };
+  const allCells = [];
+  for (const c of cells.values()) if (c.group) allCells.push(c);
+  const parent = opts.parent || worldRoot;
+  const seenTextures = new Set();
+  const texturesToInit = [];
+  const slots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap',
+    'emissiveMap', 'bumpMap', 'alphaMap', 'lightMap', 'specularMap'];
+  const CELL_BATCH = 16;
+
+  for (let i = 0; i < allCells.length; i += CELL_BATCH) {
+    const end = Math.min(i + CELL_BATCH, allCells.length);
+    const touched = [];
+    for (let k = i; k < end; k++) {
+      const g = allCells[k].group;
+      touched.push({ g, parent: g.parent, visible: g.visible });
+      if (!g.parent) parent.add(g);
+      if (!g.visible) g.visible = true;
+    }
+    try {
+      renderer.compile(scene, camera);
+      for (const r of touched) {
+        r.g.traverse((o) => {
+          const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+          for (const m of mats) {
+            if (!m) continue;
+            for (const s of slots) {
+              const t = m[s];
+              if (t && t.isTexture && !t.isRenderTargetTexture && !seenTextures.has(t) && t.image) {
+                seenTextures.add(t);
+                texturesToInit.push(t);
+              }
+            }
+          }
+        });
+      }
+    } finally {
+      for (const r of touched) {
+        if (!r.parent && r.g.parent) r.g.parent.remove(r.g);
+        r.g.visible = r.visible;
+      }
+    }
+    if (onProgress) await onProgress(end, allCells.length);
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+
+  scene.traverse((o) => {
+    const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+    for (const m of mats) {
+      if (!m) continue;
+      for (const s of slots) {
+        const t = m[s];
+        if (t && t.isTexture && !t.isRenderTargetTexture && !seenTextures.has(t) && t.image) {
+          seenTextures.add(t);
+          texturesToInit.push(t);
+        }
+      }
+    }
+  });
+
+  const totalTex = texturesToInit.length;
+  const TEX_BATCH = 12;
+  let initializedCount = 0;
+  for (let i = 0; i < totalTex; i += TEX_BATCH) {
+    const end = Math.min(i + TEX_BATCH, totalTex);
+    for (let j = i; j < end; j++) {
+      try { renderer.initTexture(texturesToInit[j]); } catch (e) {     }
+      initializedCount++;
+    }
+    if (onProgress) await onProgress(end, Math.max(totalTex, 1));
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+  return { groups: allCells.length, textures: initializedCount };
+}
+
 export function revealAllCells() {
   revealAll = true;
   for (const c of cells.values()) if (!c.active) activate(c);

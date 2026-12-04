@@ -374,6 +374,50 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
 }
 
 /**
+ * Async variant of applySurfacePBRDetail: identical material logic, but yields
+ * across animation frames in batches of 80 so the boot-time material pass no
+ * longer stalls the loading screen. Materials are collected first (marking them
+ * in pbrSeen) so a mid-pass interruption can never double-process a material.
+ */
+export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onProgress = null } = {}) {
+  if (!root) return 0;
+  const pending = [];
+  root.traverse((o) => {
+    const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+    for (const m of mats) {
+      if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) continue;
+      pbrSeen.add(m);
+      pending.push(m);
+    }
+  });
+  for (let i = 0; i < pending.length; i += 80) {
+    const end = Math.min(i + 80, pending.length);
+    for (let j = i; j < end; j++) {
+      const m = pending[j];
+      const roughness = m.roughness ?? 1;
+      const metalness = m.metalness ?? 0;
+      const isBright = m.color && (m.color.r > 0.85 && m.color.g > 0.85 && m.color.b > 0.85);
+      if (m.transparent && m.opacity < 0.6) {
+        m.envMapIntensity = 1.35;
+      } else if (metalness >= 0.55) {
+        m.envMapIntensity = 1.15;
+      } else if (roughness >= 0.68) {
+        m.envMapIntensity = isBright ? 0.25 : 0.5;
+        if (allowMaps && !m.roughnessMap && m.map) {
+          m.roughnessMap = getPBRNoiseTex();
+          m.needsUpdate = true;
+        }
+      } else {
+        m.envMapIntensity = 0.85;
+      }
+    }
+    if (onProgress) await onProgress(end, pending.length);
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+  return pending.length;
+}
+
+/**
  * Ensure scene.fog is FogExp2. Idempotent: if the engine already created a
  * FogExp2 (player.js drives .density in the sewers), it is kept untouched.
  * If a legacy linear Fog exists, it is converted with a near/far compatibility

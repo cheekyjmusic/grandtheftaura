@@ -24,9 +24,9 @@ import { buildCityTraffic, buildCityTrafficAsync, updateCityTraffic } from './tr
 import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { installDetailCull, updateDetailCull, sceneAddCount, setCullMaxDist } from './perfCull.js';
 import { setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
-import { prewarmLods } from './worldStream.js';
+import { prewarmLods, prewarmLodsAsync } from './worldStream.js';
 import {
-  makeSkyEnvironment, applySurfacePBRDetail, upgradeSceneFog, tuneBaseLighting, updateHeightFog
+  makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
 } from './worldObjects/shell.js';
 import { bio } from './worldSystems/atmosphere.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -360,12 +360,13 @@ async function boot() {
     envReady = true;
     if (scene.fog) scene.fog.color.lerp(bg0, 0.5);
   }
-  applySurfacePBRDetail(scene, { allowMaps: true });
+  await new Promise((r) => requestAnimationFrame(r));
+  await applySurfacePBRDetailAsync(scene, { allowMaps: true, onProgress: (done, total) => updateLoadingProgress(91 + Math.round((done / Math.max(total, 1)) * 4), 'Tuning surface materials') });
   initComposer();
 
-  await updateLoadingProgress(96, 'Pre-warming shaders');
+  await updateLoadingProgress(95, 'Pre-warming shaders');
   try {
-    prewarmLods(renderer, scene, camera);
+    await prewarmLodsAsync(renderer, scene, camera, { onProgress: (done, total) => updateLoadingProgress(95 + Math.round((done / Math.max(total, 1)) * 3), 'Pre-warming shaders') });
   } catch (e) {
     console.warn('[boot] Shader pre-warm skipped:', e);
   }
