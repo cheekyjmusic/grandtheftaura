@@ -10,6 +10,8 @@ import { coupleTrailerToTruck } from './vehicleModels.js';
 const trafficCars = [];
 const ejectedDrivers = [];
 
+const yieldFrame = () => new Promise((r) => requestAnimationFrame(r));
+
 // Distance-based level-of-detail so a large, map-wide traffic stream stays cheap.
 // Distant cars advance along their route but skip transform/wheel work most frames.
 const TRAFFIC_LOD_DIST = 140;
@@ -459,6 +461,232 @@ export function buildCityTraffic() {
   parkedSemi.isTraffic = false;
   parkedTrailer.isTraffic = false;
   trafficCars.push(parkedSemi, parkedTrailer);
+
+  return trafficCars;
+}
+
+export async function buildCityTrafficAsync({ onProgress = null } = {}) {
+  if (initialized) return trafficCars;
+  initialized = true;
+
+  const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8]];
+
+  // Batch 1: Sunnyvale main cityRoute traffic (12 cars + drivers).
+  [24, 96, 168, 240, 312, 384, 456, 528, 600, 672, 744, 816].forEach((progress, index) => {
+    const point = routePoint(cityRoute, progress);
+    const vehicle = buildSportsCar({
+      name: `SUNNYVALE TRAFFIC ${index + 1}`,
+      bodyHex: paint[index % paint.length][0], accentHex: paint[index % paint.length][1],
+      x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 0
+    });
+    attachTrafficDriver(vehicle, cityRoute, progress, 6.4 + (index % 3) * 0.6, 700 + index, index);
+    vehicle.driver.name = `SUNNYVALE DRIVER ${index + 1}`;
+    trafficCars.push(vehicle);
+  });
+  if (onProgress) await onProgress(1, 5);
+  await yieldFrame();
+
+  // Batch 2: Sunnyvale South southRoute traffic.
+  [48, 160, 272, 384, 496, 608].forEach((progress, index) => {
+    const point = routePoint(southRoute, progress);
+    const vehicle = buildSportsCar({
+      name: `SUNNYVALE SOUTH TRAFFIC ${index + 1}`,
+      bodyHex: paint[(index + 2) % paint.length][0],
+      accentHex: paint[(index + 2) % paint.length][1],
+      x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 1
+    });
+    attachTrafficDriver(vehicle, southRoute, progress, 6.1 + (index % 3) * 0.6, 720 + index, index + 2);
+    vehicle.driver.name = `SOUTH DRIVER ${index + 1}`;
+    trafficCars.push(vehicle);
+  });
+  if (onProgress) await onProgress(2, 5);
+  await yieldFrame();
+
+  // Batch 3: Parked residential cars (static, not part of the flow).
+  const parkedColors = [0x1e293b, 0x7f1d1d, 0x1e3a8a, 0x065f46, 0x78350f];
+  const parkSpecial = new Set([
+    '0,0', '0,-96', '-48,-48', '48,48', '0,-48', '48,-48', '0,48',
+    '-48,-96', '48,-96', '-96,-96', '96,-96',
+    '0,-144', '-48,-144', '48,-144', '-96,-144', '96,-144'
+  ]);
+  const parkBlocks = [];
+  for (const bx of [-96, -48, 0, 48, 96]) {
+    for (let bz = -192; bz >= -528; bz -= 48) {
+      if (parkSpecial.has(`${bx},${bz}`)) continue;
+      parkBlocks.push([bx, bz]);
+    }
+  }
+  parkBlocks.forEach(([bx, bz], index) => {
+    if (index % 2 !== 0) return;
+    const vehicle = buildSportsCar({
+      name: `PARKED RESIDENCE ${index + 1}`,
+      bodyHex: parkedColors[index % parkedColors.length],
+      accentHex: 0xe2e8f0,
+      x: bx + 10, z: bz + 15, yaw: 0, isCoupe: index % 2 === 0
+    });
+    applyRealVehicleGlass(vehicle);
+    vehicle.isTraffic = false;
+    vehicle.speed = 0;
+    trafficCars.push(vehicle);
+  });
+  if (onProgress) await onProgress(3, 5);
+  await yieldFrame();
+
+  // Batch 4: LAX airport fleet (buses, cabs, and drivers).
+  const laxRec = getPlacement('lax/terminal');
+  const tx = laxRec?.row?.at?.[0] ?? 248;
+  const tz = laxRec?.row?.at?.[1] ?? 565;
+
+  const laxDeparturesRoute = createRoute([
+    [tx - 16, tz - 148],
+    [tx - 16, tz + 148],
+    [tx + 51, tz + 148],
+    [tx + 51, tz - 148]
+  ]);
+
+  const laxArrivalsRoute = createRoute([
+    [tx - 20, tz - 144],
+    [tx - 20, tz + 144],
+    [tx + 37, tz + 144],
+    [tx + 37, tz - 144]
+  ]);
+
+  const airportFleet = [
+    { type: 'bus',  name: 'LAX SHUTTLE BUS 1', route: laxDeparturesRoute, progress: 40,  speed: 6.2, driverId: 710 },
+    { type: 'bus',  name: 'LAX SHUTTLE BUS 2', route: laxDeparturesRoute, progress: 410, speed: 6.0, driverId: 711 },
+    { type: 'taxi', name: 'LAX CAB 101',       route: laxDeparturesRoute, progress: 220, speed: 7.4, driverId: 712 },
+    { type: 'taxi', name: 'LAX CAB 204',       route: laxArrivalsRoute,   progress: 90,  speed: 7.2, driverId: 713 },
+    { type: 'bus',  name: 'LAX TERMINAL LINK', route: laxArrivalsRoute,   progress: 390, speed: 5.9, driverId: 714 }
+  ];
+
+  airportFleet.forEach((spec, i) => {
+    const isBus = spec.type === 'bus';
+    const point = routePoint(spec.route, spec.progress);
+    const vehicle = buildSportsCar({
+      name: spec.name,
+      bodyHex: isBus ? 0xf8fafc : 0xfacc15,
+      accentHex: isBus ? 0x0284c7 : 0x111827,
+      x: point.x,
+      z: point.z,
+      yaw: point.yaw,
+      isCoupe: false
+    });
+
+    if (isBus) {
+      decorateShuttleBus(vehicle);
+    } else {
+      decorateTaxi(vehicle);
+    }
+
+    vehicle.isTraffic = true;
+    vehicle.trafficRoute = spec.route;
+    vehicle.trafficProgress = spec.progress;
+    vehicle.trafficSpeed = spec.speed;
+    vehicle.speed = spec.speed;
+
+    const driverMesh = buildNpcMeshRaw(isBus ? 0x0369a1 : 0x334155, 0x0f172a, null, {
+      age: 'adult',
+      id: spec.driverId,
+      skin: [0xf1c27d, 0xb77955, 0xd99b72, 0x8d5524, 0xe0ac69][i % 5]
+    });
+    driverMesh.scale.setScalar(0.52);
+    driverMesh.position.set(-0.48, isBus ? 0.42 : 0.08, isBus ? 1.55 : 0.12);
+    driverMesh.userData.armL.rotation.x = -0.95;
+    driverMesh.userData.armR.rotation.x = -0.95;
+    vehicle.root.add(driverMesh);
+
+    vehicle.driver = { name: `${spec.name} DRIVER`, mesh: driverMesh, ejected: false };
+    trafficCars.push(vehicle);
+  });
+  if (onProgress) await onProgress(4, 5);
+  await yieldFrame();
+
+  // Batch 5: Downtown, I-88 freeway, 18-wheeler semis, and coupled LAX tractor/trailer.
+  const streamColors = [[0x0ea5e9, 0xf8fafc], [0xdc2626, 0x111827], [0x16a34a, 0xf8fafc], [0xf59e0b, 0x111827]];
+
+  const dtRoute = createRoute([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
+  [40, 150, 260, 370, 480].forEach((progress, index) => {
+    const point = routePoint(dtRoute, progress);
+    const vehicle = buildSportsCar({
+      name: `DOWNTOWN TRAFFIC ${index + 1}`,
+      bodyHex: streamColors[index % streamColors.length][0],
+      accentHex: streamColors[index % streamColors.length][1],
+      x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 0
+    });
+    attachTrafficDriver(vehicle, dtRoute, progress, 6.8 + (index % 3) * 0.5, 760 + index, index);
+    trafficCars.push(vehicle);
+  });
+
+  const fwyRoute = createRoute([[-40, -560], [-40, 700], [40, 700], [40, -560]]);
+  [60, 220, 380, 540, 700, 860].forEach((progress, index) => {
+    const point = routePoint(fwyRoute, progress);
+    const vehicle = buildSportsCar({
+      name: `I-88 TRAFFIC ${index + 1}`,
+      bodyHex: streamColors[(index + 2) % streamColors.length][0],
+      accentHex: streamColors[(index + 2) % streamColors.length][1],
+      x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 1
+    });
+    attachTrafficDriver(vehicle, fwyRoute, progress, 9.5 + (index % 3), 780 + index, index + 2);
+    trafficCars.push(vehicle);
+  });
+
+  const semiPoint = routePoint(fwyRoute, 300);
+  const semiTruck = buildVehicle({
+    type: 'semi',
+    name: 'I-88 FREIGHT 18-WHEELER',
+    bodyHex: 0xb91c1c,
+    accentHex: 0xf8fafc,
+    x: semiPoint.x,
+    z: semiPoint.z,
+    yaw: semiPoint.yaw,
+    hasSleeper: true
+  });
+  attachTrafficDriver(semiTruck, fwyRoute, 300, 8.6, 790, 0);
+  trafficCars.push(semiTruck);
+
+  const svSemiPoint = routePoint(cityRoute, 200);
+  const svSemi = buildVehicle({
+    type: 'semi',
+    name: 'SUNNYVALE FREIGHT 18-WHEELER',
+    bodyHex: 0x1d4ed8,
+    accentHex: 0xf8fafc,
+    x: svSemiPoint.x,
+    z: svSemiPoint.z,
+    yaw: svSemiPoint.yaw,
+    hasSleeper: true
+  });
+  attachTrafficDriver(svSemi, cityRoute, 200, 7.2, 792, 1);
+  trafficCars.push(svSemi);
+
+  const svSouthSemiPoint = routePoint(southRoute, 320);
+  const svSouthSemi = buildVehicle({
+    type: 'semi',
+    name: 'SUNNYVALE SOUTH FREIGHT 18-WHEELER',
+    bodyHex: 0x047857,
+    accentHex: 0xf8fafc,
+    x: svSouthSemiPoint.x,
+    z: svSouthSemiPoint.z,
+    yaw: svSouthSemiPoint.yaw,
+    hasSleeper: false
+  });
+  attachTrafficDriver(svSouthSemi, southRoute, 320, 6.8, 793, 2);
+  trafficCars.push(svSouthSemi);
+
+  const parkedSemi = buildVehicle({
+    type: 'semi', name: 'LAX FREIGHT TRACTOR',
+    bodyHex: 0x1e3a8a, accentHex: 0xf8fafc, x: 470, z: 664, yaw: Math.PI
+  });
+  const parkedTrailer = buildVehicle({
+    type: 'trailer', name: 'LAX CARGO TRAILER',
+    bodyHex: 0xf8fafc, accentHex: 0xb91c1c, x: 470, z: 664, yaw: Math.PI
+  });
+  coupleTrailerToTruck(parkedSemi, parkedTrailer, 0);
+  parkedSemi.isTraffic = false;
+  parkedTrailer.isTraffic = false;
+  trafficCars.push(parkedSemi, parkedTrailer);
+
+  if (onProgress) await onProgress(5, 5);
+  await yieldFrame();
 
   return trafficCars;
 }
