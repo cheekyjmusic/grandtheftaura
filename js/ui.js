@@ -1394,7 +1394,7 @@ function getItemEffectText(item) {
 function syncRenderDistanceControls() {
   const v = clampRenderDistance(gameState.settings.renderDistance);
   gameState.settings.renderDistance = v;
-  for (const [inp, lab] of [['setting-rd', 'setting-rd-val'], ['start-setting-rd', 'start-setting-rd-val']]) {
+  for (const [inp, lab] of [['setting-rd', 'setting-rd-val'], ['start-setting-rd', 'start-setting-rd-val'], ['pause-setting-rd', 'pause-setting-rd-val']]) {
     const el = getEl(inp);
     if (el) el.value = v;
     setText(getEl(lab), `${v} m`);
@@ -1453,8 +1453,19 @@ export function syncSettingsButtons() {
       : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer');
   }
 
+  const pauseSfxBtn = getEl('btn-pause-setting-sfx');
+  if (pauseSfxBtn) {
+    setText(pauseSfxBtn, gameState.settings.sfx ? 'ENABLED' : 'MUTED');
+    setClass(pauseSfxBtn, gameState.settings.sfx
+      ? 'menu-btn px-4 py-2 font-display text-xs uppercase text-emerald-400 border-emerald-500/40 cursor-pointer'
+      : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer');
+  }
+
   const startGfxDesc = getEl('start-setting-gfx-desc');
   if (startGfxDesc) setText(startGfxDesc, (GFX_DESC_MAP[tier] || GFX_DESC_MAP.medium)[0]);
+
+  const pauseGfxDesc = getEl('pause-setting-gfx-desc');
+  if (pauseGfxDesc) setText(pauseGfxDesc, (GFX_DESC_MAP[tier] || GFX_DESC_MAP.medium)[0]);
 
   const mobileBtn = getEl('btn-setting-mobile');
   if (mobileBtn) {
@@ -1844,7 +1855,7 @@ export function initUI() {
     syncSettingsButtons();
   };
 
-  getEl('btn-start-settings-close').onclick = () => {
+  getEl('btn-start-settings-back').onclick = () => {
     sfx.uiClick();
     const panel = getEl('start-settings-panel');
     if (panel) panel.style.display = 'none';
@@ -1873,9 +1884,29 @@ export function initUI() {
     };
   }
 
+  const pauseSens = getEl('pause-setting-sens');
+  if (pauseSens) {
+    pauseSens.value = gameState.settings.sensitivity;
+    setText(getEl('pause-setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
+    pauseSens.oninput = (e) => {
+      gameState.settings.sensitivity = parseFloat(e.target.value);
+      setText(getEl('pause-setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
+    };
+  }
+
   const startSfxBtn = getEl('btn-start-setting-sfx');
   if (startSfxBtn) {
     startSfxBtn.onclick = () => {
+      gameState.settings.sfx = !gameState.settings.sfx;
+      sfx.enabled = gameState.settings.sfx;
+      sfx.uiClick();
+      syncSettingsButtons();
+    };
+  }
+
+  const pauseSfxBtn = getEl('btn-pause-setting-sfx');
+  if (pauseSfxBtn) {
+    pauseSfxBtn.onclick = () => {
       gameState.settings.sfx = !gameState.settings.sfx;
       sfx.enabled = gameState.settings.sfx;
       sfx.uiClick();
@@ -1889,9 +1920,26 @@ export function initUI() {
     getEl('save-file-input').click();
   };
 
-  getEl('btn-pause-resume').onclick = () => { sfx.uiClick(); setScreen('playing'); };
+  getEl('btn-pause-resume').onclick = () => {
+    sfx.uiClick();
+    const settingsPanel = getEl('pause-settings-panel');
+    if (settingsPanel) settingsPanel.style.display = 'none';
+    setScreen('playing');
+  };
 
-  getEl('btn-pause-settings').onclick = () => { sfx.uiClick(); openSettingsModal(); };
+  getEl('btn-pause-settings').onclick = () => {
+    sfx.uiClick();
+    syncSettingsButtons();
+    syncRenderDistanceControls();
+    const panel = getEl('pause-settings-panel');
+    if (panel) panel.style.display = 'flex';
+  };
+
+  getEl('btn-pause-settings-back').onclick = () => {
+    sfx.uiClick();
+    const panel = getEl('pause-settings-panel');
+    if (panel) panel.style.display = 'none';
+  };
 
   getEl('btn-pause-save').onclick = () => { sfx.uiClick(); exportSaveFile(); };
 
@@ -1924,7 +1972,7 @@ export function initUI() {
     setText(getEl('setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
   };
 
-  for (const id of ['setting-rd', 'start-setting-rd']) {
+  for (const id of ['setting-rd', 'start-setting-rd', 'pause-setting-rd']) {
     const el = getEl(id);
     if (!el) continue;
     el.oninput = (e) => {

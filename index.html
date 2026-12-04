@@ -129,7 +129,7 @@
             flex-direction: column;
             gap: 16px;
             padding: 34px 38px;
-            background: rgba(10, 14, 24, 0.82);
+            background: rgba(12, 16, 28, 0.55);
             backdrop-filter: blur(18px) saturate(150%);
             -webkit-backdrop-filter: blur(18px) saturate(150%);
             overflow-y: auto;
@@ -154,6 +154,21 @@
 
                 .menu-overlay .menu-close:hover {
                     color: #bfe0ff;
+                }
+
+            .menu-overlay .menu-back {
+                background: none;
+                border: none;
+                color: #e2e8f0;
+                font-size: 26px;
+                line-height: 1;
+                cursor: pointer;
+                transition: color .14s ease, transform .14s ease;
+            }
+
+                .menu-overlay .menu-back:hover {
+                    color: #bfe0ff;
+                    transform: translateX(-3px);
                 }
 
         /* Loading bar overlay on the right panel */
@@ -560,8 +575,10 @@
             <!-- Settings sub-panel (slides into the right panel) -->
             <div id="start-settings-panel" class="menu-overlay" style="display: none;">
                 <div class="menu-overlay-head">
-                    <div class="font-display text-2xl uppercase text-white">SETTINGS</div>
-                    <button id="btn-start-settings-close" class="menu-close" aria-label="Close settings">&times;</button>
+                    <div class="flex items-center gap-3">
+                        <button id="btn-start-settings-back" class="menu-back" aria-label="Back to main menu">&larr;</button>
+                        <div class="font-display text-2xl uppercase text-white">SETTINGS</div>
+                    </div>
                 </div>
                 <div class="glass-panel-glossy p-4 flex flex-col gap-2">
                     <div class="flex justify-between items-center">
@@ -654,6 +671,43 @@
             <button id="btn-pause-import" class="menu-line">IMPORT SAVE</button>
             <button id="btn-pause-respawn" class="menu-line">RESPAWN</button>
             <button id="btn-pause-exit" class="menu-line">EXIT TO MAIN MENU</button>
+
+            <!-- Settings sub-panel (slides into the right panel) -->
+            <div id="pause-settings-panel" class="menu-overlay" style="display: none;">
+                <div class="menu-overlay-head">
+                    <div class="flex items-center gap-3">
+                        <button id="btn-pause-settings-back" class="menu-back" aria-label="Back to pause menu">&larr;</button>
+                        <div class="font-display text-2xl uppercase text-white">SETTINGS</div>
+                    </div>
+                </div>
+                <div class="glass-panel-glossy p-4 flex flex-col gap-2">
+                    <div class="flex justify-between items-center">
+                        <label for="pause-setting-sens" class="font-tactical text-sm font-bold uppercase text-slate-200">MOUSE SENSITIVITY</label>
+                        <span id="pause-setting-sens-val" class="font-display text-sm text-sky-300">1.00x</span>
+                    </div>
+                    <input id="pause-setting-sens" type="range" min="0.2" max="3.0" step="0.05" value="1.0" class="pro-slider w-full" />
+                </div>
+                <div class="glass-panel-glossy p-4 flex flex-col gap-2">
+                    <div class="flex justify-between items-center">
+                        <label for="pause-setting-rd" class="font-tactical text-sm font-bold uppercase text-slate-200">RENDER DISTANCE</label>
+                        <span id="pause-setting-rd-val" class="font-display text-sm text-sky-300">700 m</span>
+                    </div>
+                    <input id="pause-setting-rd" type="range" min="150" max="1500" step="25" value="700" class="pro-slider w-full" />
+                </div>
+                <div class="glass-panel-glossy p-4 flex flex-col gap-2">
+                    <span class="font-tactical text-sm font-bold uppercase text-slate-200">GRAPHICS QUALITY</span>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button data-gfx="low" class="gfx-choice menu-btn py-2.5 px-3 text-center font-display text-sm uppercase cursor-pointer">LOW</button>
+                        <button data-gfx="medium" class="gfx-choice menu-btn py-2.5 px-3 text-center font-display text-sm uppercase cursor-pointer">MEDIUM</button>
+                        <button data-gfx="high" class="gfx-choice menu-btn py-2.5 px-3 text-center font-display text-sm uppercase cursor-pointer">HIGH</button>
+                    </div>
+                    <p id="pause-setting-gfx-desc" class="text-xs text-slate-400 leading-relaxed">MEDIUM &bull; PBR TEXTURES</p>
+                </div>
+                <div class="glass-panel-glossy p-4 flex items-center justify-between">
+                    <span class="font-tactical text-sm font-bold uppercase text-slate-200">SFX AUDIO</span>
+                    <button id="btn-pause-setting-sfx" class="menu-btn px-4 py-2 font-display text-xs uppercase text-emerald-400 border-emerald-500/40 cursor-pointer">ENABLED</button>
+                </div>
+            </div>
         </div>
     </div>
 
