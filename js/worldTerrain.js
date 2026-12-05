@@ -241,7 +241,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
             h += dot(texture2D(uRock, rUv).rgb, LUMA_W) * wSplat.z * 1.25;
           }
           if (wSplat.w > 0.02) {
-            h += dot(texture2D(uSand, xz * uSandScale).rgb, LUMA_W) * wSplat.w * 0.50;
+            h += dot(texture2D(uSand, xz * uSandScale).rgb, LUMA_W) * wSplat.w * 0.65;
           }
           if (wConc > 0.02) {
             h += dot(texture2D(uConcrete, xz * uConcreteScale).rgb, LUMA_W) * wConc * 0.35;
@@ -304,7 +304,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           dot(grassCol, LUMA_W) * wNormSplat.x * 0.65 +
           dot(dirtCol,  LUMA_W) * wNormSplat.y * 0.85 +
           dot(rockCol,  LUMA_W) * wNormSplat.z * 1.25 +
-          dot(sandCol,  LUMA_W) * wNormSplat.w * 0.50 +
+          dot(sandCol,  LUMA_W) * wNormSplat.w * 0.65 +
           dot(concCol,  LUMA_W) * wConc        * 0.35
         );
 
@@ -353,7 +353,7 @@ const singleTexMicroCache = new WeakMap();
 const singleTexMicroClones = new Set();
 
 function applyTextureMicrodepth(mat, depthScale = 0.045) {
-  if (!mat || !mat.map || !mat.isMeshStandardMaterial) return mat;
+  if (!mat || !mat.map || mat.bumpMap || !mat.isMeshStandardMaterial) return mat;
   if (singleTexMicroCache.has(mat)) return singleTexMicroCache.get(mat);
 
   const m = mat.clone();

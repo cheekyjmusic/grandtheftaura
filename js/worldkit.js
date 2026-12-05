@@ -425,7 +425,7 @@ definePalette({
   bark:      { hex: 0x78350f, roughness: 0.92 },
   rock:      { hex: 0x5a554d, roughness: 1, flatShading: true },
   redrock:   { hex: 0x9a3412, texType: 'redrock', repeatX: 3, repeatY: 2, roughness: 0.92 },
-  sand:      { hex: 0xe8d3a2, texType: 'sand', repeatX: 6, repeatY: 6, roughness: 0.96 }
+  sand:      { hex: 0xe8d3a2, texType: 'sand', repeatX: 6, repeatY: 6, roughness: 0.96, bumpScale: 0.05 }
 });
 
 // --- Tiled ground materials --------------------------------------------------
@@ -436,6 +436,9 @@ const GROUND_TEXTURES = {
   sand:     loadTexture('assets/textures/sand.png',     { repeatX: 1, repeatY: 1 }),
   concrete: loadTexture('assets/textures/concrete.png', { repeatX: 1, repeatY: 1 })
 };
+const SAND_BUMP_BASE = loadTexture('assets/textures/sand.png', { repeatX: 1, repeatY: 1, colorSpace: THREE.NoColorSpace });
+SAND_BUMP_BASE.wrapS = SAND_BUMP_BASE.wrapT = THREE.RepeatWrapping;
+SAND_BUMP_BASE.anisotropy = 8;
 for (const tex of Object.values(GROUND_TEXTURES)) {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -444,15 +447,22 @@ for (const tex of Object.values(GROUND_TEXTURES)) {
 export function groundTexture(kind) { return GROUND_TEXTURES[kind] || GROUND_TEXTURES.grass; }
 
 const groundMatCache = new Map();
-export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, roughness = 0.95, metalness = 0 } = {}) {
-  const key = `${kind}|${color}|${repeatX}|${repeatY}|${roughness}|${metalness}`;
+export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, roughness = 0.95, metalness = 0, bumpScale = 0.05 } = {}) {
+  const key = `${kind}|${color}|${repeatX}|${repeatY}|${roughness}|${metalness}|${bumpScale}`;
   if (groundMatCache.has(key)) return groundMatCache.get(key);
   const base = groundTexture(kind);
   const tex = base.clone();
   tex.needsUpdate = true;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness, metalness });
+  let bumpTex = null;
+  if (kind === 'sand') {
+    bumpTex = SAND_BUMP_BASE.clone();
+    bumpTex.wrapS = bumpTex.wrapT = THREE.RepeatWrapping;
+    bumpTex.repeat.set(repeatX, repeatY);
+    bumpTex.needsUpdate = true;
+  }
+  const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness, metalness, bumpMap: bumpTex, bumpScale });
   m.userData.shared = true;
   groundMatCache.set(key, m);
 
@@ -466,6 +476,15 @@ export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, ro
     if (realloc) tex.dispose();
     tex.needsUpdate = true;
   });
+
+  if (bumpTex) {
+    onTextureUpgrade(SAND_BUMP_BASE, (img, realloc) => {
+      bumpTex.image = img;
+      bumpTex.flipY = SAND_BUMP_BASE.flipY;
+      if (realloc) bumpTex.dispose();
+      bumpTex.needsUpdate = true;
+    });
+  }
 
   return m;
 }
@@ -1611,7 +1630,7 @@ export function disposeKit() {
   NAMED_MATERIALS.clear();
 
 
-  for (const m of groundMatCache.values()) { if (m.map) m.map.dispose(); m.dispose(); }
+  for (const m of groundMatCache.values()) { if (m.map) m.map.dispose(); if (m.bumpMap) m.bumpMap.dispose(); m.dispose(); }
   groundMatCache.clear();
 
   for (const { faceMat, sideMat, tex } of signCache.values()) {

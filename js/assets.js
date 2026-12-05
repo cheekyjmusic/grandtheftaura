@@ -170,9 +170,9 @@ async function fetchBlob(url) {
   }
 }
 
-export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1 } = {}) {
+export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1, colorSpace = THREE.SRGBColorSpace } = {}) {
   if (!pathOrDataUrl) return null;
-  const key = `${assetKey(pathOrDataUrl)}|${repeatX}|${repeatY}`;
+  const key = `${assetKey(pathOrDataUrl)}|${repeatX}|${repeatY}|${colorSpace}`;
   const cached = textureCache.get(key);
   if (cached) return cached;
 
@@ -181,7 +181,7 @@ export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1 } = {}) {
   const placeholder = makePlaceholderTint(tint);
 
   const tex = new THREE.Texture(placeholder);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = colorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
