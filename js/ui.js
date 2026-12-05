@@ -1817,6 +1817,10 @@ let _miniLastT = 0;
 export function renderMapCanvas(cv, center) {
   if (!cv) return;
   if (center) {
+    // Skip the live minimap entirely while paused or in any full-screen menu:
+    // it is not visible then, so re-rasterizing it is pure waste.
+    if (gameState.screen !== 'playing' || gameState.inventoryOpen
+      || gameState.mapOpen || gameState.settingsOpen) return;
     const now = performance.now();
     // Throttle the live minimap to ~12 Hz; the full map (center=false) still
     // renders immediately on open.

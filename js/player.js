@@ -1987,8 +1987,16 @@ export function enhancePerFrame(dt, elapsed) {
       setFaceMood(n.mesh.userData.face, n.asleep ? 'neutral' : n.hostile ? 'angry' : n.fleeTimer > 0 ? 'scared' : (n.age === 'child' ? 'happy' : 'neutral'), bl);
     }
   }
-  updatePickpocket(dt);
-  refreshFlashlightBeam();
+  // 10 Hz cadence for the pickpocket scan and flashlight-beam refresh: these do
+  // not need per-frame precision, and running them every frame wasted CPU/GPU.
+  const nowMs = performance.now();
+  enhancePerFrame._auxAcc = (enhancePerFrame._auxAcc || 0) + dt;
+  if (nowMs - (enhancePerFrame._auxT || 0) >= 100) {
+    enhancePerFrame._auxT = nowMs;
+    updatePickpocket(enhancePerFrame._auxAcc);
+    enhancePerFrame._auxAcc = 0;
+    refreshFlashlightBeam();
+  }
   swimState.pitch = player.pitch;
   updateBiomeAtmosphere(dt, elapsed);
   if (typeof hooks.updateWater === 'function') hooks.updateWater(dt, elapsed);

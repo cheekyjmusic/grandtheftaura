@@ -565,5 +565,5 @@ export function updateGrass(elapsed) {
   }
 
   const tier = gameState.settings.graphics || 'medium';
-  densityUniform.value = tier === 'low' ? 0.50 : tier === 'high' ? 1.0 : 0.78;
+  densityUniform.value = tier === 'low' ? 0.50 : tier === 'high' ? 1.0 : 0.80;
 }
