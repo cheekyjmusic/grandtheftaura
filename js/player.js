@@ -250,6 +250,121 @@ let wasSwimming = false;
 let swimO2Warned = false;
 let swimDrownT = 0;
 
+// Only the nearest few sewer fixtures run as real PointLights; every fixture keeps
+// its emissive mesh so the tunnel looks identical. We keep EXACTLY
+// SEWER_LIGHT_COUNT roaming PointLights visible at all times (constant light count
+// -> no shader recompiles), re-sorted at 5 Hz with hysteresis, and fade intensity
+// over ~0.2 s when a slot retires/claims a fixture so swaps never pop.
+const SEWER_LIGHT_COUNT = 4;
+const SEWER_LIGHT_FADE = 0.2;
+const SEWER_LIGHT_BASE = 30;
+const sewerLightSlots = Array.from({ length: SEWER_LIGHT_COUNT }, () => ({
+  light: null, fixture: null, fade: 0, target: 0
+}));
+let sewerLightSortT = 0;
+
+function initSewerLightSlots() {
+  for (let s = 0; s < sewerLightSlots.length; s++) {
+    const slot = sewerLightSlots[s];
+    if (!slot.light) {
+      const l = new THREE.PointLight(0xffd27a, 0, 20, 2);
+      l.visible = true; // stays visible forever; only intensity animates
+      l.userData.baseIntensity = SEWER_LIGHT_BASE;
+      scene.add(l);
+      slot.light = l;
+    }
+  }
+}
+
+// Per-fixture flicker, identical in feel to the original first-10 loop.
+function sewerFlicker(fixture, dt) {
+  const chance = 1 - Math.pow(0.99, dt * 60);
+  const lerp = 1 - Math.pow(0.9, dt * 60);
+  let f = fixture.userData._flick;
+  if (f === undefined) f = fixture.userData._flick = SEWER_LIGHT_BASE;
+  if (Math.random() < chance) f = 10 + Math.random() * 30;
+  else f += (SEWER_LIGHT_BASE - f) * lerp;
+  fixture.userData._flick = f;
+  return f;
+}
+
+function updateSewerLights(dt, elapsed, active) {
+  const n = sewerLights.length;
+  const step = dt / SEWER_LIGHT_FADE;
+
+  if (!active || n === 0) {
+    for (let s = 0; s < sewerLightSlots.length; s++) {
+      const slot = sewerLightSlots[s];
+      slot.target = 0;
+      slot.fade = Math.max(0, slot.fade - step);
+      if (slot.light) slot.light.intensity = SEWER_LIGHT_BASE * slot.fade;
+    }
+    sewerLightSortT = 0;
+    return;
+  }
+
+  sewerLightSortT -= dt;
+  if (sewerLightSortT <= 0) {
+    sewerLightSortT = 0.2; // 5 Hz
+    const order = [];
+    for (let i = 0; i < n; i++) {
+      const l = sewerLights[i];
+      const dx = l.position.x - player.x, dz = l.position.z - player.z;
+      order.push([i, dx * dx + dz * dz]);
+    }
+    order.sort((a, b) => a[1] - b[1]);
+
+    const desired = new Set();
+    for (let k = 0; k < SEWER_LIGHT_COUNT && k < order.length; k++) desired.add(order[k][0]);
+    // Hysteresis: keep a held fixture unless it fell out of the nearest (count + 2).
+    const keep = new Set();
+    for (let k = 0; k < SEWER_LIGHT_COUNT + 2 && k < order.length; k++) keep.add(order[k][0]);
+    const held = new Set();
+    for (let s = 0; s < sewerLightSlots.length; s++) {
+      const fx = sewerLightSlots[s].fixture;
+      if (fx) {
+        held.add(fx.userData.sewerIndex);
+        if (keep.has(fx.userData.sewerIndex)) desired.add(fx.userData.sewerIndex);
+      }
+    }
+    for (let s = 0; s < sewerLightSlots.length; s++) {
+      const slot = sewerLightSlots[s];
+      if (slot.fixture && !desired.has(slot.fixture.userData.sewerIndex)) slot.target = 0;
+    }
+    for (const idx of desired) {
+      if (held.has(idx)) continue;
+      let free = null;
+      for (let s = 0; s < sewerLightSlots.length; s++) {
+        const slot = sewerLightSlots[s];
+        if (!slot.fixture && slot.fade <= 0) { free = slot; break; }
+      }
+      if (!free) break;
+      const l = sewerLights[idx];
+      l.userData.sewerIndex = idx;
+      free.fixture = l;
+      free.fade = 0;
+      free.target = 1;
+      free.light.position.copy(l.position);
+      held.add(idx);
+    }
+  }
+
+  for (let s = 0; s < sewerLightSlots.length; s++) {
+    const slot = sewerLightSlots[s];
+    if (slot.fade < slot.target) slot.fade = Math.min(slot.target, slot.fade + step);
+    else if (slot.fade > slot.target) slot.fade = Math.max(slot.target, slot.fade - step);
+    if (slot.fixture && slot.fade <= 0 && slot.target === 0) slot.fixture = null;
+    if (slot.light) {
+      if (slot.fixture) {
+        slot.light.position.copy(slot.fixture.position);
+        slot.light.intensity = sewerFlicker(slot.fixture, dt) * slot.fade;
+      } else {
+        slot.light.intensity = 0;
+      }
+    }
+  }
+}
+
 function swimInputActive() {
   return Boolean(keys['KeyW'] || keys['KeyA'] || keys['KeyS'] || keys['KeyD']
     || keys['ArrowUp'] || keys['ArrowDown'] || keys['ArrowLeft'] || keys['ArrowRight']);
@@ -1887,9 +2002,12 @@ export function auraFrame(dt, t) {
     for (let i = 0; i < sewerLights.length; i++) {
       const l = sewerLights[i];
       if (l.userData.baseIntensity === undefined) l.userData.baseIntensity = l.intensity;
-      l.visible = true;
-      l.intensity = u ? (i >= 10 ? l.userData.baseIntensity : l.intensity) : 0;
+      // Fixture PointLights stay dark; their emissive meshes remain lit. The nearest
+      // few are driven by the roaming slot lights in updateSewerLights().
+      l.visible = false;
+      l.intensity = 0;
     }
+    initSewerLightSlots();
     if (uLight.userData.baseIntensity === undefined) uLight.userData.baseIntensity = uLight.intensity;
     uLight.visible = true;
     uLight.intensity = u ? uLight.userData.baseIntensity : 0;
@@ -1897,17 +2015,10 @@ export function auraFrame(dt, t) {
   if (u) {
     if (scene.fog) { scene.fog.color.set(0x0a100d); if ('density' in scene.fog) scene.fog.density = 0.016; }
     sunLight.intensity = 0; hemiLight.intensity = 0.22; uLight.position.set(player.x, player.y + 2.2, player.z);
-    const flickerChance = 1 - Math.pow(0.99, dt * 60);
-    const flickerLerp = 1 - Math.pow(0.9, dt * 60);
-    const flickerLimit = Math.min(10, sewerLights.length);
-    for (let i = 0; i < flickerLimit; i++) {
-      const l = sewerLights[i];
-      if (Math.random() < flickerChance) l.intensity = 10 + Math.random() * 30;
-      else l.intensity += (30 - l.intensity) * flickerLerp;
-    }
   } else if (player.z < -175 && scene.fog) {
     scene.fog.color.lerp(hazeC, 0.02);
   }
+  updateSewerLights(dt, t, u);
   copFrame(dt, t); suspFrame(dt, t);
   {
     let wantDeep = u || climb.on;
