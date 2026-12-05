@@ -34,9 +34,20 @@ export function foundY(spec, x, z, w, d, fallback = 0.18) {
   return fallback;
 }
 
+// Cache identical sign face material arrays so repeated labels (ENTRANCE,
+// RESTROOMS, GATE, ESCALATOR, ...) share one CanvasTexture + materials instead
+// of allocating a fresh canvas / GPU texture per sign.
+const neonMatCache = new Map();
+
 /** Cached neon sign face. Kit owns the texture; disposal skips it. */
 export function neon(parent, text, x, y, z, bg = '#0f172a', fg = '#f8fafc', w = 4.4, h = 1.1, o = {}) {
-  return makeBox(parent, w, h, 0.22, x, y, z, signBoxMaterials(text, bg, fg),
+  const key = `${text}|${bg}|${fg}|${w}|${h}`;
+  let mats = neonMatCache.get(key);
+  if (!mats) {
+    mats = signBoxMaterials(text, bg, fg);
+    neonMatCache.set(key, mats);
+  }
+  return makeBox(parent, w, h, 0.22, x, y, z, mats,
     { name: `Sign: ${text}`, ...o });
 }
 
