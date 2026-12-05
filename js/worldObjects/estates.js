@@ -93,6 +93,7 @@ export function buildEstateHouse(row) {
   worldRoot.add(g);
   const inn = new THREE.Group();
   inn.userData.studioName = 'Estate interior';
+  inn.visible = false;
   g.add(inn);
 
   const boxes = [];
@@ -157,6 +158,7 @@ export function buildHospital(row) {
   worldRoot.add(g);
   const inn = new THREE.Group();
   inn.userData.studioName = 'Hospital interior';
+  inn.visible = false;
   g.add(inn);
 
   const boxes = [];

@@ -123,6 +123,7 @@ export function buildWalkInHouse(o) {
 
   const inn = new THREE.Group();
   inn.userData.studioName = `${o.label || 'Walk-in house'} interior`;
+  inn.visible = false;
   g.add(inn);
 
   const trim = M(0x78350f, { texType: 'wood' });
@@ -358,6 +359,7 @@ export function buildHotdogStore(x, z) {
 
   const inn = new THREE.Group();
   inn.userData.studioName = 'Hotdog store interior';
+  inn.visible = false;
   g.add(inn);
 
   B(inn, 4.4, 1.0, 1.0, -2.4, 0.55, -0.5, red);
@@ -427,6 +429,7 @@ export function buildCarDealership(x, z) {
 
   const inn = new THREE.Group();
   inn.userData.studioName = 'Dealership showroom interior';
+  inn.visible = false;
   g.add(inn);
 
   for (const cx of [-22, -8, 8, 22]) {
@@ -799,6 +802,7 @@ export function buildReserveBank(x, z) {
 
   const inn = new THREE.Group();
   inn.userData.studioName = 'Reserve Bank interior';
+  inn.visible = false;
   g.add(inn);
 
   B(inn, 7.2, 1.05, 1.1, -3.2, 0.58, -1.2, marble);
@@ -858,6 +862,7 @@ export function buildFirearmsArmory(row) {
 
   const inn = new THREE.Group();
   inn.userData.studioName = 'Armory interior';
+  inn.visible = false;
   g.add(inn);
   const slat = M(0x52525b, { texType: 'corrugated', repeatX: 8, repeatY: 2, metalness: 0.5, roughness: 0.6 });
   const steel = resolveMat('steel');

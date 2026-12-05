@@ -496,6 +496,7 @@ export function buildAirportTerminal(row) {
   // =========================================================================
   const inn = new THREE.Group();
   inn.userData.studioName = 'LAX terminal interior';
+  inn.visible = false;
   g.add(inn);
   const I = (w, h, d, x, y, z, m, o) => IB(inn, w, h, d, x, y, z, m, o);
 

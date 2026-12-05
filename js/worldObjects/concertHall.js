@@ -99,6 +99,7 @@ export function buildConcertHall(row) {
   worldRoot.add(g);
   const inn = new THREE.Group();
   inn.userData.studioName = 'Concert hall interior';
+  inn.visible = false;
   g.add(inn);
 
   const boxes = [];
