@@ -760,16 +760,16 @@ export function sewerOK(x, z, r) {
 // or seabed that a water zone didn't quite cover.
 let _underState = false;
 let _underCandidateSince = 0;
-const UNDER_ENTER_HYSTERESIS = 0.4;
-const UNDER_EXIT_HYSTERESIS = 0.4;
+const UNDER_ENTER_HYSTERESIS = 400;
+const UNDER_EXIT_HYSTERESIS = 400;
 
 export function under() {
-  const now = nowMs();
+  const t = now();
   const belowSewer = player.y < -2 && sewerOK(player.x, player.z, 0);
   if (belowSewer) {
     if (!_underState) {
-      if (!_underCandidateSince) _underCandidateSince = now;
-      if (now - _underCandidateSince >= UNDER_ENTER_HYSTERESIS) {
+      if (!_underCandidateSince) _underCandidateSince = t;
+      if (t - _underCandidateSince >= UNDER_ENTER_HYSTERESIS) {
         _underState = true;
         _underCandidateSince = 0;
       }
@@ -777,8 +777,8 @@ export function under() {
       _underCandidateSince = 0;
     }
   } else if (_underState) {
-    if (!_underCandidateSince) _underCandidateSince = now;
-    if (now - _underCandidateSince >= UNDER_EXIT_HYSTERESIS) {
+    if (!_underCandidateSince) _underCandidateSince = t;
+    if (t - _underCandidateSince >= UNDER_EXIT_HYSTERESIS) {
       _underState = false;
       _underCandidateSince = 0;
     }

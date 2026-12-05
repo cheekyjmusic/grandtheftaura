@@ -1010,6 +1010,56 @@ function stepParticles(dt) {
 
 const _predPosOut = { x: 0, z: 0 };
 
+// --- Camera solid/terrain clearance -----------------------------------------
+// After the camera is placed each frame, make sure it never sits inside opaque
+// world geometry (bridges, overpasses, roofs, walls) or below the terrain.
+// Non-opaque / water / trigger volumes are ignored so the camera passes through
+// them exactly like the player can.
+const CAM_NONOPAQUE_TAG = /water|trigger|zone|non.?solid|nosolid|decor|foliage|grass|canopy|cloud|smoke|glass|window/i;
+function cameraSolidBlocks(b) {
+  if (!b || b.dead) return false;
+  if (b.noCameraClip || b.trigger || b.water || b.nonOpaque || b.opaque === false) return false;
+  return !CAM_NONOPAQUE_TAG.test(String(b.tag || ''));
+}
+
+function enforceCameraClearance() {
+  const cam = camera.position;
+  // Never sink below the terrain while above ground.
+  if (!under()) {
+    const th = terrainH(cam.x, cam.z);
+    if (th > -90 && cam.y < th + 0.25) cam.y = th + 0.25;
+  }
+  const query = hooks.queryWorldBoxes;
+  if (!query) return;
+  const px = player.x;
+  const py = player.y + (player.eyeHeight || 1.62);
+  const pz = player.z;
+  let cx = cam.x, cy = cam.y, cz = cam.z;
+  for (let guard = 0; guard < 12; guard++) {
+    const cands = query(cx, cz, 0.3);
+    let inside = null;
+    for (let i = 0; i < cands.length; i++) {
+      const b = cands[i];
+      if (!cameraSolidBlocks(b)) continue;
+      if (cx > b.minX - 0.2 && cx < b.maxX + 0.2 &&
+          cy > b.minY - 0.2 && cy < b.maxY + 0.2 &&
+          cz > b.minZ - 0.2 && cz < b.maxZ + 0.2) {
+        inside = b;
+        break;
+      }
+    }
+    if (!inside) break;
+    const dx = px - cx, dy = py - cy, dz = pz - cz;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 0.5) break;
+    const step = Math.min(0.35, dist);
+    cx += (dx / dist) * step;
+    cy += (dy / dist) * step;
+    cz += (dz / dist) * step;
+  }
+  cam.set(cx, cy, cz);
+}
+
 export function stepSimulation(dt, elapsed) {
   if (gameState.damageCooldown > 0) gameState.damageCooldown -= dt;
   if (gameState.speedBoostTimer > 0) gameState.speedBoostTimer -= dt;
@@ -1924,6 +1974,7 @@ export function stepSimulation(dt, elapsed) {
     if (!under()) renderer.shadowMap.needsUpdate = true;
     aura._shadowT = now;
   }
+  enforceCameraClearance();
   updateZoneAndPrompts();
   hooks.updateHUD();
 }
@@ -1988,34 +2039,50 @@ export function auraFrame(dt, t) {
   climbFrame(dt); ratFrame(dt, t); if (aura.ahCull) aura.ahCull(dt);
   const u = under();
   if (u !== AT.on) {
-    AT.on = u;
-    if (u) {
-      scene.background = new THREE.Color(0x070a09);
-      skyGroup.visible = false;
-    } else {
-      scene.background = AT.bg;
-      skyGroup.visible = true;
+    try {
+      AT.on = u;
+      if (u) {
+        scene.background = new THREE.Color(0x070a09);
+        skyGroup.visible = false;
+      } else {
+        scene.background = AT.bg;
+        skyGroup.visible = true;
+      }
+      for (let i = 0; i < sewerLights.length; i++) {
+        const l = sewerLights[i];
+        if (l.userData.baseIntensity === undefined) l.userData.baseIntensity = l.intensity;
+        // Fixture PointLights stay dark; their emissive meshes remain lit. The nearest
+        // few are driven by the roaming slot lights in updateSewerLights().
+        l.visible = false;
+        l.intensity = 0;
+      }
+      initSewerLightSlots();
+      if (uLight.userData.baseIntensity === undefined) uLight.userData.baseIntensity = uLight.intensity;
+      uLight.visible = true;
+      uLight.intensity = u ? uLight.userData.baseIntensity : 0;
+      if (!u) {
+        const hiExit = gameState.settings.graphics === 'high';
+        sunLight.intensity = hiExit ? 1.65 : 1.45;
+        hemiLight.intensity = hiExit ? 0.62 : 0.55;
+      }
+    } finally {
+      // An exception mid-transition must never leave the world stuck black above ground.
+      if (!AT.on) {
+        scene.background = AT.bg;
+        skyGroup.visible = true;
+        if (sunLight.intensity < 0.25) sunLight.intensity = 0.25;
+        if (hemiLight.intensity < 0.2) hemiLight.intensity = 0.2;
+      }
     }
-    for (let i = 0; i < sewerLights.length; i++) {
-      const l = sewerLights[i];
-      if (l.userData.baseIntensity === undefined) l.userData.baseIntensity = l.intensity;
-      // Fixture PointLights stay dark; their emissive meshes remain lit. The nearest
-      // few are driven by the roaming slot lights in updateSewerLights().
-      l.visible = false;
-      l.intensity = 0;
-    }
-    initSewerLightSlots();
-    if (uLight.userData.baseIntensity === undefined) uLight.userData.baseIntensity = uLight.intensity;
-    uLight.visible = true;
-    uLight.intensity = u ? uLight.userData.baseIntensity : 0;
   }
-  const hi = gameState.settings.graphics === 'high';
   if (u) {
     if (scene.fog) { scene.fog.color.set(0x0a100d); if ('density' in scene.fog) scene.fog.density = 0.016; }
     sunLight.intensity = 0; hemiLight.intensity = 0.22; uLight.position.set(player.x, player.y + 2.2, player.z);
   } else {
-    sunLight.intensity = Math.max(0.25, hi ? 1.65 : 1.45);
-    hemiLight.intensity = Math.max(0.2, hi ? 0.62 : 0.55);
+    // Above ground: never let a stray zero/light-loss black out the world. The
+    // day/night cycle owns the actual intensity — we only enforce a safe floor.
+    sunLight.intensity = Math.max(0.25, sunLight.intensity);
+    hemiLight.intensity = Math.max(0.2, hemiLight.intensity);
     if (player.z < -175 && scene.fog) {
       scene.fog.color.lerp(hazeC, 0.02);
     }

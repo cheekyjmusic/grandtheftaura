@@ -454,14 +454,26 @@ export function upgradeSceneFog(scene, { density = 0.0042 } = {}) {
  */
 export function updateHeightFog(camera, fog, { baseDensity = 0.0042, heightFalloff = 0.0009, minFactor = 0.45 } = {}) {
   if (!fog || !fog.isFogExp2) return 1;
-  const camHeight = Math.max(0, camera.position.y);
+  // Guard against a NaN/negative camera height (bad transform / spawn glitch):
+  // treat it as ground level so the multiplier can never blow up or go negative.
+  let camY = Number(camera.position.y);
+  if (!Number.isFinite(camY) || camY < 0) camY = 0;
+  const camHeight = camY;
   // Never fully clear the air: keep a floor factor so biome haze and
   // atmosphere stay readable even from high altitude. `baseDensity` is the
   // biome ground density, so this scales it rather than overwriting it.
-  const factor = camHeight <= 20
+  let factor = camHeight <= 20
     ? 1
     : minFactor + (1 - minFactor) * Math.exp(-(camHeight - 20) * heightFalloff);
-  fog.density = baseDensity * factor;
+  if (!Number.isFinite(factor)) factor = 1;
+  factor = THREE.MathUtils.clamp(factor, minFactor, 1);
+  // A NaN/negative base density would poison the fog; fall back to the default.
+  let base = Number(baseDensity);
+  if (!Number.isFinite(base) || base < 0) base = 0.0042;
+  let density = base * factor;
+  if (!Number.isFinite(density) || density < 0) density = base;
+  // Hard cap so extreme values can never wash the frame into flat black.
+  fog.density = Math.min(0.02, density);
   return factor;
 }
 
