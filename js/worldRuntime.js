@@ -686,7 +686,7 @@ const yieldFrame = () => new Promise((r) => requestAnimationFrame(r));
  * but yields a frame after every BOOT step so the browser can paint and the
  * loading screen stays responsive. Studio and legacy callers keep buildWorld().
  */
-export async function buildWorldAsync(data = levelData, { register = true, afterStatic = null, onProgress = null } = {}) {
+export async function buildWorldAsync(data = levelData, { register = true, onProgress = null } = {}) {
   if (!foreignRoots) foreignRoots = new Set(worldRoot.children);
 
   clearBuiltWorld();
@@ -701,11 +701,26 @@ export async function buildWorldAsync(data = levelData, { register = true, after
   camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
   camera.updateProjectionMatrix();
 
-  const ctx = { data, register, afterStatic, async: true };
+  const ctx = { data, register, async: true };
+  const perfEnabled = new URLSearchParams(location.search).has('perf');
+  const stepTimings = [];
+  let accMs = 0;
   for (let i = 0; i < BOOT.length; i++) {
+    const t0 = performance.now();
     await runStep(BOOT[i], ctx);
-    if (onProgress) await onProgress(i + 1, BOOT.length, BOOT[i]);
+    const ms = performance.now() - t0;
+    accMs += ms;
+    stepTimings.push({ step: BOOT[i], ms: Math.round(ms * 100) / 100 });
+    // Weight the bar by measured cost so far so one heavy step no longer parks it at ~41%.
+    const avg = accMs / (i + 1);
+    const frac = accMs / (accMs + avg * (BOOT.length - i - 1));
+    if (onProgress) await onProgress(i + 1, BOOT.length, BOOT[i], frac);
     await yieldFrame();
+  }
+  if (stepTimings.length) {
+    const sorted = [...stepTimings].sort((a, b) => b.ms - a.ms);
+    if (perfEnabled) console.table(sorted);
+    else console.debug('[perf] buildWorld steps (ms)', sorted);
   }
 
   // ---- finalise ----------------------------------------------------------

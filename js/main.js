@@ -362,7 +362,7 @@ async function boot() {
   await buildWorldAsync(levelData, {
     register: true,
     afterStatic: () => applyGraphicsTier(gameState.settings?.graphics || 'medium'),
-    onProgress: (done, total, step) => updateLoadingProgress(30 + Math.round((done / total) * 32), `Building world (${step})`)
+    onProgress: (done, total, step, frac) => updateLoadingProgress(30 + Math.round((frac ?? done / total) * 32), `Building world (${step})`)
   });
   await initGrassAsync({ onProgress: (done, total) => updateLoadingProgress(62 + Math.round((done / total) * 10), 'Planting foliage') });
   await updateLoadingProgress(72, 'Sunnyvale built');
