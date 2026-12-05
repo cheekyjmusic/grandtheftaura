@@ -115,12 +115,6 @@ export function buildConcertHall(row) {
   baseClothTex.wrapT = THREE.RepeatWrapping;
   baseClothTex.colorSpace = THREE.SRGBColorSpace;
   baseClothTex.anisotropy = 8;
-  if (!baseClothTex.image) {
-    new THREE.ImageLoader().load('assets/textures/cloth.png', (img) => {
-      baseClothTex.image = img;
-      baseClothTex.needsUpdate = true;
-    });
-  }
   const makeCarpetMat = (hex, rx, ry) => {
     const mat = M(hex, { map: baseClothTex, roughness: 0.92, metalness: 0.02 });
     // Use mapTransform to scale UVs per material without cloning the texture.

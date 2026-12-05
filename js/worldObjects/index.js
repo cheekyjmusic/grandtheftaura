@@ -30,7 +30,6 @@ import { JP_BAMBOO_BUILDERS } from './jpBambooShrine.js';
 import { JP_HILLTOWN_BUILDERS } from './jpHillTown.js';
 import { TOKYO_BUILDERS } from './tokyoMetropolis.js';
 import './policeStation.js';
-registerFoliage();
 
 // =============================================================================
 // 1 — PALETTE  (named materials; the kit caches and owns them)
@@ -261,6 +260,7 @@ definePalette({
   neonWhite:      { hex: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2.0 },
   woodDark:       { hex: 0x4a3322, texType: 'wood', repeatX: 2, repeatY: 2, roughness: 0.8 },
 }, { override: true }); // base kit entries (bark, foliage) are intentionally refined here
+registerFoliage();
 
 // =============================================================================
 // 2 — INTERIOR KITS  (the multi-floor tower payload)

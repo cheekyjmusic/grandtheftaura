@@ -24,9 +24,9 @@
 import * as THREE from 'three';
 import { aura, enterableZones, mapShapes } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
-import { loadTexture } from '../assets.js';
 import { UNIT_BOX, addSolidBox, flushInstances, makeBox, rngFor, xform } from '../worldkit.js';
 import { neon } from './shell.js';
+import { leafMaterial } from './foliage.js';
 
 const ownedMats = [];
 const own = (m) => { m.userData.shared = true; ownedMats.push(m); return m; };
@@ -235,15 +235,8 @@ export function buildAirportTerminal(row) {
   const rubberMat   = own(makeMat(0x111827, { roughness: 0.85 }));
   const paintYellow = own(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
   const paintWhite  = own(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
-  const foliageTex  = loadTexture('assets/textures/lushfoliage.png', { repeatX: 2, repeatY: 2 });
-  foliageTex.wrapS  = foliageTex.wrapT = THREE.RepeatWrapping;
-  foliageTex.colorSpace = THREE.SRGBColorSpace;
-  const foliageMat  = own(new THREE.MeshStandardMaterial({
-    map: foliageTex,
-    roughness: 0.88,
-    alphaTest: 0.35,
-    side: THREE.DoubleSide
-  }));
+  // Shared foliage singleton from foliage.js — do NOT own()/dispose it here.
+  const foliageMat  = leafMaterial();
   const barkMat     = own(makeMat(0x78350f, { roughness: 0.92 }));
 
   // =========================================================================
