@@ -758,12 +758,35 @@ export function sewerOK(x, z, r) {
 // "Underground" (black sky, no sun, sewer fog) only when something is actually overhead.
 // Previously any dry spot below y=-1.2 blacked out the whole screen, e.g. on a low shoreline
 // or seabed that a water zone didn't quite cover.
-export const under = () => {
-  if (player.y >= -1.2 || isInWater(player.x, player.z)) return false;
-  const th = terrainH(player.x, player.z);
-  // th <= -90 means "no heightfield here" (the city grid, where the sewers live).
-  return th <= -90 || th > player.y + 0.4;
-};
+let _underState = false;
+let _underCandidateSince = 0;
+const UNDER_ENTER_HYSTERESIS = 0.4;
+const UNDER_EXIT_HYSTERESIS = 0.4;
+
+export function under() {
+  const now = nowMs();
+  const belowSewer = player.y < -2 && sewerOK(player.x, player.z, 0);
+  if (belowSewer) {
+    if (!_underState) {
+      if (!_underCandidateSince) _underCandidateSince = now;
+      if (now - _underCandidateSince >= UNDER_ENTER_HYSTERESIS) {
+        _underState = true;
+        _underCandidateSince = 0;
+      }
+    } else {
+      _underCandidateSince = 0;
+    }
+  } else if (_underState) {
+    if (!_underCandidateSince) _underCandidateSince = now;
+    if (now - _underCandidateSince >= UNDER_EXIT_HYSTERESIS) {
+      _underState = false;
+      _underCandidateSince = 0;
+    }
+  } else {
+    _underCandidateSince = 0;
+  }
+  return _underState;
+}
 export const climb = { on: false, dir: 0, t: 0, i: 0 };
 
 export const AO = { heat: 0, calm: 0, cops: [], cars: [], spawnT: 0, shotT: 0, lastAtk: 0 };

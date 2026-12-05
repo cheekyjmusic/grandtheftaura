@@ -1995,9 +1995,6 @@ export function auraFrame(dt, t) {
     } else {
       scene.background = AT.bg;
       skyGroup.visible = true;
-      const hi = gameState.settings.graphics === 'high';
-      sunLight.intensity = hi ? 1.65 : 1.45;
-      hemiLight.intensity = hi ? 0.62 : 0.55;
     }
     for (let i = 0; i < sewerLights.length; i++) {
       const l = sewerLights[i];
@@ -2012,11 +2009,19 @@ export function auraFrame(dt, t) {
     uLight.visible = true;
     uLight.intensity = u ? uLight.userData.baseIntensity : 0;
   }
+  const hi = gameState.settings.graphics === 'high';
   if (u) {
     if (scene.fog) { scene.fog.color.set(0x0a100d); if ('density' in scene.fog) scene.fog.density = 0.016; }
     sunLight.intensity = 0; hemiLight.intensity = 0.22; uLight.position.set(player.x, player.y + 2.2, player.z);
-  } else if (player.z < -175 && scene.fog) {
-    scene.fog.color.lerp(hazeC, 0.02);
+  } else {
+    sunLight.intensity = Math.max(0.25, hi ? 1.65 : 1.45);
+    hemiLight.intensity = Math.max(0.2, hi ? 0.62 : 0.55);
+    if (player.z < -175 && scene.fog) {
+      scene.fog.color.lerp(hazeC, 0.02);
+    }
+  }
+  if (!u && scene.fog && Number.isFinite(scene.fog.density)) {
+    scene.fog.density = Math.min(0.02, Math.max(0, scene.fog.density));
   }
   updateSewerLights(dt, t, u);
   copFrame(dt, t); suspFrame(dt, t);

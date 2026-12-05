@@ -894,7 +894,10 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     }
     if (bio && Number.isFinite(bio.groundDensity)) {
       const targetDensity = THREE.MathUtils.lerp(0.0028, 0.0068, rain);
-      bio.groundDensity += (targetDensity - bio.groundDensity) * Math.min(1, dt * 0.5);
+      bio.groundDensity = Math.min(0.02, Math.max(0, bio.groundDensity + (targetDensity - bio.groundDensity) * Math.min(1, dt * 0.5)));
+    }
+    if (scene.fog && (!Number.isFinite(scene.fog.density) || scene.fog.density < 0 || scene.fog.density > 0.02)) {
+      scene.fog.density = Number.isFinite(scene.fog.density) ? THREE.MathUtils.clamp(scene.fog.density, 0, 0.02) : 0.0028;
     }
     const isHigh = gameState.settings?.graphics === 'high';
     if (sunLight) {
