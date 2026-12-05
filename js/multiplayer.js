@@ -1165,7 +1165,7 @@ function applyWorldEvent(ev) {
   const me = multiplayer.localId;
   switch (ev.t) {
     case 'wiener':
-      if (ev.by !== me) spawnNetWiener(ev.x, ev.y, ev.z, ev.vx, ev.vy, ev.vz, ev.by);
+      if (ev.by !== me) spawnNetWiener(ev.x, ev.y, ev.z, ev.vx, ev.vy, ev.vz, ev.by, ev.kind || 'wiener', ev.fuse);
       break;
     case 'car_impact': {
       const v = vehicles[ev.idx];
@@ -1457,18 +1457,16 @@ function spawnShotVisual(origin, dir, weapon, hitDist) {
   const end = start.clone().addScaledVector(direction, dist);
 
   // Muzzle flash sphere + dynamic point light
-  const flashMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 });
-  const flashMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), flashMat);
+  // NOTE: no dynamic PointLight here. Adding/removing a light changes the scene's light count,
+  // which makes three.js relink every lit material (two full-scene recompiles per remote shot).
+  const flashMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  const flashMesh = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), flashMat);
   flashMesh.position.copy(start);
   scene.add(flashMesh);
 
-  let light = null;
-  if (Math.hypot(player.x - ox, player.z - oz) < 60) {
-    light = new THREE.PointLight(0xfbbf24, 3.5, 9);
-    light.position.copy(start);
-    scene.add(light);
-  }
-  activeTracers.push({ mesh: flashMesh, light, age: 0, ttl: 0.075, baseIntensity: 3.5 });
+  activeTracers.push({ mesh: flashMesh, light: null, age: 0, ttl: 0.075, baseIntensity: 0 });
 
   // Glowing bullet tracer line
   const points = [start, end];

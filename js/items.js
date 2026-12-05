@@ -553,11 +553,28 @@ function makeTracerMesh() {
   return g;
 }
 
-export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener') {
-  const mesh = kind === 'bullet' ? makeTracerMesh() : makeWienerMesh();
+function makeGrenadeMesh() {
+  // Was referenced by throwGrenade() but never defined (ReferenceError after the ammo was spent).
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(
+    sharedGeo('grenBody', () => new THREE.SphereGeometry(0.075, 10, 8)),
+    weaponMat('grenBodyM', 0x3f5f2a, { roughness: 0.55, metalness: 0.35 })
+  );
+  const cap = new THREE.Mesh(
+    sharedGeo('grenCap', () => new THREE.CylinderGeometry(0.026, 0.026, 0.05, 8)),
+    weaponMat('grenCapM', 0x94a3b8, { roughness: 0.3, metalness: 0.9 })
+  );
+  cap.position.y = 0.085;
+  g.add(body, cap);
+  return g;
+}
+
+export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener', fuse) {
+  const mesh = kind === 'bullet' ? makeTracerMesh() : kind === 'grenade' ? makeGrenadeMesh() : makeWienerMesh();
   mesh.position.set(x, y, z);
   worldRoot.add(mesh);
-  projectileWieners.push({ mesh, x, y, z, vx, vy, vz, life: kind === 'bullet' ? 1.8 : 3.2, by, kind, net: true });
+  const life = kind === 'bullet' ? 1.8 : kind === 'grenade' ? Math.min(6, Math.max(0.5, Number(fuse) || 4)) : 3.2;
+  projectileWieners.push({ mesh, x, y, z, vx, vy, vz, life, by, kind, net: true });
 }
 
 export function buildRightWeaponMesh(id) {
