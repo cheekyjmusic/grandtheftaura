@@ -30,6 +30,7 @@ import {
 } from './worldObjects/shell.js';
 import { bio } from './worldSystems/atmosphere.js';
 import { initWeather, updateWeather, setWeather } from './weather.js';
+import { initTimeCycle, updateTimeCycle, setTimeOfDay, setTimePreset, setTimeScale, getTimeState } from './timeCycle.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -282,6 +283,7 @@ function animate(now) {
   }
   sfx.updateMusic();
   skyGroup.position.copy(camera.position);
+  updateTimeCycle(dt, elapsed);
   updateWeather(dt, elapsed, { bio });
   updateGrass(elapsed);
   updateSunLensFlare();
@@ -381,6 +383,11 @@ async function boot() {
 
   configureRendererAndLighting();
   stabilizeUtilityLights();
+  initTimeCycle({ startHour: 15.5, dayDurationSeconds: 960 });
+  window.setTimeOfDay = setTimeOfDay;
+  window.setTimePreset = setTimePreset;
+  window.setTimeScale = setTimeScale;
+  window.getTimeState = getTimeState;
   initWeather();
   window.setWeather = setWeather;
   await updateLoadingProgress(90, 'Baking sky reflections');

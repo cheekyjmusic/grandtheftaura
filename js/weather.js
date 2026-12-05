@@ -23,6 +23,7 @@ import {
 } from './engine.js';
 import { gameState, player, terrainH } from './state.js';
 import { supportFloorAt } from './worldkit.js';
+import { dayNightBase, timeUniforms } from './timeCycle.js';
 
 // Shared uniforms referenced directly by terrain, ground, and world materials.
 export const weatherUniforms = {
@@ -335,6 +336,10 @@ const _skyHazeStorm = new THREE.Color(0x6b7888);
 const _bgStorm = new THREE.Color(0x5a6878);
 
 const _tmpColor = new THREE.Color();
+const _tmpStormTop = new THREE.Color();
+const _tmpStormHor = new THREE.Color();
+const _tmpStormHaze = new THREE.Color();
+const _tmpStormBg = new THREE.Color();
 
 export function initWeather() {
   if (weather.initialized) return;
@@ -867,19 +872,27 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     }
   }
 
-  // Overcast sky, fog, and sun modulation (when atmosphere override AT.on is not active)
+  // Overcast sky, fog, and sun modulation composed on top of the day/night cycle
+  // (when atmosphere override AT.on is not active).
   if (!AT.on) {
     const overcast = THREE.MathUtils.clamp((weatherUniforms.uCloudCover.value - 0.38) / 0.52, 0, 1);
+    // Storm targets darken to slate at night and lighten to cool gray by day.
+    const dayF = timeUniforms.uDayFactor.value;
+    _tmpStormTop.copy(_skyTopStorm).multiplyScalar(THREE.MathUtils.lerp(0.18, 1.0, dayF));
+    _tmpStormHor.copy(_skyHorStorm).multiplyScalar(THREE.MathUtils.lerp(0.18, 1.0, dayF));
+    _tmpStormHaze.copy(_skyHazeStorm).multiplyScalar(THREE.MathUtils.lerp(0.18, 1.0, dayF));
+    _tmpStormBg.copy(_bgStorm).multiplyScalar(THREE.MathUtils.lerp(0.18, 1.0, dayF));
+
     if (skyShaderMaterial?.uniforms) {
-      skyShaderMaterial.uniforms.topColor.value.copy(_skyTopClear).lerp(_skyTopStorm, overcast);
-      skyShaderMaterial.uniforms.horizonColor.value.copy(_skyHorClear).lerp(_skyHorStorm, overcast);
-      skyShaderMaterial.uniforms.hazeColor.value.copy(_skyHazeClear).lerp(_skyHazeStorm, overcast);
+      skyShaderMaterial.uniforms.topColor.value.copy(dayNightBase.skyTop).lerp(_tmpStormTop, overcast);
+      skyShaderMaterial.uniforms.horizonColor.value.copy(dayNightBase.skyHorizon).lerp(_tmpStormHor, overcast);
+      skyShaderMaterial.uniforms.hazeColor.value.copy(dayNightBase.skyHaze).lerp(_tmpStormHaze, overcast);
     }
     if (scene.background && scene.background.isColor) {
-      scene.background.copy(_bgClear).lerp(_bgStorm, overcast);
+      scene.background.copy(dayNightBase.bgColor).lerp(_tmpStormBg, overcast);
     }
     if (scene.fog) {
-      _tmpColor.copy(_bgClear).lerp(_bgStorm, overcast);
+      _tmpColor.copy(dayNightBase.bgColor).lerp(_tmpStormBg, overcast);
       scene.fog.color.lerp(_tmpColor, Math.min(1, dt * 1.5));
     }
     if (bio && Number.isFinite(bio.groundDensity)) {
@@ -888,15 +901,25 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     }
     const isHigh = gameState.settings?.graphics === 'high';
     if (sunLight) {
-      const baseSun = isHigh ? 2.4 : 2.0;
-      sunLight.intensity = THREE.MathUtils.lerp(baseSun, 0.72, overcast);
+      const baseSun = dayNightBase.sunIntensity * (isHigh ? 1.08 : 0.95);
+      sunLight.intensity = THREE.MathUtils.lerp(baseSun, dayNightBase.sunIntensity * 0.35, overcast);
     }
     if (hemiLight) {
-      const baseHemi = isHigh ? 0.52 : 0.46;
-      hemiLight.intensity = THREE.MathUtils.lerp(baseHemi, 0.64, overcast);
+      hemiLight.intensity = THREE.MathUtils.lerp(dayNightBase.hemiIntensity, dayNightBase.hemiIntensity * 1.15, overcast);
     }
-    if (rimLight && isHigh) {
-      rimLight.intensity = THREE.MathUtils.lerp(0.65, 0.12, overcast);
+    if (rimLight) {
+      const baseRim = isHigh ? dayNightBase.rimIntensity : 0;
+      rimLight.intensity = THREE.MathUtils.lerp(baseRim, 0.08, overcast);
+    }
+
+    // Tint cumulus clouds: warm sunlit tops by day/sunset, moonlit slate at night.
+    if (weather.cumulusMat?.uniforms) {
+      weather.cumulusMat.uniforms.uTopColor.value
+        .copy(timeUniforms.uSunLightCol.value)
+        .lerp(_tmpColor.setRGB(0.68, 0.73, 0.80), rain * 0.75);
+      weather.cumulusMat.uniforms.uBaseColor.value
+        .copy(dayNightBase.skyHorizon)
+        .lerp(_tmpColor.setRGB(0.24, 0.28, 0.35), rain * 0.82);
     }
   }
 }
