@@ -20,15 +20,56 @@ function getEl(id) {
 }
 
 const _txt = new WeakMap(), _html = new WeakMap(), _cls = new WeakMap(), _disp = new WeakMap(), _attr = new WeakMap();
-function setText(el, v) { if (el && _txt.get(el) !== v) { _txt.set(el, v); el.textContent = v; } }
-function setHTML(el, v) { if (el && _html.get(el) !== v) { _html.set(el, v); el.innerHTML = v; } }
-function setClass(el, v) { if (el && _cls.get(el) !== v) { _cls.set(el, v); el.className = v; } }
-function setDisp(el, v) { if (el && _disp.get(el) !== v) { _disp.set(el, v); el.style.display = v; } }
-function setAttr(el, k, v) { if (!el) return; const m = _attr.get(el) || {}; if (m[k] !== v) { m[k] = v; _attr.set(el, m); el.setAttribute(k, v); } }
-function setWidth(el, v) { if (el && el.__w !== v) { el.__w = v; el.style.width = v; } }
+// When true (the updateHUD force pass), every setter writes through and refreshes
+// its cache so a forced refresh is byte-for-byte identical to a cold render.
+let _hudForce = false;
+function setText(el, v) { if (el && (_hudForce || _txt.get(el) !== v)) { _txt.set(el, v); el.textContent = v; } }
+function setHTML(el, v) { if (el && (_hudForce || _html.get(el) !== v)) { _html.set(el, v); el.innerHTML = v; } }
+function setClass(el, v) { if (el && (_hudForce || _cls.get(el) !== v)) { _cls.set(el, v); el.className = v; } }
+function setDisp(el, v) { if (el && (_hudForce || _disp.get(el) !== v)) { _disp.set(el, v); el.style.display = v; } }
+function setAttr(el, k, v) { if (!el) return; const m = _attr.get(el) || {}; if (_hudForce || m[k] !== v) { m[k] = v; _attr.set(el, m); el.setAttribute(k, v); } }
+function setWidth(el, v) { if (el && (_hudForce || el.__w !== v)) { el.__w = v; el.style.width = v; } }
+
+// Parse each distinct SVG markup string into DOM nodes exactly once, then swap the
+// node list only when the icon changes. Keeps innerHTML out of the per-frame path.
+const _svgTpl = new Map();
+function setSvgIcon(el, svg) {
+  if (!el || (!_hudForce && el.__svg === svg)) return;
+  el.__svg = svg;
+  let tpl = _svgTpl.get(svg);
+  if (!tpl) {
+    tpl = document.createElement('template');
+    tpl.innerHTML = svg;
+    _svgTpl.set(svg, tpl);
+  }
+  el.replaceChildren(tpl.content.cloneNode(true));
+}
 
 let satelliteMapCanvas = null;
 let _snapshotScheduled = false;
+// Rasterize the static mapShapes once in world space so the per-frame minimap only
+// blits this layer instead of re-filling hundreds of rects every frame.
+let staticShapesCanvas = null;
+function getStaticShapesCanvas() {
+  if (staticShapesCanvas) return staticShapesCanvas;
+  const spanX = MAP_WORLD.maxX - MAP_WORLD.minX;
+  const spanZ = MAP_WORLD.maxZ - MAP_WORLD.minZ;
+  const w = 768;
+  const h = Math.max(256, Math.round(w * spanZ / spanX));
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  const sx = w / spanX, sz = h / spanZ;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < mapShapes.length; i++) {
+    const s = mapShapes[i];
+    ctx.fillStyle = s.color;
+    ctx.fillRect((s.x - s.w / 2 - MAP_WORLD.minX) * sx, (s.z - s.d / 2 - MAP_WORLD.minZ) * sz, s.w * sx, s.d * sz);
+  }
+  staticShapesCanvas = cv;
+  return cv;
+}
 let weaponWheelOpen = false;
 let weaponWheelSelectedIndex = 0;
 let weaponWheelHideTimer = null;
@@ -67,7 +108,9 @@ export function captureSatelliteSnapshot() {
     const bounds = MAP_WORLD;
     const spanX = bounds.maxX - bounds.minX;
     const spanZ = bounds.maxZ - bounds.minZ;
-    const w = 768;
+    // Lower resolution keeps the one-shot readback/render cheap; the cached 2D
+    // mapShapes layer is shown until this finishes in idle time.
+    const w = 512;
     const h = Math.max(256, Math.round(w * spanZ / spanX));
     canvasOut = document.createElement('canvas');
     canvasOut.width = w;
@@ -290,7 +333,7 @@ function updateHotbar() {
     }
     setClass(el.num, active ? 'text-sky-300' : 'text-slate-400');
     setText(el.count, slot && slot.count > 1 ? 'x' + slot.count : '');
-    setHTML(el.icon, item ? item.svg : '<span class="text-[10px]">-</span>');
+    setSvgIcon(el.icon, item ? item.svg : '<span class="text-[10px]">-</span>');
     const color = item ? item.color : '#475569';
     if (el.icon.__c !== color) { el.icon.__c = color; el.icon.style.color = color; }
     setText(el.name, item ? item.name.split(' ')[0] : 'EMPTY');
@@ -301,6 +344,7 @@ export function updateHUD(force) {
   const hn = performance.now();
   if (!force && hn - hudClock < 50) return;
   hudClock = hn;
+  _hudForce = Boolean(force);
 
   if (weaponWheelOpen && gameState.wheelTimer <= 0) {
     hideWeaponWheel();
@@ -341,12 +385,12 @@ export function updateHUD(force) {
   setText(getEl('hud-stam-val'), `${Math.round(stPct)}%`);
 
   const rw = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
-  setHTML(getEl('hud-rhand-icon'), rw.svg);
+  setSvgIcon(getEl('hud-rhand-icon'), rw.svg);
   setText(getEl('hud-rhand-name'), rw.name);
 
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
   const lItem = lSlot ? LEFT_ITEMS[lSlot.id] : null;
-  setHTML(getEl('hud-lhand-icon'), lItem ? lItem.svg : '<span class="text-[10px] text-slate-500">&mdash;</span>');
+  setSvgIcon(getEl('hud-lhand-icon'), lItem ? lItem.svg : '<span class="text-[10px] text-slate-500">&mdash;</span>');
   setText(getEl('hud-lhand-name'), lItem ? `${lItem.name}${lSlot.count > 1 ? ' x' + lSlot.count : ''}` : 'EMPTY');
 
   const ammoCard = getEl('ammo-hud-card');
@@ -408,6 +452,7 @@ export function updateHUD(force) {
   } else {
     updateHotbar();
   }
+  _hudForce = false;
 }
 
 function getOwnedWeaponsList() {
@@ -1012,11 +1057,10 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       const mapH = (MAP_WORLD.maxZ - MAP_WORLD.minZ) * scale;
       ctx.drawImage(satelliteMapCanvas, MAP_WORLD.minX * scale, MAP_WORLD.minZ * scale, mapW, mapH);
     } else {
-      for (let i = 0; i < mapShapes.length; i++) {
-        const s = mapShapes[i];
-        ctx.fillStyle = s.color;
-        ctx.fillRect((s.x - s.w / 2) * scale, (s.z - s.d / 2) * scale, s.w * scale, s.d * scale);
-      }
+      const shapes = getStaticShapesCanvas();
+      const mapW = (MAP_WORLD.maxX - MAP_WORLD.minX) * scale;
+      const mapH = (MAP_WORLD.maxZ - MAP_WORLD.minZ) * scale;
+      ctx.drawImage(shapes, MAP_WORLD.minX * scale, MAP_WORLD.minZ * scale, mapW, mapH);
     }
 
     for (let i = 0; i < vehicles.length; i++) {
@@ -1114,11 +1158,10 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       const mapH = (MAP_WORLD.maxZ - MAP_WORLD.minZ) * scale;
       ctx.drawImage(satelliteMapCanvas, toCanvasX(MAP_WORLD.minX), toCanvasY(MAP_WORLD.minZ), mapW, mapH);
     } else {
-      for (let i = 0; i < mapShapes.length; i++) {
-        const s = mapShapes[i];
-        ctx.fillStyle = s.color;
-        ctx.fillRect(toCanvasX(s.x - s.w / 2), toCanvasY(s.z - s.d / 2), s.w * scale, s.d * scale);
-      }
+      const shapes = getStaticShapesCanvas();
+      const mapW = (MAP_WORLD.maxX - MAP_WORLD.minX) * scale;
+      const mapH = (MAP_WORLD.maxZ - MAP_WORLD.minZ) * scale;
+      ctx.drawImage(shapes, toCanvasX(MAP_WORLD.minX), toCanvasY(MAP_WORLD.minZ), mapW, mapH);
     }
 
     for (let i = 0; i < vehicles.length; i++) {
@@ -1770,8 +1813,17 @@ export function buildAuraUI() {
   hud.appendChild(tip);
 }
 
+let _miniLastT = 0;
 export function renderMapCanvas(cv, center) {
   if (!cv) return;
+  if (center) {
+    const now = performance.now();
+    // Throttle the live minimap to ~12 Hz; the full map (center=false) still
+    // renders immediately on open.
+    if (cv.__miniReady && now - _miniLastT < 83) return;
+    _miniLastT = now;
+    cv.__miniReady = true;
+  }
   renderMapCanvasBase(cv, center);
   const ctx = cv.getContext('2d');
   const full = center ? null : getFullMapTransform(cv.width, cv.height);

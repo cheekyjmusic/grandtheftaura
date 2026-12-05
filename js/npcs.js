@@ -1334,7 +1334,10 @@ export function updatePickpocket(dt) {
     }
   }
   if (best !== pp.npc) { pp.npc = best; pp.prog = 0; pp.aware = 0; }
-  if (!best) { pp.el.style.display = 'none'; return; }
+  if (!best) {
+    if (pp._disp !== 'none') { pp._disp = 'none'; pp.el.style.display = 'none'; }
+    return;
+  }
   const n = best;
   const tx = player.x - n.x, tz = player.z - n.z;
   const L = Math.hypot(tx, tz) || 1;
@@ -1396,11 +1399,14 @@ export function updatePickpocket(dt) {
     pp.prog = Math.max(0, pp.prog - dt * 1.5);
     pp.aware = Math.max(0, pp.aware - dt * 0.6);
   }
-  pp.el.style.display = 'block';
+  if (pp._disp !== 'block') { pp._disp = 'block'; pp.el.style.display = 'block'; }
   const tag = n.asleep ? 'SLEEPING' : facing > 0.25 ? 'FACING YOU!' : 'BACK TURNED';
-  pp.labelEl.textContent = `HOLD [G] · PICKPOCKET ${n.name} (${n.age}) · ${tag}`;
-  pp.progEl.style.width = `${Math.min(100, pp.prog * 100)}%`;
-  pp.awareEl.style.width = `${Math.min(100, pp.aware * 100)}%`;
+  const label = `HOLD [G] · PICKPOCKET ${n.name} (${n.age}) · ${tag}`;
+  if (pp._label !== label) { pp._label = label; pp.labelEl.textContent = label; }
+  const progPct = Math.round(Math.min(100, pp.prog * 100));
+  if (pp._progPct !== progPct) { pp._progPct = progPct; pp.progEl.style.width = `${progPct}%`; }
+  const awarePct = Math.round(Math.min(100, pp.aware * 100));
+  if (pp._awarePct !== awarePct) { pp._awarePct = awarePct; pp.awareEl.style.width = `${awarePct}%`; }
 }
 
 export function damageNpc(n, a, y) {
