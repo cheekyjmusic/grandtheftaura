@@ -935,12 +935,14 @@
                 if (loadingStatus) loadingStatus.textContent = status;
             });
 
-            // Fallback: if game-ready doesn't fire within 15 seconds, show menu anyway
+            // Fallback: if game-ready doesn't fire within 60 seconds, reveal the menu shell
+            // but keep it in its loading state (buttons stay disabled, is-loading stays on)
+            // until the game-ready event fires.
             const fallbackTimer = setTimeout(function() {
                 if (startMenu && startMenu.classList.contains('is-loading')) {
-                    revealMenu(false);
+                    startMenu.style.display = 'flex';
                 }
-            }, 15000);
+            }, 60000);
 
             // Listen for game ready signal from main.js
             window.addEventListener('game-ready', function() {

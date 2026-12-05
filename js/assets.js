@@ -227,9 +227,6 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
           return;
         }
         applyTextureImage(tex, bitmap);
-        if (stage < 3 && !tex.userData.disposed) {
-          upgradeQueue.push({ tex, blob, stage: stage + 1 });
-        }
       })
       .catch(() => {
         if (tex.userData.disposed) return;
@@ -241,9 +238,6 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
               return;
             }
             applyTextureImage(tex, bitmap);
-            if (stage < 3 && !tex.userData.disposed) {
-              upgradeQueue.push({ tex, blob, stage: stage + 1 });
-            }
           })
           .catch(() => {
             if (tex.userData.disposed) return;

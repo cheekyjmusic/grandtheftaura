@@ -394,15 +394,15 @@ export const SCATTERS = [
     filter: { avoid: 'jungleClear' } },
 
   { id: 'sc/mtn_pines', prefab: 'prop_pine', tall: true, bounds: [-188, -1005, 416, -590],
-    count: 4000, tries: 46000, s: [0.8, 2.1], yScale: [0.9, 1.5],
+    count: 4000, tries: 9000, s: [0.8, 2.1], yScale: [0.9, 1.5],
     filter: { hMin: 4, hMax: 112, slopeMax: 0.58, groveMin: 0.36,
       avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
   { id: 'sc/mtn_snow', prefab: 'prop_pine', tall: true, snow: true, bounds: [-188, -1005, 416, -590],
-    count: 700, tries: 46000, s: [0.7, 1.6], yScale: [0.9, 1.3],
+    count: 700, tries: 9000, s: [0.7, 1.6], yScale: [0.9, 1.3],
     filter: { hMin: 108, hMax: 168, slopeMax: 0.52, groveMin: 0.40,
       avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
   { id: 'sc/mtn_rocks', prefab: 'prop_boulder', bounds: [-188, -1005, 416, -590],
-    count: 420, tries: 46000, s: [0.6, 2.8], yScale: [0.7, 0.7],
+    count: 420, tries: 9000, s: [0.6, 2.8], yScale: [0.7, 0.7],
     filter: { slopeMin: 0.3, avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
 
     { id: 'sc/hills_trees', prefab: 'prop_tree', bounds: [-554, -165, -216, 165],

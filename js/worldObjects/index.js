@@ -1209,6 +1209,63 @@ export function expandScatters(specs = []) {
   return rows;
 }
 
+export async function expandScattersAsync(specs = [], onChunk) {
+  const rows = [];
+  let attempts = 0;
+  for (const spec of specs) {
+    const rng = rngFor(spec.id);
+    const [x0, z0, x1, z1] = spec.bounds;
+    const f = spec.filter || {};
+    const [sMin, sMax] = spec.s || [1, 1];
+    const [yMin, yMax] = spec.yScale || [1, 1];
+    const heightAt = spec.y === 'hillsH' ? hillsH : terrainH;
+    const everyKeys = spec.every
+      ? Object.keys(spec.every).map(Number).sort((a, b) => a - b)
+      : null;
+    let placed = 0;
+
+    for (let i = 0; i < (spec.tries || spec.count * 8) && placed < spec.count; i++) {
+      if ((++attempts) % 250 === 0 && typeof onChunk === 'function') await onChunk();
+      const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
+      const h = heightAt(x, z);
+      if (f.hMin !== undefined && h < f.hMin) continue;
+      if (f.hMax !== undefined && h > f.hMax) continue;
+      const slope = Math.abs(heightAt(x + 3, z) - heightAt(x - 3, z)) / 6;
+      if (f.slopeMax !== undefined && slope > f.slopeMax) continue;
+      if (f.slopeMin !== undefined && slope < f.slopeMin) continue;
+      if (f.groveMin !== undefined &&
+          fbm(x * (f.groveFreq || 0.05), z * (f.groveFreq || 0.05), 2) < f.groveMin) continue;
+      if (!avoidClear(x, z, spec, spec.pad || 0)) continue;
+
+      const s = sMin + rng() * (sMax - sMin);
+      const sy = yMin + rng() * (yMax - yMin);
+      const y = (spec.y === 'terrain' || spec.y === 'hillsH' || spec.y === undefined) ? h : spec.y;
+
+      let prefab = spec.prefab;
+      if (everyKeys) {
+        for (const k of everyKeys) { if (i % k === 0) { prefab = spec.every[k]; break; } }
+      }
+
+      const row = {
+        id: `${spec.id}/${placed}`, prefab, at: [x, z], y, s, sy,
+        ry: rng() * Math.PI * 2, validate: false, selectable: false
+      };
+      if (spec.snow !== undefined) row.snow = spec.snow === 'random' ? rng() > 0.5 : spec.snow;
+      if (spec.variant) row.variant = Array.isArray(spec.variant) ? pickFrom(rng, spec.variant) : spec.variant;
+      if (spec.mat) row.mat = spec.mat;
+      if (spec.tall) row.tall = true;
+      if (spec.baseY !== undefined) row.baseY = spec.baseY;
+      if (spec.solid === false) row.solid = false;
+      if (spec.aspect) { row.w = s; row.d = s * spec.aspect; row.y = undefined; }
+      rows.push(row);
+
+      if (spec.keepout) addKeepout(x, z, spec.keepout === 'r' ? s : spec.keepout, spec.id);
+      placed++;
+    }
+  }
+  return rows;
+}
+
 // =============================================================================
 // 8 — DISTRICT EXPANSION  (blocks, pads, surfaces, detail rules -> rows)
 // =============================================================================
