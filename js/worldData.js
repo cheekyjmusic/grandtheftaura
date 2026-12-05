@@ -426,10 +426,16 @@ const SV_BLOCK_ZS = [-528, -480, -432, -384, -336, -288, -240, -192, -144, -96, 
 const SV_SPECIAL = new Set([
   '0,0', '0,-96', '-48,-48', '48,48', '0,-48', '48,-48', '0,48', '-48,48',
   '-48,-96', '48,-96', '-96,-96', '96,-96',
-  '0,-144', '-48,-144', '48,-144', '-96,-144', '96,-144'
+  '0,-144', '-48,-144', '48,-144', '-96,-144', '96,-144',
+  '96,48', '-48,-192'
 ]);
-const SV_WALLS = [0xfef3c7, 0xdbeafe, 0xdcfce7, 0xfce7f3, 0xffedd5, 0xe0e7ff];
-const SV_ROOFS = [0x9a3412, 0x1e40af, 0x166534, 0x831843, 0xc2410c, 0x3730a3];
+// Neighborhood palettes (city-planner zoning): warm townhomes near the civic core,
+// cool midtown tones through the middle blocks, and green suburban shades to the north.
+const SV_NEIGHBORHOODS = [
+  { until: 2, walls: [0xfef3c7, 0xffedd5, 0xfce7f3, 0xfed7aa], roofs: [0x9a3412, 0xc2410c, 0x831843, 0x7c2d12] },
+  { until: 5, walls: [0xdbeafe, 0xe0e7ff, 0xdcfce7, 0xcffafe], roofs: [0x1e40af, 0x3730a3, 0x1e3a8a, 0x0f766e] },
+  { until: 99, walls: [0xdcfce7, 0xf0fdf4, 0xfef9c3, 0xe0f2fe], roofs: [0x166534, 0x15803d, 0x854d0e, 0x3f6212] }
+];
 
 const tw = (id, at, w, d, h, style, glass, frame, name, o = {}) => {
   const lobbyH = 4.6;
@@ -552,13 +558,41 @@ export const PLACEMENTS = [
       [3.2, 2.2, 6.4, 47.4, 3.58, 47, 0xd97706],
       [3.2, 2.3, 6.4, 37.5, 1.33, 45, 0x0d9488]],
     catwalk: { w: 5.2, d: 1.8, at: [40.8, 45], y: 2.48 } },
+
+  // Gas station on the southeast gateway corner (block 96,48), pumps facing the
+  // east-west collector road — a deliberate commercial anchor at the city entrance.
+  { id: 'sv/gas_station', prefab: 'gas_station', at: [96, 48], yaw: 0,
+    name: 'SUNNYVALE FUEL', martColor: 0xf5f0e1, roofColor: 0x166534,
+    canopyColor: 0x16a34a, pumps: 2 },
+
+  // Neighborhood pocket park (block -48,-192) with crossing paths, benches, and a
+  // ring of shade trees — green space zoned into the northern residential grid.
+  { id: 'sv/park_lawn', prefab: 'slab', at: [-48, -192], w: 40, d: 40, y: 0.21, h: 0.06,
+    surface: 'grass', color: 0x5a9a4e, repeat: [12, 12], roughness: 0.94, solid: false, reserve: false },
+  { id: 'sv/park_path_ns', prefab: 'slab', at: [-48, -192], w: 4.2, d: 40, y: 0.24, h: 0.04,
+    mat: { hex: 0xa8a29e, texType: 'cobblestone', repeatX: 2, repeatY: 12, roughness: 0.78 },
+    solid: false, reserve: false },
+  { id: 'sv/park_path_ew', prefab: 'slab', at: [-48, -192], w: 40, d: 4.2, y: 0.24, h: 0.04,
+    mat: { hex: 0xa8a29e, texType: 'cobblestone', repeatX: 2, repeatY: 12, roughness: 0.78 },
+    solid: false, reserve: false },
+  { id: 'sv/park_bench_1', prefab: 'prop_bench', at: [-53, -187], ry: PI },
+  { id: 'sv/park_bench_2', prefab: 'prop_bench', at: [-43, -197], ry: 0 },
+  ...[[-60, -204], [-36, -204], [-60, -180], [-36, -180]].map(([x, z], i) => ({
+    id: `sv/park_tree_${i + 1}`, prefab: 'prop_tree', at: [x, z], s: 1.0 })),
+
   ...SV_BLOCK_XS.flatMap((bx, xi) =>
     SV_BLOCK_ZS.map((bz, zi) => ({ bx, bz, xi, zi }))
       .filter(({ bx, bz }) => !SV_SPECIAL.has(`${bx},${bz}`))
-      .map(({ bx, bz, xi, zi }) => sub(
-        `sv/house_${bx < 0 ? 'w' : bx > 0 ? 'e' : 'c'}${Math.abs(bx)}_${bz}`,
-        [bx, bz], SV_WALLS[(xi + zi) % SV_WALLS.length],
-        SV_ROOFS[(xi * 2 + zi) % SV_ROOFS.length], ((xi + zi) % 4) * (PI / 2)))),
+      .map(({ bx, bz, xi, zi }) => {
+        // Zoned palette by neighborhood band (south townhomes -> midtown -> north suburb).
+        const hood = SV_NEIGHBORHOODS.find((n) => zi <= n.until) || SV_NEIGHBORHOODS[SV_NEIGHBORHOODS.length - 1];
+        // Houses front the central north-south corridor: west blocks face east, east blocks face west.
+        const ry = bx < 0 ? PI / 2 : bx > 0 ? -PI / 2 : (zi % 2 ? PI : 0);
+        return sub(
+          `sv/house_${bx < 0 ? 'w' : bx > 0 ? 'e' : 'c'}${Math.abs(bx)}_${bz}`,
+          [bx, bz], hood.walls[(xi + zi) % hood.walls.length],
+          hood.roofs[(xi * 2 + zi) % hood.roofs.length], ry);
+      })),
   { id: 'sv/fence', prefab: 'prop_fence', at: [7.5, 43.5], y: 0.18, w: 8.5, h: 1.15 },
   { id: 'sv/shelter_1', prefab: 'prop_shelter', at: [-16.2, -6.5], ry: PI / 2 },
   { id: 'sv/shelter_2', prefab: 'prop_shelter', at: [16.2, 6.5], ry: -PI / 2 },
