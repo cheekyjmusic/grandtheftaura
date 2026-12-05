@@ -370,17 +370,7 @@ export function initGrass() {
           if (wx < cMinX || wx >= cMaxX || wz < cMinZ || wz >= cMaxZ) continue;
 
           if (count >= MAX_INSTANCES_PER_CHUNK) break;
-          if (count >= MAX_INSTANCES_PER_CHUNK) break;
           if (!sampleForestGrassPoint(wx, wz, _sampleOut)) continue;
-
-          if (performance.now() - buildStarted >= ASYNC_BUILD_BUDGET_MS) {
-            if (onProgress && performance.now() - lastProgress > 100) {
-              await onProgress(Math.min(cz * chunksX + cx, chunksX * chunksZ), chunksX * chunksZ);
-              lastProgress = performance.now();
-            }
-            await new Promise((r) => requestAnimationFrame(r));
-            buildStarted = performance.now();
-          }
 
           const rSize = hash2D(gx, gz, 3);
           const seed = hash2D(gx, gz, 4);
@@ -430,7 +420,7 @@ export function initGrass() {
       if (count === 0) continue;
 
       const chunkGeo = baseGeo.clone();
-      chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.subarray(0, count), 1));
+      chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.slice(0, count), 1));
 
       const pad = 1.6;
       const maxGrassHeight = 1.5;
@@ -567,7 +557,7 @@ export async function initGrassAsync({ onProgress = null } = {}) {
       if (count === 0) continue;
 
       const chunkGeo = baseGeo.clone();
-      chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.subarray(0, count), 1));
+      chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.slice(0, count), 1));
 
       const pad = 1.6;
       const maxGrassHeight = 1.5;
