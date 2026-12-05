@@ -1192,7 +1192,7 @@ export function expandScatters(specs = []) {
 
       let prefab = spec.prefab;
       if (everyKeys) {
-        for (const k of everyKeys) { if (i % k === 0) { prefab = spec.every[k]; break; } }
+        for (const k of everyKeys) { if ((placed + 1) % k === 0) { prefab = spec.every[k]; break; } }
       }
 
       const row = {
