@@ -155,7 +155,7 @@ export function installRenderFade() {
   // key. Our wrapper has identical source for every material, so key on the user's hook instead.
   proto.customProgramCacheKey = function rdKey() {
     const u = Object.prototype.hasOwnProperty.call(this, '_rdUser') ? this._rdUser : null;
-    return (u ? u.toString() : baseKey.call({ onBeforeCompile: baseHook })) + '|rdf';
+    return (u ? u.toString() : baseKey.call({ onBeforeCompile: baseHook })) + '|rdf|renderDistance';
   };
 }
 

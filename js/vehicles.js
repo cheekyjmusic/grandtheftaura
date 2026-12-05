@@ -68,6 +68,40 @@ const FLAME_TEXTURE_PATH = 'assets/textures/flame.png';
 let vehicleUid = 0;
 const carCollisionCooldowns = new Map();
 
+const paintMaterialCache = new Map();
+const PAINT_VARIANT_DEFAULT = 'default';
+
+function paintVariantKey(parts = {}) {
+  if (parts.variant !== undefined) return String(parts.variant);
+  if (parts.isSupercar) return 'supercar';
+  if (parts.isCoupe !== undefined) return `coupe_${parts.isCoupe ? 1 : 0}`;
+  return PAINT_VARIANT_DEFAULT;
+}
+
+function paintMaterialSet(bodyHex, accentHex, variant = PAINT_VARIANT_DEFAULT) {
+  const key = `${bodyHex}|${accentHex}|${variant}`;
+  let set = paintMaterialCache.get(key);
+  if (set) return set;
+  set = {
+    body: new THREE.MeshPhysicalMaterial({
+      color: bodyHex,
+      metalness: 0.78,
+      roughness: 0.26,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.08
+    }),
+    accent: new THREE.MeshStandardMaterial({
+      color: accentHex,
+      metalness: 0.55,
+      roughness: 0.42
+    })
+  };
+  set.body.userData.shared = true;
+  set.accent.userData.shared = true;
+  paintMaterialCache.set(key, set);
+  return set;
+}
+
 let _flameTexture = null;
 let _flameMaterial = null;
 let _flamePlaneGeo = null;
@@ -542,6 +576,7 @@ export function igniteVehicle(v, shortFuse = false) {
   if (!v || v.destroyed) return;
   if (v.water && v.water.active) return;
   if (!v.onFire) {
+    if (!v.fireGroup) buildVehicleFireGroup(v);
     v.onFire = true;
     v.fireTimer = shortFuse ? 0.55 : FIRE_FUSE_SECONDS;
     if (v.fireGroup) v.fireGroup.visible = true;
@@ -1034,7 +1069,6 @@ function createVehicleRecord(cfg, parts, spawnY) {
   carObj.maxHp = maxHp;
   carObj.hp = maxHp;
 
-  buildVehicleFireGroup(carObj);
   parts.root.userData.vehicleUid = carObj.uid;
   vehicles.push(carObj);
   return carObj;

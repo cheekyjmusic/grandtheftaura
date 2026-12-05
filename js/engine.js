@@ -1431,7 +1431,17 @@ export function regHigh(obj) {
 
 const tierTexCache = new Map();
 
+const TIER_REPEAT_STEPS = [1, 2, 4, 8, 16, 32, 64];
+function quantizeRepeat(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  for (const step of TIER_REPEAT_STEPS) if (n <= step) return step;
+  return TIER_REPEAT_STEPS[TIER_REPEAT_STEPS.length - 1];
+}
+
 function tierTexture(texType, repeatX, repeatY, anisotropy) {
+  repeatX = quantizeRepeat(repeatX);
+  repeatY = quantizeRepeat(repeatY);
   const key = texType + '|' + repeatX + '|' + repeatY;
   let tex = tierTexCache.get(key);
   if (!tex) {
