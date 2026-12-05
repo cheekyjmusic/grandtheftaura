@@ -1164,7 +1164,7 @@ export function expandScatters(specs = []) {
     const [yMin, yMax] = spec.yScale || [1, 1];
     const heightAt = spec.y === 'hillsH' ? hillsH : terrainH;
     const everyKeys = spec.every
-      ? Object.keys(spec.every).map(Number).sort((a, b) => a - b)
+      ? Object.keys(spec.every).map(Number).sort((a, b) => b - a)
       : null;
     let placed = 0;
 
@@ -1173,7 +1173,13 @@ export function expandScatters(specs = []) {
       const h = heightAt(x, z);
       if (f.hMin !== undefined && h < f.hMin) continue;
       if (f.hMax !== undefined && h > f.hMax) continue;
-      const slope = Math.abs(heightAt(x + 3, z) - heightAt(x - 3, z)) / 6;
+      const slopeX = Math.abs(heightAt(x + 3, z) - heightAt(x - 3, z)) / 6;
+      if (f.slopeMax !== undefined && slopeX > f.slopeMax) continue;
+      let slope = slopeX;
+      if (f.slopeMax !== undefined || f.slopeMin !== undefined) {
+        const slopeZ = Math.abs(heightAt(x, z + 3) - heightAt(x, z - 3)) / 6;
+        slope = Math.hypot(slopeX, slopeZ);
+      }
       if (f.slopeMax !== undefined && slope > f.slopeMax) continue;
       if (f.slopeMin !== undefined && slope < f.slopeMin) continue;
       if (f.groveMin !== undefined &&
