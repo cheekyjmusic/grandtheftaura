@@ -966,18 +966,21 @@ export function updateNPCs(dt, elapsed) {
     }
 
     if (npc.punchTimer > 0) {
-      const pProg = 1 - npc.punchTimer / 0.34;
-      const swingArc = Math.sin(pProg * Math.PI);
+      // Delta from the current (rest + walk) pose so the punch overrides the
+      // walk swing and blends back to it as k -> 0. Negative X = forward on
+      // these shoulder pivots (see the driving pose), so subtract to punch out.
+      const pProg = Math.min(1, Math.max(0, 1 - npc.punchTimer / 0.34));
+      const k = Math.sin(pProg * Math.PI);
       if (npc.punchSide === 0) {
-        u.armR.rotation.x = -1.45 * swingArc;
-        u.armR.rotation.z = -0.65 * swingArc;
-        if (u.elbowR) u.elbowR.rotation.x = -0.55 * swingArc;
-        u.torso.rotation.y = 0.42 * swingArc;
+        u.armR.rotation.x -= 1.5 * k;
+        u.armR.rotation.z -= 0.35 * k;
+        if (u.elbowR) u.elbowR.rotation.x -= 0.55 * k;
+        u.torso.rotation.y += 0.32 * k;
       } else {
-        u.armL.rotation.x = -1.45 * swingArc;
-        u.armL.rotation.z = 0.65 * swingArc;
-        if (u.elbowL) u.elbowL.rotation.x = -0.55 * swingArc;
-        u.torso.rotation.y = -0.42 * swingArc;
+        u.armL.rotation.x -= 1.5 * k;
+        u.armL.rotation.z += 0.35 * k;
+        if (u.elbowL) u.elbowL.rotation.x -= 0.55 * k;
+        u.torso.rotation.y -= 0.32 * k;
       }
     }
 

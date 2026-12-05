@@ -1137,10 +1137,12 @@ function guestNpcFrame(dt, elapsed) {
     u.armL.rotation.x = -sw * 0.75; u.armR.rotation.x = sw * 0.75;
     u.armL.rotation.z = 0; u.armR.rotation.z = 0; u.torso.rotation.y = 0;
     if ((n.punchTimer || 0) > 0) {
-      const pProg = 1 - n.punchTimer / 0.34;
-      const arc = Math.sin(pProg * Math.PI);
-      if (n.punchSide === 0) { u.armR.rotation.x = -1.45 * arc; u.armR.rotation.z = -0.65 * arc; u.torso.rotation.y = 0.42 * arc; }
-      else { u.armL.rotation.x = -1.45 * arc; u.armL.rotation.z = 0.65 * arc; u.torso.rotation.y = -0.42 * arc; }
+      // Same corrected punch as npcs.js: delta from the post-walk pose, negative
+      // X = forward, blends back to walk as k -> 0.
+      const pProg = Math.min(1, Math.max(0, 1 - n.punchTimer / 0.34));
+      const k = Math.sin(pProg * Math.PI);
+      if (n.punchSide === 0) { u.armR.rotation.x -= 1.5 * k; u.armR.rotation.z -= 0.35 * k; u.torso.rotation.y += 0.32 * k; }
+      else { u.armL.rotation.x -= 1.5 * k; u.armL.rotation.z += 0.35 * k; u.torso.rotation.y -= 0.32 * k; }
     }
     n.mesh.position.set(n.x, 0.18, n.z);
     n.mesh.rotation.y = n.yaw;
