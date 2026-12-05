@@ -106,6 +106,43 @@ export function sampleTerrainCached(x, z) {
 
 export function clearTerrainHeightCache() { heightTileCache.clear(); }
 
+// ============================================================================
+// AUTHORITATIVE BUILD-TIME GROUND SAMPLER FOR PROP/SCATTER PLACEMENT
+// ----------------------------------------------------------------------------
+// Runtime terrainH() is a coarse bilinear cache; the GPU draws the sculpted
+// triangle mesh. Placing props against the cache floats/sinks them. This sampler
+// is the ONE source of truth at build time: it raycasts straight down against
+// the already-built sculptable terrain meshes (build-time only, cost is fine),
+// restricted to the mesh whose authored bounds contain (x,z). Highest hit wins
+// so ground patches layered over a heightfield resolve to the visible surface.
+// Falls back to the exact terrainHRaw() (what the mesh vertices use) when no
+// mesh is present yet. A small sink epsilon keeps roots from floating on
+// convex slopes.
+// ============================================================================
+const PROP_SINK_EPS = 0.08;
+const _propRay = new THREE.Raycaster();
+const _propRayDir = new THREE.Vector3(0, -1, 0);
+const _propRayOrigin = new THREE.Vector3();
+
+export function groundYForProp(x, z) {
+  let best = null;
+  for (let i = 0; i < sculptableTerrainMeshes.length; i++) {
+    const mesh = sculptableTerrainMeshes[i];
+    const tb = mesh.userData.terrainBounds;
+    if (tb && (x < tb.minX || x > tb.maxX || z < tb.minZ || z > tb.maxZ)) continue;
+    mesh.updateWorldMatrix(true, false);
+    _propRayOrigin.set(x, 10000, z);
+    _propRay.set(_propRayOrigin, _propRayDir);
+    const hits = _propRay.intersectObject(mesh, false);
+    if (hits.length) {
+      const y = hits[0].point.y;
+      if (best === null || y > best) best = y;
+    }
+  }
+  if (best !== null) return best - PROP_SINK_EPS;
+  return terrainHRaw(x, z) - PROP_SINK_EPS;
+}
+
 export const frostCreekX = (z) =>
   -420 + Math.sin(z * 0.05) * 30 + Math.sin(z * 0.017 + 1.3) * 18;
 
