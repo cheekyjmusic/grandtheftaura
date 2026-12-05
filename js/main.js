@@ -366,6 +366,7 @@ async function boot() {
   });
   await initGrassAsync({ onProgress: (done, total) => updateLoadingProgress(62 + Math.round((done / total) * 10), 'Planting foliage') });
   await updateLoadingProgress(72, 'Sunnyvale built');
+  await updateLoadingProgress(73, 'Building festival');
   buildGuatemalanFestival();
   await updateLoadingProgress(74, 'Setting up festival');
   await buildCityTrafficAsync({ onProgress: (done, total) => updateLoadingProgress(74 + Math.round((done / total) * 7), 'Spawning city traffic') });
@@ -373,6 +374,7 @@ async function boot() {
   await updateLoadingProgress(82, 'Preparing aircraft');
   buildSewerRats();
   prewarmWildlife();
+  await updateLoadingProgress(83, 'Warming up game systems');
   await updateLoadingProgress(84, 'Preparing game systems');
   syncEquippedMeshes();
   initUI();
@@ -381,7 +383,6 @@ async function boot() {
   initInput();
   updateHUD();
 
-  configureRendererAndLighting();
   stabilizeUtilityLights();
   initTimeCycle({ startHour: 15.5, dayDurationSeconds: 960 });
   window.setTimeOfDay = setTimeOfDay;
