@@ -703,8 +703,18 @@ export function terrainBaseH(x, z) {
   return cv > 0.01 ? Math.max(.3, hh - cv) : hh;
 }
 
-export function terrainH(x, z) {
+/** Exact (uncached) terrain height — mesh generation & exact-placement callers. */
+export function terrainHRaw(x, z) {
   return terrainBaseH(x, z) + terrainHeightOffset(x, z);
+}
+
+/**
+ * Runtime terrain height. Routes through the worldTerrain tile cache once that
+ * module is loaded (physics/AI/grass hot path); falls back to the exact value
+ * during early boot before the cache hook is registered.
+ */
+export function terrainH(x, z) {
+  return hooks.sampleTerrainCached ? hooks.sampleTerrainCached(x, z) : terrainHRaw(x, z);
 }
 
 export const SCX = 20, SCZ = -30, SFY = -9;
@@ -787,6 +797,7 @@ export function resetWorldState() {
 
   _seed = 1337;
 
+  if (hooks.clearTerrainHeightCache) hooks.clearTerrainHeightCache();
   resetWorldBounds();
 }
 

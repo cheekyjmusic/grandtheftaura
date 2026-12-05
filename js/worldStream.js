@@ -298,6 +298,9 @@ function activate(c) {
 
 function deactivate(c, destroy = false) {
   if (!c.active && !destroy) return;
+  // Streaming unloads always pass destroy=false (visibility-only cull): geometry
+  // stays resident. Only teardown paths (unregister/reset) pass destroy=true and
+  // truly dispose, so normal back-and-forth streaming never re-uploads buffers.
   if (c.mode === 'lod' || c.mode === 'inverse') {
     if (c.group) { parkLights(c); c.group.visible = false; }
     if (c.legacyRef) c.legacyRef.active = false;
@@ -347,6 +350,8 @@ export function updateWorldStream() {
     const d2 = dist2(px, pz, c.x, c.z);
     if (wantsActive(c, d2)) continue;
     if (unloaded >= opts.unloadPerFrame && d2 < c.off * c.off * 4) continue;
+    // destroy=false keeps c.group (and its compiled geometry) cached, so crossing
+    // the boundary back re-activates instantly with NO GPU buffer re-upload.
     deactivate(c);
     unloaded++;
   }

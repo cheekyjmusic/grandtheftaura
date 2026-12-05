@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { levelData, terrainHeightOffset } from './levelData.js';
 import {
   AHC, I88, ahRz, fbm, hooks, mapShapes, riverX, roadC, sstep,
-  hillsH, terrainBaseH, terrainH, waterZones
+  hillsH, terrainBaseH, terrainH, terrainHRaw, waterZones
 } from './state.js';
 import { makeMat, worldRoot } from './engine.js';
 import {
@@ -15,6 +15,96 @@ import {
 import { spawnParticles } from './items.js';
 import { barkMaterial } from './worldObjects/foliage.js';
 import { weatherUniforms } from './weather.js';
+
+// ============================================================================
+// Terrain height sampling cache (lazy, per-region tiles)
+// ----------------------------------------------------------------------------
+// terrainH() sits on the physics/AI hot path (support floors, horizontal
+// collisions, animal footing, grass). The underlying fbm/ridge noise is costly,
+// so all RUNTIME queries route through this tile cache while mesh generation
+// and exact-height callers use terrainHRaw(). Tiles fill on first touch and are
+// never invalidated (terrain is static); the cache is only cleared on rebuild.
+// Near-flat city plates use a coarse 4 m grid; slope-heavy biomes use 1 m so
+// bilinear interpolation never sinks feet on steep ground.
+// ============================================================================
+
+const TILE_SIZE = 64;            // metres covered by one cached tile
+const TILE_STEEP_CELLS = 64;     // 1 m grid — slope-heavy terrain (foot safety)
+const TILE_STD_CELLS = 32;       // 2 m grid — default
+const TILE_FLAT_CELLS = 16;      // 4 m grid — near-flat city plates
+const TILE_CACHE_MAX = 512;      // LRU cap so memory stays bounded
+const TILE_KEY_BIAS = 32768;
+
+const heightTileCache = new Map();   // key -> tile ; insertion order == LRU order
+
+function tileKey(tx, tz) {
+  return (tx + TILE_KEY_BIAS) * 65536 + (tz + TILE_KEY_BIAS);
+}
+
+// Pick grid resolution from the tile centre: flat city plates vs. steep ground.
+function tileCellsAt(tx, tz) {
+  const cx = tx * TILE_SIZE + TILE_SIZE * 0.5;
+  const cz = tz * TILE_SIZE + TILE_SIZE * 0.5;
+  if (cx > -196 && cx < 248 && cz > -172 && cz < 108) return TILE_FLAT_CELLS;
+  const steep = (cx < -196 && cx > -600 && cz > -502 && cz < 172) ||
+                cz <= -172 ||
+                (cx >= -700 && cx <= -50 && cz >= 108 && cz <= 320);
+  return steep ? TILE_STEEP_CELLS : TILE_STD_CELLS;
+}
+
+function buildHeightTile(tx, tz) {
+  const cells = tileCellsAt(tx, tz);
+  const stride = cells + 1;
+  const step = TILE_SIZE / cells;
+  const originX = tx * TILE_SIZE;
+  const originZ = tz * TILE_SIZE;
+  const data = new Float32Array(stride * stride);
+  for (let j = 0; j <= cells; j++) {
+    const z = originZ + j * step;
+    const row = j * stride;
+    for (let i = 0; i <= cells; i++) {
+      data[row + i] = terrainHRaw(originX + i * step, z);
+    }
+  }
+  return { data, cells, stride, step, originX, originZ };
+}
+
+function getHeightTile(tx, tz) {
+  const key = tileKey(tx, tz);
+  const hit = heightTileCache.get(key);
+  if (hit !== undefined) {
+    // Refresh LRU position (delete + reinsert moves it to the newest end).
+    heightTileCache.delete(key);
+    heightTileCache.set(key, hit);
+    return hit;
+  }
+  const tile = buildHeightTile(tx, tz);
+  heightTileCache.set(key, tile);
+  if (heightTileCache.size > TILE_CACHE_MAX) {
+    heightTileCache.delete(heightTileCache.keys().next().value);
+  }
+  return tile;
+}
+
+/** Cached terrain height with bilinear interpolation. Runtime hot path. */
+export function sampleTerrainCached(x, z) {
+  const tile = getHeightTile(Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE));
+  let fx = (x - tile.originX) / tile.step;
+  let fz = (z - tile.originZ) / tile.step;
+  if (fx < 0) fx = 0; else if (fx > tile.cells) fx = tile.cells;
+  if (fz < 0) fz = 0; else if (fz > tile.cells) fz = tile.cells;
+  const i = Math.min(tile.cells - 1, fx | 0);
+  const j = Math.min(tile.cells - 1, fz | 0);
+  const u = fx - i, v = fz - j;
+  const s = tile.stride, d = tile.data;
+  const a = d[j * s + i], b = d[j * s + i + 1];
+  const c = d[(j + 1) * s + i], e = d[(j + 1) * s + i + 1];
+  const top = a + (b - a) * u;
+  const bot = c + (e - c) * u;
+  return top + (bot - top) * v;
+}
+
+export function clearTerrainHeightCache() { heightTileCache.clear(); }
 
 export const frostCreekX = (z) =>
   -420 + Math.sin(z * 0.05) * 30 + Math.sin(z * 0.017 + 1.3) * 18;
@@ -72,7 +162,7 @@ export function resolveRowXZ(row) {
 export function maxTerrainOver(x0, x1, z0, z1) {
   let m = -Infinity;
   for (const x of [x0, (x0 + x1) / 2, x1]) {
-    for (const z of [z0, (z0 + z1) / 2, z1]) m = Math.max(m, terrainH(x, z));
+    for (const z of [z0, (z0 + z1) / 2, z1]) m = Math.max(m, terrainHRaw(x, z));
   }
   return m;
 }
@@ -1525,7 +1615,7 @@ export function buildRiverSystem({
   const pts = [];
   for (let z = z0; z <= z1 + 0.001; z += step) {
     const cx = centerX(z);
-    pts.push({ x: cx, y: Math.max(terrainH(cx, z), 0.26) + lift, z, rapid: 0 });
+    pts.push({ x: cx, y: Math.max(terrainHRaw(cx, z), 0.26) + lift, z, rapid: 0 });
   }
   const sm = pts.map((p, i) =>
     (pts[Math.max(0, i - 1)].y + p.y * 2 + pts[Math.min(pts.length - 1, i + 1)].y) / 4);
@@ -1608,7 +1698,7 @@ export function buildRiverSystem({
       maxZ: zb,
       surfaceY: sy,
       bedY: sy - 0.6,
-      bedFn: (x, z) => terrainH(x, z),
+      bedFn: (x, z) => terrainHRaw(x, z),
       // Segment AABBs include the banks; `drop` lets getWaterBodyAt() tell channel from dry land.
       drop: Math.abs(surfAt(za) - surfAt(zb)),
       waveScale: waveScale * (1 + localRapid * 0.8),
@@ -1743,7 +1833,7 @@ export function buildBridgeApproaches(parent, cx, z, deckY, span, deckW, roadDY 
   const mat = makeMat(0x8a8f94, { texType: 'cobblestone', repeatX: 1, repeatY: 2, roughness: 0.9 });
   for (const s of [-1, 1]) {
     const toeX = cx + s * (span / 2 + run);
-    const gy = terrainH(toeX, z) + roadDY;
+    const gy = terrainHRaw(toeX, z) + roadDY;
     const rise = deckY - gy;
     makeBox(parent, run, 0.24, deckW, cx + s * (span / 2 + run / 2), (deckY + gy) / 2 - 0.12, z, mat,
       { recv: true, rz: -s * Math.atan2(rise, run) });
@@ -1776,7 +1866,7 @@ export function spawnRiverLog(parent, x, z, seed = null, floating = true) {
     parent.add(log);
     registerFloatingProp(log, x, z, 0.02, 0.5);
   } else {
-    const gy = terrainH(x, z);
+    const gy = terrainHRaw(x, z);
     log.position.set(x, gy + 0.24, z);
     parent.add(log);
     addSolidBox(x - 1.6, x + 1.6, gy, gy + 0.52, z - 0.32, z + 0.32, 'fallen_log', true);
@@ -1866,7 +1956,7 @@ export function scatterShorelineClutter({
       const offset = halfWidth + 0.5 + rng() * 2.4;
       const bx = cx + side * offset;
       const bz = z + (rng() - 0.5) * step * 0.6;
-      const gy = terrainH(bx, bz);
+      const gy = terrainHRaw(bx, bz);
       if (gy < -0.4 || gy > 4.5) continue;
 
       if (rng() < 0.6) {
@@ -1972,7 +2062,7 @@ export function registerTerrainPrefabs() {
       const m = /^river([+-]\d+(?:\.\d+)?)?$/.exec(deckY.trim());
       deckY = riverSurfaceAt(row.river, z) + (m && m[1] ? Number(m[1]) : 0.3);
     }
-    if (!Number.isFinite(deckY)) deckY = Math.max(terrainH(x, z), 0.26) + 0.5;
+    if (!Number.isFinite(deckY)) deckY = Math.max(terrainHRaw(x, z), 0.26) + 0.5;
     const span = row.span ?? 16, deckW = row.deckW ?? 4.4;
     const rec = buildRiverBridge(P(row), x, z, deckY, span, { stone: !!row.stone, deckW });
     if (row.approachRamps) buildBridgeApproaches(P(row), x, z, deckY, span, deckW);
@@ -2059,6 +2149,7 @@ export function resetTerrain() {
 
   sculptableTerrainMeshes.length = 0;
   sculptBoundsCache = null;
+  heightTileCache.clear();
   riverFlowMats.length = 0;
   riverById.clear();
   lastRiver = null;
@@ -2077,7 +2168,9 @@ export function disposeTerrain() {
 
 Object.assign(hooks, {
   refreshTerrainSculpt,
-  updateRiverFlow
+  updateRiverFlow,
+  sampleTerrainCached,
+  clearTerrainHeightCache
 });
 
 export default {
