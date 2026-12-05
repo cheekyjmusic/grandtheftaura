@@ -164,6 +164,26 @@ barrelMat.userData.shared = true;
 export const partGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16), partMats = {};
 partGeo.userData.shared = true;
 
+// Pooled particle system: one InstancedMesh, fixed cap, in-place attribute updates.
+const PARTICLE_CAP = 600;
+const particlePool = Array.from({ length: PARTICLE_CAP }, () => ({
+  life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, color: 0
+}));
+let particleCursor = 0;
+const particleMesh = new THREE.InstancedMesh(
+  partGeo,
+  new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  PARTICLE_CAP
+);
+particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+particleMesh.count = 0;
+particleMesh.frustumCulled = false;
+particleMesh.userData.persistentFX = true;
+particleMesh.userData.studioSelectable = false;
+worldRoot.add(particleMesh);
+const _particleDummy = new THREE.Object3D();
+const _particleColor = new THREE.Color();
+
 export function freeGeo(o) {
   if (!o) return;
   const seenGeo = new Set(), seenMat = new Set();
@@ -180,23 +200,40 @@ export function freeGeo(o) {
 }
 
 export function spawnParticles(x, y, z, colorHex, count = 10, speed = 5.5) {
-  const mat = partMats[colorHex] || (partMats[colorHex] = (() => {
-    const m = new THREE.MeshBasicMaterial({ color: colorHex });
-    m.userData.shared = true;
-    return m;
-  })());
   for (let i = 0; i < count; i++) {
-    const m = new THREE.Mesh(partGeo, mat);
-    m.position.set(x, y, z);
-    worldRoot.add(m);
-    particleBursts.push({
-      mesh: m,
-      vx: (Math.random() - 0.5) * speed,
-      vy: Math.random() * speed * 0.8 + 1.5,
-      vz: (Math.random() - 0.5) * speed,
-      life: 0.55 + Math.random() * 0.3
-    });
+    const p = particlePool[particleCursor];
+    particleCursor = (particleCursor + 1) % PARTICLE_CAP;
+    p.x = x; p.y = y; p.z = z;
+    p.vx = (Math.random() - 0.5) * speed;
+    p.vy = Math.random() * speed * 0.8 + 1.5;
+    p.vz = (Math.random() - 0.5) * speed;
+    p.life = 0.55 + Math.random() * 0.3;
+    p.color = colorHex;
   }
+}
+
+function updateParticlePool(dt) {
+  let n = 0;
+  for (let i = 0; i < PARTICLE_CAP; i++) {
+    const p = particlePool[i];
+    if (p.life <= 0) continue;
+    p.life -= dt;
+    if (p.life <= 0) continue;
+    p.vy -= 14 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.vz * dt;
+    _particleDummy.position.set(p.x, p.y, p.z);
+    _particleDummy.scale.setScalar(Math.max(0.01, p.life));
+    _particleDummy.updateMatrix();
+    particleMesh.setMatrixAt(n, _particleDummy.matrix);
+    _particleColor.setHex(p.color);
+    particleMesh.setColorAt(n, _particleColor);
+    n++;
+  }
+  particleMesh.count = n;
+  particleMesh.instanceMatrix.needsUpdate = true;
+  if (particleMesh.instanceColor) particleMesh.instanceColor.needsUpdate = true;
 }
 
 const _geoCache = new Map();
@@ -1223,6 +1260,7 @@ export function throwGrenade(cookTime = 0) {
 
 export function updateProjectileWieners(dt) {
   stepWeaponSystems(dt);
+  updateParticlePool(dt);
 
   const authority = !hooks.mpIsGuest();          
   const akDamage = RIGHT_WEAPONS.ak47.damage;

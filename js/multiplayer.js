@@ -5,7 +5,7 @@ import { levelData } from './levelData.js';
 import { sfx } from './audio.js';
 import { vehicles, enterVehicle } from './vehicles.js';
 import { buildPlayerRigMesh, syncEquippedMeshes } from './player.js';
-import { buildNpcMeshRaw, buildSleepZzzGroup, buildCopMesh, buildCopCarMesh, lootFor, damageNpcBase, hurtCop, killRat, clearWantedLevel, rats } from './npcs.js';
+import { buildNpcMeshRaw, buildSleepZzzGroup, buildCopMesh, buildCopCarMesh, lootFor, damageNpcBase, hurtCop, killRat, clearWantedLevel, rats, tracer } from './npcs.js';
 import { addLeftItemToBag, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
 import { knockOverLamppostBase } from './world.js';
 
@@ -1468,14 +1468,9 @@ function spawnShotVisual(origin, dir, weapon, hitDist) {
 
   activeTracers.push({ mesh: flashMesh, light: null, age: 0, ttl: 0.075, baseIntensity: 0 });
 
-  // Glowing bullet tracer line
-  const points = [start, end];
-  const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
-  const tracerColor = weapon === 'hotdog_shooter' ? 0xf97316 : 0xfde047;
-  const lineMat = new THREE.LineBasicMaterial({ color: tracerColor, transparent: true, opacity: 0.85 });
-  const line = new THREE.Line(lineGeo, lineMat);
-  scene.add(line);
-  activeTracers.push({ mesh: line, light: null, age: 0, ttl: 0.14, baseIntensity: 0 });
+  // Glowing bullet tracer line (routed through the shared pooled tracer — no
+  // per-shot BufferGeometry/Line allocation).
+  tracer(start.x, start.y, start.z, end.x, end.y, end.z);
 
   if (hitDist && hitDist > 0) {
     spawnParticles(end.x, end.y, end.z, 0xfbbf24, 6, 4.5);

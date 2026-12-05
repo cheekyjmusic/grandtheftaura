@@ -247,12 +247,23 @@ function wrapPi(a) {
   return x;
 }
 
+let _gearCacheLevel = null;
+const _gearCache = { car: null, bus: null };
+
 export function getGearCaps(v = null) {
   let veh = v;
   if (!veh && gameState.inCar && gameState.activeCarIndex >= 0) {
     veh = vehicles[gameState.activeCarIndex] || null;
   }
   const isBus = Boolean(veh && veh.isBus);
+  if (_gearCacheLevel === levelData) {
+    const cached = isBus ? _gearCache.bus : _gearCache.car;
+    if (cached) return cached;
+  } else {
+    _gearCacheLevel = levelData;
+    _gearCache.car = null;
+    _gearCache.bus = null;
+  }
   const out = (isBus ? BUS_GEAR_CAPS_MPH : GEAR_CAPS_MPH).slice();
   const src = isBus
     ? levelData?.params?.vehicles?.busGearCapsMph
@@ -265,6 +276,8 @@ export function getGearCaps(v = null) {
     }
   }
   for (let i = 3; i < out.length; i++) out[i] = Math.max(out[i], out[i - 1] + 1);
+  if (isBus) _gearCache.bus = out;
+  else _gearCache.car = out;
   return out;
 }
 

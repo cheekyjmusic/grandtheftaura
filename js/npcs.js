@@ -1459,15 +1459,43 @@ export function clearWantedLevel() {
   if (starsElement) starsElement.style.display = 'none';
   pushFeed('WANTED LEVEL CLEARED', 'border-l-sky-400');
 }
+// Pooled tracer system: one preallocated LineSegments, fixed capacity, in-place
+// position updates, and a ring buffer of expiry timestamps (70 ms lifetime).
+const TRACER_CAP = 64;
+const tracerPositions = new Float32Array(TRACER_CAP * 6);
+const tracerGeo = new THREE.BufferGeometry();
+tracerGeo.setAttribute('position', new THREE.BufferAttribute(tracerPositions, 3).setUsage(THREE.DynamicDrawUsage));
 export const tracerMat = new THREE.LineBasicMaterial({ color: 0xfff2a8 });
 tracerMat.userData.shared = true;
+const tracerMesh = new THREE.LineSegments(tracerGeo, tracerMat);
+tracerMesh.frustumCulled = false;
+tracerMesh.userData.persistentFX = true;
+tracerMesh.userData.studioSelectable = false;
+worldRoot.add(tracerMesh);
+const tracerExpiry = new Float64Array(TRACER_CAP);
+let tracerCursor = 0;
+
 export function tracer(x1, y1, z1, x2, y2, z2) {
-  const g = new THREE.BufferGeometry().setFromPoints([
-    new THREE.Vector3(x1, y1, z1), new THREE.Vector3(x2, y2, z2)
-  ]);
-  const l = new THREE.Line(g, tracerMat);
-  worldRoot.add(l);
-  setTimeout(() => { worldRoot.remove(l); g.dispose(); }, 70);
+  const i = tracerCursor;
+  tracerCursor = (tracerCursor + 1) % TRACER_CAP;
+  const o = i * 6;
+  tracerPositions[o] = x1; tracerPositions[o + 1] = y1; tracerPositions[o + 2] = z1;
+  tracerPositions[o + 3] = x2; tracerPositions[o + 4] = y2; tracerPositions[o + 5] = z2;
+  tracerExpiry[i] = performance.now() + 70;
+  tracerGeo.attributes.position.needsUpdate = true;
+}
+
+function updateTracerPool(now) {
+  let dirty = false;
+  for (let i = 0; i < TRACER_CAP; i++) {
+    if (tracerExpiry[i] === 0 || now < tracerExpiry[i]) continue;
+    tracerExpiry[i] = 0;
+    const o = i * 6;
+    tracerPositions[o] = 0; tracerPositions[o + 1] = -9999; tracerPositions[o + 2] = 0;
+    tracerPositions[o + 3] = 0; tracerPositions[o + 4] = -9999; tracerPositions[o + 5] = 0;
+    dirty = true;
+  }
+  if (dirty) tracerGeo.attributes.position.needsUpdate = true;
 }
 export function hurtCop(c, a, creditId) {
   c.hp -= a;
@@ -1600,6 +1628,7 @@ function bindCarjackKey() {
 bindCarjackKey();
 
 export function copFrame(dt, t) {
+  updateTracerPool(performance.now());
   for (let i = 0; i < vehicles.length; i++) {
     const v = vehicles[i];
     if (!v.isPolice || !v.lr || !v.lb) continue;
