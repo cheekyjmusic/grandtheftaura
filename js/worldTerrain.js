@@ -14,6 +14,7 @@ import {
 } from './worldkit.js';
 import { spawnParticles } from './items.js';
 import { barkMaterial } from './worldObjects/foliage.js';
+import { weatherUniforms } from './weather.js';
 
 export const frostCreekX = (z) =>
   -420 + Math.sin(z * 0.05) * 30 + Math.sin(z * 0.017 + 1.3) * 18;
@@ -171,6 +172,10 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
     shader.uniforms.uSandScale = { value: new THREE.Vector2(0.14, 0.14) };
     shader.uniforms.uConcreteScale = { value: new THREE.Vector2(0.08, 0.08) };
     shader.uniforms.uMicroDepth = { value: 0.065 };
+    shader.uniforms.uWetness = weatherUniforms.uWetness;
+    shader.uniforms.uPuddleLevel = weatherUniforms.uPuddleLevel;
+    shader.uniforms.uRainIntensity = weatherUniforms.uRainIntensity;
+    shader.uniforms.uWeatherTime = weatherUniforms.uTime;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -207,6 +212,11 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         varying vec3 vGroundPosW;
         varying vec3 vGroundNormW;
         varying vec3 vGroundToCam;
+
+        uniform float uWetness;
+        uniform float uPuddleLevel;
+        uniform float uRainIntensity;
+        uniform float uWeatherTime;
 
         const vec3 LUMA_W = vec3(0.299, 0.587, 0.114);
 
@@ -247,6 +257,26 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
             h += dot(texture2D(uConcrete, xz * uConcreteScale).rgb, LUMA_W) * wConc * 0.35;
           }
           return clamp(h, 0.0, 1.25);
+        }
+
+        vec2 wetTerrainRipples(vec2 xz, float t) {
+          vec2 grad = vec2(0.0);
+          for (int i = 0; i < 2; i++) {
+            float fi = float(i);
+            vec2 uv = xz * (1.85 + fi * 0.65) + vec2(fi * 17.3, fi * 29.1);
+            vec2 cell = floor(uv);
+            vec2 f = fract(uv) - 0.5;
+            float rnd = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+            float phase = fract(t * (1.35 + rnd * 0.45) + rnd * 7.0);
+            vec2 center = (vec2(rnd, fract(rnd * 7.13)) - 0.5) * 0.52;
+            vec2 d = f - center;
+            float dist = length(d);
+            float radius = phase * 0.44;
+            float ring = exp(-abs(dist - radius) * 28.0) * sin((dist - radius) * 52.0);
+            float fade = (1.0 - phase) * smoothstep(0.0, 0.08, phase);
+            grad += normalize(d + 1e-4) * ring * fade;
+          }
+          return grad;
         }`)
       .replace('#include <map_fragment>', `
         #include <map_fragment>
@@ -308,6 +338,19 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           dot(concCol,  LUMA_W) * wConc        * 0.35
         );
 
+        // Material-aware rain soaking: porous soils darken far more than waxy grass.
+        float rainSoak = uWetness * (1.0 - steepSlope * 0.35);
+        float wetDarken = wNormSplat.x * 0.84
+                        + wNormSplat.y * 0.44
+                        + wNormSplat.z * 0.50
+                        + wNormSplat.w * 0.42
+                        + wConc        * 0.48;
+        blendedGround *= mix(1.0, wetDarken, rainSoak);
+
+        // Standing puddles pool on flat, low, non-grass surfaces.
+        float rainPuddle = smoothstep(0.90, 0.98, wNormBase.y) * smoothstep(0.62, 0.25, hCenter) * uPuddleLevel * clamp(wConc + wNormSplat.z * 0.8 + wNormSplat.y * 0.6 + wNormSplat.w * 0.35, 0.0, 1.0);
+        blendedGround *= mix(1.0, 0.80, rainPuddle);
+
         vec2 microSlopeXZ = vec2(0.0);
         if (microFade > 0.01) {
           float eps = 0.045;
@@ -335,15 +378,35 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
                            + wNormSplat.w * 0.88
                            + wConc * 0.78;
         float ridgeRoughOffset = (0.5 - clamp(hCenter, 0.0, 1.0)) * 0.14 * microFade;
-        roughnessFactor = clamp(mix(roughnessFactor * baseMatRough + ridgeRoughOffset, 0.22, wetSurface), 0.16, 1.0);`)
+        roughnessFactor = clamp(mix(roughnessFactor * baseMatRough + ridgeRoughOffset, 0.22, wetSurface), 0.16, 1.0);
+        float wetRough = wNormSplat.x * 0.28
+                       + wNormSplat.y * 0.46
+                       + wNormSplat.z * 0.20
+                       + wNormSplat.w * 0.42
+                       + wConc        * 0.18;
+        roughnessFactor = mix(roughnessFactor, wetRough, clamp(max(wetSurface, rainSoak), 0.0, 1.0));
+        if (rainPuddle > 0.0) {
+          roughnessFactor = mix(roughnessFactor, 0.04, rainPuddle);
+        }`)
       .replace('#include <normal_fragment_maps>', `
         #include <normal_fragment_maps>
         if (microFade > 0.01) {
           vec3 viewMicroPerturb = (viewMatrix * vec4(-microSlopeXZ.x, 0.0, -microSlopeXZ.y, 0.0)).xyz;
           normal = normalize(normal + viewMicroPerturb);
+        }
+        if (rainPuddle > 0.01) {
+          vec3 worldUpView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+          normal = normalize(mix(normal, worldUpView, rainPuddle * 0.85));
+          float puddleCamDist = length(cameraPosition - vGroundPosW);
+          if (uRainIntensity > 0.02 && puddleCamDist < 42.0) {
+            float puddleFade = smoothstep(42.0, 8.0, puddleCamDist) * uRainIntensity;
+            vec2 rGrad = wetTerrainRipples(vGroundPosW.xz, uWeatherTime) * (0.14 * puddleFade);
+            vec3 viewRipple = normalize((viewMatrix * vec4(rGrad.x, 1.0, rGrad.y, 0.0)).xyz);
+            normal = normalize(mix(normal, viewRipple, rainPuddle * 0.88));
+          }
         }`);
   };
-  mat.customProgramCacheKey = () => 'aura-terrain-blend-v3';
+  mat.customProgramCacheKey = () => 'aura-terrain-blend-v4';
   mat.userData.shared = true;
   blendCache.set(key, mat);
   return mat;

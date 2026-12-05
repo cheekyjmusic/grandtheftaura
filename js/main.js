@@ -29,6 +29,7 @@ import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
 } from './worldObjects/shell.js';
 import { bio } from './worldSystems/atmosphere.js';
+import { initWeather, updateWeather, setWeather } from './weather.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -281,15 +282,7 @@ function animate(now) {
   }
   sfx.updateMusic();
   skyGroup.position.copy(camera.position);
-  if (skyGroup.children[2]?.isInstancedMesh) {
-    skyGroup.children[2].rotation.y += dt * 0.0025;
-  } else {
-    for (let i = 2; i < skyGroup.children.length; i++) {
-      const cloud = skyGroup.children[i];
-      cloud.position.x += dt * 0.3;
-      if (cloud.position.x > 260) cloud.position.x = -260;
-    }
-  }
+  updateWeather(dt, elapsed, { bio });
   updateGrass(elapsed);
   updateSunLensFlare();
   // Render distance (settings slider): drives the dither-fade shader zone, the camera far plane
@@ -388,6 +381,8 @@ async function boot() {
 
   configureRendererAndLighting();
   stabilizeUtilityLights();
+  initWeather();
+  window.setWeather = setWeather;
   await updateLoadingProgress(90, 'Baking sky reflections');
   skyEnv = makeSkyEnvironment(renderer, scene);
   scene.environmentIntensity = 0.45;

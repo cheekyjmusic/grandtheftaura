@@ -30,6 +30,7 @@ import {
 } from './state.js';
 import { makeMat, worldRoot } from './engine.js';
 import { loadTexture, onTextureUpgrade } from './assets.js';
+import { applyWetnessShader } from './weather.js';
 
 
 // =============================================================================
@@ -463,6 +464,7 @@ export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, ro
     bumpTex.needsUpdate = true;
   }
   const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness, metalness, bumpMap: bumpTex, bumpScale });
+  applyWetnessShader(m, kind);
   m.userData.shared = true;
   groundMatCache.set(key, m);
 

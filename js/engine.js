@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { gameState } from './state.js';
+import { applyWetnessShader } from './weather.js';
 
 export const PIXEL_RENDER_SCALE = 0.75;
 
@@ -1353,6 +1354,12 @@ export function makeMat(hex, opts = {}) {
       stop_sign: 0.015
     };
     trackMaterial(mat, opts, defaultBumpScales);
+  }
+
+  if (opts.texType !== 'water') {
+    const surfaceType = opts.texType
+      || (opts.isCarMetal ? 'metallicflake' : (opts.transparent && (opts.opacity ?? 1) < 0.6 ? 'glass' : 'default'));
+    applyWetnessShader(mat, surfaceType, { isCarMetal: opts.isCarMetal });
   }
 
   return mat;
