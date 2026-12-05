@@ -741,6 +741,10 @@ const MODES = {
       c.multiplyScalar(0.9 + 0.2 * n);
     }
   },
+  // sample:false => the mesh is a FLAT plateau at its row's y (jungle cy=1.5,
+  // woods/cove 0.17, north 0.18). terrainBaseH() returns those exact heights so
+  // terrainH() matches the rendered surface. Do NOT set sample:true here without
+  // zeroing the row's at.y, or the plateau height is counted twice (trees float).
   jungle: { sample: false, sink: 0, splat: 'jungle', blend: true, sculpt: true },
   woods:  { sample: false, sink: 0, splat: 'woods',  blend: true, sculpt: true },
   cove:   { sample: false, sink: 0, splat: 'cove',   blend: true, sculpt: true },
@@ -1989,6 +1993,37 @@ export function scatterShorelineClutter({
   return grp;
 }
 
+/**
+ * TEMPORARY diagnostics — enable with ?debugScatter. Samples terrainH() vs the
+ * exact terrainHRaw() at several points per biome and logs the worst cache
+ * deviation. Parity must be < 0.1 m or scatter buries/floats trees. Remove or
+ * keep gated once the vegetation pipeline is confirmed.
+ */
+export function debugTerrainParity() {
+  if (typeof location === 'undefined' || !/[?&]debugScatter\b/.test(location.search)) return null;
+  const probes = {
+    jungle: [[380, -60], [420, 40], [480, 150]],
+    woods:  [[250, 130], [280, 180], [300, 150]],
+    cove:   [[60, 140], [100, 150], [40, 160]],
+    hills:  [[-420, -60], [-470, -20], [-380, -100]],
+    alpine: [[-300, 200], [-500, 260], [-650, 180]],
+    north:  [[0, 500], [200, 700], [-150, 850]]
+  };
+  let worst = 0;
+  for (const [name, pts] of Object.entries(probes)) {
+    let maxDev = 0;
+    const hs = pts.map(([x, z]) => {
+      const a = terrainH(x, z), b = terrainHRaw(x, z);
+      maxDev = Math.max(maxDev, Math.abs(a - b));
+      return `${x},${z}=${a.toFixed(2)}`;
+    });
+    worst = Math.max(worst, maxDev);
+    console.log(`[terrainParity] ${name.padEnd(7)} ${hs.join('  ')}  cacheΔ=${maxDev.toFixed(3)}`);
+  }
+  console.log(`[terrainParity] worst cache deviation ${worst.toFixed(3)} (must be < 0.1)`);
+  return worst;
+}
+
 export function buildGroundIntegrity(spec = {}, parent = worldRoot) {
   const grp = new THREE.Group();
   grp.userData.studioName = 'Ground integrity';
@@ -2014,6 +2049,7 @@ export function buildGroundIntegrity(spec = {}, parent = worldRoot) {
     buildBackstop({ ...b, parent: grp });
   }
   syncSurroundingOcean();
+  debugTerrainParity();
   return grp;
 }
 

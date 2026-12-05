@@ -668,6 +668,21 @@ export function alpineH(x, z) {
 export function terrainBaseH(x, z) {
   if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return alpineH(x, z);
 
+  // Verdant Jungle: a FLAT raised table at y=1.5. The jungle heightfields render
+  // this plateau (MODES.jungle, sculpt:true), so terrainH() must return the SAME
+  // 1.5 (+ terrainHeightOffset) — otherwise every scatter/slope/footprint test
+  // runs against a phantom -99 void and rejects all trees. Keep in lockstep with
+  // MODES.jungle in worldTerrain.js.
+  if (x >= 336 && x <= 533 && z >= -180 && z <= 240) return 1.5;
+
+  // Emerald Woods + Sunset Cove lowland: flat sand/grass shelf at y=0.17,
+  // rendered by the woods/cove terrain planes. Sampling must match so trees root
+  // on the visible surface instead of the -99 void.
+  if (x >= -92 && x <= 330 && z >= 108 && z <= 208) return 0.17;
+
+  // Northern lowland plain (Northland) at y=0.18.
+  if (x >= -260 && x <= 500 && z >= 380 && z <= 940) return 0.18;
+
   // Aura Hills continues south and east into the Emerald Woods (no cliff / void):
   // full hills height in the core, easing down to the forest floor to the south.
   if (x < -196 && x > -600 && z > -502 && z < 172) {
