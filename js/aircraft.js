@@ -6,6 +6,7 @@ import { spawnParticles } from './items.js';
 import { createNeonSign } from './world.js';
 import { damageNpc, hurtCop } from './npcs.js';
 import { enhancePerFrame, fpRoot, stepSimulation } from './player.js';
+import { timeUniforms } from './timeCycle.js';
 
 export { AIRFIELD };
 const GEAR = 1.6, STALL = 22, ROTATE = 28, MAX_SPEED = 140, AFTERBURNER_SPEED = 210;
@@ -104,6 +105,8 @@ let chute = null;
 let chuteActive = false;
 let netSyncTimer = 0;
 let previousAhHint = null;
+let nvOn = false;
+const nukeWaves = [];
 
 const hudEls = {};
 const hudCache = {
@@ -1074,6 +1077,8 @@ function loadRecordToJetState(ac) {
   jetState.sy = 0;
   jetState.agl = Math.max(0, jetState.pos.y - ac.specs.gearHeight - groundHeight(jetState.pos.x, jetState.pos.z));
   jetState.verticalSpeed = 0;
+  jetState.nukeCooldown = 0;
+  jetState.muzzle = 0;
 }
 
 function resetAircraft(ac) {
@@ -1243,6 +1248,7 @@ export function isAircraftFlying() { return jetState.flying; }
 export function endJetFlight() {
   saveActiveToRecord();
   jetState.flying = false;
+  setNightVision(false);
   stopEngineAudio();
   clearJetKeys();
   gunTimerInternal = 0;
@@ -1569,25 +1575,67 @@ function boom(position, scale) {
   sfx.tone(70, 20, 1.6, 'sine', 0.35);
 }
 
+function setNightVision(on) {
+  if (nvOn === on) return;
+  nvOn = on;
+  if (canvas && canvas.style) {
+    canvas.style.filter = on ? 'grayscale(1) brightness(2.2) contrast(1.12)' : '';
+  }
+}
+
+function spawnNukeWave(position) {
+  const geo = new THREE.SphereGeometry(1, 24, 16);
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xfff3cf,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(position);
+  mesh.scale.setScalar(20);
+  scene.add(mesh);
+
+  const light = new THREE.PointLight(0xffe7b3, 1600, 1200, 2);
+  light.position.copy(position);
+  light.position.y += 24;
+  scene.add(light);
+
+  nukeWaves.push({ mesh, mat, geo, light, time: 0, life: 2.6 });
+  flashEdge('rgba(255,255,255,.92)');
+  sfx.tone(64, 16, 2.4, 'sine', 0.5);
+}
+
 function detonateBomb(position) {
-  const radius = 55;
-  boom(position, 2.2);
+  const radius = 280;
+  boom(position, 2.4);
+  spawnNukeWave(position);
   for (const n of npcs) {
     if (n.spawned === false) continue;
     const ny = typeof n.y === 'number' ? n.y : groundHeight(n.x, n.z);
     if (Math.hypot(n.x - position.x, ny - position.y, n.z - position.z) < radius) {
-      damageNpc(n, 100, Math.atan2(n.x - position.x, n.z - position.z));
+      damageNpc(n, 1000, Math.atan2(n.x - position.x, n.z - position.z));
     }
   }
   for (const c of AO.cops.slice()) {
     if (c.hp <= 0) continue;
     const cy = typeof c.y === 'number' ? c.y : groundHeight(c.x, c.z);
-    if (Math.hypot(c.x - position.x, cy - position.y, c.z - position.z) < radius) hurtCop(c, 100);
+    if (Math.hypot(c.x - position.x, cy - position.y, c.z - position.z) < radius) hurtCop(c, 1000);
   }
   for (const c of AO.cars) {
     if (c.hp <= 0) continue;
     const cy = typeof c.y === 'number' ? c.y : groundHeight(c.x, c.z);
-    if (Math.hypot(c.x - position.x, cy - position.y, c.z - position.z) < radius) c.hp -= 100;
+    if (Math.hypot(c.x - position.x, cy - position.y, c.z - position.z) < radius) c.hp -= 1000;
+  }
+  // Kill any player caught in the blast. The pilot is airborne, but an ejected
+  // or on-foot player inside the radius is not spared; remote players are
+  // resolved by the multiplayer layer from the broadcast nuke event.
+  if (!jetState.flying && player.y > -1.2 &&
+      Math.hypot(player.x - position.x, player.y - position.y, player.z - position.z) < radius) {
+    if (typeof hooks.hurtPlayer === 'function') hooks.hurtPlayer(1000);
+    if (typeof hooks.killPlayer === 'function') hooks.killPlayer();
   }
 }
 
@@ -1609,6 +1657,15 @@ function clearTransientEntities() {
   }
   debris.length = 0;
 
+  for (let i = nukeWaves.length - 1; i >= 0; i--) {
+    const w = nukeWaves[i];
+    scene.remove(w.mesh);
+    scene.remove(w.light);
+    w.geo.dispose();
+    w.mat.dispose();
+  }
+  nukeWaves.length = 0;
+
   for (let i = 0; i < tracerPool.length; i++) {
     tracerPool[i].life = 0;
     tracerPool[i].line.visible = false;
@@ -1628,8 +1685,12 @@ function updateBombs(dt) {
       if (hit < length) {
         _vBombImpact.copy(bomb.position).addScaledVector(_vBombDir, hit);
         scene.remove(bomb.mesh);
-        if (authority) detonateBomb(_vBombImpact);
-        else boom(_vBombImpact, 2.2);
+        if (authority) {
+          detonateBomb(_vBombImpact);
+        } else {
+          boom(_vBombImpact, 2.4);
+          spawnNukeWave(_vBombImpact);
+        }
         bombs.splice(i, 1);
         continue;
       }
@@ -1673,6 +1734,22 @@ function updateBombs(dt) {
     if (d.life <= 0) {
       scene.remove(d.mesh);
       debris.splice(i, 1);
+    }
+  }
+  for (let i = nukeWaves.length - 1; i >= 0; i--) {
+    const w = nukeWaves[i];
+    w.time += dt;
+    const k = w.time / w.life;
+    const radius = 20 + 640 * Math.min(1, k * 1.35);
+    w.mesh.scale.setScalar(radius);
+    w.mat.opacity = Math.max(0, 0.92 * (1 - k * k));
+    w.light.intensity = Math.max(0, 1600 * (1 - k));
+    if (k >= 1) {
+      scene.remove(w.mesh);
+      scene.remove(w.light);
+      w.geo.dispose();
+      w.mat.dispose();
+      nukeWaves.splice(i, 1);
     }
   }
   for (let i = 0; i < tracerPool.length; i++) {
@@ -2094,6 +2171,9 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   if (!initialized) initAircraft();
   dt = clamp(dt || 0, 0, 0.1);
 
+  const nvNight = (timeUniforms && timeUniforms.uNightFactor ? timeUniforms.uNightFactor.value : 0) > 0.5;
+  setNightVision(jetState.flying && jetState.type === 'jet' && nvNight);
+
   const boeingAc = aircraftFleet[1];
   if (boeingAc && !boeingAc.spawnVerified && worldBoxes.length > 0 && !(jetState.flying && activeAircraft === boeingAc)) {
     resetAircraft(boeingAc);
@@ -2291,7 +2371,7 @@ export function setAircraftScreen(screen) {
   }
   const hud = hudEls.root || document.getElementById('jet-hud');
   if (hud) hud.style.display = jetState.flying && screen === 'playing' ? 'block' : 'none';
-  if (screen !== 'playing') stopEngineAudio();
+  if (screen !== 'playing') { stopEngineAudio(); setNightVision(false); }
 }
 
 function disposeObjectTree(root) {
