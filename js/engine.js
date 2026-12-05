@@ -1,19 +1,18 @@
 import * as THREE from 'three';
 import { gameState } from './state.js';
 import { applyWetnessShader } from './weather.js';
-import { streamStats } from './worldStream.js';
 
-export const PIXEL_RENDER_SCALE = 0.75;
+export const PIXEL_RENDER_SCALE = 1.0;
 
 // Dynamic resolution multiplier (1 = full). Driven by the frame-time governor in main.js.
 export const renderScale = { dyn: 1 };
-const TIER_MAX_DPR = { low: 1.0, medium: 1.35, high: 1.55 };
+const TIER_MAX_DPR = { low: 0.85, medium: 1.0, high: 1.35 };
 function effectivePixelRatio(tier) {
-  const maxDpr = TIER_MAX_DPR[tier] ?? 1.35;
+  const maxDpr = TIER_MAX_DPR[tier] ?? 1.0;
   return Math.min(window.devicePixelRatio || 1, maxDpr) * PIXEL_RENDER_SCALE * renderScale.dyn;
 }
 export function setDynamicResolution(f) {
-  const next = Math.max(0.6, Math.min(1, f));
+  const next = Math.max(0.75, Math.min(1, f));
   if (Math.abs(next - renderScale.dyn) < 1e-3 || !renderer) return false;
   renderScale.dyn = next;
   renderer.setPixelRatio(effectivePixelRatio(gameState.settings.graphics));
@@ -49,9 +48,12 @@ export function updateSunPosition(targetPos) {
   if (targetPos) sunAnchor.set(targetPos.x || 0, targetPos.y || 0, targetPos.z || 0);
   else sunAnchor.set(0, 0, 0);
 
-  const qx = Math.round(sunAnchor.x / SHADOW_CELL) * SHADOW_CELL;
-  const qy = Math.round(sunAnchor.y / SHADOW_CELL) * SHADOW_CELL;
-  const qz = Math.round(sunAnchor.z / SHADOW_CELL) * SHADOW_CELL;
+  // Snap to shadow-map texel increments so shadow edges stay rock-solid as the player moves
+  const mapRes = sunLight.shadow.mapSize.width || 1024;
+  const texelStep = Math.max(SHADOW_CELL, ((sb * 2) / mapRes) * 16);
+  const qx = Math.round(sunAnchor.x / texelStep) * texelStep;
+  const qy = Math.round(sunAnchor.y / texelStep) * texelStep;
+  const qz = Math.round(sunAnchor.z / texelStep) * texelStep;
 
   sunTarget.position.set(qx, qy, qz);
   sunLight.position.set(qx, qy, qz).add(SUN_OFFSET);
@@ -64,40 +66,36 @@ export function updateSunPosition(targetPos) {
 }
 
 export function buildStudioEnvMap() {
+  const size = 256;
   const faces = ['px', 'nx', 'py', 'ny', 'pz', 'nz'].map((face) => {
     const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
+    c.width = size;
+    c.height = size;
     const ctx = c.getContext('2d');
 
     if (face === 'py') {
-      const g = ctx.createRadialGradient(84, 44, 6, 64, 64, 96);
-      g.addColorStop(0, '#ffffff');
-      g.addColorStop(0.25, '#fef08a');
-      g.addColorStop(0.65, '#f97316');
-      g.addColorStop(1, '#1e3a8a');
+      const g = ctx.createRadialGradient(size * 0.66, size * 0.34, 8, size * 0.5, size * 0.5, size * 0.78);
+      g.addColorStop(0.0, '#fffbeb');
+      g.addColorStop(0.22, '#fde68a');
+      g.addColorStop(0.58, '#3b82f6');
+      g.addColorStop(1.0, '#1e3a8a');
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillRect(0, 0, size, size);
     } else if (face === 'ny') {
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(0, 0, 128, 128);
-      ctx.fillStyle = '#334155';
-      for (let i = 0; i < 128; i += 16) ctx.fillRect(i, 0, 4, 128);
-    } else {
-      const g = ctx.createLinearGradient(0, 0, 0, 128);
-      g.addColorStop(0.0, '#1e3a8a');
-      g.addColorStop(0.42, '#ea580c');
-      g.addColorStop(0.55, '#fef3c7');
-      g.addColorStop(0.58, '#334155');
-      g.addColorStop(1.0, '#0f172a');
+      const g = ctx.createLinearGradient(0, 0, 0, size);
+      g.addColorStop(0.0, '#334155');
+      g.addColorStop(1.0, '#1e293b');
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 128, 128);
-
-      ctx.fillStyle = '#1e293b';
-      for (let x = 0; x < 128; x += 14) {
-        const bh = 10 + ((x * 19 + face.charCodeAt(0) * 7) % 22);
-        ctx.fillRect(x, 70 - bh, 11, bh);
-      }
+      ctx.fillRect(0, 0, size, size);
+    } else {
+      const g = ctx.createLinearGradient(0, 0, 0, size);
+      g.addColorStop(0.0, '#1e3a8a');
+      g.addColorStop(0.36, '#60a5fa');
+      g.addColorStop(0.49, '#fed7aa');
+      g.addColorStop(0.52, '#475569');
+      g.addColorStop(1.0, '#1e293b');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
     }
     return c;
   });
@@ -108,6 +106,7 @@ export function buildStudioEnvMap() {
   return cubeTex;
 }
 
+let envRenderTarget = null;
 scene.environment = buildStudioEnvMap();
 
 export const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.14, 520);
@@ -164,7 +163,17 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
     hazeColor: { value: new THREE.Color(0xfde68a) },
     sunPosition: { value: SUN_SKY_DIR.clone() }
   },
-  vertexShader: `varying vec3 vWorldPosition; varying vec3 vSunDir; uniform vec3 sunPosition; void main() { vec4 worldPosition = modelMatrix * vec4(position, 1.0); vWorldPosition = position.xyz; vSunDir = normalize(sunPosition); gl_Position = projectionMatrix * viewMatrix * worldPosition; }`,
+  vertexShader: `
+    varying vec3 vWorldPosition;
+    varying vec3 vSunDir;
+    uniform vec3 sunPosition;
+    void main() {
+      vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+      vWorldPosition = position.xyz;
+      vSunDir = normalize(sunPosition);
+      gl_Position = projectionMatrix * viewMatrix * worldPosition;
+    }
+  `,
   fragmentShader: `
     varying vec3 vWorldPosition;
     varying vec3 vSunDir;
@@ -173,26 +182,30 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
     uniform vec3 hazeColor;
     void main() {
       vec3 dir = normalize(vWorldPosition);
-      float h = max(-0.1, dir.y);
+      float h = max(-0.12, dir.y);
 
-      // Horizon haze gradient
-      float skyGrad = pow(max(0.0, h), 0.45);
+      // Rayleigh-inspired vertical sky gradient
+      float skyGrad = pow(max(0.0, h), 0.48);
       vec3 skyCol = mix(horizonColor, topColor, skyGrad);
 
-      // Horizon glow transition near ground level
+      // Warm atmospheric horizon band + ground bounce below horizon
       float invH = 1.0 - max(0.0, h);
       float invH2 = invH * invH;
       float horizonGlow = invH2 * invH2 * invH;
-      skyCol = mix(skyCol, hazeColor, horizonGlow * 0.45);
+      skyCol = mix(skyCol, hazeColor, horizonGlow * 0.48);
+      if (dir.y < 0.0) {
+        skyCol = mix(skyCol, hazeColor * 0.62, clamp(-dir.y * 4.5, 0.0, 0.75));
+      }
 
-      // Sun scattering halo (Mie scattering approximation via fast squaring)
+      // Multi-lobe Mie forward-scattering solar aureole
       float sunCos = max(0.0, dot(dir, vSunDir));
       float s2 = sunCos * sunCos;
       float s6 = s2 * s2 * s2;
       float s12 = s6 * s6;
-      float s24 = s12 * s12;
-      float sunHalo = s24 * 0.65 + s6 * 0.25;
-      vec3 haloColor = vec3(1.0, 0.88, 0.62);
+      float s48 = s12 * s12 * s12 * s12;
+      float sunAbove = smoothstep(-0.15, 0.12, vSunDir.y);
+      float sunHalo = (s48 * 0.75 + s12 * 0.30 + s6 * 0.14) * sunAbove;
+      vec3 haloColor = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.93, 0.76), clamp(vSunDir.y * 2.2, 0.0, 1.0));
       skyCol += haloColor * sunHalo;
 
       gl_FragColor = vec4(skyCol, 1.0);
@@ -203,11 +216,11 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
   depthWrite: false
 });
 
-export const skyDome = new THREE.Mesh(new THREE.SphereGeometry(380, 24, 16), skyShaderMaterial);
+export const skyDome = new THREE.Mesh(new THREE.SphereGeometry(380, 28, 18), skyShaderMaterial);
 skyGroup.add(skyDome);
 
 export const sunDisc = new THREE.Mesh(
-  new THREE.CircleGeometry(22, 20),
+  new THREE.CircleGeometry(22, 24),
   new THREE.MeshBasicMaterial({ color: 0xfffae6, fog: false, depthWrite: false })
 );
 sunDisc.position.copy(SUN_SKY_DIR);
@@ -311,7 +324,7 @@ export function updateSunLensFlare() {
   const flare = cachedFlareEl;
   if (!flare) return;
 
-  if (!skyGroup.visible) {
+  if (!skyGroup.visible || !sunDisc.visible) {
     if (lastFlareOpacity !== '0') {
       flare.style.opacity = '0';
       lastFlareOpacity = '0';
@@ -355,9 +368,18 @@ export function updateSunLensFlare() {
   }
 }
 
+let wasWobbling = false;
 export function updateWorldWobble(elapsed, intensity = 1.0) {
+  if (intensity <= 0) {
+    if (wasWobbling) {
+      camera.updateProjectionMatrix();
+      wasWobbling = false;
+    }
+    return;
+  }
+
+  wasWobbling = true;
   camera.updateProjectionMatrix();
-  if (intensity <= 0) return;
 
   const amt = (gameState.isAiming ? 0.25 : 1.0) * intensity;
 
@@ -442,43 +464,43 @@ scene.add(meteorReticle);
 
 export function buildTexture(type) {
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = 256;
+  c.height = 256;
   const ctx = c.getContext('2d');
+  // Scale drawing coordinate space 2x so all procedural patterns render at crisp 256x256 density
+  ctx.scale(2, 2);
 
   if (type === 'asphalt') {
-    // Base asphalt color - slightly warmer dark gray
     ctx.fillStyle = '#1a1f26';
     ctx.fillRect(0, 0, 128, 128);
 
-    // Aggregate noise - fine mineral texture
-    for (let i = 0; i < 2000; i++) {
-      const v = 22 + Math.floor(Math.random() * 35);
+    // Fine mineral aggregate at half-pixel steps (1px on 256x256 canvas)
+    for (let i = 0; i < 3200; i++) {
+      const v = 22 + Math.floor(Math.random() * 38);
       const variation = Math.random();
-      ctx.fillStyle = variation > 0.98
-        ? `rgba(${180 + Math.random() * 40},${180 + Math.random() * 40},${200 + Math.random() * 30},${0.15 + Math.random() * 0.1})` // occasional bright aggregate
+      ctx.fillStyle = variation > 0.975
+        ? `rgba(${185 + Math.random() * 45},${185 + Math.random() * 45},${205 + Math.random() * 35},${0.18 + Math.random() * 0.12})`
         : `rgb(${v},${v + 2},${v + 6})`;
-      const size = variation > 0.95 ? 2 : 1;
+      const size = variation > 0.95 ? 1.0 : 0.5;
       ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
     }
 
     // Medium aggregate clusters
-    for (let i = 0; i < 120; i++) {
-      const v = 35 + Math.floor(Math.random() * 30);
-      const size = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < 160; i++) {
+      const v = 36 + Math.floor(Math.random() * 32);
+      const size = 1.2 + Math.random() * 2.0;
       ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
       const x = Math.random() * 128;
       const y = Math.random() * 128;
       ctx.fillRect(x, y, size, size);
-      // Cluster a few nearby
-      if (Math.random() > 0.7) {
-        ctx.fillRect(x + (Math.random() - 0.5) * 4, y + (Math.random() - 0.5) * 4, 1, 1);
+      if (Math.random() > 0.65) {
+        ctx.fillRect(x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3, 0.8, 0.8);
       }
     }
 
-    // Subtle tire wear marks - long dark streaks
-    ctx.strokeStyle = 'rgba(10,12,15,0.18)';
-    ctx.lineWidth = 1.5;
+    // Tire wear tracks
+    ctx.strokeStyle = 'rgba(10,12,15,0.20)';
+    ctx.lineWidth = 1.4;
     for (let i = 0; i < 4; i++) {
       const y = 20 + i * 28 + Math.random() * 12;
       ctx.beginPath();
@@ -489,9 +511,9 @@ export function buildTexture(type) {
       ctx.stroke();
     }
 
-    // Crack network - subtle branching cracks
-    ctx.strokeStyle = 'rgba(8,10,12,0.22)';
-    ctx.lineWidth = 0.7;
+    // Crack network
+    ctx.strokeStyle = 'rgba(8,10,12,0.24)';
+    ctx.lineWidth = 0.6;
     for (let i = 0; i < 8; i++) {
       const startX = Math.random() * 128;
       const startY = Math.random() * 128;
@@ -506,7 +528,6 @@ export function buildTexture(type) {
         cy += Math.sin(angle) * len;
         if (cx < 0 || cx > 128 || cy < 0 || cy > 128) break;
         ctx.lineTo(cx, cy);
-        // Branch occasionally
         if (Math.random() > 0.8 && s > 0) {
           const bx = cx, by = cy;
           const bang = angle + (Math.random() - 0.5) * Math.PI;
@@ -519,7 +540,7 @@ export function buildTexture(type) {
       ctx.stroke();
     }
 
-    // Potholes - irregular dark patches with rough edges (subtle, 1-2 per texture)
+    // Subtle potholes
     const potholeCount = 1 + Math.floor(Math.random() * 2);
     for (let p = 0; p < potholeCount; p++) {
       const cx = 15 + Math.random() * 98;
@@ -527,7 +548,6 @@ export function buildTexture(type) {
       const radius = 3 + Math.random() * 5;
       const lobes = 5 + Math.floor(Math.random() * 4);
 
-      // Pothole interior - darker, desaturated
       ctx.fillStyle = 'rgba(6,8,10,0.45)';
       ctx.beginPath();
       for (let l = 0; l <= lobes; l++) {
@@ -541,9 +561,8 @@ export function buildTexture(type) {
       ctx.closePath();
       ctx.fill();
 
-      // Pothole rim - slightly lighter edge (aggregate exposure)
       ctx.strokeStyle = 'rgba(35,40,50,0.35)';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 0.8;
       ctx.beginPath();
       for (let l = 0; l <= lobes; l++) {
         const angle = (l / lobes) * Math.PI * 2;
@@ -555,23 +574,9 @@ export function buildTexture(type) {
       }
       ctx.closePath();
       ctx.stroke();
-
-      // Inner shadow/depth suggestion
-      ctx.fillStyle = 'rgba(4,5,6,0.25)';
-      ctx.beginPath();
-      for (let l = 0; l <= lobes; l++) {
-        const angle = (l / lobes) * Math.PI * 2;
-        const r = radius * (0.35 + Math.random() * 0.2);
-        const x = cx + Math.cos(angle) * r;
-        const y = cy + Math.sin(angle) * r;
-        if (l === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.fill();
     }
 
-    // Oil/stain patches - very subtle dark irregular spots
+    // Oil/stain patches
     for (let i = 0; i < 3; i++) {
       const cx = Math.random() * 128;
       const cy = Math.random() * 128;
@@ -586,63 +591,23 @@ export function buildTexture(type) {
       ctx.fill();
     }
 
-    // Repair patches - rectangular lighter/darker areas
-    if (Math.random() > 0.7) {
-      const patchCount = 1 + Math.floor(Math.random() * 2);
-      for (let p = 0; p < patchCount; p++) {
-        const px = 10 + Math.random() * 108;
-        const py = 10 + Math.random() * 108;
-        const pw = 8 + Math.random() * 20;
-        const ph = 6 + Math.random() * 15;
-        const isLighter = Math.random() > 0.5;
-        ctx.fillStyle = isLighter ? 'rgba(45,50,60,0.25)' : 'rgba(12,15,18,0.3)';
-        ctx.fillRect(px, py, pw, ph);
-        // Patch border
-        ctx.strokeStyle = isLighter ? 'rgba(55,60,70,0.2)' : 'rgba(20,25,30,0.2)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(px, py, pw, ph);
-      }
-    }
-
-    // Subtle surface height variation suggestion (for normal map baking)
-    // Darker areas = lower, lighter = higher
-    for (let i = 0; i < 50; i++) {
-      const cx = Math.random() * 128;
-      const cy = Math.random() * 128;
-      const radius = 8 + Math.random() * 16;
-      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-      const isBump = Math.random() > 0.5;
-      gradient.addColorStop(0, isBump ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.03)');
-      gradient.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = gradient;
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
   } else if (type === 'road_line_yellow') {
-    // Yellow road line with paint texture - worn, slightly rough edges
     ctx.fillStyle = '#1a1f26';
     ctx.fillRect(0, 0, 128, 128);
-
-    // Base yellow paint
-    const yellowBase = '#e8b400';
-    ctx.fillStyle = yellowBase;
+    ctx.fillStyle = '#e8b400';
     ctx.fillRect(10, 10, 108, 108);
 
-    // Paint texture - aggregate in paint
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 500; i++) {
       const v = 180 + Math.floor(Math.random() * 60);
       const variation = Math.random();
       ctx.fillStyle = variation > 0.95
-        ? `rgba(255,255,200,${0.3 + Math.random() * 0.3})` // reflective glass beads
+        ? `rgba(255,255,200,${0.3 + Math.random() * 0.3})`
         : `rgb(${v},${Math.max(0, v - 40)},${Math.max(0, v - 120)})`;
-      ctx.fillRect(10 + Math.random() * 108, 10 + Math.random() * 108, 1, 1);
+      ctx.fillRect(10 + Math.random() * 108, 10 + Math.random() * 108, 0.75, 0.75);
     }
 
-    // Wear marks - tire erosion
     ctx.strokeStyle = 'rgba(20,25,30,0.25)';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     for (let i = 0; i < 3; i++) {
       const y = 25 + i * 35 + Math.random() * 10;
       ctx.beginPath();
@@ -653,9 +618,8 @@ export function buildTexture(type) {
       ctx.stroke();
     }
 
-    // Edge wear - paint chipping at edges
     ctx.strokeStyle = 'rgba(26,31,38,0.4)';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 0.8;
     for (let i = 0; i < 20; i++) {
       const x = 10 + Math.random() * 108;
       const y = 10 + Math.random() * 108;
@@ -667,35 +631,22 @@ export function buildTexture(type) {
       ctx.stroke();
     }
 
-    // Fading - subtle vertical gradient
-    const fadeGrad = ctx.createLinearGradient(0, 10, 0, 118);
-    fadeGrad.addColorStop(0, 'rgba(255,255,255,0)');
-    fadeGrad.addColorStop(0.5, 'rgba(255,255,255,0.02)');
-    fadeGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = fadeGrad;
-    ctx.fillRect(10, 10, 108, 108);
-
   } else if (type === 'road_line_white') {
-    // White road line with paint texture
     ctx.fillStyle = '#1a1f26';
     ctx.fillRect(0, 0, 128, 128);
-
-    // Base white paint
     ctx.fillStyle = '#e8eef4';
     ctx.fillRect(10, 10, 108, 108);
 
-    // Paint texture - aggregate and glass beads
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 600; i++) {
       const variation = Math.random();
       ctx.fillStyle = variation > 0.93
-        ? `rgba(255,255,255,${0.4 + Math.random() * 0.4})` // bright glass beads
+        ? `rgba(255,255,255,${0.4 + Math.random() * 0.4})`
         : `rgba(${200 + Math.random() * 55},${200 + Math.random() * 55},${210 + Math.random() * 45},${0.3 + Math.random() * 0.4})`;
-      ctx.fillRect(10 + Math.random() * 108, 10 + Math.random() * 108, 1, 1);
+      ctx.fillRect(10 + Math.random() * 108, 10 + Math.random() * 108, 0.75, 0.75);
     }
 
-    // Wear marks
     ctx.strokeStyle = 'rgba(20,25,30,0.2)';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     for (let i = 0; i < 3; i++) {
       const y = 25 + i * 35 + Math.random() * 10;
       ctx.beginPath();
@@ -706,9 +657,8 @@ export function buildTexture(type) {
       ctx.stroke();
     }
 
-    // Edge wear
     ctx.strokeStyle = 'rgba(26,31,38,0.35)';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 0.8;
     for (let i = 0; i < 15; i++) {
       const x = 10 + Math.random() * 108;
       const y = 10 + Math.random() * 108;
@@ -720,65 +670,24 @@ export function buildTexture(type) {
       ctx.stroke();
     }
 
-    // Tire rubber deposits - dark streaks
-    ctx.strokeStyle = 'rgba(10,12,15,0.15)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 2; i++) {
-      const y = 30 + i * 45 + Math.random() * 15;
-      ctx.beginPath();
-      ctx.moveTo(20, y);
-      for (let x = 20; x <= 108; x += 10) {
-        ctx.lineTo(x, y + (Math.random() - 0.5) * 2);
-      }
-      ctx.stroke();
-    }
-
-    // Fading
-    const fadeGrad = ctx.createLinearGradient(0, 10, 0, 118);
-    fadeGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    fadeGrad.addColorStop(0.5, 'rgba(0,0,0,0.03)');
-    fadeGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = fadeGrad;
-    ctx.fillRect(10, 10, 108, 108);
-
-    // Subtle height variation for normal map
-    for (let i = 0; i < 20; i++) {
-      const cx = 10 + Math.random() * 108;
-      const cy = 10 + Math.random() * 108;
-      const radius = 4 + Math.random() * 8;
-      const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-      gradient.addColorStop(0, 'rgba(255,255,255,0.02)');
-      gradient.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = gradient;
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
   } else if (type === 'traffic_light') {
-    // Traffic light texture - vertical signal housing
     ctx.fillStyle = '#1a1f26';
     ctx.fillRect(0, 0, 128, 128);
-
-    // Housing background
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(44, 4, 40, 120);
 
-    // Three signal lenses
     const signals = [
-      { y: 14, color: '#ef4444', glow: '#fecaca' },   // Red
-      { y: 64, color: '#facc15', glow: '#fef08a' },   // Yellow
-      { y: 114, color: '#22c55e', glow: '#bbf7d0' }   // Green
+      { y: 14, color: '#ef4444', glow: '#fecaca' },
+      { y: 64, color: '#facc15', glow: '#fef08a' },
+      { y: 114, color: '#22c55e', glow: '#bbf7d0' }
     ];
 
     for (const s of signals) {
-      // Lens housing
       ctx.fillStyle = '#1e293b';
       ctx.beginPath();
       ctx.arc(64, s.y, 16, 0, Math.PI * 2);
       ctx.fill();
 
-      // Lens glass
       const grad = ctx.createRadialGradient(64, s.y, 0, 64, s.y, 14);
       grad.addColorStop(0, s.glow);
       grad.addColorStop(0.5, s.color);
@@ -788,14 +697,12 @@ export function buildTexture(type) {
       ctx.arc(64, s.y, 12, 0, Math.PI * 2);
       ctx.fill();
 
-      // Lens reflection
       ctx.fillStyle = 'rgba(255,255,255,0.3)';
       ctx.beginPath();
       ctx.arc(58, s.y - 4, 4, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Housing bolts
     ctx.fillStyle = '#334155';
     for (const bx of [48, 80]) {
       for (const by of [8, 120]) {
@@ -805,18 +712,15 @@ export function buildTexture(type) {
       }
     }
 
-    // Visor hoods
     ctx.fillStyle = '#0f172a';
     for (const s of signals) {
       ctx.fillRect(44, s.y - 18, 40, 6);
     }
 
   } else if (type === 'stop_sign') {
-    // Stop sign texture - octagonal red sign with white text
     ctx.fillStyle = '#1a1f26';
     ctx.fillRect(0, 0, 128, 128);
 
-    // Octagon shape
     const cx = 64, cy = 64, r = 48;
     ctx.fillStyle = '#dc2626';
     ctx.beginPath();
@@ -830,7 +734,6 @@ export function buildTexture(type) {
     ctx.closePath();
     ctx.fill();
 
-    // White border
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -844,7 +747,6 @@ export function buildTexture(type) {
     ctx.closePath();
     ctx.stroke();
 
-    // Inner white border
     ctx.strokeStyle = '#f8fafc';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -858,57 +760,24 @@ export function buildTexture(type) {
     ctx.closePath();
     ctx.stroke();
 
-    // "STOP" text
     ctx.fillStyle = '#f8fafc';
     ctx.font = 'bold 28px Arial';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('STOP', cx, cy + 2);
 
-    // Text stroke for readability
-    ctx.strokeStyle = '#dc2626';
-    ctx.lineWidth = 2;
-    ctx.strokeText('STOP', cx, cy + 2);
-
-    // Mounting bolt holes
-    ctx.fillStyle = '#1e293b';
-    for (const bx of [30, 98]) {
-      for (const by of [30, 98]) {
-        ctx.beginPath();
-        ctx.arc(bx, by, 3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // Reflective strips on edges
-    ctx.fillStyle = 'rgba(255,255,255,0.4)';
-    for (let i = 0; i < 8; i++) {
-      const angle = (i / 8) * Math.PI * 2 - Math.PI / 8;
-      const x1 = cx + Math.cos(angle) * (r - 4);
-      const y1 = cy + Math.sin(angle) * (r - 4);
-      const x2 = cx + Math.cos(angle) * (r - 10);
-      const y2 = cy + Math.sin(angle) * (r - 10);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y1);
-      ctx.lineTo(x2, y2);
-      ctx.lineTo(x1, y2);
-      ctx.closePath();
-      ctx.fill();
-    }
-
   } else if (type === 'sidewalk') {
     ctx.fillStyle = '#cbd5e1';
     ctx.fillRect(0, 0, 128, 128);
     ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(1.5, 1.5, 61, 61);
-    ctx.strokeRect(65.5, 1.5, 61, 61);
-    ctx.strokeRect(1.5, 65.5, 61, 61);
-    ctx.strokeRect(65.5, 65.5, 61, 61);
-    for (let i = 0; i < 400; i++) {
-      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(230,235,240,0.12)' : 'rgba(15,23,42,0.1)';
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(1.25, 1.25, 61.5, 61.5);
+    ctx.strokeRect(65.25, 1.25, 61.5, 61.5);
+    ctx.strokeRect(1.25, 65.25, 61.5, 61.5);
+    ctx.strokeRect(65.25, 65.25, 61.5, 61.5);
+    for (let i = 0; i < 750; i++) {
+      ctx.fillStyle = Math.random() > 0.5 ? 'rgba(235,240,245,0.14)' : 'rgba(15,23,42,0.11)';
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1, 1);
     }
   } else if (type === 'cobblestone') {
     ctx.fillStyle = '#6b6661';
@@ -925,7 +794,7 @@ export function buildTexture(type) {
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(0, 0, 128, 128);
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.6;
     for (let i = 0; i < 9; i++) {
       ctx.beginPath();
       ctx.moveTo(0, i * 16);
@@ -936,34 +805,30 @@ export function buildTexture(type) {
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(0, 0, 128, 128);
     const specks = ['#f8fafc', '#94a3b8', '#38bdf8', '#0f172a'];
-    for (let i = 0; i < 900; i++) {
+    for (let i = 0; i < 1400; i++) {
       ctx.fillStyle = specks[i % specks.length];
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1.2, 1.2);
     }
   } else if (type === 'concrete') {
     ctx.fillStyle = '#8a9ab0';
     ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 800; i++) {
-      const v = 120 + Math.floor(Math.random() * 40);
+    for (let i = 0; i < 1400; i++) {
+      const v = 120 + Math.floor(Math.random() * 42);
       ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1, 1);
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 0.65, 0.65);
     }
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 90; i++) {
       const v = 100 + Math.floor(Math.random() * 30);
-      const size = 2 + Math.floor(Math.random() * 2);
+      const size = 1.2 + Math.random() * 1.5;
       ctx.fillStyle = `rgb(${v},${v},${v + 2})`;
       ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
     }
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
-    ctx.fillRect(0, 62, 128, 2);
-    ctx.fillRect(62, 0, 2, 128);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
+    ctx.fillRect(0, 62.5, 128, 1.5);
+    ctx.fillRect(62.5, 0, 1.5, 128);
     for (let i = 0; i < 30; i++) {
       ctx.fillStyle = `rgba(${80 + Math.random() * 30},${70 + Math.random() * 25},${60 + Math.random() * 20},0.08)`;
-      const x = Math.random() * 128;
-      const y = Math.random() * 128;
-      const w = 8 + Math.random() * 20;
-      const h = 4 + Math.random() * 12;
-      ctx.fillRect(x, y, w, h);
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 8 + Math.random() * 20, 4 + Math.random() * 12);
     }
   } else if (type === 'diamondplate') {
     ctx.fillStyle = '#cbd5e1';
@@ -981,9 +846,9 @@ export function buildTexture(type) {
   } else if (type === 'brushedsteel') {
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(0, 0, 128, 128);
-    for (let y = 0; y < 128; y += 2) {
-      ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.45)' : 'rgba(71,85,105,0.25)';
-      ctx.fillRect(0, y, 128, 1);
+    for (let y = 0; y < 128; y += 1.5) {
+      ctx.fillStyle = (Math.round(y * 2) % 3 === 0) ? 'rgba(255,255,255,0.45)' : 'rgba(71,85,105,0.22)';
+      ctx.fillRect(0, y, 128, 0.75);
     }
   } else if (type === 'corrugated') {
     ctx.fillStyle = '#ffffff';
@@ -1004,7 +869,7 @@ export function buildTexture(type) {
     ctx.fillStyle = '#0284c7';
     ctx.fillRect(0, 0, 128, 128);
     ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     for (let y = 8; y < 128; y += 16) {
       ctx.beginPath();
       for (let x = 0; x <= 128; x += 16) {
@@ -1015,12 +880,12 @@ export function buildTexture(type) {
   } else if (type === 'sand') {
     ctx.fillStyle = '#d99b52';
     ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 950; i++) {
+    for (let i = 0; i < 1600; i++) {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(180, 105, 42, 0.25)' : 'rgba(253, 230, 138, 0.22)';
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 3, 2);
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.0);
     }
     ctx.strokeStyle = 'rgba(146, 64, 14, 0.18)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     for (let y = 12; y < 128; y += 24) {
       ctx.beginPath();
       ctx.moveTo(0, y);
@@ -1038,16 +903,16 @@ export function buildTexture(type) {
   } else if (type === 'metallicflake') {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 1100; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.12)';
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.5);
+    for (let i = 0; i < 1800; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.24)' : 'rgba(15,23,42,0.12)';
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 0.85, 0.85);
     }
   } else if (type === 'grass') {
     ctx.fillStyle = '#60a152';
     ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 650; i++) {
+    for (let i = 0; i < 1200; i++) {
       ctx.fillStyle = i % 2 === 0 ? '#539146' : '#71b362';
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 2, 4);
+      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1.2, 2.5);
     }
   } else if (type === 'siding') {
     ctx.fillStyle = '#ffffff';
@@ -1058,7 +923,7 @@ export function buildTexture(type) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 128, 128);
     ctx.strokeStyle = 'rgba(0,0,0,0.26)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     for (let y = 0; y < 128; y += 16) {
       ctx.beginPath();
       ctx.moveTo(0, y);
@@ -1094,6 +959,7 @@ export function buildTexture(type) {
   }
 
   const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   return tex;
@@ -1234,6 +1100,7 @@ const PROC_TEXTURE_TYPES = [
   'road_line_yellow', 'road_line_white',
   'traffic_light', 'stop_sign'
 ];
+const PROC_TEXTURE_SET = new Set(PROC_TEXTURE_TYPES);
 
 export const procTextures = {};
 for (const texType of PROC_TEXTURE_TYPES) {
@@ -1272,11 +1139,33 @@ function trackMaterial(mat, opts, defaultBumpScales) {
   registeredMaterials.push(entry);
 }
 
+// Late-bound perf providers prevent circular static imports while keeping F3 stats accurate
+let _streamStatsFn = null;
+const _perfSources = { worldBoxes: null, npcs: null, vehicles: null };
+
+export function registerPerfSources({ worldBoxes, npcs, vehicles, streamStats } = {}) {
+  if (worldBoxes) _perfSources.worldBoxes = worldBoxes;
+  if (npcs) _perfSources.npcs = npcs;
+  if (vehicles) _perfSources.vehicles = vehicles;
+  if (typeof streamStats === 'function') _streamStatsFn = streamStats;
+}
+
+if (typeof import.meta !== 'undefined') {
+  import('./worldStream.js')
+    .then((m) => { if (typeof m.streamStats === 'function') _streamStatsFn = m.streamStats; })
+    .catch(() => {});
+}
+
 export function getPerfStats() {
   const r = renderer ? renderer.info.render : { calls: 0, triangles: 0 };
   const m = renderer ? renderer.info.memory : { geometries: 0, textures: 0 };
   const programs = renderer && renderer.info.programs ? renderer.info.programs.length : 0;
-  const stream = typeof streamStats === 'function' ? streamStats() : null;
+  const stream = typeof _streamStatsFn === 'function' ? _streamStatsFn() : null;
+
+  const boxes = _perfSources.worldBoxes || gameState.worldBoxes || globalThis.worldBoxes;
+  const npcList = _perfSources.npcs || gameState.npcs || globalThis.npcs;
+  const vehList = _perfSources.vehicles || gameState.vehicles || globalThis.vehicles;
+
   return {
     calls: r.calls || 0,
     triangles: r.triangles || 0,
@@ -1285,9 +1174,9 @@ export function getPerfStats() {
     programs,
     registeredMaterials: registeredMaterials.length,
     highDetailObjects: highDetailObjects.length,
-    worldBoxes: worldBoxes.length,
-    npcs: npcs.length,
-    vehicles: vehicles.length,
+    worldBoxes: Array.isArray(boxes) ? boxes.length : 0,
+    npcs: Array.isArray(npcList) ? npcList.length : 0,
+    vehicles: Array.isArray(vehList) ? vehList.length : 0,
     streamCells: stream ? (stream.active || 0) : 0
   };
 }
@@ -1465,15 +1354,16 @@ export function applyGraphicsTier(tier) {
 
   const useTextures = tier === 'medium' || tier === 'high';
   const isHigh = tier === 'high';
-  const maxAniso = renderer ? Math.min(4, renderer.capabilities.getMaxAnisotropy()) : 1;
-  const targetAniso = isHigh ? maxAniso : 1;
+  const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 1;
+  // Anisotropic filtering costs near-zero GPU time and keeps roads/sidewalks crisp at oblique angles
+  const targetAniso = isHigh ? Math.min(8, maxAniso) : (useTextures ? Math.min(4, maxAniso) : 1);
 
   for (let i = registeredMaterials.length - 1; i >= 0; i--) {
     const entry = registeredMaterials[i];
     const mat = entry.mat;
     if (!mat) { registeredMaterials.splice(i, 1); continue; }
 
-    const wantMap = useTextures && PROC_TEXTURE_TYPES.includes(entry.texType)
+    const wantMap = useTextures && PROC_TEXTURE_SET.has(entry.texType)
       ? tierTexture(entry.texType, entry.repeatX, entry.repeatY, targetAniso)
       : null;
     const wantBump = isHigh && entry.bumpScale > 0 ? wantMap : null;
@@ -1592,11 +1482,12 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
   canvas = el;
   renderer = new THREE.WebGLRenderer({
     canvas: el,
-    antialias: PIXEL_RENDER_SCALE >= 1.0,
+    // EffectComposer post-processing renders to offscreen targets, so default framebuffer MSAA is unused overhead
+    antialias: false,
     powerPreference: 'high-performance',
     stencil: false
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35) * PIXEL_RENDER_SCALE);
+  renderer.setPixelRatio(effectivePixelRatio(gameState.settings.graphics));
   // Skip the synchronous per-program link-status query: lets the driver compile newly-seen shader
   // programs in parallel instead of stalling the main thread on each one. Add ?debug to the URL
   // to turn the checks back on when diagnosing a shader error.
@@ -1608,6 +1499,17 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
   renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
+
+  // Pre-filter studio cubemap via PMREM so wet asphalt, puddles, glass, and car paint get smooth roughness mip reflections
+  if (!envRenderTarget) {
+    const rawEnv = scene.environment && scene.environment.isCubeTexture ? scene.environment : buildStudioEnvMap();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileCubemapShader();
+    envRenderTarget = pmrem.fromCubemap(rawEnv);
+    scene.environment = envRenderTarget.texture;
+    pmrem.dispose();
+    if (rawEnv && typeof rawEnv.dispose === 'function') rawEnv.dispose();
+  }
 
   if (!contextHandlersBound) {
     contextHandlersBound = true;
