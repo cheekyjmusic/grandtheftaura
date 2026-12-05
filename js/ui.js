@@ -59,6 +59,10 @@ export function captureSatelliteSnapshot() {
   const hideList = [];
   let renderTarget = null;
   let canvasOut = null;
+  // Declared OUTSIDE the try: the finally block reads it. (Declared inside, it threw a
+  // ReferenceError mid-finally, so scene.fog was never restored and stayed null, which then
+  // crashed auraFrame every frame in the sewers and in the z < -175 neighborhood.)
+  const prevShadows = renderer.shadowMap.enabled;
   try {
     const bounds = MAP_WORLD;
     const spanX = bounds.maxX - bounds.minX;
@@ -70,7 +74,6 @@ export function captureSatelliteSnapshot() {
     canvasOut.height = h;
     const ctx = canvasOut.getContext('2d');
 
-    const prevShadows = renderer.shadowMap.enabled;
     renderer.shadowMap.enabled = false;
     scene.fog = null;
     for (const o of [meteorGroup, meteorReticle, skyGroup]) {
@@ -110,7 +113,9 @@ export function captureSatelliteSnapshot() {
   } catch (err) {
     console.warn('Satellite snapshot capture failed (minimap falls back to flat shapes):', err);
   } finally {
-    if (renderTarget) renderTarget.dispose();
+    // Restore everything defensively: one failing line must never leave the scene fogless.
+    try { if (renderTarget) renderTarget.dispose(); } catch (_) {}
+    try { renderer.setRenderTarget(null); } catch (_) {}
     renderer.shadowMap.enabled = prevShadows;
     scene.fog = oldFog;
     scene.background = oldBg;
