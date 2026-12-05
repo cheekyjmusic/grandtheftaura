@@ -226,8 +226,8 @@ export function onFreeway(x, z, pad = 0) {
 
 const WORLD_BOUNDS_PAD = 24;
 const BASE_WORLD_BOUNDS = { minX: -260, maxX: 260, minZ: -260, maxZ: 260 };
-const TERRAIN_EDGE_MIN_X = -718;
-const TERRAIN_EDGE_MIN_Z = -598;
+const TERRAIN_EDGE_MIN_X = -760;
+const TERRAIN_EDGE_MIN_Z = -1040;
 
 export const WORLD_BOUNDS = {
   minX: BASE_WORLD_BOUNDS.minX,
