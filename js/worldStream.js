@@ -17,8 +17,14 @@ let opts = {
   urgentRadius: 14,
   defaultOn: 54,
   defaultOff: 66,
-  parent: worldRoot
+  parent: null
 };
+
+// Resolve the world root lazily. Reading the imported `worldRoot` binding at
+// module-evaluation time triggers a circular-import ReferenceError
+// (engine.js -> weather.js -> worldkit.js -> worldStream.js -> engine.js), so
+// every attachment is deferred until the stream actually initializes/updates.
+const parentRoot = () => opts.parent || worldRoot;
 let revealAll = false;
 let stats = { loads: 0, unloads: 0, compiled: 0, active: 0 };
 
@@ -257,7 +263,7 @@ function activate(c) {
       sk.interiorSpecs = c.makeInterior ? c.makeInterior(sk, ig) : [];
       sk.interiorCache = ig;
     }
-    opts.parent.add(ig);
+    parentRoot().add(ig);
     sk.interiorGroup = ig;
     sk.interiorBoxes = (sk.interiorSpecs || []).map((b) =>
       addSolidBox(b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ, b.tag, b.climbable));
@@ -273,7 +279,7 @@ function activate(c) {
   }
 
   if (!c.group) buildFromPrefab(c);
-  if (c.group && !c.group.parent) opts.parent.add(c.group);
+  if (c.group && !c.group.parent) parentRoot().add(c.group);
   if (c.group) c.group.visible = true;
   unparkLights(c);
   if (c._pendingSolids) {
@@ -303,7 +309,7 @@ function deactivate(c, destroy = false) {
   if (c.legacy === 'skyscraper') {
     const sk = c.sk;
     parkLights(c);
-    if (sk.interiorGroup) { opts.parent.remove(sk.interiorGroup); sk.interiorGroup = null; }
+    if (sk.interiorGroup) { parentRoot().remove(sk.interiorGroup); sk.interiorGroup = null; }
     removeSolidBoxes(sk.interiorBoxes);
     sk.interiorBoxes = [];
     sk.interiorLoaded = false;

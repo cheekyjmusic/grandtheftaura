@@ -22,7 +22,6 @@ import {
   sunLight, hemiLight, rimLight, AT
 } from './engine.js';
 import { gameState, player, terrainH } from './state.js';
-import { supportFloorAt } from './worldkit.js';
 import { dayNightBase, timeUniforms } from './timeCycle.js';
 
 // Shared uniforms referenced directly by terrain, ground, and world materials.
@@ -856,9 +855,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
           const rad = 1.5 + Math.random() * 17.5;
           sp.x = px + Math.cos(ang) * rad;
           sp.z = pz + Math.sin(ang) * rad;
-          const gy = terrainH(sp.x, sp.z);
-          const supportY = supportFloorAt(sp.x, sp.z, maxCheckY, 0.15);
-          sp.y = Math.max(gy, supportY) + 0.03;
+          sp.y = terrainH(sp.x, sp.z) + 0.03;
         }
 
         const scale = 0.35 + sp.age * 1.45;
