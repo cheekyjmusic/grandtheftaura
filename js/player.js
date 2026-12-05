@@ -7,7 +7,7 @@ import { sfx } from './audio.js';
 import { LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, updateProjectileWieners } from './items.js';
 import { GEAR_CAPS_MPH, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame } from './vehicles.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateLampposts, updateSkyscraperInteriors } from './world.js';
-import { clearWantedLevel, copFrame, damageNpc, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
+import { clearWantedLevel, copFrame, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
 import { getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
 import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
 
@@ -201,6 +201,48 @@ function legBreakPose(out = _legPoseOut) {
   out.k = 1 - ease;
   out.phase = 'rise';
   out.riseK = ease;
+  return out;
+}
+
+const _idleOut = {
+  armLx: 0, armLz: 0, armRx: 0, armRz: 0,
+  elbowL: 0, elbowR: 0, torsoX: 0, torsoY: 0,
+  headX: 0, headY: 0, hipY: 0
+};
+// Natural standing idle: quiet breathing most of the time, with an occasional
+// watch-check (right wrist up, head dips to look) or an overhead stretch.
+function idlePoseTargets(elapsed, out = _idleOut) {
+  out.armLx = 0; out.armLz = 0; out.armRx = 0; out.armRz = 0;
+  out.elbowL = 0; out.elbowR = 0; out.torsoX = 0; out.torsoY = 0;
+  out.headX = 0; out.headY = 0; out.hipY = 0;
+
+  const breath = Math.sin(elapsed * 1.5);
+  out.torsoX = breath * 0.02;
+  out.hipY = breath * 0.012;
+  out.armLz = 0.03 + breath * 0.02;
+  out.armRz = -0.03 - breath * 0.02;
+
+  const cycle = 14.0;
+  const phase = elapsed % cycle;
+  const mode = Math.floor(elapsed / cycle) % 3;
+  if (mode === 1 && phase < 3.2) {
+    const k = Math.sin((phase / 3.2) * Math.PI);
+    out.armRx = -1.15 * k;
+    out.armRz = -0.35 * k;
+    out.elbowR = -1.35 * k;
+    out.headX = 0.28 * k;
+    out.headY = -0.12 * k;
+  } else if (mode === 2 && phase < 4.0) {
+    const k = Math.sin((phase / 4.0) * Math.PI);
+    out.armLx = -2.4 * k;
+    out.armRx = -2.4 * k;
+    out.armLz = 0.5 * k;
+    out.armRz = -0.5 * k;
+    out.elbowL = -0.4 * k;
+    out.elbowR = -0.4 * k;
+    out.torsoX = -0.18 * k;
+    out.headX = -0.22 * k;
+  }
   return out;
 }
 
@@ -463,21 +505,6 @@ export function evaluateMeleeHit() {
     }
   }
 
-  for (let i = 0; i < npcs.length; i++) {
-    const n = npcs[i];
-    if (!n.spawned || n.asleep) continue;
-    const dx = n.x - player.x;
-    const dz = n.z - player.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist <= reach && Math.abs(n.y - player.y) < 1.8) {
-      const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
-      if (dot > 0.45) {
-        sfx.hit();
-        damageNpc(n, w.damage);
-        return;
-      }
-    }
-  }
 }
 
 export function applyPlayerDamage(amount, sourceLabel) {
@@ -1611,8 +1638,38 @@ export function stepSimulation(dt, elapsed) {
         }
       }
       if (!legBreak.active && !player.mantle.active) {
-        tpHip.scale.y = player.crouching ? 0.72 : 1.0;
-        tpHip.position.y = player.crouching ? 0.65 : 0.90;
+        // Crouch is a real pose—bent knees, lowered hips and a slight forward
+        // lean—blended in and out, rather than a vertical squash of the whole rig.
+        const targetCrouch = player.crouching ? 1 : 0;
+        player.crouchBlend = (player.crouchBlend || 0)
+          + (targetCrouch - (player.crouchBlend || 0)) * Math.min(1, dt * 12);
+        const cb = player.crouchBlend;
+        tpHip.scale.y = 1;
+        tpHip.position.y = 0.90 - 0.30 * cb;
+        tpHip.rotation.x += -0.28 * cb;
+        tpTorso.rotation.x = 0.16 * cb;
+        tpHead.rotation.x = -0.08 * cb;
+        tpLegL.rotation.x += 0.5 * cb;
+        tpLegR.rotation.x += 0.5 * cb;
+        tpKneeL.rotation.x += 1.15 * cb;
+        tpKneeR.rotation.x += 1.15 * cb;
+
+        if (!movingSpeed && player.grounded && !player.crouching && !swimState.active
+          && player.attackTimer <= 0 && player.slideTimer <= 0 && !player.ragdoll
+          && !(gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter')) {
+          const ip = idlePoseTargets(elapsed);
+          tpArmL.rotation.x += ip.armLx;
+          tpArmL.rotation.z += ip.armLz;
+          tpArmR.rotation.x += ip.armRx;
+          tpArmR.rotation.z += ip.armRz;
+          tpElbowL.rotation.x += ip.elbowL;
+          tpElbowR.rotation.x += ip.elbowR;
+          tpTorso.rotation.y += ip.torsoY;
+          tpTorso.rotation.x += ip.torsoX;
+          tpHead.rotation.x += ip.headX;
+          tpHead.rotation.y += ip.headY;
+          tpHip.position.y += ip.hipY;
+        }
       }
 
       const isFrontCam = gameState.thirdPerson === 2 || gameState.thirdPersonFront === true;
