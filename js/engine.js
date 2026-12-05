@@ -3,6 +3,22 @@ import { gameState } from './state.js';
 
 export const PIXEL_RENDER_SCALE = 0.75;
 
+// Dynamic resolution multiplier (1 = full). Driven by the frame-time governor in main.js.
+export const renderScale = { dyn: 1 };
+const TIER_MAX_DPR = { low: 1.0, medium: 1.35, high: 1.55 };
+function effectivePixelRatio(tier) {
+  const maxDpr = TIER_MAX_DPR[tier] ?? 1.35;
+  return Math.min(window.devicePixelRatio || 1, maxDpr) * PIXEL_RENDER_SCALE * renderScale.dyn;
+}
+export function setDynamicResolution(f) {
+  const next = Math.max(0.6, Math.min(1, f));
+  if (Math.abs(next - renderScale.dyn) < 1e-3 || !renderer) return false;
+  renderScale.dyn = next;
+  renderer.setPixelRatio(effectivePixelRatio(gameState.settings.graphics));
+  resizeRenderer();
+  return true;
+}
+
 export let canvas = null;
 export let renderer = null;
 
@@ -1465,8 +1481,8 @@ export function applyGraphicsTier(tier) {
       }
       renderer.shadowMap.needsUpdate = true;
     }
-    const maxDpr = tier === 'low' ? 1.0 : tier === 'medium' ? 1.35 : 1.85;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr) * PIXEL_RENDER_SCALE);
+    renderScale.dyn = 1;
+    renderer.setPixelRatio(effectivePixelRatio(tier));
     resizeRenderer();
   }
 }
@@ -1543,6 +1559,10 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
     stencil: false
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35) * PIXEL_RENDER_SCALE);
+  // Skip the synchronous per-program link-status query: lets the driver compile newly-seen shader
+  // programs in parallel instead of stalling the main thread on each one. Add ?debug to the URL
+  // to turn the checks back on when diagnosing a shader error.
+  renderer.debug.checkShaderErrors = /[?&]debug\b/.test(location.search);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = gameState.settings.graphics !== 'low';
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;

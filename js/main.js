@@ -2,7 +2,7 @@ import './renderDistance.js'; // must evaluate before any material is created (i
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
-  initEngine, scene, camera, renderer, skyGroup, applyGraphicsTier, resizeRenderer,
+  initEngine, scene, camera, renderer, skyGroup, applyGraphicsTier, resizeRenderer, setDynamicResolution,
   animatedWaterTex, updateSunLensFlare, updateWorldWobble,
   sunLight, hemiLight, uLight, fxFlashLight, AT
 } from './engine.js';
@@ -34,6 +34,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
 let lastTime = performance.now();
 let minimapTimer = 0;
@@ -42,6 +43,7 @@ let windowFocused = true;
 
 let composer = null;
 let bloomPass = null;
+let fxaaPass = null;
 let vignettePass = null;
 let skyEnv = null;
 let envTimer = 0;
@@ -125,9 +127,18 @@ function initComposer() {
 
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.5, 0.92);
+    // Run the bloom mip chain at half resolution: ~4x fewer fragments for a glow that is blurry
+    // by design anyway. (The composite back onto the full-res frame is unchanged.)
+    const bloomSetSize = bloomPass.setSize.bind(bloomPass);
+    bloomPass.setSize = (w, h) => bloomSetSize(Math.max(2, Math.round(w * 0.5)), Math.max(2, Math.round(h * 0.5)));
     composer.addPass(bloomPass);
 
     composer.addPass(new OutputPass());
+
+    // MSAA is off (render scale < 1), so edges are cleaned up with FXAA after tone-mapping/sRGB.
+    // Together with the bilinear upscale this gives the soft, sub-HD console look.
+    fxaaPass = new ShaderPass(FXAAShader);
+    composer.addPass(fxaaPass);
 
     syncComposerSize();
   } catch (e) {
@@ -135,6 +146,37 @@ function initComposer() {
     composer = null;
     bloomPass = null;
     vignettePass = null;
+    fxaaPass = null;
+  }
+}
+
+// ---- Adaptive resolution ---------------------------------------------------------------
+// Steps the internal render resolution down when the frame rate sags and cautiously back up
+// when there is headroom. Discrete steps + long cooldowns avoid thrashing render targets.
+const DYN_STEPS = [1, 0.88, 0.77, 0.67];
+let dynLevel = 0;
+let dynEma = 16.7;
+let dynLastNow = 0;
+let dynNoDropUntil = 0;
+let dynNoRaiseUntil = 0;
+let dynUpWait = 8000;
+let dynLastUp = -1e9;
+function adaptResolution(now) {
+  if (gameState.settings?.graphics === 'low') { dynLastNow = now; return; }
+  const raw = now - dynLastNow;
+  dynLastNow = now;
+  if (raw <= 0 || raw > 250) return;               // ignore hitches / tab switches
+  dynEma += (raw - dynEma) * 0.05;
+  if (dynEma > 24 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
+    if (now - dynLastUp < 12000) dynUpWait = Math.min(60000, dynUpWait * 2);   // raised too eagerly
+    dynLevel++;
+    setDynamicResolution(DYN_STEPS[dynLevel]);
+    dynNoDropUntil = now + 3000; dynNoRaiseUntil = now + dynUpWait; dynEma = 16.7;
+  } else if (dynEma < 17.8 && dynLevel > 0 && now >= dynNoRaiseUntil) {
+    dynLevel--;
+    dynLastUp = now;
+    setDynamicResolution(DYN_STEPS[dynLevel]);
+    dynNoDropUntil = now + 3000; dynNoRaiseUntil = now + dynUpWait; dynEma = 16.7;
   }
 }
 
@@ -148,6 +190,7 @@ function syncComposerSize() {
     composer._pr = pr;
     composer.setPixelRatio(pr);
     composer.setSize(_sizeV.x, _sizeV.y);
+    if (fxaaPass) fxaaPass.material.uniforms['resolution'].value.set(1 / (_sizeV.x * pr), 1 / (_sizeV.y * pr));
   }
 }
 
@@ -195,6 +238,7 @@ function animate(now) {
   }
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
+  if (gameState.screen === 'playing') adaptResolution(now); else dynLastNow = now;
   const elapsed = now * 0.001;
   hooks.syncMobileControls?.();
   updateFoliage(dt);            
