@@ -135,7 +135,7 @@ export const TERRAIN = [
     surface: 'sand', color: 0x5c4033, repeat: [10, 2], roughness: 0.95 },
 
   { id: 'gnd/north_range', prefab: 'terrain_heightfield', at: [114, 0, -800],
-    w: 620, d: 430, seg: [310, 215], mode: 'mountains', name: 'Northern mountains' },
+    w: 620, d: 430, seg: [310, 215], chunks: [4, 3], mode: 'mountains', name: 'Northern mountains' },
 
   { id: 'gnd/aura_hills', prefab: 'terrain_heightfield', at: [-378, 0, 0],
     w: 364, d: 344, seg: [114, 114], mode: 'hills', name: 'Aura Hills terrain' },
@@ -394,16 +394,16 @@ export const SCATTERS = [
     filter: { avoid: 'jungleClear' } },
 
   { id: 'sc/mtn_pines', prefab: 'prop_pine', tall: true, bounds: [-188, -1005, 416, -590],
-    count: 4000, tries: 9000, s: [0.8, 2.1], yScale: [0.9, 1.5],
-    filter: { hMin: 4, hMax: 112, slopeMax: 0.58, groveMin: 0.36,
-      avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
+    count: 5200, tries: 26000, s: [0.8, 2.1], yScale: [0.9, 1.5],
+    filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26,
+      avoid: [{ path: 'roadC', r: 10 }, { path: 'riverX', r: 7 }] } },
   { id: 'sc/mtn_snow', prefab: 'prop_pine', tall: true, snow: true, bounds: [-188, -1005, 416, -590],
-    count: 700, tries: 9000, s: [0.7, 1.6], yScale: [0.9, 1.3],
-    filter: { hMin: 108, hMax: 168, slopeMax: 0.52, groveMin: 0.40,
-      avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
+    count: 1400, tries: 14000, s: [0.7, 1.6], yScale: [0.9, 1.3],
+    filter: { hMin: 104, hMax: 195, slopeMax: 1.15, groveMin: 0.24,
+      avoid: [{ path: 'roadC', r: 10 }, { path: 'riverX', r: 7 }] } },
   { id: 'sc/mtn_rocks', prefab: 'prop_boulder', bounds: [-188, -1005, 416, -590],
-    count: 420, tries: 9000, s: [0.6, 2.8], yScale: [0.7, 0.7],
-    filter: { slopeMin: 0.3, avoid: [{ path: 'roadC', r: 11 }, { path: 'riverX', r: 8 }] } },
+    count: 600, tries: 9000, s: [0.6, 2.8], yScale: [0.7, 0.7],
+    filter: { slopeMin: 0.28, avoid: [{ path: 'roadC', r: 10 }, { path: 'riverX', r: 7 }] } },
 
     { id: 'sc/hills_trees', prefab: 'prop_tree', bounds: [-554, -165, -216, 165],
     count: 500, tries: 5000, s: [0.8, 1.7], y: 'hillsH',
@@ -827,8 +827,8 @@ export const SYSTEMS = {
 
   groundIntegrity: {
     panels: [
-      { bounds: [-720, -196, -170, -600], seg: [132, 108], name: 'Northwest range' },
-      { bounds: [424, 560, -170, -600], seg: [46, 108], name: 'Northeast range' }
+      { bounds: [-760, -196, -1040, -170], seg: [113, 174], mode: 'mountains', name: 'Northwest range' },
+      { bounds: [424, 580, -1040, -170], seg: [31, 174], mode: 'mountains', name: 'Northeast range' }
     ],
     patches: [
       { bounds: [138, 208, 190, 208], y: 0.17, surface: 'sand', name: 'Cove east shore' },
