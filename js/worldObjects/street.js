@@ -26,6 +26,7 @@ import { spawnParticles } from '../items.js';
 import { vehicles } from '../vehicles.js';
 import { addSolidBox, dist2, makeBox, signBoxMaterials } from '../worldkit.js';
 import { buildGantry } from '../worldRoads.js';
+import { groundYForProp } from '../worldTerrain.js';
 import { barkMaterial, leafMaterial } from './foliage.js';
 
 // -----------------------------------------------------------------------------
@@ -410,7 +411,7 @@ export function buildTent(row, k) {
 export function buildSignArch(row, k) {
   const [x, z] = row.at;
   const w = row.w ?? 13.6;
-  const base = Number.isFinite(row.y) ? row.y : terrainH(x, z);
+  const base = Number.isFinite(row.y) ? row.y : groundYForProp(x, z);
   const g = new THREE.Group();
   g.position.set(x, base, z);
   g.userData.studioName = 'Park entrance arch';

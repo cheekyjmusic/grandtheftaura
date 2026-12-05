@@ -24,6 +24,7 @@ import {
 } from '../state.js';
 import { towerMetrics, towerFloorY } from './towers.js';
 import { registerFoliage } from './foliage.js';
+import { groundYForProp } from '../worldTerrain.js';
 import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
 import { JP_BAMBOO_BUILDERS } from './jpBambooShrine.js';
 import { JP_HILLTOWN_BUILDERS } from './jpHillTown.js';
@@ -894,7 +895,7 @@ registerBuilder('prop_ice_lake', (row, k) => {
     y = -Infinity;
     for (const sx of [-0.5, 0, 0.5]) {
       for (const sz of [-0.5, 0, 0.5]) {
-        y = Math.max(y, terrainH(row.at[0] + sx * w, row.at[1] + sz * d));
+        y = Math.max(y, groundYForProp(row.at[0] + sx * w, row.at[1] + sz * d));
       }
     }
     y += 0.06;
@@ -1162,7 +1163,7 @@ export function expandScatters(specs = []) {
     const f = spec.filter || {};
     const [sMin, sMax] = spec.s || [1, 1];
     const [yMin, yMax] = spec.yScale || [1, 1];
-    const heightAt = spec.y === 'hillsH' ? hillsH : terrainH;
+    const heightAt = groundYForProp;
     const everyKeys = spec.every
       ? Object.keys(spec.every).map(Number).sort((a, b) => b - a)
       : null;
@@ -1224,7 +1225,7 @@ export async function expandScattersAsync(specs = [], onChunk) {
     const f = spec.filter || {};
     const [sMin, sMax] = spec.s || [1, 1];
     const [yMin, yMax] = spec.yScale || [1, 1];
-    const heightAt = spec.y === 'hillsH' ? hillsH : terrainH;
+    const heightAt = groundYForProp;
     const everyKeys = spec.every
       ? Object.keys(spec.every).map(Number).sort((a, b) => a - b)
       : null;
