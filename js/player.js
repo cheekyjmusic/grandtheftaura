@@ -334,24 +334,6 @@ function animateSwimFirstPerson() {
 }
 
 function updateSwimFeedback(dt) {
-  if (swimState.submerged) {
-    swimState.oxygen = Math.max(0, swimState.oxygen - 15 * dt);
-    if (swimState.oxygen <= 0) {
-      swimDrownT += dt;
-      if (swimDrownT >= 0.6) {
-        swimDrownT = 0;
-        applyPlayerDamage(5, 'DROWNING');
-      }
-    } else if (swimState.oxygen < 25 && !swimO2Warned) {
-      swimO2Warned = true;
-      flashEdge('rgba(56, 189, 248, 0.35)');
-      pushFeed('OXYGEN LOW — HOLD [SPACE] OR LOOK UP TO SURFACE', 'border-l-cyan-400');
-    }
-  } else {
-    swimState.oxygen = Math.min(swimState.maxOxygen, swimState.oxygen + 30 * dt);
-    swimDrownT = 0;
-    if (swimState.oxygen > 60) swimO2Warned = false;
-  }
   const sprinting = swimInputActive() && swimSprintHeld();
   gameState.stamina = Math.max(0, Math.min(100, gameState.stamina + (sprinting ? -6 : 12) * dt));
 }

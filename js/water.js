@@ -1209,7 +1209,6 @@ export function updateWater(dt, elapsed) {
   }
 
   updateFloatingProps(elapsed);
-  updateVehicleWaterPhysics(dt, elapsed);
   updatePlayerSwimming(dt, elapsed);
   updateUnderwaterAtmosphere(dt, elapsed);
 }
