@@ -107,7 +107,9 @@ const FLASHLIGHT_INTENSITY = 3.6;
 export const spotLight = new THREE.SpotLight(0xfef9c3, 0, 36, Math.PI / 5.5, 0.42, 1.1);
 spotLight.position.set(-0.32, -0.24, -0.64);
 spotLight.target.position.set(-0.32, -0.24, -10.64);
-spotLight.visible = false;
+// Always "visible" (intensity 0 when off): toggling .visible changes the scene light count, which
+// forces every lit material to recompile (a multi-second freeze when switching the flashlight).
+spotLight.visible = true;
 camera.add(spotLight);
 camera.add(spotLight.target);
 
@@ -115,10 +117,7 @@ function refreshFlashlightBeam() {
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
   const on = Boolean(gameState.flashlightOn && lSlot && lSlot.id === 'flashlight' && fpRoot.visible && fpLeft.pivot.visible);
   const target = on ? FLASHLIGHT_INTENSITY : 0;
-  if (spotLight.intensity !== target) {
-    spotLight.intensity = target;
-    spotLight.visible = on;
-  }
+  if (spotLight.intensity !== target) spotLight.intensity = target;
 }
 
 export const playerRig = buildPlayerRigMesh(initialPlayerParams);
@@ -1750,7 +1749,9 @@ export function stepSimulation(dt, elapsed) {
       sunLight.target.updateMatrixWorld();
       sh.x = sqx; sh.y = sqy; sh.z = sqz;
     }
-    renderer.shadowMap.needsUpdate = true;
+    // Underground the sun is forced to intensity 0, so re-rendering the shadow map is wasted GPU
+    // work (and extra depth-shader compiles). It resumes within ~450ms of surfacing.
+    if (!under()) renderer.shadowMap.needsUpdate = true;
     aura._shadowT = now;
   }
   updateZoneAndPrompts();
@@ -1839,7 +1840,8 @@ export function auraFrame(dt, t) {
     uLight.intensity = u ? uLight.userData.baseIntensity : 0;
   }
   if (u) {
-    scene.fog.color.set(0x0a100d); scene.fog.density = 0.016; sunLight.intensity = 0; hemiLight.intensity = 0.22; uLight.position.set(player.x, player.y + 2.2, player.z);
+    if (scene.fog) { scene.fog.color.set(0x0a100d); if ('density' in scene.fog) scene.fog.density = 0.016; }
+    sunLight.intensity = 0; hemiLight.intensity = 0.22; uLight.position.set(player.x, player.y + 2.2, player.z);
     const flickerChance = 1 - Math.pow(0.99, dt * 60);
     const flickerLerp = 1 - Math.pow(0.9, dt * 60);
     const flickerLimit = Math.min(10, sewerLights.length);
@@ -1848,7 +1850,7 @@ export function auraFrame(dt, t) {
       if (Math.random() < flickerChance) l.intensity = 10 + Math.random() * 30;
       else l.intensity += (30 - l.intensity) * flickerLerp;
     }
-  } else if (player.z < -175) {
+  } else if (player.z < -175 && scene.fog) {
     scene.fog.color.lerp(hazeC, 0.02);
   }
   copFrame(dt, t); suspFrame(dt, t);
