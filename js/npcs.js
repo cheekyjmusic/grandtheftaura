@@ -5,6 +5,7 @@ import {
   sewerOK, stars, terrainH, under, worldBoxes
 } from './state.js';
 import { camera, worldRoot } from './engine.js';
+import { querySolidBoxes } from './worldkit.js';
 import { sfx } from './audio.js';
 import { RIGHT_WEAPONS, addLeftItemToBag, freeGeo, spawnParticles } from './items.js';
 import { enterVehicle, vehicles } from './vehicles.js';
@@ -1092,6 +1093,12 @@ function npcWallBoxes() {
   return out;
 }
 
+function npcWallCandidates(x, z, radius = 0.4) {
+  const candidates = querySolidBoxes(x - radius, x + radius, z - radius, z + radius);
+  if (!candidates.length) return npcWallBoxes();
+  return candidates;
+}
+
 export function npcBlocked(nx, nz, selfIdx = -1) {
   const B = WORLD_BOUNDS;
   if (B && Number.isFinite(B.minX) && B.maxX > B.minX) {
@@ -1099,7 +1106,7 @@ export function npcBlocked(nx, nz, selfIdx = -1) {
   } else if (Math.abs(nx) > 136 || nz < -172 || nz > 202) {
     return true;
   }
-  const walls = npcWallBoxes();
+  const walls = npcWallCandidates(nx, nz, 0.4);
   for (let b = 0; b < walls.length; b++) {
     const wb = walls[b];
     if (wb.maxY <= 0.45 || wb.minY >= 1.8) continue;

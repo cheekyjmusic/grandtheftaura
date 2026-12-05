@@ -860,6 +860,96 @@ const index = new Map();
 const indexedBoxes = new Set();
 const boxCells = new WeakMap();
 
+const BROADPHASE_CELL_SIZE = 8;
+const BROADPHASE_XZ_STRIDE = 65536;
+const BROADPHASE_XZ_BIAS = 32768;
+const broadphase = new Map();
+const broadphaseCells = new WeakMap();
+const querySolidBoxesScratch = [];
+
+function broadphaseCellKey(cx, cz) {
+  return (cx + BROADPHASE_XZ_BIAS) * BROADPHASE_XZ_STRIDE + (cz + BROADPHASE_XZ_BIAS);
+}
+
+function broadphaseCellRange(minX, maxX, minZ, maxZ) {
+  return {
+    cx0: Math.floor(minX / BROADPHASE_CELL_SIZE),
+    cx1: Math.floor(maxX / BROADPHASE_CELL_SIZE),
+    cz0: Math.floor(minZ / BROADPHASE_CELL_SIZE),
+    cz1: Math.floor(maxZ / BROADPHASE_CELL_SIZE)
+  };
+}
+
+function indexBoxBroadphase(box) {
+  if (!box || broadphaseCells.has(box)) return box;
+  const { cx0, cx1, cz0, cz1 } = broadphaseCellRange(box.minX, box.maxX, box.minZ, box.maxZ);
+  const keys = [];
+  for (let cx = cx0; cx <= cx1; cx++) {
+    for (let cz = cz0; cz <= cz1; cz++) {
+      const key = broadphaseCellKey(cx, cz);
+      let arr = broadphase.get(key);
+      if (!arr) { arr = []; broadphase.set(key, arr); }
+      arr.push(box);
+      keys.push(key);
+    }
+  }
+  broadphaseCells.set(box, keys);
+  return box;
+}
+
+function unindexBoxBroadphase(box) {
+  const keys = broadphaseCells.get(box);
+  if (keys) {
+    for (let i = 0; i < keys.length; i++) {
+      const arr = broadphase.get(keys[i]);
+      if (!arr) continue;
+      const idx = arr.indexOf(box);
+      if (idx !== -1) arr.splice(idx, 1);
+      if (!arr.length) broadphase.delete(keys[i]);
+    }
+    broadphaseCells.delete(box);
+  }
+}
+
+/** Deduplicated broadphase candidates overlapping an XZ AABB. Reused scratch array. */
+export function querySolidBoxes(minX, maxX, minZ, maxZ) {
+  querySolidBoxesScratch.length = 0;
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) {
+    return querySolidBoxesScratch;
+  }
+  if (minX > maxX) { const t = minX; minX = maxX; maxX = t; }
+  if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
+
+  const { cx0, cx1, cz0, cz1 } = broadphaseCellRange(minX, maxX, minZ, maxZ);
+  let stamp = _querySolidBoxesStamp + 1;
+  if (!stamp) {
+    stamp = _querySolidBoxesStamp = 1;
+  } else {
+    _querySolidBoxesStamp = stamp;
+  }
+
+  for (let cx = cx0; cx <= cx1; cx++) {
+    for (let cz = cz0; cz <= cz1; cz++) {
+      const arr = broadphase.get(broadphaseCellKey(cx, cz));
+      if (!arr) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const box = arr[i];
+        if (box._broadphaseStamp !== stamp) {
+          box._broadphaseStamp = stamp;
+          querySolidBoxesScratch.push(box);
+        }
+      }
+    }
+  }
+  return querySolidBoxesScratch;
+}
+
+let _querySolidBoxesStamp = 0;
+
+function boxBroadphaseOverlaps(box, minX, maxX, minZ, maxZ) {
+  return box.minX < maxX && box.maxX > minX && box.minZ < maxZ && box.maxZ > minZ;
+}
+
 function cellKey(cx, cz) { return `${cx},${cz}`; }
 
 /** Register a solid box in worldBoxes and index it into the 2D spatial hash grid. */
@@ -867,6 +957,7 @@ export function addSolidBox(x0, x1, y0, y1, z0, z1, tag, climbable) {
   const box = addWorldBox(x0, x1, y0, y1, z0, z1, tag, climbable);
   if (box.dead) return box;
   indexBox(box);
+  indexBoxBroadphase(box);
   return box;
 }
 
@@ -881,6 +972,7 @@ export function registerBox(box) {
   if (!indexedBoxes.has(box)) {
     if (worldBoxes.indexOf(box) === -1) worldBoxes.push(box);
     indexBox(box);
+    indexBoxBroadphase(box);
   }
   return box;
 }
@@ -908,7 +1000,12 @@ export function indexBox(box) {
 export function reindexAll() {
   index.clear();
   indexedBoxes.clear();
-  for (const b of worldBoxes) indexBox(b);
+  broadphase.clear();
+  broadphaseCells = new WeakMap();
+  for (const b of worldBoxes) {
+    indexBox(b);
+    indexBoxBroadphase(b);
+  }
   return indexedBoxes.size;
 }
 
@@ -924,6 +1021,7 @@ export function unindexBox(box) {
     }
     boxCells.delete(box);
   }
+  unindexBoxBroadphase(box);
   indexedBoxes.delete(box);
 }
 
@@ -1644,6 +1742,10 @@ export function disposeKit() {
   chunkGroups.clear();
   index.clear();
   indexedBoxes.clear();
+  broadphase.clear();
+  broadphaseCells = new WeakMap();
+  querySolidBoxesScratch.length = 0;
+  _querySolidBoxesStamp = 0;
   objIds = new WeakMap();
   nextObjId = 1;
 }
@@ -1654,6 +1756,8 @@ export function resetKitSession() {
   chunkGroups.clear();
   index.clear();
   indexedBoxes.clear();
+  broadphase.clear();
+  broadphaseCells = new WeakMap();
   placements.clear();
   anchorsById.clear();
   seenIds.clear();

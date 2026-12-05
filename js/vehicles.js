@@ -7,6 +7,7 @@ import {
 import { camera, worldRoot } from './engine.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
+import { querySolidBoxes } from './worldkit.js';
 import {
   BUS_DEFAULT_SCALE,
   BUS_SEAT_ANCHORS,
@@ -1651,6 +1652,9 @@ function resolveVehicleCollisions(dt) {
         const reach = (l1.d * 1.4 + l1.r) + (l2.d * 1.4 + l2.r);
         if (dist > reach || dist < 0.0001) continue;
 
+        if (Math.abs(dx) > (l1.r + l2.r + (l1.d + l2.d) * 1.4) ||
+            Math.abs(dz) > (l1.r + l2.r + (l1.d + l2.d) * 1.4)) continue;
+
         const circles1 = getCarCircles(v1);
         const circles2 = getCarCircles(v2);
         let maxOverlap = 0;
@@ -1783,8 +1787,20 @@ function resolveVehicleCollisions(dt) {
 
 function resolveWorldStrikes(v, fromX, fromZ, speedMag) {
   const now = performance.now();
+  const strikeReach = Math.max(Math.abs(v.x - fromX), Math.abs(v.z - fromZ)) + bodyHalfLength(v) + 1.0;
+  const lampCandidates = querySolidBoxes(
+    Math.min(fromX, v.x) - strikeReach,
+    Math.max(fromX, v.x) + strikeReach,
+    Math.min(fromZ, v.z) - strikeReach,
+    Math.max(fromZ, v.z) + strikeReach
+  );
+  const lampCandidatesByRef = new Set();
+  for (let li = 0; li < lampCandidates.length; li++) {
+    const box = lampCandidates[li];
+    if (box && box.lampPost) lampCandidatesByRef.add(box.lampPost);
+  }
 
-  for (const lp of lampPosts) {
+  for (const lp of (lampCandidatesByRef.size ? lampCandidatesByRef : lampPosts)) {
     if (lp.state !== 'standing') continue;
     const lpY = lp.pivot ? lp.pivot.position.y : 0.18;
     if (Math.abs(v.y - lpY) > 2.6 + (v.isBus ? 1.2 : 0)) continue;

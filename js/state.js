@@ -1,4 +1,5 @@
 import { terrainHeightOffset } from './levelData.js';
+import { querySolidBoxes } from './worldkit.js';
 
 export const noop = () => {};
 
@@ -191,8 +192,10 @@ export const sausageRefillZones = [];
 export const waterZones = [];
 export const iceZones = [];
 
-const boxCandidates = (x, z, r) =>
-  (hooks.queryWorldBoxes ? hooks.queryWorldBoxes(x, z, r) : worldBoxes);
+const boxCandidates = (x, z, r) => {
+  const candidates = querySolidBoxes(x - r, x + r, z - r, z + r);
+  return candidates.length ? candidates : (hooks.queryWorldBoxes ? hooks.queryWorldBoxes(x, z, r) : worldBoxes);
+};
 
 export const I88 = Object.freeze({
   x: 152,
