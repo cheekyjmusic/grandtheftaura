@@ -57,7 +57,7 @@ const ROOF_RIGHT_SPEED   = 1.5;
 // Distance-based vehicle LOD: full detail up close, a low-poly proxy in the mid
 // band, and nothing once the car is beyond the scene fog (invisible anyway).
 const VEHICLE_LOD_MID2 = 240 * 240;
-const VEHICLE_LOD_FAR2 = 600 * 600;
+export const VEHICLE_LOD_FAR2 = 600 * 600;
 
 // Vehicle damage, fire & explosion constants
 const FIRE_HP_RATIO      = 0.30;

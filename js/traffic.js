@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { collidesHorizontally, computeSupportFloor, gameState, hooks, player, pushFeed } from './state.js';
-import { scene } from './engine.js';
+import { camera, scene } from './engine.js';
 import { freeGeo } from './items.js';
-import { getPlacement } from './worldkit.js';
+import { getPlacement, querySolidBoxes } from './worldkit.js';
 import { buildNpcMeshRaw } from './npcs.js';
-import { buildSportsCar, buildVehicle, vehicles } from './vehicles.js';
+import { buildSportsCar, buildVehicle, vehicles, VEHICLE_LOD_FAR2 } from './vehicles.js';
 import { coupleTrailerToTruck } from './vehicleModels.js';
 
 const trafficCars = [];
@@ -26,6 +26,28 @@ const TRAFFIC_PROBE_HEIGHT = 1.5;
 const TRAFFIC_PROBE_RADIUS = 0.9;
 const TRAFFIC_FOLLOW_GAP = 6.5;
 const TRAFFIC_LATERAL_CLEAR = 1.7;
+
+// Corner discipline + obstacle awareness (Bug B). Cheap, staggered per car.
+const TRAFFIC_ROAD_HALF_WIDTH = 9.0;   // clamp lateral drift to the carriageway
+const TRAFFIC_CURVE_LOOKAHEAD = 12.0;  // metres to sample ahead for bends
+const TRAFFIC_OBSTACLE_PROBE = 5.5;    // how far ahead solids are probed
+const TRAFFIC_OBSTACLE_INTERVAL = 0.10; // seconds between a car's solid probes
+const TRAFFIC_STUCK_SPEED = 0.5;
+const TRAFFIC_STUCK_TIME = 2.5;
+const TRAFFIC_REVERSE_TIME = 0.9;
+
+// Cheap shared glass so traffic windows stay transparent on EVERY graphics tier.
+let _trafficGlass = null;
+function trafficGlassMaterial() {
+  if (!_trafficGlass) {
+    _trafficGlass = new THREE.MeshStandardMaterial({
+      color: 0xa5d8ff, emissive: 0x0ea5e9, emissiveIntensity: 0.12,
+      metalness: 0.85, roughness: 0.08, transparent: true, opacity: 0.34,
+      depthWrite: false, side: THREE.DoubleSide
+    });
+  }
+  return _trafficGlass;
+}
 
 function createRoute(points) {
   const lengths = points.map((point, index) => {
@@ -88,31 +110,13 @@ function trafficBlockedAhead(vehicle, bucket) {
 }
 
 function makeAutoGlassMaterial() {
-  const glass = new THREE.MeshStandardMaterial({
-    color: 0xa5d8ff,
-    emissive: 0x0ea5e9,
-    emissiveIntensity: 0.12,
-    metalness: 0.85,
-    roughness: 0.08,
-    transparent: true,
-    opacity: 0.26,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  return glass;
+  // Shared, always-transparent glass so low/medium/high tiers never swap in an
+  // opaque painted window that would hide the driver.
+  return trafficGlassMaterial();
 }
 
 function applyRealVehicleGlass(vehicle) {
-  if (vehicle.windowMaterial) {
-    vehicle.windowMaterial.color.setHex(0xa5d8ff);
-    vehicle.windowMaterial.metalness = 0.85;
-    vehicle.windowMaterial.roughness = 0.08;
-    vehicle.windowMaterial.transparent = true;
-    vehicle.windowMaterial.opacity = 0.26;
-    vehicle.windowMaterial.depthWrite = false;
-    vehicle.windowMaterial.side = THREE.DoubleSide;
-    vehicle.windowMaterial.needsUpdate = true;
-  }
+  vehicle.windowMaterial = trafficGlassMaterial();
 }
 
 function decorateTaxi(vehicle) {
@@ -224,6 +228,40 @@ function decorateShuttleBus(vehicle) {
   }
 }
 
+// Seat the driver using the car's real seat/camera anchor so the head lands in
+// the window band (Bug A). The rig is ~1.75 m tall at scale 1; we scale it so
+// the head reaches just above the beltline and parent it to the near chassis so
+// it rides with (and vanishes with) the full-detail LOD.
+function seatTrafficDriver(vehicle, driverMesh, colorIndex) {
+  applyRealVehicleGlass(vehicle);
+
+  const camSeat = vehicle.cameraSeat;
+  const seat = camSeat && typeof camSeat.clone === 'function' ? camSeat.clone() : new THREE.Vector3(-0.42, 1.02, 0.12);
+  const isBus = Boolean(vehicle.isBus);
+  const isTruck = Boolean(vehicle.isSemiTruck);
+  const headTop = isBus ? 2.05 : isTruck ? 2.55 : 1.42;   // target head-top height (local)
+  const driverScale = isBus ? 0.72 : isTruck ? 0.78 : 0.52;
+
+  // Anchor the feet so the scaled head-top lands at headTop.
+  const HEAD_H = 1.62;
+  driverMesh.scale.setScalar(driverScale);
+  driverMesh.position.set(seat.x, headTop - HEAD_H * driverScale, seat.z);
+  driverMesh.userData.armL.rotation.x = -0.95;
+  driverMesh.userData.armR.rotation.x = -0.95;
+
+  // Recompute bounds so frustum culling never drops the seated driver.
+  driverMesh.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(driverMesh);
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  driverMesh.geometry?.computeBoundingSphere?.();
+  driverMesh.userData.boundingSphere = sphere;
+
+  const parent = vehicle.chassis || vehicle.root;
+  parent.add(driverMesh);
+  driverMesh.visible = true;
+  return driverMesh;
+}
+
 function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorIndex) {
   applyRealVehicleGlass(vehicle);
   vehicle.isTraffic = true;
@@ -231,6 +269,11 @@ function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorInd
   vehicle.trafficProgress = progress;
   vehicle.trafficSpeed = speed;
   vehicle.speed = speed;
+  vehicle._probePhase = (driverId % 10) / 10;
+  vehicle._blocked = false;
+  vehicle._blockTimer = 0;
+  vehicle._stuckTimer = 0;
+  vehicle._reverseTimer = 0;
 
   const skins = [0xf1c27d, 0xb77955, 0xd99b72, 0x8d5524, 0xe0ac69];
   const driverMesh = buildNpcMeshRaw(0x334155, 0x0f172a, null, {
@@ -238,11 +281,7 @@ function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorInd
     id: driverId,
     skin: skins[colorIndex % skins.length]
   });
-  driverMesh.scale.setScalar(0.52);
-  driverMesh.position.set(-0.42, 0.08, 0.12);
-  driverMesh.userData.armL.rotation.x = -0.95;
-  driverMesh.userData.armR.rotation.x = -0.95;
-  vehicle.root.add(driverMesh);
+  seatTrafficDriver(vehicle, driverMesh, colorIndex);
   vehicle.driver = { name: `${vehicle.name} DRIVER`, mesh: driverMesh, ejected: false };
 }
 
@@ -363,11 +402,7 @@ export function buildCityTraffic() {
       id: spec.driverId,
       skin: [0xf1c27d, 0xb77955, 0xd99b72, 0x8d5524, 0xe0ac69][i % 5]
     });
-    driverMesh.scale.setScalar(0.52);
-    driverMesh.position.set(-0.48, isBus ? 0.42 : 0.08, isBus ? 1.55 : 0.12);
-    driverMesh.userData.armL.rotation.x = -0.95;
-    driverMesh.userData.armR.rotation.x = -0.95;
-    vehicle.root.add(driverMesh);
+    seatTrafficDriver(vehicle, driverMesh, i);
 
     vehicle.driver = { name: `${spec.name} DRIVER`, mesh: driverMesh, ejected: false };
     trafficCars.push(vehicle);
@@ -589,11 +624,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
       id: spec.driverId,
       skin: [0xf1c27d, 0xb77955, 0xd99b72, 0x8d5524, 0xe0ac69][i % 5]
     });
-    driverMesh.scale.setScalar(0.52);
-    driverMesh.position.set(-0.48, isBus ? 0.42 : 0.08, isBus ? 1.55 : 0.12);
-    driverMesh.userData.armL.rotation.x = -0.95;
-    driverMesh.userData.armR.rotation.x = -0.95;
-    vehicle.root.add(driverMesh);
+    seatTrafficDriver(vehicle, driverMesh, i);
 
     vehicle.driver = { name: `${spec.name} DRIVER`, mesh: driverMesh, ejected: false };
     trafficCars.push(vehicle);
@@ -722,6 +753,96 @@ function ejectTrafficDriver(vehicle) {
 
 hooks.onVehicleEnter = ejectTrafficDriver;
 
+// --- Bug B helpers ---------------------------------------------------------
+
+// Signed heading change (radians) across a short look-ahead. Large magnitude ==
+// a bend, so the car must slow and hug the lane centre.
+function routeCurvature(route, progress) {
+  const a = routePoint(route, progress);
+  const b = routePoint(route, progress + TRAFFIC_CURVE_LOOKAHEAD);
+  let d = b.yaw - a.yaw;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+// Clamp a kinematic car to the carriageway and scale its speed for the bend.
+function applyCornerDiscipline(vehicle, route) {
+  const curve = routeCurvature(route, vehicle.trafficProgress);
+  const cornerScale = Math.max(0.35, 1 - Math.abs(curve) * 0.9);
+  vehicle._cornerScale = cornerScale;
+
+  // Re-derive the point and pull it back toward the lane centre by the drift we
+  // accumulated from corner-cutting on the previous frames.
+  const p = routePoint(route, vehicle.trafficProgress);
+  if (vehicle._laneDrift) {
+    const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
+    const clamped = Math.max(-TRAFFIC_ROAD_HALF_WIDTH, Math.min(TRAFFIC_ROAD_HALF_WIDTH, vehicle._laneDrift));
+    p.x += rx * clamped;
+    p.z += rz * clamped;
+    vehicle._laneDrift *= 0.85;   // bleed off, don't fight the clamp forever
+  }
+  return p;
+}
+
+// Staggered solid probe against the spatial hash + nearby vehicles. Returns true
+// when the path just ahead is obstructed.
+function trafficObstacleAhead(vehicle, bucket) {
+  const fx = Math.sin(vehicle.yaw), fz = Math.cos(vehicle.yaw);
+  const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.4;
+  const r = TRAFFIC_PROBE_RADIUS;
+
+  for (let d = 2.4; d <= TRAFFIC_OBSTACLE_PROBE; d += 1.6) {
+    const px = vehicle.x + fx * d, pz = vehicle.z + fz * d;
+    const boxes = querySolidBoxes(px - r, px + r, pz - r, pz + r);
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (b.minX < px + r && b.maxX > px - r && b.minZ < pz + r && b.maxZ > pz - r &&
+          b.minY < baseY + TRAFFIC_PROBE_HEIGHT && b.maxY > baseY) {
+        return true;
+      }
+    }
+  }
+
+  // Parked cars and the rest of the flow (world-space, cheap).
+  for (const other of trafficCars) {
+    if (other === vehicle || other.isTraffic) continue;
+    const dx = other.x - vehicle.x, dz = other.z - vehicle.z;
+    const ahead = dx * fx + dz * fz;
+    if (ahead <= 0.5 || ahead > TRAFFIC_OBSTACLE_PROBE) continue;
+    if (Math.abs(dx * fz - dz * fx) < TRAFFIC_LATERAL_CLEAR + 1.0) return true;
+  }
+  if (bucket) {
+    for (const other of bucket) {
+      if (other === vehicle || !other.isTraffic) continue;
+      const dx = other.x - vehicle.x, dz = other.z - vehicle.z;
+      const ahead = dx * fx + dz * fz;
+      if (ahead <= 0.5 || ahead > TRAFFIC_FOLLOW_GAP) continue;
+      if (Math.abs(dx * fz - dz * fx) < TRAFFIC_LATERAL_CLEAR) return true;
+    }
+  }
+  return false;
+}
+
+// Never integrate a position into a solid: try full step, then slide on each axis.
+function resolveTrafficSlide(vehicle, nx, nz) {
+  const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.4;
+  const r = TRAFFIC_PROBE_RADIUS;
+  const blockedAt = (px, pz) => {
+    const boxes = querySolidBoxes(px - r, px + r, pz - r, pz + r);
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (b.minX < px + r && b.maxX > px - r && b.minZ < pz + r && b.maxZ > pz - r &&
+          b.minY < baseY + TRAFFIC_PROBE_HEIGHT && b.maxY > baseY) return true;
+    }
+    return false;
+  };
+  if (!blockedAt(nx, nz)) { vehicle.x = nx; vehicle.z = nz; return; }
+  if (!blockedAt(nx, vehicle.z)) { vehicle.x = nx; return; }
+  if (!blockedAt(vehicle.x, nz)) { vehicle.z = nz; return; }
+  // Fully boxed in: hold position, let stuck recovery take over.
+}
+
 export function updateCityTraffic(dt) {
   const guest = hooks.mpIsGuest();
 
@@ -763,20 +884,60 @@ export function updateCityTraffic(dt) {
     vehicle._lodAcc = 0;
 
     const bucket = routeBuckets ? routeBuckets.get(route) : null;
-    const blocked = trafficBlockedAhead(vehicle, bucket);
-    if (!blocked) {
-      vehicle.trafficProgress = (vehicle.trafficProgress + vehicle.trafficSpeed * dt) % route.totalLength;
+
+    // Stagger solid probes across frames so we don't query the hash for every car
+    // on the same tick.
+    vehicle._probePhase = (vehicle._probePhase + dt) % 1;
+    vehicle._probeTimer = (vehicle._probeTimer || 0) - dt;
+    if (vehicle._probeTimer <= 0) {
+      vehicle._probeTimer = TRAFFIC_OBSTACLE_INTERVAL;
+      vehicle._blocked = trafficObstacleAhead(vehicle, bucket);
     }
+    const blocked = vehicle._blocked || trafficBlockedAhead(vehicle, bucket);
+
+    // Corner discipline: slow for bends and hug the carriageway.
+    const cornerPoint = applyCornerDiscipline(vehicle, route);
+    const cornerScale = vehicle._cornerScale || 1;
+
+    // Stuck recovery: back up briefly, then respawn-fade as a last resort.
+    if (blocked && vehicle.speed < TRAFFIC_STUCK_SPEED) {
+      vehicle._stuckTimer += dt;
+    } else {
+      vehicle._stuckTimer = 0;
+    }
+    if (vehicle._reverseTimer > 0) {
+      vehicle._reverseTimer -= dt;
+      vehicle.trafficProgress = (vehicle.trafficProgress - vehicle.trafficSpeed * 0.6 * dt + route.totalLength) % route.totalLength;
+    } else if (vehicle._stuckTimer > TRAFFIC_STUCK_TIME) {
+      vehicle._reverseTimer = TRAFFIC_REVERSE_TIME;
+      vehicle._stuckTimer = 0;
+      // Last-resort: nudge to the next route sample so it isn't wedged forever.
+      vehicle.trafficProgress = (vehicle.trafficProgress + TRAFFIC_FOLLOW_GAP) % route.totalLength;
+    } else if (!blocked) {
+      vehicle.trafficProgress = (vehicle.trafficProgress + vehicle.trafficSpeed * cornerScale * dt) % route.totalLength;
+    }
+    vehicle.speed = blocked ? 0 : vehicle.trafficSpeed * cornerScale;
+
     const point = routePoint(route, vehicle.trafficProgress);
-    vehicle.x = point.x;
-    vehicle.z = point.z;
+    const drift = (point.x - cornerPoint.x) * Math.cos(point.yaw) + (point.z - cornerPoint.z) * -Math.sin(point.yaw);
+    vehicle._laneDrift = drift;
+    const nx = point.x, nz = point.z;
+    resolveTrafficSlide(vehicle, nx, nz);
+
     let yawDiff = point.yaw - vehicle.yaw;
     while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     vehicle.yaw += yawDiff * Math.min(1, dt * 5);
     vehicle.root.position.set(vehicle.x, vehicle.y, vehicle.z);
     vehicle.root.rotation.y = vehicle.yaw;
-    vehicle.wheelSpinners.forEach((wheel) => { wheel.rotation.x += ((blocked ? 0 : vehicle.trafficSpeed) * dt) / 0.38; });
+    vehicle.wheelSpinners.forEach((wheel) => { wheel.rotation.x += ((blocked ? 0 : vehicle.speed) * dt) / 0.38; });
+
+    // Keep the driver with the near chassis and only show it at near/mid LOD.
+    const driver = vehicle.driver;
+    if (driver && driver.mesh) {
+      const ddx = vehicle.x - camera.position.x, ddz = vehicle.z - camera.position.z;
+      driver.mesh.visible = (ddx * ddx + ddz * ddz) < VEHICLE_LOD_FAR2;
+    }
   }
   for (let index = ejectedDrivers.length - 1; index >= 0; index--) {
     const driver = ejectedDrivers[index];
