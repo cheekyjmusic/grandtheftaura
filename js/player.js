@@ -1659,9 +1659,25 @@ export function stepSimulation(dt, elapsed) {
       const ratio = safeDist / camDist;
       const shakeX = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
       const shakeY = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
-      const camX = player.x + (idealX - player.x) * ratio + shakeX;
-      const camZ = player.z + (idealZ - player.z) * ratio;
+      let camX = player.x + (idealX - player.x) * ratio + shakeX;
+      let camZ = player.z + (idealZ - player.z) * ratio;
       let camY = pivotY + (idealY - pivotY) * ratio + shakeY;
+      if (swimState.active) {
+        const bed = getWaterBedAt(camX, camZ);
+        camY = Math.max(bed !== null ? bed + 0.3 : 0.3, camY);
+      } else {
+        camY = Math.max(0.55, terrainH(camX, camZ) + 0.7, camY);
+      }
+      // De-penetrate: if the camera ends up inside a solid, walk it back toward
+      // the player in 0.25 m steps until it's clear (or too close to bother).
+      for (let guard = 0; guard < 24; guard++) {
+        const dx = player.x - camX;
+        const dz = player.z - camZ;
+        const distToPlayer = Math.hypot(dx, dz);
+        if (distToPlayer <= 0.6 || !collidesHorizontally(camX, camZ, camY - 0.3, 0.6, 0.3)) break;
+        camX += (dx / distToPlayer) * 0.25;
+        camZ += (dz / distToPlayer) * 0.25;
+      }
       if (swimState.active) {
         const bed = getWaterBedAt(camX, camZ);
         camY = Math.max(bed !== null ? bed + 0.3 : 0.3, camY);

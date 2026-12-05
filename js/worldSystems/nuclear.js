@@ -143,7 +143,8 @@ function bindFacility(data) {
   return true;
 }
 
-function install(spec) {
+function install(arg) {
+  const spec = arg && arg.spec ? arg.spec : arg;
   activeDebris = [];
   prevPositions.clear();
   attachKeyListener();
@@ -391,7 +392,7 @@ function monitorGateVehicleImpact(dt) {
     const inVehicle = c.forceVehicle || Boolean(
       c.obj.veh || c.obj.vehicle || c.obj.car || c.obj.inVehicle ||
       c.obj.inVeh || c.obj.driving || c.obj.isDriving ||
-      aura.inVehicle || aura.driving || instSpeed > 4.8
+      aura.inVehicle || aura.driving
     );
 
     const reportedSpeed = Math.abs(

@@ -155,6 +155,9 @@ export function buildNuclearFacility(row) {
   wallX(-HD, -OUT_X, OUT_X);
   // East wall butts cleanly between North and South walls [-48, +48]
   wallZ(HW, -IN_Z, IN_Z);
+  // Extend the east wall collider past the wall ends so the corner gap
+  // (x > 62, z > 48) can't be slipped through.
+  S(HW - WALL_T / 2 - WALL_PAD, HW + WALL_T / 2 + WALL_PAD, 0, WALL_H, -(IN_Z + WALL_PAD), IN_Z + WALL_PAD, 'nuclear_wall', false);
 
   // West wall (-HW = -60) with a walkable structural concrete crack/breach at Z ∈ [16.5, 19.5]
   const BREACH_Z0 = 16.5;
@@ -222,6 +225,7 @@ export function buildNuclearFacility(row) {
   // Corner Guard Towers
   for (const [tx, tz] of [[-HW, -HD], [HW, -HD], [-HW, HD], [HW, HD]]) {
     B(g, 5.0, 21.5, 5.0, tx, 10.75, tz, concreteDark, { cast: true, name: 'Guard tower shaft' });
+    S(tx - 2.5, tx + 2.5, 0, 21.5, tz - 2.5, tz + 2.5, 'guard_tower', false);
     B(g, 6.4, 0.4, 6.4, tx, 21.7, tz, steelDark, { cast: true });
     B(g, 6.8, 0.5, 6.8, tx, 24.5, tz, concreteDark, { cast: true });
     for (const [ox, oz] of [[-2.9, -2.9], [2.9, -2.9], [-2.9, 2.9], [2.9, 2.9]]) {
@@ -438,14 +442,14 @@ export function buildNuclearFacility(row) {
     basin.position.set(tx, PAD_H + 0.8, tz);
     basin.castShadow = true;
     basin.receiveShadow = true;
-    inn.add(basin);
+    g.add(basin);
 
     const water = new THREE.Mesh(
       new THREE.CylinderGeometry(13.8, 13.8, 0.12, 28),
       M(0x0ea5e9, { emissive: 0x0284c7, emissiveIntensity: 0.45, roughness: 0.2 })
     );
     water.position.set(tx, PAD_H + 1.62, tz);
-    inn.add(water);
+    g.add(water);
 
     const strutCount = 16;
     for (let s = 0; s < strutCount; s++) {
@@ -453,12 +457,12 @@ export function buildNuclearFacility(row) {
       const a1 = ((s + 0.5) / strutCount) * Math.PI * 2;
       const sx = tx + Math.cos(a0) * 13.52;
       const sz = tz + Math.sin(a0) * 13.52;
-      B(inn, 0.56, TOWER_BASE_Y, 0.56, sx, TOWER_BASE_Y / 2 + 0.1, sz, concreteDark, {
+      B(g, 0.56, TOWER_BASE_Y, 0.56, sx, TOWER_BASE_Y / 2 + 0.1, sz, concreteDark, {
         cast: true, ry: -a0, rz: 0.22
       });
       const sx2 = tx + Math.cos(a1) * 13.24;
       const sz2 = tz + Math.sin(a1) * 13.24;
-      B(inn, 0.48, TOWER_BASE_Y, 0.48, sx2, TOWER_BASE_Y / 2 + 0.1, sz2, concreteDark, {
+      B(g, 0.48, TOWER_BASE_Y, 0.48, sx2, TOWER_BASE_Y / 2 + 0.1, sz2, concreteDark, {
         cast: true, ry: -a1, rz: -0.22
       });
     }
@@ -468,13 +472,13 @@ export function buildNuclearFacility(row) {
     tower.castShadow = true;
     tower.receiveShadow = true;
     tower.userData.studioName = `Cooling Tower ${idx + 1}`;
-    inn.add(tower);
+    g.add(tower);
     coolingTowers.push(tower);
 
     const topRim = new THREE.Mesh(new THREE.TorusGeometry(8.65, 0.45, 8, 36), concreteDark);
     topRim.position.set(tx, TOWER_BASE_Y + TOWER_SHELL_H, tz);
     topRim.rotation.x = Math.PI / 2;
-    inn.add(topRim);
+    g.add(topRim);
 
     S(tx - 13.8, tx + 13.8, PAD_H, TOWER_BASE_Y + TOWER_SHELL_H, tz - 13.8, tz + 13.8, 'cooling_tower', false);
 
@@ -484,7 +488,7 @@ export function buildNuclearFacility(row) {
     );
     steamOuter.position.set(tx, TOWER_BASE_Y + TOWER_SHELL_H + 2.5, tz);
     steamOuter.userData.steamVent = true;
-    inn.add(steamOuter);
+    g.add(steamOuter);
 
     const steamInner = new THREE.Mesh(
       new THREE.CylinderGeometry(6.5, 5.2, 9.0, 16),
@@ -492,7 +496,7 @@ export function buildNuclearFacility(row) {
     );
     steamInner.position.set(tx, TOWER_BASE_Y + TOWER_SHELL_H + 4.2, tz);
     steamInner.userData.steamVent = true;
-    inn.add(steamInner);
+    g.add(steamInner);
   });
 
   // =========================================================================
@@ -506,7 +510,7 @@ export function buildNuclearFacility(row) {
   const reactorGroup = new THREE.Group();
   reactorGroup.position.set(rxX, 0, rxZ);
   reactorGroup.userData.studioName = 'Reactor Containment Building';
-  inn.add(reactorGroup);
+  g.add(reactorGroup);
 
   const plinth = new THREE.Mesh(new THREE.CylinderGeometry(15.6, 16.0, 2.2, 36), concreteDark);
   plinth.position.set(0, PAD_H + 1.1, 0);
@@ -535,7 +539,7 @@ export function buildNuclearFacility(row) {
     const angle = (i / 12) * Math.PI * 2;
     const bx = Math.cos(angle) * (drumRadius + 0.35);
     const bz = Math.sin(angle) * (drumRadius + 0.35);
-    B(inn, 1.1, drumHeight - 0.1, 1.1, rxX + bx, drumHeight / 2 + PAD_H, rxZ + bz, concreteDark, {
+    B(g, 1.1, drumHeight - 0.1, 1.1, rxX + bx, drumHeight / 2 + PAD_H, rxZ + bz, concreteDark, {
       cast: true, ry: -angle
     });
   }
@@ -564,7 +568,7 @@ export function buildNuclearFacility(row) {
   cupola.position.set(0, domeTopY + PAD_H + 0.6, 0);
   reactorGroup.add(cupola);
 
-  B(inn, 4.6, 5.2, 2.4, rxX, PAD_H + 2.6, rxZ + drumRadius + 0.6, concreteDark, { cast: true });
+  B(g, 4.6, 5.2, 2.4, rxX, PAD_H + 2.6, rxZ + drumRadius + 0.6, concreteDark, { cast: true });
   const hatchRing = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.7, 0.5, 24), steelDark);
   hatchRing.rotation.x = Math.PI / 2;
   hatchRing.position.set(0, PAD_H + 2.6, drumRadius + 1.85);
@@ -592,12 +596,12 @@ export function buildNuclearFacility(row) {
     beaconBase.position.set(0, -0.8, 0);
     beacon.add(beaconBase);
 
-    inn.add(beacon);
+    g.add(beacon);
     beacons.push(beacon);
   }
 
-  neon(inn, 'REACTOR UNIT 01', rxX, 18.7, rxZ + drumRadius + 0.8, '#0f172a', '#fbbf24', 7.5, 0.95);
-  neon(inn, 'CONTAINMENT ZONE', rxX, 17.4, rxZ + drumRadius + 0.8, '#0f172a', '#ef4444', 6.5, 0.65);
+  neon(g, 'REACTOR UNIT 01', rxX, 18.7, rxZ + drumRadius + 0.8, '#0f172a', '#fbbf24', 7.5, 0.95);
+  neon(g, 'CONTAINMENT ZONE', rxX, 17.4, rxZ + drumRadius + 0.8, '#0f172a', '#ef4444', 6.5, 0.65);
 
   // =========================================================================
   // 5. OVERHEAD COOLANT PIPELINES & HIGH-VOLTAGE SWITCHYARDS
@@ -1354,7 +1358,7 @@ export function buildNuclearFacility(row) {
       cherenkovWater,
       coreRods
     },
-    steamVents: inn.children.filter(c => c.userData.steamVent),
+    steamVents: g.children.filter(c => c.userData.steamVent),
     anchors: {
       gate: [X, Y, Z + HD],
       wallBreach: [X - HW, Y + PAD_H, Z + (BREACH_Z0 + BREACH_Z1) / 2],
