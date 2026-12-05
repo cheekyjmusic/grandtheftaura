@@ -20,7 +20,10 @@
     <link rel="stylesheet" href="styles/hud.css" />
     <style>
         #game-canvas {
-            image-rendering: pixelated;
+            /* Bilinear upscale of the 0.75-scale render (+FXAA) = soft sub-HD console look; the old
+               nearest-neighbor on a non-integer scale produced uneven, shimmering pixels.
+               Set back to 'pixelated' for a chunky look. */
+            image-rendering: auto;
             transition: filter .35s ease, transform .35s ease;
         }
 
