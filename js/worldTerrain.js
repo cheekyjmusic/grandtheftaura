@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { terrainHeightOffset } from './levelData.js';
+import { levelData, terrainHeightOffset } from './levelData.js';
 import {
   AHC, I88, ahRz, fbm, hooks, mapShapes, riverX, roadC, sstep,
   hillsH, terrainBaseH, terrainH, waterZones
@@ -17,6 +17,23 @@ import { barkMaterial } from './worldObjects/foliage.js';
 
 export const frostCreekX = (z) =>
   -420 + Math.sin(z * 0.05) * 30 + Math.sin(z * 0.017 + 1.3) * 18;
+
+let sculptBoundsCache = null;
+function sculptBounds() {
+  if (sculptBoundsCache !== null) return sculptBoundsCache;
+  const h = levelData?.terrain?.heights || {};
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const k of Object.keys(h)) {
+    const parts = k.split(',');
+    const gx = Number(parts[0]), gz = Number(parts[1]);
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
+    const x = gx * 2, z = gz * 2;
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  sculptBoundsCache = Number.isFinite(x0) ? { x0, x1, z0, z1 } : false;
+  return sculptBoundsCache;
+}
 
 const PATHS = {
   riverX:      (x, z) => riverX(z),
@@ -81,11 +98,16 @@ export function registerSculptableTerrain(mesh) {
   };
   mesh.userData.sculptableTerrain = true;
   sculptableTerrainMeshes.push(mesh);
-  refreshTerrainSculpt(mesh.position.x, mesh.position.z, Infinity, mesh);
+  const sb = sculptBounds();
+  const tb = mesh.userData.terrainBounds;
+  if (sb && tb && sb.x0 <= tb.maxX && sb.x1 >= tb.minX && sb.z0 <= tb.maxZ && sb.z1 >= tb.minZ) {
+    refreshTerrainSculpt(mesh.position.x, mesh.position.z, Infinity, mesh);
+  }
   return mesh;
 }
 
 export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = Infinity, onlyMesh = null) {
+  sculptBoundsCache = null;
   const meshes = onlyMesh ? [onlyMesh] : sculptableTerrainMeshes;
   const partial = Number.isFinite(radius) && centerX !== null && centerZ !== null;
   const dirtyR = radius + 4;
@@ -1823,7 +1845,7 @@ export function buildGroundIntegrity(spec = {}, parent = worldRoot) {
   for (const p of spec.panels || []) {
     const [x0, x1, z0, z1] = p.bounds;
     buildHeightfield({
-      id: p.id || `panel_${x0}_${z0}`, parent: grp, mode: 'range',
+      id: p.id || `panel_${x0}_${z0}`, parent: grp, mode: p.mode || 'range',
       at: [(x0 + x1) / 2, 0, (z0 + z1) / 2],
       w: Math.abs(x1 - x0), d: Math.abs(z1 - z0), seg: p.seg, name: p.name
     });
@@ -1973,6 +1995,7 @@ export function resetTerrain() {
   outerOceanState.zones.length = 0;
 
   sculptableTerrainMeshes.length = 0;
+  sculptBoundsCache = null;
   riverFlowMats.length = 0;
   riverById.clear();
   lastRiver = null;
