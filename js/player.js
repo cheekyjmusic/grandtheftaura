@@ -1528,6 +1528,33 @@ export function stepSimulation(dt, elapsed) {
     }
     if (player.landingDip > 0) player.landingDip = Math.max(0, player.landingDip - dt * 1.4);
     player.coyote = player.grounded ? 0.12 : Math.max(0, (player.coyote || 0) - dt);
+    // Void safety net: recover if a fall/teleport ever strands the player below the
+    // authored terrain instead of leaving them stuck on invisible ground.
+    if (!swimState.active) {
+      const hereGroundH = terrainH(player.x, player.z);
+      if (player.grounded && hereGroundH > -90 && player.y > -1.0 && !under()) {
+        if (!player.lastSafe) player.lastSafe = { x: 0, y: 0, z: 0 };
+        player.lastSafe.x = player.x;
+        player.lastSafe.y = player.y;
+        player.lastSafe.z = player.z;
+      }
+      if (player.y < -60 || (hereGroundH <= -90 && player.y < -20)) {
+        const safe = player.lastSafe;
+        if (safe) {
+          player.x = safe.x; player.y = safe.y; player.z = safe.z;
+        } else {
+          player.x = aura.hospitalSpawn ? aura.hospitalSpawn.x : -11.5;
+          player.y = 0.18;
+          player.z = aura.hospitalSpawn ? aura.hospitalSpawn.z : 18.5;
+        }
+        player.vy = 0; player.pvx = 0; player.pvz = 0;
+        player.grounded = true; player.peakAirY = player.y;
+        player.slideTimer = 0; player.airSlideReady = false;
+        player.ragdoll = false;
+        clearLegBreak();
+        pushFeed('RECOVERED FROM THE VOID — RETURNED TO SAFE GROUND', 'border-l-amber-400');
+      }
+    }
     const lbPose = legBreak.active ? legBreakPose() : null;
     const targetEye = legBreak.active
       ? (0.42 + (1 - lbPose.k) * 1.2)
@@ -2035,6 +2062,20 @@ export function climbFrame(dt) {
 }
 
 export const hazeC = new THREE.Color(0xb8d4ea);
+const UNDER_BG = new THREE.Color(0x070a09);
+const ABOVE_FOG_MAX = 0.02;
+
+// ?debugVoid overlay (allocation-free after first init; text refreshed at ~10 Hz).
+const DEBUG_VOID = typeof location !== 'undefined' && /[?&]debugVoid\b/.test(location.search);
+let _dbgVoidEl = null;
+function initDebugVoid() {
+  if (!DEBUG_VOID || _dbgVoidEl || typeof document === 'undefined') return;
+  const el = document.createElement('div');
+  el.id = 'debug-void';
+  el.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;padding:6px 8px;font:12px monospace;color:#0f0;background:rgba(0,0,0,0.7);white-space:pre;pointer-events:none;border:1px solid #0f0';
+  (document.body || document.documentElement).appendChild(el);
+  _dbgVoidEl = el;
+}
 
 const COMPASS_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 function setTextCached(el, text) {
@@ -2046,41 +2087,36 @@ function setTextCached(el, text) {
 export function auraFrame(dt, t) {
   climbFrame(dt); ratFrame(dt, t); if (aura.ahCull) aura.ahCull(dt);
   const u = under();
+
+  // Idempotent, allocation-free backdrop assertion EVERY frame: if a transition
+  // throws part-way (or a stray write leaves the sewer colour / hidden sky), the
+  // next frame restores the above-ground backdrop instead of staying black forever.
+  if (u) {
+    if (scene.background !== UNDER_BG) scene.background = UNDER_BG;
+    if (skyGroup.visible) skyGroup.visible = false;
+  } else {
+    if (scene.background === UNDER_BG) scene.background = AT.bg;
+    if (!skyGroup.visible) skyGroup.visible = true;
+  }
+
   if (u !== AT.on) {
-    try {
-      AT.on = u;
-      if (u) {
-        scene.background = new THREE.Color(0x070a09);
-        skyGroup.visible = false;
-      } else {
-        scene.background = AT.bg;
-        skyGroup.visible = true;
-      }
-      for (let i = 0; i < sewerLights.length; i++) {
-        const l = sewerLights[i];
-        if (l.userData.baseIntensity === undefined) l.userData.baseIntensity = l.intensity;
-        // Fixture PointLights stay dark; their emissive meshes remain lit. The nearest
-        // few are driven by the roaming slot lights in updateSewerLights().
-        l.visible = false;
-        l.intensity = 0;
-      }
-      initSewerLightSlots();
-      if (uLight.userData.baseIntensity === undefined) uLight.userData.baseIntensity = uLight.intensity;
-      uLight.visible = true;
-      uLight.intensity = u ? uLight.userData.baseIntensity : 0;
-      if (!u) {
-        const hiExit = gameState.settings.graphics === 'high';
-        sunLight.intensity = hiExit ? 1.65 : 1.45;
-        hemiLight.intensity = hiExit ? 0.62 : 0.55;
-      }
-    } finally {
-      // An exception mid-transition must never leave the world stuck black above ground.
-      if (!AT.on) {
-        scene.background = AT.bg;
-        skyGroup.visible = true;
-        if (sunLight.intensity < 0.25) sunLight.intensity = 0.25;
-        if (hemiLight.intensity < 0.2) hemiLight.intensity = 0.2;
-      }
+    AT.on = u;
+    for (let i = 0; i < sewerLights.length; i++) {
+      const l = sewerLights[i];
+      if (l.userData.baseIntensity === undefined) l.userData.baseIntensity = l.intensity;
+      // Fixture PointLights stay dark; their emissive meshes remain lit. The nearest
+      // few are driven by the roaming slot lights in updateSewerLights().
+      l.visible = false;
+      l.intensity = 0;
+    }
+    initSewerLightSlots();
+    if (uLight.userData.baseIntensity === undefined) uLight.userData.baseIntensity = uLight.intensity;
+    uLight.visible = true;
+    uLight.intensity = u ? uLight.userData.baseIntensity : 0;
+    if (!u) {
+      const hiExit = gameState.settings.graphics === 'high';
+      sunLight.intensity = hiExit ? 1.65 : 1.45;
+      hemiLight.intensity = hiExit ? 0.62 : 0.55;
     }
   }
   if (u) {
@@ -2096,7 +2132,10 @@ export function auraFrame(dt, t) {
     }
   }
   if (!u && scene.fog && Number.isFinite(scene.fog.density)) {
-    scene.fog.density = Math.min(0.02, Math.max(0, scene.fog.density));
+    // Above ground never allow a fully-opaque fog, even if the camera dips below
+    // the terrain and a height-fog term would otherwise spike the density.
+    const d = scene.fog.density;
+    scene.fog.density = d < 0 ? 0 : (d > ABOVE_FOG_MAX ? ABOVE_FOG_MAX : d);
   }
   updateSewerLights(dt, t, u);
   copFrame(dt, t); suspFrame(dt, t);
@@ -2148,6 +2187,20 @@ export function auraFrame(dt, t) {
     const disp = msg ? 'block' : 'none';
     if (tp._disp !== disp) { tp._disp = disp; tp.style.display = disp; }
     setTextCached(tp, msg);
+  }
+  if (DEBUG_VOID) {
+    initDebugVoid();
+    const dn = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (_dbgVoidEl && dn - (auraFrame._dbgT || 0) > 100) {
+      auraFrame._dbgT = dn;
+      const th = terrainH(player.x, player.z);
+      const fogD = scene.fog && Number.isFinite(scene.fog.density) ? scene.fog.density : -1;
+      const bg = scene.background && scene.background.getHex ? scene.background.getHex() : -1;
+      _dbgVoidEl.textContent =
+        'y ' + player.y.toFixed(2) + '  th ' + th.toFixed(2) + '\n' +
+        'under ' + u + '  fog ' + fogD.toFixed(4) + '\n' +
+        'bg #' + (bg >>> 0).toString(16).padStart(6, '0');
+    }
   }
 }
 

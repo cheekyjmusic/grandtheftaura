@@ -488,8 +488,8 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
   // Only block the Aura Hills interior where nothing has been built yet.
   // hasDetectedMapRegionAt() is true for any road/box/zone/ramp, so this no
   // longer walls off areas the world compiler actually filled (invisible wall).
-  if (nx < -196 && nx > -560
-    && (nz < -502 + radius || nz > 170 - radius)
+  if (nx < HILLS_BOUNDS.maxX && nx > HILLS_BOUNDS.minX
+    && (nz < HILLS_BOUNDS.minZ + radius || nz > HILLS_BOUNDS.maxZ - radius)
     && !(nx >= -700 && nx <= -50 && nz >= 108 && nz <= 320)
     && !hasDetectedMapRegionAt(nx, nz, 40)) return true;
 
@@ -497,7 +497,20 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
 
   if (footY > -0.5) {
     const th = terrainH(nx, nz);
-    if (th > -90 && th - footY > 0.45) return true;
+    if (th <= -90) {
+      // Void cell: walkable only where an authored solid (slab / patch / deck)
+      // supplies the floor. Otherwise it is a wall so the player can never leave
+      // the authored terrain and fall into the black abyss.
+      const vc = boxCandidates(nx, nz, radius);
+      let authored = false;
+      for (let i = 0; i < vc.length; i++) {
+        const b = vc[i];
+        if (b.maxY <= footY + 0.6 && b.maxY >= footY - 1.5
+          && nx + radius > b.minX && nx - radius < b.maxX
+          && nz + radius > b.minZ && nz - radius < b.maxZ) { authored = true; break; }
+      }
+      if (!authored) return true;
+    } else if (th - footY > 0.45) return true;
   }
 
   const cands = boxCandidates(nx, nz, radius);
@@ -665,6 +678,11 @@ export function alpineH(x, z) {
   return 0.02 + Math.max(0, 8 + Math.sin(x * 0.02) * 3 + Math.cos(z * 0.03) * 2);
 }
 
+// Single source of truth for the Aura Hills authored footprint. terrainBaseH()
+// and the player collision guard MUST use these same numbers or the player can
+// walk off the heightfield into the -99 void.
+export const HILLS_BOUNDS = Object.freeze({ minX: -600, maxX: -196, minZ: -502, maxZ: 172 });
+
 export function terrainBaseH(x, z) {
   if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return alpineH(x, z);
 
@@ -685,7 +703,7 @@ export function terrainBaseH(x, z) {
 
   // Aura Hills continues south and east into the Emerald Woods (no cliff / void):
   // full hills height in the core, easing down to the forest floor to the south.
-  if (x < -196 && x > -600 && z > -502 && z < 172) {
+  if (x < HILLS_BOUNDS.maxX && x > HILLS_BOUNDS.minX && z > HILLS_BOUNDS.minZ && z < HILLS_BOUNDS.maxZ) {
     const core = hillsH(x, z);
     if (z >= -172) return core;
     const t = Math.min(1, (-172 - z) / 300);
@@ -762,10 +780,14 @@ let _underState = false;
 let _underCandidateSince = 0;
 const UNDER_ENTER_HYSTERESIS = 400;
 const UNDER_EXIT_HYSTERESIS = 400;
+// Sewer interior ceiling: tunnels are ~4.6 m tall above the SFY floor.
+const SEWER_CEILING = SFY + 4.6;
 
 export function under() {
   const t = now();
-  const belowSewer = player.y < -2 && sewerOK(player.x, player.z, 0);
+  // Containment, not just altitude: below the sewer ceiling AND inside the sewer
+  // footprint. A fall into the void must never enable sewer rendering.
+  const belowSewer = player.y < SEWER_CEILING && sewerOK(player.x, player.z, 0.2);
   if (belowSewer) {
     if (!_underState) {
       if (!_underCandidateSince) _underCandidateSince = t;
