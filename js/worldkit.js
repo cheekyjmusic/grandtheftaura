@@ -864,7 +864,7 @@ const BROADPHASE_CELL_SIZE = 8;
 const BROADPHASE_XZ_STRIDE = 65536;
 const BROADPHASE_XZ_BIAS = 32768;
 const broadphase = new Map();
-const broadphaseCells = new WeakMap();
+let broadphaseCells = new WeakMap();
 const querySolidBoxesScratch = [];
 
 function broadphaseCellKey(cx, cz) {
