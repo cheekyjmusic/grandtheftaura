@@ -8,6 +8,7 @@ import { buildPlayerRigMesh, syncEquippedMeshes } from './player.js';
 import { buildNpcMeshRaw, buildSleepZzzGroup, buildCopMesh, buildCopCarMesh, lootFor, damageNpcBase, hurtCop, killRat, clearWantedLevel, rats, tracer } from './npcs.js';
 import { addLeftItemToBag, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
 import { knockOverLamppostBase } from './world.js';
+import { setCharacterLOD } from './characterModels.js';
 
 const _jqa = new THREE.Quaternion(), _jqc = new THREE.Quaternion();      
 const _rayOrigin = new THREE.Vector3();
@@ -589,6 +590,11 @@ export function updateRemotePlayers(dt) {
     if (!remote.rig) continue;
     const rig = remote.rig;
     const limbs = remote.limbs;
+
+    const _rdx = (remote.renderX ?? remote.x ?? 0) - player.x;
+    const _rdz = (remote.renderZ ?? remote.z ?? 0) - player.z;
+    const _rd2 = _rdx * _rdx + _rdz * _rdz;
+    setCharacterLOD(rig, _rd2 < 900 ? 'high' : _rd2 < 6400 ? 'medium' : 'low');
 
     const pose = sampleSnapshotStream(remote.snapshots, renderT);
     const x = pose ? pose.x : (remote.x ?? 0);
@@ -2454,6 +2460,7 @@ export function initMultiplayer() {
 export const initMultiplayerUI = initMultiplayer;
 
 Object.assign(hooks, {
+  setCharacterLOD,
   mpActive: isActive,
   mpIsHost: isHost,
   mpIsGuest: isGuest,
