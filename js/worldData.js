@@ -823,7 +823,7 @@ export const SYSTEMS = {
     }
   },
 
-  edgeBarrier: { enabled: true, chunk: 46, near: 46, far: 96 },
+  edgeBarrier: { enabled: false, chunk: 46, near: 46, far: 96 },
 
   groundIntegrity: {
     panels: [
