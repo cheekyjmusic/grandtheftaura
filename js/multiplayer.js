@@ -66,6 +66,7 @@ export const multiplayer = {
   lastHostHeard: 0, heartbeatTimer: null, connectTimer: null,
   migrating: false, grantBypass: -1, worldVersion: 0, lastDigestReq: 0,
   hasWelcomed: false,
+  worldStreamStats: { rowsSent: 0, rowsTotal: 0, cumSent: 0, cumTotal: 0 },
   remoteJet: null, remoteJetBuf: null,
   username: 'PLAYER',
 };
@@ -79,6 +80,136 @@ const pendingPickups = new Map();
 const hitCooldown = new Map();
 const activeTracers = [];
 let lastStreamVersion = -1;
+
+// -----------------------------------------------------------------------------
+// HOST WORLD SYNC — per-connection delta + interest-managed streams.
+// Each guest receives only the NPC/rat rows that changed since the last send to
+// it AND that fall within its interest radius (or are in combat). Cops, cars,
+// pcars and the jet are always sent in full (guests index cops/pcars as a
+// complete set). The always-present worldVersion lets a guest spot a gap and
+// fall back to the digest_req full-sync recovery path. Row building reuses
+// scratch arrays; only changed rows allocate a private copy for the wire.
+// -----------------------------------------------------------------------------
+const WORLD_STREAM_INTEREST2 = 250 * 250;
+const worldStreamState = new Map(); // guestId -> { npc: Map(id->row), rat: Map(i->row) }
+const _wsNpcRow = new Array(9);
+const _wsRatRow = new Array(4);
+let _wsRowsSent = 0, _wsRowsTotal = 0;
+let _wsCars = null, _wsCops = null, _wsPcars = null, _wsJet = null;
+
+function npcInCombat(n) {
+  return n.hostile || n.alertState === 'chasing' || n.alertState === 'searching'
+    || (n.fleeTimer || 0) > 0 || (n.stunTimer || 0) > 0
+    || n.hp < n.maxHp || n.asleep || n.picked;
+}
+
+function getWsState(id) {
+  let st = worldStreamState.get(id);
+  if (!st) { st = { npc: new Map(), rat: new Map() }; worldStreamState.set(id, st); }
+  return st;
+}
+
+// Compare a freshly-built scratch row with the last row sent to this guest.
+// Returns a private copy when it changed (or is new); null when identical.
+function diffWsRow(map, id, scratch) {
+  const prev = map.get(id);
+  if (prev !== undefined) {
+    let same = true;
+    for (let i = 0; i < scratch.length; i++) {
+      if (prev[i] !== scratch[i]) { same = false; break; }
+    }
+    if (same) return null;
+  }
+  const copy = scratch.slice();
+  map.set(id, copy);
+  return copy;
+}
+
+// Cops/cars/pcars/jet are identical for every guest, so build them once a tick.
+function buildWorldStreamShared() {
+  _wsCars = vehicles.map((v, i) => [i, r2(v.x), r2(v.y), r2(v.z), r3(v.yaw), r2(v.speed), r3(v.steerAngle || 0), v.gearIndex, Math.round(v.rpm || 0), v.isTraffic ? 1 : 0]);
+  _wsCops = AO.cops.map(c => [c.netId, r2(c.x), r2(c.z), r2(c.mesh.position.y), Math.round(c.hp)]);
+  _wsPcars = AO.cars.map(c => [c.netId, r2(c.x), r2(c.z), r2(c.mesh.position.y), r3(c.yaw), r2(c.sp)]);
+  _wsJet = multiplayer.remoteJet || hooks.mpJetDigest();
+}
+
+function buildWorldStreamFor(id) {
+  const st = getWsState(id);
+  const remote = multiplayer.remotePlayers.get(id);
+  const gx = remote && Number.isFinite(remote.x) ? remote.x : player.x;
+  const gz = remote && Number.isFinite(remote.z) ? remote.z : player.z;
+
+  let rowsSent = 0, rowsTotal = 0;
+  const npcRows = [];
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
+    const dx = n.x - gx, dz = n.z - gz;
+    const combat = npcInCombat(n);
+    if (dx * dx + dz * dz > WORLD_STREAM_INTEREST2 && !combat) {
+      st.npc.delete(n.id); // force a fresh send if it returns to range
+      continue;
+    }
+    rowsTotal++;
+    _wsNpcRow[0] = n.id;
+    _wsNpcRow[1] = r2(n.x);
+    _wsNpcRow[2] = r2(n.z);
+    _wsNpcRow[3] = r3(n.yaw);
+    _wsNpcRow[4] = Math.round(n.hp);
+    _wsNpcRow[5] = r2(n.walkCycle || 0);
+    _wsNpcRow[6] = npcFlags(n);
+    _wsNpcRow[7] = r2(n.punchTimer || 0);
+    _wsNpcRow[8] = n.punchSide || 0;
+    const row = diffWsRow(st.npc, n.id, _wsNpcRow);
+    if (row) { npcRows.push(row); rowsSent++; }
+  }
+
+  const ratRows = [];
+  for (let i = 0; i < rats.length; i++) {
+    const r = rats[i];
+    const dx = r.x - gx, dz = r.z - gz;
+    if (dx * dx + dz * dz > WORLD_STREAM_INTEREST2 && !r.dead) {
+      st.rat.delete(i);
+      continue;
+    }
+    rowsTotal++;
+    _wsRatRow[0] = i;
+    _wsRatRow[1] = r2(r.x);
+    _wsRatRow[2] = r2(r.z);
+    _wsRatRow[3] = r.dead ? 1 : 0;
+    const row = diffWsRow(st.rat, i, _wsRatRow);
+    if (row) { ratRows.push(row); rowsSent++; }
+  }
+
+  _wsRowsSent = rowsSent;
+  _wsRowsTotal = rowsTotal;
+  return {
+    type: 'wstream', v: multiplayer.worldVersion,
+    npcs: npcRows,
+    cars: _wsCars,
+    cops: _wsCops,
+    pcars: _wsPcars,
+    rats: ratRows,
+    jet: _wsJet,
+    heat: r2(AO.heat), lead: r2(hooks.mpFestivalLead()),
+  };
+}
+
+function sendWorldStreams() {
+  buildWorldStreamShared();
+  let sent = 0, total = 0;
+  for (const [id, conn] of multiplayer.connections) {
+    if (!conn.open) continue;
+    const packet = buildWorldStreamFor(id);
+    sent += _wsRowsSent;
+    total += _wsRowsTotal;
+    try { conn.send(packet); } catch (_) {}
+  }
+  const stats = multiplayer.worldStreamStats;
+  stats.rowsSent = sent;
+  stats.rowsTotal = total;
+  stats.cumSent += sent;
+  stats.cumTotal += total;
+}
 
 const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const r3 = (v) => Math.round((Number(v) || 0) * 1000) / 1000;
@@ -202,6 +333,7 @@ export function mpResetConnectionState() {
   for (const remote of multiplayer.remotePlayers.values()) disposeRemoteVisuals(remote);
   multiplayer.remotePlayers.clear();
   clearRemoteRender();
+  worldStreamState.clear();
   hooks.mpJetApplyRemote?.(null);
   syncLobbyRoomCodeUI();
   updateHud();
@@ -861,26 +993,6 @@ function applyDigest(d, { fullReset = false } = {}) {
   else multiplayer.remoteJet = null;
   (d.players || []).forEach(([id, s]) => { if (id !== multiplayer.localId) feedRemoteState(id, s); });
   updateLobbyPlayersUI();
-}
-function buildWorldStream() {
-  const anchors = [{ x: player.x, z: player.z }];
-  for (const r of multiplayer.remotePlayers.values()) anchors.push({ x: r.x || 0, z: r.z || 0 });
-  const near = (x, z, rad) => anchors.some(a => Math.hypot(a.x - x, a.z - z) < rad);
-  const rows = [];
-  for (const n of npcs) {
-    if (!n.spawned && !near(n.x, n.z, 140)) continue;
-    rows.push([n.id, r2(n.x), r2(n.z), r3(n.yaw), Math.round(n.hp), r2(n.walkCycle || 0), npcFlags(n), r2(n.punchTimer || 0), n.punchSide || 0]);
-  }
-  return {
-    type: 'wstream', v: multiplayer.worldVersion,
-    npcs: rows,
-    cars: vehicles.map((v, i) => [i, r2(v.x), r2(v.y), r2(v.z), r3(v.yaw), r2(v.speed), r3(v.steerAngle || 0), v.gearIndex, Math.round(v.rpm || 0), v.isTraffic ? 1 : 0]),
-    cops: AO.cops.map(c => [c.netId, r2(c.x), r2(c.z), r2(c.mesh.position.y), Math.round(c.hp)]),
-    pcars: AO.cars.map(c => [c.netId, r2(c.x), r2(c.z), r2(c.mesh.position.y), r3(c.yaw), r2(c.sp)]),
-    rats: rats.map((r, i) => [i, r2(r.x), r2(r.z), r.dead ? 1 : 0]),
-    jet: multiplayer.remoteJet || hooks.mpJetDigest(),
-    heat: r2(AO.heat), lead: r2(hooks.mpFestivalLead()),
-  };
 }
 function pushBuf(map, key, point) {
   const now = performance.now();
@@ -1841,6 +1953,7 @@ export function mpStartHost(requestedCode = '') {
 function guestDisconnected(id) {
   if (!multiplayer.connections.has(id) && !multiplayer.remotePlayers.has(id)) return;
   multiplayer.connections.delete(id);
+  worldStreamState.delete(id);
   multiplayer.playerOrder = multiplayer.playerOrder.filter(p => p !== id);
   for (const [idx, owner] of multiplayer.carOwners) if (owner === id) multiplayer.carOwners.delete(idx);
   if (multiplayer.remoteJet?.owner === id) { multiplayer.remoteJet = null; multiplayer.remoteJetBuf = null; }
@@ -2226,7 +2339,7 @@ export function sendMultiplayerState(now) {
     }
     if (now - multiplayer.lastWorldSend >= STREAM_MS && gameState.screen === 'playing') {
       multiplayer.lastWorldSend = now;
-      broadcast(buildWorldStream());
+      sendWorldStreams();
     }
   } else if (multiplayer.hostConnection?.open) {
     if (now - multiplayer.lastPlayerSend >= PLAYER_MS) {
