@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { gameState } from './state.js';
 import { applyWetnessShader } from './weather.js';
+import { streamStats } from './worldStream.js';
 
 export const PIXEL_RENDER_SCALE = 0.75;
 
@@ -1269,6 +1270,26 @@ function trackMaterial(mat, opts, defaultBumpScales) {
     entry.mat = mat;
   }
   registeredMaterials.push(entry);
+}
+
+export function getPerfStats() {
+  const r = renderer ? renderer.info.render : { calls: 0, triangles: 0 };
+  const m = renderer ? renderer.info.memory : { geometries: 0, textures: 0 };
+  const programs = renderer && renderer.info.programs ? renderer.info.programs.length : 0;
+  const stream = typeof streamStats === 'function' ? streamStats() : null;
+  return {
+    calls: r.calls || 0,
+    triangles: r.triangles || 0,
+    geometries: m.geometries || 0,
+    textures: m.textures || 0,
+    programs,
+    registeredMaterials: registeredMaterials.length,
+    highDetailObjects: highDetailObjects.length,
+    worldBoxes: worldBoxes.length,
+    npcs: npcs.length,
+    vehicles: vehicles.length,
+    streamCells: stream ? (stream.active || 0) : 0
+  };
 }
 
 export function pruneGraphicsRegistries() {
