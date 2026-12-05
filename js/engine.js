@@ -123,10 +123,14 @@ sunLight.target = sunTarget;
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.width = 1024;
 sunLight.shadow.mapSize.height = 1024;
-sunLight.shadow.camera.near = 10;
-sunLight.shadow.camera.far = 280;
+sunLight.shadow.camera.near = 20;
+sunLight.shadow.camera.far = 240;
 
-export const sb = 70;
+// Tight, player-centred shadow box: the shadow camera is anchored to the snapped
+// sun cell (which tracks the player), so a small box keeps only nearby casters in
+// the shadow frustum and cuts the per-refresh caster count without disabling
+// shadows. The snapped-cell trigger in updateSunPosition() is the refresh driver.
+export const sb = 48;
 sunLight.shadow.camera.left = -sb;
 sunLight.shadow.camera.right = sb;
 sunLight.shadow.camera.top = sb;

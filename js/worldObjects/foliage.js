@@ -29,38 +29,27 @@ const windUniforms = {
   uTime: { value: 0 }
 };
 
-let windRafId = null;
-let lastWindTick = 0;
+// Wind is advanced by the game's SINGLE main requestAnimationFrame loop via
+// tick(elapsed) below. There is no secondary RAF loop here anymore. The uniform
+// object identity is preserved so the onBeforeCompile shaders (and the unchanged
+// customProgramCacheKey) keep working. No per-frame allocation.
+let lastElapsed = 0;
 
-function startWindLoop() {
-  if (windRafId !== null || typeof requestAnimationFrame === 'undefined') return;
-  lastWindTick = performance.now();
-
-  const tick = (now) => {
-    if (!leafM) {
-      windRafId = null;
-      return;
-    }
-    const dt = Math.min((now - lastWindTick) * 0.001, 0.1);
-    lastWindTick = now;
-    windUniforms.uTime.value += dt;
-    windRafId = requestAnimationFrame(tick);
-  };
-
-  windRafId = requestAnimationFrame(tick);
-}
-
-function stopWindLoop() {
-  if (windRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
-    cancelAnimationFrame(windRafId);
-  }
-  windRafId = null;
+/**
+ * Advance the wind clock from the main frame loop.
+ * `elapsed` is the main loop's absolute elapsed time in seconds.
+ */
+export function tick(elapsed) {
+  if (!Number.isFinite(elapsed)) return;
+  lastElapsed = elapsed;
+  windUniforms.uTime.value = elapsed;
 }
 
 /** Optional hook if you want to advance wind using your main game loop's dt. */
 export function updateFoliage(dt) {
-  stopWindLoop();
-  windUniforms.uTime.value += dt;
+  if (!Number.isFinite(dt)) return;
+  lastElapsed += dt;
+  windUniforms.uTime.value = lastElapsed;
 }
 
 function applyFoliageShader(material) {
@@ -264,7 +253,6 @@ export function registerFoliage() {
 
     applyFoliageShader(leafM);
     applyFoliageShader(foliageDarkM);
-    startWindLoop();
   }
 
   defineMaterial('bark', barkM);
@@ -281,7 +269,6 @@ export function foliageDarkMaterial() { registerFoliage(); return foliageDarkM; 
 
 /** Full teardown only. Lazy getters re-create everything on the next build. */
 export function disposeFoliage() {
-  stopWindLoop();
   for (const m of [barkM, leafM, birchM, foliageDarkM]) if (m) m.dispose();
   if (barkTex) barkTex.dispose();
   if (leafTex) leafTex.dispose();
@@ -295,5 +282,6 @@ export default {
   leafMaterial,
   foliageDarkMaterial,
   updateFoliage,
+  tick,
   disposeFoliage
 };

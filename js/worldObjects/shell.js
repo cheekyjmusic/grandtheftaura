@@ -15,7 +15,7 @@
 //   tuneBaseLighting()        ambient/hemisphere rebalance + shadow bias setup
 // =============================================================================
 import * as THREE from 'three';
-import { enterableZones, mapShapes, terrainH } from '../state.js';
+import { enterableZones, mapShapes, terrainH, under } from '../state.js';
 import { makeMat, realWindowGlassMat, worldRoot } from '../engine.js';
 import { addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
 import { maxTerrainOver } from '../worldTerrain.js';
@@ -267,23 +267,68 @@ export function makeSkyEnvironment(renderer, scene) {
       }
     `
   });
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(60, 32, 16), mat);
+  // Low-poly capture dome: the PMREMGenerator renders this scene into its cubemap,
+  // so keeping the source geometry tiny keeps each (now rare) capture cheap.
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(60, 16, 10), mat);
   envScene.add(dome);
   let rt = null;
 
+  // --- Refresh governor (fixes recurring PMREM hitches) ----------------------
+  // The old caller regenerated a full PMREM every ~2.5s whenever the sky colour
+  // drifted > 0.05 — i.e. forever under a continuous day/night cycle. The gate
+  // now lives here so a refresh runs at most once per REFRESH_INTERVAL, only
+  // when the horizon colour has actually shifted by DRIFT_THRESHOLD, and never
+  // at night or while the player is under(). One capture is a few ms (logged).
+  const REFRESH_INTERVAL = 18000; // ms between captures (was ~2500)
+  const DRIFT_THRESHOLD = 0.12;   // quantised horizon drift (was ~0.05)
+  const NIGHT_LIMIT = -0.02;      // sunDir.y below this => night, skip capture
+  const _lastHorizon = new THREE.Color();
+  let _lastRefresh = -Infinity;
+  let _hasRefreshed = false;
+
   function refresh({ horizon, sunDir, sunTint, sunStrength = 1 } = {}) {
+    const now = performance.now();
+
+    // Night skip: sun below the horizon => no meaningful sky to capture.
+    if (sunDir && sunDir.y < NIGHT_LIMIT) return false;
+    // Underground / sewer skip: the sky env is invisible and unused there.
+    if (typeof under === 'function' && under()) return false;
+
+    // Quantised drift gate: only recapture when the horizon colour moved enough
+    // (and the minimum interval elapsed). First capture always runs.
+    if (_hasRefreshed) {
+      let drift = 0;
+      if (horizon && horizon.isColor) {
+        drift = Math.abs(horizon.r - _lastHorizon.r)
+              + Math.abs(horizon.g - _lastHorizon.g)
+              + Math.abs(horizon.b - _lastHorizon.b);
+      }
+      if (drift < DRIFT_THRESHOLD && now - _lastRefresh < REFRESH_INTERVAL) return false;
+    }
+
     if (horizon && horizon.isColor) {
       uniforms.horizon.value.copy(horizon);
       uniforms.zenith.value.copy(horizon).lerp(new THREE.Color(0x2c5fae), 0.55).multiplyScalar(0.85);
+      _lastHorizon.copy(horizon);
     }
     if (sunDir) uniforms.sunDir.value.copy(sunDir).normalize();
     if (sunTint && sunTint.isColor) uniforms.sunTint.value.copy(sunTint);
     uniforms.sunStrength.value = Number.isFinite(sunStrength) ? sunStrength : 1;
-    uniforms.time.value = performance.now() * 0.001;
+    uniforms.time.value = now * 0.001;
+
+    const t0 = performance.now();
     const old = rt;
     rt = pmrem.fromScene(envScene, 0.035);
     scene.environment = rt.texture;
     if (old) old.dispose();
+    const cost = performance.now() - t0;
+
+    _lastRefresh = now;
+    _hasRefreshed = true;
+    if (typeof console !== 'undefined' && console.debug) {
+      console.debug(`[perf] PMREM sky refresh ${cost.toFixed(2)}ms`);
+    }
+    return true;
   }
 
   function dispose() {
