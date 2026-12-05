@@ -49,7 +49,7 @@ import {
   resetWorldState, setWorldLimits, smashableCrates, terrainH, waterZones, worldBoxes, worldPickups
 } from './state.js';
 import {
-  camera, highDetailObjects, makeMat, scene, worldRoot
+  applyGraphicsTier, camera, highDetailObjects, makeMat, scene, worldRoot
 } from './engine.js';
 import {
   applyEntityColor, applyEntityTexture, applyModelPreset
@@ -96,8 +96,8 @@ import {
 } from './worldTerrain.js';
 
 import {
-  LEGACY_SLOTS, clearKeepouts, expandDistricts, expandScatters, expandTowerFloors,
-  registerLegacyBuilders
+  LEGACY_SLOTS, clearKeepouts, expandDistricts, expandScatters, expandScattersAsync,
+  expandTowerFloors, registerLegacyBuilders
 } from './worldObjects/index.js';
 
 import { BUILDING_BUILDERS, buildWalkInHouse, buildSuburbanHouse, buildSuburbanHouseBase,
@@ -255,6 +255,14 @@ function placeRow(row, parent) { return place(prepRow(row), parent); }
 function placeRows(rows, parent) {
   let built = 0;
   for (const row of rows || []) if (placeRow(row, parent)) built++;
+  return built;
+}
+async function placeRowsAsync(rows, parent) {
+  let built = 0, n = 0;
+  for (const row of rows || []) {
+    if (placeRow(row, parent)) built++;
+    if ((++n & 7) === 0) await new Promise((r) => requestAnimationFrame(r));
+  }
   return built;
 }
 
@@ -428,7 +436,7 @@ function registerEverything() {
 // =============================================================================
 // SECTION 6 — BOOT STEPS
 // =============================================================================
-function runStep(step, ctx) {
+async function runStep(step, ctx) {
   const { data, register, afterStatic } = ctx;
 
   const first = STEP_FIRST[step];
@@ -460,7 +468,7 @@ function runStep(step, ctx) {
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
-      placeRows(expandScatters(scatterSpecsForStep(step)));
+      ctx.async ? await expandScattersAsync(scatterSpecsForStep(step)) : placeRows(expandScatters(scatterSpecsForStep(step)));
       mapShapes.unshift({ x: -12, z: 158, w: 80, d: 100, color: '#166534', border: '#14532d', enterable: false });
       mapShapes.unshift({ x: 83, z: 158, w: 110, d: 100, color: '#fcd34d', border: '#f59e0b', enterable: false });
       mapShapes.push({ x: -420, z: 224, w: 110, d: 180, color: '#38bdf8', border: '#0ea5e9', enterable: false });
@@ -472,13 +480,13 @@ function runStep(step, ctx) {
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
-      placeRows(expandScatters(scatterSpecsForStep(step)));
+      ctx.async ? await expandScattersAsync(scatterSpecsForStep(step)) : placeRows(expandScatters(scatterSpecsForStep(step)));
       mapShapes.unshift({ x: 450.5, z: 30, w: 165, d: 420, color: '#14532d', border: '#166534', enterable: false });
       break;
 
     case 'district:sunnyvale':
-      placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step))) : placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
+      ctx.async ? await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet)) : placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       mapShapes.push({ x: 0, z: 0, w: 30, d: 30, color: '#22c55e', border: '#15803d', enterable: false });
       break;
 
@@ -494,7 +502,7 @@ function runStep(step, ctx) {
       placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      placeRows(expandScatters(scatterSpecsForStep(step)));
+      ctx.async ? await expandScattersAsync(scatterSpecsForStep(step)) : placeRows(expandScatters(scatterSpecsForStep(step)));
       camera.far = Math.max(camera.far, 620);
       camera.updateProjectionMatrix();
       break;
@@ -523,11 +531,11 @@ function runStep(step, ctx) {
       break;
 
     case 'district:boardwalk+lax+nuclear':
-      placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
-      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
-      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet)) : placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(rowsForStep(WATER_STEP, WATER, step).filter(notYet)) : placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet)) : placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step))) : placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
+      ctx.async ? await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet)) : placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       systems.airport?.install?.({ spec: SYSTEMS.airport });
       systems.concertHall?.install?.();
       systems.nuclear?.install?.({ spec: SYSTEMS.nuclear });
@@ -539,11 +547,11 @@ function runStep(step, ctx) {
       break;
 
     case 'district:tokyo_metro':
-      placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
-      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
-      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet)) : placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(rowsForStep(WATER_STEP, WATER, step).filter(notYet)) : placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet)) : placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      ctx.async ? await placeRowsAsync(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step))) : placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
+      ctx.async ? await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet)) : placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       placeRows(expandScatters(scatterSpecsForStep(step)));
       // Eastern ocean + Japan island on the minimap (island drawn after the sea so it sits on top).
       mapShapes.push({ x: 1060, z: 640, w: 996, d: 840, color: '#0369a1', border: '#38bdf8', enterable: false });
@@ -567,7 +575,7 @@ function runStep(step, ctx) {
 
     case 'towers': {
       const rows = rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet);
-      const built = placeRows(rows);
+      const built = ctx.async ? await placeRowsAsync(rows) : placeRows(rows);
       console.log(`[towers] ${built}/${rows.length} towers placed`);
       systems.towerLift?.install?.();
       break;
@@ -645,6 +653,7 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   // ---- finalise ----------------------------------------------------------
   const flushed = flushWorld(worldRoot);
   installColliderIndex();
+  applyGraphicsTier(gameState.settings.graphics);
 
   adoptKitCells();
   adoptBuildingLods();
@@ -692,9 +701,9 @@ export async function buildWorldAsync(data = levelData, { register = true, after
   camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
   camera.updateProjectionMatrix();
 
-  const ctx = { data, register, afterStatic };
+  const ctx = { data, register, afterStatic, async: true };
   for (let i = 0; i < BOOT.length; i++) {
-    runStep(BOOT[i], ctx);
+    await runStep(BOOT[i], ctx);
     if (onProgress) await onProgress(i + 1, BOOT.length, BOOT[i]);
     await yieldFrame();
   }
@@ -703,6 +712,7 @@ export async function buildWorldAsync(data = levelData, { register = true, after
   await yieldFrame();
   const flushed = flushWorld(worldRoot);
   installColliderIndex();
+  applyGraphicsTier(gameState.settings.graphics);
 
   adoptKitCells();
   adoptBuildingLods();
