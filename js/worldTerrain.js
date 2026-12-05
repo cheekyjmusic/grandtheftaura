@@ -208,6 +208,50 @@ function keepout(x, z, r, tag) {
   if (typeof hooks.addScatterKeepout === 'function') hooks.addScatterKeepout(x, z, r, tag);
 }
 
+// Coarse surface lookup for runtime consumers (e.g. grass placement). Built once
+// from the authored terrain_plane/ground_patch rows; never a per-sample scan.
+const SURFACE_CELL = 8;
+const SURFACE_GRID_MAX = 8192;
+let surfaceGrid = null;
+
+function surfaceKey(cx, cz) {
+  return (cx + 32768) * 65536 + (cz + 32768);
+}
+
+function buildSurfaceGrid() {
+  surfaceGrid = new Map();
+  const rows = levelData?.terrain?.rows || levelData?.rows || [];
+  const add = (x0, x1, z0, z1, tag) => {
+    if (![x0, x1, z0, z1].every(Number.isFinite) || !tag) return;
+    const cx0 = Math.floor(Math.min(x0, x1) / SURFACE_CELL);
+    const cx1 = Math.floor(Math.max(x0, x1) / SURFACE_CELL);
+    const cz0 = Math.floor(Math.min(z0, z1) / SURFACE_CELL);
+    const cz1 = Math.floor(Math.max(z0, z1) / SURFACE_CELL);
+    if ((cx1 - cx0 + 1) * (cz1 - cz0 + 1) > SURFACE_GRID_MAX) return;
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        surfaceGrid.set(surfaceKey(cx, cz), tag);
+      }
+    }
+  };
+  for (const row of rows) {
+    const kind = row.kind || row.type || row.builder;
+    if (kind === 'terrain_plane') {
+      const [x, , z] = row.at || [];
+      add(x - row.w / 2, x + row.w / 2, z - row.d / 2, z + row.d / 2, row.surface || 'grass');
+    } else if (kind === 'ground_patch') {
+      const [x0, x1, z0, z1] = row.bounds || [];
+      add(x0, x1, z0, z1, row.surface || row.mat || 'dirt');
+    }
+  }
+}
+
+/** Surface tag for the authored terrain covering x/z, or null when unauthored. */
+export function surfaceAt(x, z) {
+  if (!surfaceGrid) buildSurfaceGrid();
+  return surfaceGrid.get(surfaceKey(Math.floor(x / SURFACE_CELL), Math.floor(z / SURFACE_CELL))) || null;
+}
+
 export const sculptableTerrainMeshes = [];
 
 export function registerSculptableTerrain(mesh) {
@@ -2221,6 +2265,7 @@ export function resetTerrain() {
   outerOceanState.zones.length = 0;
 
   sculptableTerrainMeshes.length = 0;
+  surfaceGrid = null;
   sculptBoundsCache = null;
   heightTileCache.clear();
   riverFlowMats.length = 0;
