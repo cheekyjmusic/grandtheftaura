@@ -427,7 +427,7 @@ const SV_SPECIAL = new Set([
   '0,0', '0,-96', '-48,-48', '48,48', '0,-48', '48,-48', '0,48', '-48,48',
   '-48,-96', '48,-96', '-96,-96', '96,-96',
   '0,-144', '-48,-144', '48,-144', '-96,-144', '96,-144',
-  '96,48', '-48,-192'
+  '96,48', '-96,48', '-48,-192'
 ]);
 // Neighborhood palettes (city-planner zoning): warm townhomes near the civic core,
 // cool midtown tones through the middle blocks, and green suburban shades to the north.
@@ -564,6 +564,12 @@ export const PLACEMENTS = [
   { id: 'sv/gas_station', prefab: 'gas_station', at: [96, 48], yaw: 0,
     name: 'SUNNYVALE FUEL', martColor: 0xf5f0e1, roofColor: 0x166534,
     canopyColor: 0x16a34a, pumps: 2 },
+
+  // Second Sunnyvale station on the west gateway corner (block -96,48), pumps
+  // facing the collector road — a matching commercial anchor at the west entrance.
+  { id: 'sv/gas_station_w', prefab: 'gas_station', at: [-96, 48], yaw: PI,
+    name: 'SUNNYVALE FUEL WEST', martColor: 0xf5f0e1, roofColor: 0x1e40af,
+    canopyColor: 0x2563eb, pumps: 2 },
 
   // Neighborhood pocket park (block -48,-192) with crossing paths, benches, and a
   // ring of shade trees — green space zoned into the northern residential grid.

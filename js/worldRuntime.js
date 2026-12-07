@@ -70,6 +70,7 @@ import { CONCERT_BUILDERS } from './worldObjects/concertHall.js';
 import { NUCLEAR_BUILDERS } from './worldObjects/nuclearFacility.js';
 
 import { registerGasStationPrefab } from './worldObjects/gasStation.js';
+import { makeSlicer, yieldToMain } from './yield.js';
 
 
 import {
@@ -77,7 +78,7 @@ import {
   defineGeo, definePalette, definePrefab, disposeKit, disposeTree, dist2,
   flushInstances, flushWorld, footprintClear, generateCatalog, getPlacement,
   groundMat, inst, instMatrix, installColliderIndex, kitStats, makeBox, makeMesh,
-  place, placeAll, queryBoxes, reindexAll, removeRamp, removeSolidBox,
+  place, placeAll, queryBoxes, registerBuilder, reindexAll, removeRamp, removeSolidBox,
   removeSolidBoxes, reserveFootprint, resetKitSession, resolveMat, rngFor,
   signBoxMaterials, signMaterials, xform
 } from './worldkit.js';
@@ -113,6 +114,7 @@ import { neon, wallWithWindow } from './worldObjects/shell.js';
 import {
   STREET_BUILDERS, buildKnockableLamppost, buildPlazaHotdogCart, createBusShelter,
   createHydrant, createTree, knockOverLamppost, knockOverLamppostBase,
+  restoreLamppostVisuals, setLampNightGlow,
   updateLampposts, resetStreet, disposeStreet, streetFX
 } from './worldObjects/street.js';
 
@@ -258,10 +260,14 @@ function placeRows(rows, parent) {
   return built;
 }
 async function placeRowsAsync(rows, parent) {
+  // Time-sliced: yield to the browser only once ~10 ms of work has been done. The old code
+  // awaited a full animation frame (~16 ms+) after every 8 rows regardless of cost, which
+  // turned thousands of cheap placements into tens of seconds of idle waiting.
+  const slice = makeSlicer(10);
   let built = 0, n = 0;
   for (const row of rows || []) {
     if (placeRow(row, parent)) built++;
-    if ((++n & 7) === 0) await new Promise((r) => requestAnimationFrame(r));
+    if ((++n & 7) === 0) await slice();
   }
   return built;
 }
@@ -402,6 +408,7 @@ function registerEverything() {
   registerFoliage();
 
   registerTerrainPrefabs();
+  registerGasStationPrefab(registerBuilder);   // was imported but never registered -> 3 'unknown prefab' stations
 
   registerLegacyBuilders({
     ...BUILDING_BUILDERS,
@@ -436,6 +443,20 @@ function registerEverything() {
 // =============================================================================
 // SECTION 6 — BOOT STEPS
 // =============================================================================
+
+/**
+ * Expand a step's scatter specs into rows AND place them.
+ * BUG FIXED: the async boot path used to `await expandScattersAsync(...)` and throw the
+ * returned rows away, so every forest / jungle / mountain scatter was computed (the single
+ * most expensive thing in the boot) and then never placed. The sync path always placed them.
+ */
+async function placeScatters(step, ctx) {
+  const specs = scatterSpecsForStep(step);
+  if (!specs.length) return 0;
+  if (ctx.async) return placeRowsAsync(await expandScattersAsync(specs));
+  return placeRows(expandScatters(specs));
+}
+
 async function runStep(step, ctx) {
   const { data, register, afterStatic } = ctx;
 
@@ -468,7 +489,7 @@ async function runStep(step, ctx) {
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
-      ctx.async ? await expandScattersAsync(scatterSpecsForStep(step)) : placeRows(expandScatters(scatterSpecsForStep(step)));
+      await placeScatters(step, ctx);
       mapShapes.unshift({ x: -12, z: 158, w: 80, d: 100, color: '#166534', border: '#14532d', enterable: false });
       mapShapes.unshift({ x: 83, z: 158, w: 110, d: 100, color: '#fcd34d', border: '#f59e0b', enterable: false });
       mapShapes.push({ x: -420, z: 224, w: 110, d: 180, color: '#38bdf8', border: '#0ea5e9', enterable: false });
@@ -480,7 +501,7 @@ async function runStep(step, ctx) {
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
-      ctx.async ? await expandScattersAsync(scatterSpecsForStep(step)) : placeRows(expandScatters(scatterSpecsForStep(step)));
+      await placeScatters(step, ctx);
       mapShapes.unshift({ x: 450.5, z: 30, w: 165, d: 420, color: '#14532d', border: '#166534', enterable: false });
       break;
 
@@ -502,7 +523,7 @@ async function runStep(step, ctx) {
       placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      ctx.async ? await expandScattersAsync(scatterSpecsForStep(step)) : placeRows(expandScatters(scatterSpecsForStep(step)));
+      await placeScatters(step, ctx);
       camera.far = Math.max(camera.far, 620);
       camera.updateProjectionMatrix();
       break;
@@ -522,7 +543,7 @@ async function runStep(step, ctx) {
     case 'district:westside':
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
-      placeRows(expandScatters(scatterSpecsForStep(step)));
+      await placeScatters(step, ctx);
       break;
 
     case 'placement:hideout':
@@ -552,7 +573,7 @@ async function runStep(step, ctx) {
       ctx.async ? await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet)) : placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       ctx.async ? await placeRowsAsync(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step))) : placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
       ctx.async ? await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet)) : placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
-      placeRows(expandScatters(scatterSpecsForStep(step)));
+      await placeScatters(step, ctx);
       // Eastern ocean + Japan island on the minimap (island drawn after the sea so it sits on top).
       mapShapes.push({ x: 1060, z: 640, w: 996, d: 840, color: '#0369a1', border: '#38bdf8', enterable: false });
       mapShapes.push({ x: 1240, z: 650, w: 360, d: 380, color: '#7c3aed', border: '#a855f7', enterable: false });
@@ -679,14 +700,14 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   return lastBootReport;
 }
 
-const yieldFrame = () => new Promise((r) => requestAnimationFrame(r));
+const yieldFrame = yieldToMain;   // was a full rAF (~16 ms) per step / finalise yield
 
 /**
  * Chunked, non-blocking variant of buildWorld(). Identical setup/finalization,
  * but yields a frame after every BOOT step so the browser can paint and the
  * loading screen stays responsive. Studio and legacy callers keep buildWorld().
  */
-export async function buildWorldAsync(data = levelData, { register = true, onProgress = null } = {}) {
+export async function buildWorldAsync(data = levelData, { register = true, onProgress = null, afterStatic = null } = {}) {
   if (!foreignRoots) foreignRoots = new Set(worldRoot.children);
 
   clearBuiltWorld();
@@ -701,7 +722,7 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
   camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
   camera.updateProjectionMatrix();
 
-  const ctx = { data, register, async: true };
+  const ctx = { data, register, async: true, afterStatic: null /* applyGraphicsTier runs again in finalise; skipping the redundant mid-boot pass */ };
   const perfEnabled = new URLSearchParams(location.search).has('perf');
   const stepTimings = [];
   let accMs = 0;
@@ -1280,6 +1301,7 @@ export {
   buildCriminalHideout, buildSkyscraper, buildSkyscraperBase, embellishTower,
   buildPlazaHotdogCart, createTree, createHydrant, createBusShelter,
   buildKnockableLamppost, knockOverLamppost, knockOverLamppostBase, updateLampposts,
+  restoreLamppostVisuals, setLampNightGlow,
   buildSewer, buildEdgeBarrier, updateEdgeBarrier,
   sculptableTerrainMeshes, refreshTerrainSculpt, bio, bioC,
   reserveFootprint, footprintClear,

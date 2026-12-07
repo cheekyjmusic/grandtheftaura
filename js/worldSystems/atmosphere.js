@@ -49,11 +49,11 @@ function makeSnow() {
 
 export function update(dt, elapsed) {
   const b = biomeAt(player.x, player.z);
-  if (!bio.base) bio.base = scene.fog.color.clone();
+  if (!bio.base && scene.fog) bio.base = scene.fog.color.clone();
 
   const camSurf = getWaterHeightAt(camera.position.x, camera.position.z, elapsed);
   const underwater = camSurf !== null && camera.position.y < camSurf - 0.04;
-  if (!underwater) {
+  if (!underwater && scene.fog && bio.base) {
     const tgt = cfg.fog[b];
     const k = Math.min(1, dt * 1.5);
     const col = Array.isArray(tgt) ? (bioC[tgt[0]] || (bioC[tgt[0]] = new THREE.Color(tgt[0]))) : bio.base;

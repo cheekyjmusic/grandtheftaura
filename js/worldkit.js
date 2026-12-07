@@ -29,7 +29,7 @@ import {
   manholes, player, terrainH, worldBoxes
 } from './state.js';
 import { makeMat, worldRoot } from './engine.js';
-import { loadTexture, onTextureUpgrade } from './assets.js';
+import { loadTexture, onTextureUpgrade, syncBrightnessBump } from './assets.js';
 import { applyWetnessShader } from './weather.js';
 
 
@@ -437,9 +437,6 @@ const GROUND_TEXTURES = {
   sand:     loadTexture('assets/textures/sand.png',     { repeatX: 1, repeatY: 1 }),
   concrete: loadTexture('assets/textures/concrete.png', { repeatX: 1, repeatY: 1 })
 };
-const SAND_BUMP_BASE = loadTexture('assets/textures/sand.png', { repeatX: 1, repeatY: 1, colorSpace: THREE.NoColorSpace });
-SAND_BUMP_BASE.wrapS = SAND_BUMP_BASE.wrapT = THREE.RepeatWrapping;
-SAND_BUMP_BASE.anisotropy = 8;
 for (const tex of Object.values(GROUND_TEXTURES)) {
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -456,14 +453,10 @@ export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, ro
   tex.needsUpdate = true;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  let bumpTex = null;
-  if (kind === 'sand') {
-    bumpTex = SAND_BUMP_BASE.clone();
-    bumpTex.wrapS = bumpTex.wrapT = THREE.RepeatWrapping;
-    bumpTex.repeat.set(repeatX, repeatY);
-    bumpTex.needsUpdate = true;
-  }
-  const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness, metalness, bumpMap: bumpTex, bumpScale });
+  // Relief for EVERY ground kind now comes from the texture's own brightness (previously only sand
+  // had a bump, via a second decode of sand.png as a separate NoColorSpace texture).
+  const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness, metalness, bumpScale });
+  syncBrightnessBump(m);
   applyWetnessShader(m, kind);
   m.userData.shared = true;
   groundMatCache.set(key, m);
@@ -478,15 +471,6 @@ export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, ro
     if (realloc) tex.dispose();
     tex.needsUpdate = true;
   });
-
-  if (bumpTex) {
-    onTextureUpgrade(SAND_BUMP_BASE, (img, realloc) => {
-      bumpTex.image = img;
-      bumpTex.flipY = SAND_BUMP_BASE.flipY;
-      if (realloc) bumpTex.dispose();
-      bumpTex.needsUpdate = true;
-    });
-  }
 
   return m;
 }

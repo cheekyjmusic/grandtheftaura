@@ -25,6 +25,7 @@ import {
 import { towerMetrics, towerFloorY } from './towers.js';
 import { registerFoliage } from './foliage.js';
 import { groundYForProp } from '../worldTerrain.js';
+import { makeSlicer } from '../yield.js';
 import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
 import { JP_BAMBOO_BUILDERS } from './jpBambooShrine.js';
 import { JP_HILLTOWN_BUILDERS } from './jpHillTown.js';
@@ -1155,119 +1156,91 @@ function avoidClear(x, z, spec, pad = 0) {
   return true;
 }
 
+/**
+ * ONE implementation of the scatter algorithm, written as a generator that
+ * yields once per placement attempt (a "checkpoint"). expandScatters() drives it
+ * to completion synchronously; expandScattersAsync() drives the very same code
+ * but yields to the browser between checkpoints once a time budget is spent.
+ *
+ * (Previously the async path was a hand-copied duplicate that had drifted from
+ * the sync one: it sorted `every` keys ascending and tested `i % k` instead of
+ * `(placed + 1) % k`, so the mixed-prefab ratios were wrong, and it skipped the
+ * slope-on-Z test, so trees climbed cliffs the sync path rejected.)
+ */
+function* scatterGen(spec, rows) {
+  const rng = rngFor(spec.id);
+  const [x0, z0, x1, z1] = spec.bounds;
+  const f = spec.filter || {};
+  const [sMin, sMax] = spec.s || [1, 1];
+  const [yMin, yMax] = spec.yScale || [1, 1];
+  const heightAt = groundYForProp;
+  const everyKeys = spec.every
+    ? Object.keys(spec.every).map(Number).sort((a, b) => b - a)
+    : null;
+  let placed = 0;
+
+  for (let i = 0; i < (spec.tries || spec.count * 8) && placed < spec.count; i++) {
+    yield;
+    const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
+    const h = heightAt(x, z);
+    if (f.hMin !== undefined && h < f.hMin) continue;
+    if (f.hMax !== undefined && h > f.hMax) continue;
+    const slopeX = Math.abs(heightAt(x + 3, z) - heightAt(x - 3, z)) / 6;
+    if (f.slopeMax !== undefined && slopeX > f.slopeMax) continue;
+    let slope = slopeX;
+    if (f.slopeMax !== undefined || f.slopeMin !== undefined) {
+      const slopeZ = Math.abs(heightAt(x, z + 3) - heightAt(x, z - 3)) / 6;
+      slope = Math.hypot(slopeX, slopeZ);
+    }
+    if (f.slopeMax !== undefined && slope > f.slopeMax) continue;
+    if (f.slopeMin !== undefined && slope < f.slopeMin) continue;
+    if (f.groveMin !== undefined &&
+        fbm(x * (f.groveFreq || 0.05), z * (f.groveFreq || 0.05), 2) < f.groveMin) continue;
+    if (!avoidClear(x, z, spec, spec.pad || 0)) continue;
+
+    const s = sMin + rng() * (sMax - sMin);
+    const sy = yMin + rng() * (yMax - yMin);
+    const y = (spec.y === 'terrain' || spec.y === 'hillsH' || spec.y === undefined) ? h : spec.y;
+
+    let prefab = spec.prefab;
+    if (everyKeys) {
+      for (const k of everyKeys) { if ((placed + 1) % k === 0) { prefab = spec.every[k]; break; } }
+    }
+
+    const row = {
+      id: `${spec.id}/${placed}`, prefab, at: [x, z], y, s, sy,
+      ry: rng() * Math.PI * 2, validate: false, selectable: false
+    };
+    if (spec.snow !== undefined) row.snow = spec.snow === 'random' ? rng() > 0.5 : spec.snow;
+    if (spec.variant) row.variant = Array.isArray(spec.variant) ? pickFrom(rng, spec.variant) : spec.variant;
+    if (spec.mat) row.mat = spec.mat;
+    if (spec.tall) row.tall = true;
+    if (spec.baseY !== undefined) row.baseY = spec.baseY;
+    if (spec.solid === false) row.solid = false;
+    if (spec.aspect) { row.w = s; row.d = s * spec.aspect; row.y = undefined; }
+    rows.push(row);
+
+    if (spec.keepout) addKeepout(x, z, spec.keepout === 'r' ? s : spec.keepout, spec.id);
+    placed++;
+  }
+}
+
 export function expandScatters(specs = []) {
   const rows = [];
   for (const spec of specs) {
-    const rng = rngFor(spec.id);
-    const [x0, z0, x1, z1] = spec.bounds;
-    const f = spec.filter || {};
-    const [sMin, sMax] = spec.s || [1, 1];
-    const [yMin, yMax] = spec.yScale || [1, 1];
-    const heightAt = groundYForProp;
-    const everyKeys = spec.every
-      ? Object.keys(spec.every).map(Number).sort((a, b) => b - a)
-      : null;
-    let placed = 0;
-
-    for (let i = 0; i < (spec.tries || spec.count * 8) && placed < spec.count; i++) {
-      const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
-      const h = heightAt(x, z);
-      if (f.hMin !== undefined && h < f.hMin) continue;
-      if (f.hMax !== undefined && h > f.hMax) continue;
-      const slopeX = Math.abs(heightAt(x + 3, z) - heightAt(x - 3, z)) / 6;
-      if (f.slopeMax !== undefined && slopeX > f.slopeMax) continue;
-      let slope = slopeX;
-      if (f.slopeMax !== undefined || f.slopeMin !== undefined) {
-        const slopeZ = Math.abs(heightAt(x, z + 3) - heightAt(x, z - 3)) / 6;
-        slope = Math.hypot(slopeX, slopeZ);
-      }
-      if (f.slopeMax !== undefined && slope > f.slopeMax) continue;
-      if (f.slopeMin !== undefined && slope < f.slopeMin) continue;
-      if (f.groveMin !== undefined &&
-          fbm(x * (f.groveFreq || 0.05), z * (f.groveFreq || 0.05), 2) < f.groveMin) continue;
-      if (!avoidClear(x, z, spec, spec.pad || 0)) continue;
-
-      const s = sMin + rng() * (sMax - sMin);
-      const sy = yMin + rng() * (yMax - yMin);
-      const y = (spec.y === 'terrain' || spec.y === 'hillsH' || spec.y === undefined) ? h : spec.y;
-
-      let prefab = spec.prefab;
-      if (everyKeys) {
-        for (const k of everyKeys) { if ((placed + 1) % k === 0) { prefab = spec.every[k]; break; } }
-      }
-
-      const row = {
-        id: `${spec.id}/${placed}`, prefab, at: [x, z], y, s, sy,
-        ry: rng() * Math.PI * 2, validate: false, selectable: false
-      };
-      if (spec.snow !== undefined) row.snow = spec.snow === 'random' ? rng() > 0.5 : spec.snow;
-      if (spec.variant) row.variant = Array.isArray(spec.variant) ? pickFrom(rng, spec.variant) : spec.variant;
-      if (spec.mat) row.mat = spec.mat;
-      if (spec.tall) row.tall = true;
-      if (spec.baseY !== undefined) row.baseY = spec.baseY;
-      if (spec.solid === false) row.solid = false;
-      if (spec.aspect) { row.w = s; row.d = s * spec.aspect; row.y = undefined; }
-      rows.push(row);
-
-      if (spec.keepout) addKeepout(x, z, spec.keepout === 'r' ? s : spec.keepout, spec.id);
-      placed++;
-    }
+    for (const _ of scatterGen(spec, rows)) { /* run to completion */ }
   }
   return rows;
 }
 
 export async function expandScattersAsync(specs = [], onChunk) {
   const rows = [];
-  let attempts = 0;
+  const slice = makeSlicer(8);
+  let n = 0;
   for (const spec of specs) {
-    const rng = rngFor(spec.id);
-    const [x0, z0, x1, z1] = spec.bounds;
-    const f = spec.filter || {};
-    const [sMin, sMax] = spec.s || [1, 1];
-    const [yMin, yMax] = spec.yScale || [1, 1];
-    const heightAt = groundYForProp;
-    const everyKeys = spec.every
-      ? Object.keys(spec.every).map(Number).sort((a, b) => a - b)
-      : null;
-    let placed = 0;
-
-    for (let i = 0; i < (spec.tries || spec.count * 8) && placed < spec.count; i++) {
-      if ((++attempts) % 250 === 0 && typeof onChunk === 'function') await onChunk();
-      const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
-      const h = heightAt(x, z);
-      if (f.hMin !== undefined && h < f.hMin) continue;
-      if (f.hMax !== undefined && h > f.hMax) continue;
-      const slope = Math.abs(heightAt(x + 3, z) - heightAt(x - 3, z)) / 6;
-      if (f.slopeMax !== undefined && slope > f.slopeMax) continue;
-      if (f.slopeMin !== undefined && slope < f.slopeMin) continue;
-      if (f.groveMin !== undefined &&
-          fbm(x * (f.groveFreq || 0.05), z * (f.groveFreq || 0.05), 2) < f.groveMin) continue;
-      if (!avoidClear(x, z, spec, spec.pad || 0)) continue;
-
-      const s = sMin + rng() * (sMax - sMin);
-      const sy = yMin + rng() * (yMax - yMin);
-      const y = (spec.y === 'terrain' || spec.y === 'hillsH' || spec.y === undefined) ? h : spec.y;
-
-      let prefab = spec.prefab;
-      if (everyKeys) {
-        for (const k of everyKeys) { if (i % k === 0) { prefab = spec.every[k]; break; } }
-      }
-
-      const row = {
-        id: `${spec.id}/${placed}`, prefab, at: [x, z], y, s, sy,
-        ry: rng() * Math.PI * 2, validate: false, selectable: false
-      };
-      if (spec.snow !== undefined) row.snow = spec.snow === 'random' ? rng() > 0.5 : spec.snow;
-      if (spec.variant) row.variant = Array.isArray(spec.variant) ? pickFrom(rng, spec.variant) : spec.variant;
-      if (spec.mat) row.mat = spec.mat;
-      if (spec.tall) row.tall = true;
-      if (spec.baseY !== undefined) row.baseY = spec.baseY;
-      if (spec.solid === false) row.solid = false;
-      if (spec.aspect) { row.w = s; row.d = s * spec.aspect; row.y = undefined; }
-      rows.push(row);
-
-      if (spec.keepout) addKeepout(x, z, spec.keepout === 'r' ? s : spec.keepout, spec.id);
-      placed++;
+    for (const _ of scatterGen(spec, rows)) {
+      // Check the clock every 32 attempts; yielding itself is time-gated by the slicer.
+      if ((++n & 31) === 0 && await slice() && typeof onChunk === 'function') await onChunk();
     }
   }
   return rows;

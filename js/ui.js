@@ -1689,9 +1689,9 @@ export function buildAuraUI() {
   if (getEl('ao-compass')) return;
   const st = document.createElement('style');
   st.textContent = `
-    .glass-panel{background:rgba(10,11,15,.92)!important;border:1px solid rgba(255,255,255,.16)!important;border-top:1px solid rgba(245,158,11,.55)!important;border-radius:0!important;box-shadow:0 10px 26px rgba(0,0,0,.72),-1px 0 0 rgba(34,211,238,.18),1px 0 0 rgba(232,121,249,.18)!important}
+    /* .glass-panel / HUD chips are styled by styles/glass.css (frosted glass); the opaque override that used to live here is gone. */
     #minimap-box,#minimap-box canvas{border-radius:0!important}
-    #minimap-box{border:1px solid rgba(255,255,255,.22)!important;border-top:2px solid rgba(245,158,11,.75)!important;box-shadow:0 10px 26px rgba(0,0,0,.75)!important;overflow:hidden!important}
+    #minimap-box{border:1px solid rgba(255,255,255,.22)!important;border-top:2px solid rgba(245,158,11,.75)!important;box-shadow:var(--glass-shadow)!important;overflow:hidden!important}
     #radial-menu {
       position: fixed !important;
       top: 50% !important;
@@ -1780,8 +1780,8 @@ export function buildAuraUI() {
       border-color: rgba(251, 191, 36, 0.55) !important;
       color: #fde68a !important;
     }
-    #ao-stars{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:none;gap:4px;font-size:30px;padding:4px 16px;border-radius:0;background:rgba(8,11,17,.82);border:1px solid rgba(255,255,255,.18);text-shadow:0 0 12px currentColor;z-index:25}
-    #ao-compass{position:fixed;top:14px;right:208px;padding:6px 14px;font:700 12px 'Chakra Petch',sans-serif;letter-spacing:.15em;color:#e2e8f0;border-radius:0;background:rgba(8,11,17,.82);border:1px solid rgba(255,255,255,.16);z-index:25}
+    #ao-stars{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:none;gap:4px;font-size:30px;padding:4px 16px;border-radius:0;text-shadow:0 0 12px currentColor;z-index:25}
+    #ao-compass{position:fixed;top:14px;right:208px;padding:6px 14px;font:700 12px 'Chakra Petch',sans-serif;letter-spacing:.15em;color:#e2e8f0;border-radius:0;z-index:25}
     #ao-vig{position:fixed;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,transparent 58%,rgba(0,0,0,.42) 100%)}
     @keyframes cashFloat {
       0% { opacity: 1; transform: translateY(0) scale(1); }
@@ -1804,12 +1804,13 @@ export function buildAuraUI() {
 
   const hud = getEl('hud');
   if (!hud) return;
-  const s = document.createElement('div'); s.id = 'ao-stars'; hud.appendChild(s);
-  const c = document.createElement('div'); c.id = 'ao-compass'; hud.appendChild(c);
+  const s = document.createElement('div'); s.id = 'ao-stars'; s.className = 'glass-panel-glossy'; hud.appendChild(s);
+  const c = document.createElement('div'); c.id = 'ao-compass'; c.className = 'glass-panel-glossy'; hud.appendChild(c);
   const v = document.createElement('div'); v.id = 'ao-vig'; document.body.appendChild(v);
   const tip = document.createElement('div');
   tip.id = 'ao-tip';
-  tip.style.cssText = 'position:fixed;bottom:150px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:0;background:rgba(8,11,17,.88);border:1px solid #f59e0b;color:#f8fafc;font:700 13px "Chakra Petch",sans-serif;letter-spacing:.1em;display:none;z-index:25';
+  tip.className = 'glass-panel-glossy-amber';
+  tip.style.cssText = 'position:fixed;bottom:150px;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:0;color:#f8fafc;font:700 13px "Chakra Petch",sans-serif;letter-spacing:.1em;display:none;z-index:25';
   hud.appendChild(tip);
 }
 

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { gameState } from './state.js';
 import { applyWetnessShader } from './weather.js';
+import { isBrightnessBumpEnabled, setBrightnessBumpEnabled, syncBrightnessBump } from './assets.js';
 
 export const PIXEL_RENDER_SCALE = 1.0;
 
@@ -1354,6 +1355,7 @@ function tierTexture(texType, repeatX, repeatY, anisotropy) {
 
 export function applyGraphicsTier(tier) {
   gameState.settings.graphics = tier;
+  document.documentElement.dataset.gfx = tier;   // glass.css: LOW tier = no backdrop blur
   pruneGraphicsRegistries();
 
   const useTextures = tier === 'medium' || tier === 'high';
@@ -1383,6 +1385,18 @@ export function applyGraphicsTier(tier) {
     if (mat.flatShading !== wantFlat) { mat.flatShading = wantFlat; changed = true; }
     if (wantMap && entry.texType === 'water') animatedWaterTex = wantMap;
     if (changed) mat.needsUpdate = true;
+  }
+
+  // Brightness-derived bump maps (see assets.js): on for medium/high, off for low. Only re-walk the
+  // scene when the setting actually flips and the boot-time pass has already run.
+  if (isBrightnessBumpEnabled() !== useTextures) {
+    setBrightnessBumpEnabled(useTextures);
+    if (scene.userData.bumpPassDone) {
+      scene.traverse((o) => {
+        const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (const m of ms) syncBrightnessBump(m);
+      });
+    }
   }
 
   const wantGlassClearcoat = isHigh ? 1.0 : 0.0;

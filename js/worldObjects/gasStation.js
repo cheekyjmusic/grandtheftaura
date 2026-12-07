@@ -3,7 +3,7 @@
 // =============================================================================
 import * as THREE from 'three';
 import {
-  makeBox, makeMat, inst, UNIT_BOX, signBoxMaterials, rngFor
+  makeBox, makeMat, inst, UNIT_BOX, signBoxMaterials, rngFor, addSolidBox
 } from '../worldkit.js';
 
 const ownedMats = [];
@@ -63,7 +63,9 @@ export function buildGasStation(opts = {}) {
 
   const boxes = [];
   const S = (x0, x1, y0, y1, z0, z1, tag, climb) => {
-    if (addColliders) boxes.push({ minX: x0, maxX: x1, minY: y0, maxY: y1, minZ: z0, maxZ: z1, tag, climb });
+    // Register with the world's collision index (previously these were plain objects that nothing
+    // ever registered, so the station had no collision at all).
+    if (addColliders) boxes.push(addSolidBox(x0, x1, y0, y1, z0, z1, tag, climb));
   };
 
   // Dimensions
@@ -179,10 +181,12 @@ export function buildGasStation(opts = {}) {
 
   const islandCount = Math.max(1, Math.min(4, pumps));
   const islandSpacing = canopyD / (islandCount + 1);
+  const pumpPoints = [];
 
   for (let i = 0; i < islandCount; i++) {
     const iz = -canopyD/2 + (i + 1) * islandSpacing;
     const [ix, izRot] = rot(canopyX, canopyZ + iz);
+    pumpPoints.push({ x: ix, y: padY + 0.18, z: izRot });
 
     // Island base
     makeBox(g, islandW + 0.4, 0.18, islandD + 0.4, ix, padY + 0.09, izRot, concreteMat(), { recv: true, ry: yaw });
@@ -308,6 +312,7 @@ export function buildGasStation(opts = {}) {
   const anchors = {
     mart: [mx, martH/2, mz],
     pumps: [canopyCx, canopyClear, canopyCz],
+    pumpPoints,
     sign: [signCx, signH - signHt/2, signCz],
     pad: [cx, padY, cz]
   };
@@ -317,10 +322,10 @@ export function buildGasStation(opts = {}) {
 
 // Prefab registration helper (called by worldRuntime)
 export function registerGasStationPrefab(registerBuilder) {
-  registerBuilder('gas_station', (row) => {
+  registerBuilder('gas_station', (row, ctx) => {
     const [x, z] = row.at || [0, 0];
     return buildGasStation({
-      parent: row.parent,
+      parent: ctx?.parent ?? row.parent,
       at: [x, z],
       yaw: row.yaw || 0,
       name: row.name || 'AURA FUEL',

@@ -1295,7 +1295,8 @@ export const pp = { npc: null, prog: 0, aware: 0, el: null, labelEl: null, progE
 export function ppEnsureUI() {
   if (pp.el) return;
   const el = document.createElement('div');
-  el.style.cssText = 'position:fixed;left:50%;bottom:104px;transform:translateX(-50%);z-index:25;display:none;pointer-events:none;min-width:250px;padding:8px 12px;border-radius:10px;background:rgba(10,13,18,.9);border:1px solid rgba(245,158,11,.5);color:#fff;font:700 11px Rajdhani,Inter,sans-serif;letter-spacing:.06em;text-align:center;text-transform:uppercase';
+  el.style.cssText = 'position:fixed;left:50%;bottom:104px;transform:translateX(-50%);z-index:25;display:none;pointer-events:none;min-width:250px;padding:8px 12px;border-radius:0;color:#fff;font:700 11px Rajdhani,Inter,sans-serif;letter-spacing:.06em;text-align:center;text-transform:uppercase';
+  el.className = 'glass-panel-glossy-amber';   // frosted glass instead of an opaque inline box
   el.innerHTML = '<div id="pp-label"></div>'
     + '<div style="height:6px;margin-top:6px;background:#1e293b;border-radius:9px;overflow:hidden"><div id="pp-prog" style="height:100%;width:0;background:#34d399"></div></div>'
     + '<div style="height:4px;margin-top:4px;background:#1e293b;border-radius:9px;overflow:hidden"><div id="pp-aware" style="height:100%;width:0;background:#f43f5e"></div></div>'
@@ -2925,7 +2926,8 @@ function updateCarcassPrompt() {
   if (best) {
     if (!_carcassPromptEl) {
       _carcassPromptEl = document.createElement('div');
-      _carcassPromptEl.style.cssText = 'position:fixed;left:50%;bottom:140px;transform:translateX(-50%);z-index:25;pointer-events:none;padding:8px 16px;border-radius:8px;background:rgba(10,13,18,.9);border:1px solid rgba(16,185,129,.6);color:#10b981;font:700 12px Rajdhani,Inter,sans-serif;letter-spacing:.08em;text-transform:uppercase';
+      _carcassPromptEl.style.cssText = 'position:fixed;left:50%;bottom:140px;transform:translateX(-50%);z-index:25;pointer-events:none;padding:8px 16px;border-radius:0;border-left:3px solid rgba(16,185,129,.9);color:#10b981;font:700 12px Rajdhani,Inter,sans-serif;letter-spacing:.08em;text-transform:uppercase';
+      _carcassPromptEl.className = 'glass-panel-glossy';   // frosted glass; green accent stays semantic
       document.body.appendChild(_carcassPromptEl);
     }
     const animalName = best.kind === 'bear' ? (best.variant === 'black' ? 'BLACK BEAR' : 'GRIZZLY BEAR') : (best.variant === 'buck' ? 'WHITETAIL BUCK' : best.variant === 'fawn' ? 'DEER FAWN' : 'WHITETAIL DOE');

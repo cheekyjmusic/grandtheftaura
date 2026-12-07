@@ -7,7 +7,7 @@ import { vehicles, enterVehicle } from './vehicles.js';
 import { buildPlayerRigMesh, syncEquippedMeshes } from './player.js';
 import { buildNpcMeshRaw, buildSleepZzzGroup, buildCopMesh, buildCopCarMesh, lootFor, damageNpcBase, hurtCop, killRat, clearWantedLevel, rats, tracer } from './npcs.js';
 import { addLeftItemToBag, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
-import { knockOverLamppostBase } from './world.js';
+import { knockOverLamppostBase, restoreLamppostVisuals } from './world.js';
 import { setCharacterLOD } from './characterModels.js';
 
 const _jqa = new THREE.Quaternion(), _jqc = new THREE.Quaternion();      
@@ -943,7 +943,7 @@ function applyLampRow([i, state, yaw, angle, timer]) {
   if (state === 'standing') {
     lp.state = 'standing'; lp.fallAngle = 0; lp.fallVel = 0;
     lp.pivot.rotation.set(0, 0, 0);
-    lp.lampMat.emissiveIntensity = 0.95; lp.lampMat.color.setHex(0xfef08a);
+    restoreLamppostVisuals(lp);
     lp.boxRef.minY = 0.18; lp.boxRef.maxY = 4.6;
   } else {
     if (lp.state === 'standing') knockOverLamppostBase(lp, yaw, 6);

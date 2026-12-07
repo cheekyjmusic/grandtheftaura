@@ -170,6 +170,156 @@ async function fetchBlob(url) {
   }
 }
 
+// =============================================================================
+// BRIGHTNESS -> BUMP
+// Every texture loaded from assets/textures/ can drive a bump (height) map derived from its own
+// brightness: dark pixels read as recesses, light pixels as raised relief, so flat colour maps pick
+// up real surface relief under the scene lighting (visible in grazing sun / moonlight and lamps).
+//
+//  * The height image is built once per SOURCE image (clones, repeats and materials share it),
+//    capped at 512 px: percentile contrast-stretched (so low-contrast textures still read) and
+//    lightly box-blurred with wrap-around (removes pixel noise, keeps the tile seamless).
+//  * It follows progressive loading: a flat placeholder first, then rebuilt when the real image arrives.
+//  * Rendering cost is three's built-in bumpMap path only (no extra passes, no per-frame JS).
+// =============================================================================
+const ownerBySource = new WeakMap();   // Source -> the texture loadTexture() created (gets upgrade events)
+const lumaBySource = new WeakMap();    // Source -> { canvas, byKey: Map<string, Texture>, owner }
+const BUMP_MAX_SIZE = 512;
+// Global strength multiplier for every brightness-derived bump. Calibrated visually: x1 (the
+// project's usual 0.03-0.08 values) is barely perceptible on photographic textures, x3 gives clear
+// relief in raking light without looking embossed, x6 starts to look over-cooked. Tune here.
+const BUMP_STRENGTH = 3;
+let brightnessBumpEnabled = true;
+
+const BUMP_SCALE_BY_NAME = [
+  [/rock|stone|cliff|gravel/i, 0.090], [/bark|wood|plank/i, 0.070], [/dirt|soil|mud/i, 0.050],
+  [/concrete|asphalt|brick|plaster|tile/i, 0.045], [/sand/i, 0.040], [/grass|lush|leaf|foliage/i, 0.035],
+  [/cloth|fabric|carpet|flag/i, 0.020], [/metal|steel|scratch|iron/i, 0.012]
+];
+
+export function setBrightnessBumpEnabled(on) { brightnessBumpEnabled = !!on; }
+export function isBrightnessBumpEnabled() { return brightnessBumpEnabled; }
+
+export function isAssetTexture(tex) { return !!(tex && tex.isTexture && tex.userData && tex.userData.src); }
+
+export function bumpScaleForTexture(tex) {
+  const src = String(tex?.userData?.src || '');
+  for (const [re, s] of BUMP_SCALE_BY_NAME) if (re.test(src)) return s * BUMP_STRENGTH;
+  return 0.04 * BUMP_STRENGTH;
+}
+
+function buildLumaCanvas(image, existing) {
+  const [w0, h0] = imageSize(image);
+  if (!w0 || !h0) return existing || null;
+  const k = Math.min(1, BUMP_MAX_SIZE / Math.max(w0, h0));
+  const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
+  const c = existing && existing.width === w && existing.height === h
+    ? existing : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#808080';              // transparent texels read as neutral height, not as deep pits
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(image, 0, 0, w, h);
+  const img = ctx.getImageData(0, 0, w, h);
+  const px = img.data, n = w * h;
+  const lum = new Float32Array(n), hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) {
+    const l = 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2];
+    lum[i] = l; hist[Math.min(255, l | 0)]++;
+  }
+  let acc = 0, lo = 0, hi = 255;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * 0.02) { lo = v; break; } }
+  acc = 0;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * 0.98) { hi = v; break; } }
+  const flat = hi - lo < 4;               // placeholders / solid colours: no relief
+  const inv = flat ? 0 : 255 / (hi - lo);
+  for (let y = 0; y < h; y++) {
+    const ym = ((y + h - 1) % h) * w, y0 = y * w, yp = ((y + 1) % h) * w;
+    for (let x = 0; x < w; x++) {
+      const xm = (x + w - 1) % w, xp = (x + 1) % w;
+      let v = 128;
+      if (!flat) {
+        const s = lum[ym + xm] + lum[ym + x] + lum[ym + xp] + lum[y0 + xm] + lum[y0 + x] + lum[y0 + xp]
+                + lum[yp + xm] + lum[yp + x] + lum[yp + xp];
+        v = (s / 9 - lo) * inv;
+        v = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+      const o = (y0 + x) * 4;
+      px[o] = px[o + 1] = px[o + 2] = v; px[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+function refreshLuma(entry, image) {
+  const prev = entry.canvas;
+  entry.canvas = buildLumaCanvas(image, prev) || prev;
+  const resized = entry.canvas !== prev;
+  for (const b of entry.byKey.values()) {
+    b.image = entry.canvas;
+    b.flipY = entry.owner.flipY;
+    if (resized) b.dispose();            // new storage size: free old GL texture before next render
+    b.needsUpdate = true;
+  }
+}
+
+/** Height texture derived from `map`'s brightness. Cached per source image + UV transform. */
+export function bumpFromBrightness(map) {
+  if (!map || !map.isTexture || !map.image) return null;
+  const source = map.source;
+  let entry = lumaBySource.get(source);
+  if (!entry) {
+    const owner = ownerBySource.get(source) || map;
+    entry = { canvas: buildLumaCanvas(map.image, null), byKey: new Map(), owner };
+    lumaBySource.set(source, entry);
+    onTextureUpgrade(owner, (img) => refreshLuma(entry, img));
+  }
+  if (!entry.canvas) return null;
+  const key = `${map.wrapS}|${map.wrapT}|${map.repeat.x}|${map.repeat.y}|${map.offset.x}|${map.offset.y}|${map.rotation}`;
+  let b = entry.byKey.get(key);
+  if (!b) {
+    b = new THREE.Texture(entry.canvas);
+    b.colorSpace = THREE.NoColorSpace;
+    b.wrapS = map.wrapS; b.wrapT = map.wrapT;
+    b.repeat.copy(map.repeat); b.offset.copy(map.offset);
+    b.rotation = map.rotation; b.center.copy(map.center);
+    b.flipY = entry.owner.flipY;
+    b.anisotropy = Math.min(4, map.anisotropy || 1);
+    b.userData.lumaBump = true;
+    b.needsUpdate = true;
+    entry.byKey.set(key, b);
+  }
+  return b;
+}
+
+/**
+ * Give a material a brightness-derived bump if (and only if) it uses a file texture.
+ * Idempotent; also REMOVES the bump it added if the map was since swapped for a non-file texture.
+ * Never overrides an author-supplied bump, a normal map, alpha-cutout cards, or materials that
+ * already carry their own relief shader (flagged userData.noBump).
+ */
+export function syncBrightnessBump(mat) {
+  if (!mat || !mat.isMeshStandardMaterial) return false;
+  // Our bump textures are recognised by a flag on the TEXTURE (never stored in material.userData:
+  // materials get JSON-cloned, which would try to serialise a texture).
+  const ours = mat.bumpMap && mat.bumpMap.userData && mat.bumpMap.userData.lumaBump ? mat.bumpMap : null;
+  const eligible = brightnessBumpEnabled && !mat.userData.noBump && !mat.normalMap
+    && !(mat.alphaTest > 0) && isAssetTexture(mat.map) && mat.map.image;
+  if (!eligible) {
+    if (ours) { mat.bumpMap = null; mat.needsUpdate = true; }
+    return false;
+  }
+  if (mat.bumpMap && mat.bumpMap !== ours) return false;
+  const b = bumpFromBrightness(mat.map);
+  if (!b) return false;
+  if (mat.bumpMap !== b) {
+    mat.bumpMap = b;
+    mat.bumpScale = bumpScaleForTexture(mat.map);
+    mat.needsUpdate = true;
+  }
+  return true;
+}
+
 export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1, colorSpace = THREE.SRGBColorSpace } = {}) {
   if (!pathOrDataUrl) return null;
   const key = `${assetKey(pathOrDataUrl)}|${repeatX}|${repeatY}|${colorSpace}`;
@@ -187,6 +337,7 @@ export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1, colorSpac
   tex.repeat.set(repeatX, repeatY);
   tex.userData.src = src;
   tex.needsUpdate = true;
+  ownerBySource.set(tex.source, tex);
   textureCache.set(key, tex);
 
   fetchBlob(src).then((blob) => {
@@ -344,6 +495,7 @@ export function applyEntityTexture(object3D, texturePath, repeatX = 1, repeatY =
           m.map = m.userData._origMap ?? null;
           delete m.userData._origMap;
           m.userData._texApplied = false;
+          syncBrightnessBump(m);
           m.needsUpdate = true;
         }
         if (m?.userData?._tinted) tinted = true;
@@ -366,6 +518,7 @@ export function applyEntityTexture(object3D, texturePath, repeatX = 1, repeatY =
       if (!m.userData._texApplied) m.userData._origMap = m.map;
       m.map = tex;
       m.userData._texApplied = true;
+      syncBrightnessBump(m);
       m.needsUpdate = true;
     });
   });

@@ -15,10 +15,12 @@
 //   tuneBaseLighting()        ambient/hemisphere rebalance + shadow bias setup
 // =============================================================================
 import * as THREE from 'three';
-import { enterableZones, mapShapes, terrainH, under } from '../state.js';
+import { enterableZones, gameState, mapShapes, terrainH, under } from '../state.js';
+import { setBrightnessBumpEnabled, syncBrightnessBump } from '../assets.js';
 import { makeMat, realWindowGlassMat, worldRoot } from '../engine.js';
 import { addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
 import { maxTerrainOver } from '../worldTerrain.js';
+import { makeSlicer } from '../yield.js';
 
 export const hexStr = (c) => '#' + new THREE.Color(c).getHexString();
 
@@ -398,6 +400,8 @@ function getPBRNoiseTex() {
  */
 export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
   if (!root) return 0;
+  setBrightnessBumpEnabled(gameState.settings?.graphics !== 'low');
+  root.userData.bumpPassDone = true;
   let n = 0;
   root.traverse((o) => {
     const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
@@ -405,6 +409,7 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
       if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) continue;
       pbrSeen.add(m);
       n++;
+      syncBrightnessBump(m);
       const roughness = m.roughness ?? 1;
       const metalness = m.metalness ?? 0;
       const isBright = m.color && (m.color.r > 0.85 && m.color.g > 0.85 && m.color.b > 0.85);
@@ -437,6 +442,9 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
  */
 export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onProgress = null } = {}) {
   if (!root) return 0;
+  // Brightness-derived bump maps are a medium/high feature (low tier keeps the cheapest shaders).
+  setBrightnessBumpEnabled(gameState.settings?.graphics !== 'low');
+  root.userData.bumpPassDone = true;
   const pending = [];
   root.traverse((o) => {
     const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
@@ -446,10 +454,15 @@ export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onPr
       pending.push(m);
     }
   });
+  // Time-sliced (was: 80 materials per animation frame, i.e. one ~16-33 ms wait per 80 cheap
+  // property writes). Progress is reported at most every ~60 ms.
+  const slice = makeSlicer(10);
+  let lastReport = performance.now();
   for (let i = 0; i < pending.length; i += 80) {
     const end = Math.min(i + 80, pending.length);
     for (let j = i; j < end; j++) {
       const m = pending[j];
+      syncBrightnessBump(m);
       const roughness = m.roughness ?? 1;
       const metalness = m.metalness ?? 0;
       const isBright = m.color && (m.color.r > 0.85 && m.color.g > 0.85 && m.color.b > 0.85);
@@ -467,9 +480,12 @@ export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onPr
         m.envMapIntensity = 0.85;
       }
     }
-    if (onProgress) await onProgress(end, pending.length);
-    await new Promise((r) => requestAnimationFrame(r));
+    if (await slice() && onProgress && performance.now() - lastReport > 60) {
+      lastReport = performance.now();
+      await onProgress(end, pending.length);
+    }
   }
+  if (onProgress) await onProgress(pending.length, pending.length);
   return pending.length;
 }
 

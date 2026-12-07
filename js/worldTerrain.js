@@ -120,9 +120,135 @@ export function clearTerrainHeightCache() { heightTileCache.clear(); }
 // convex slopes.
 // ============================================================================
 const PROP_SINK_EPS = 0.08;
+
+// ---------------------------------------------------------------------------
+// PERFORMANCE NOTE (boot-time hotspot)
+// The original implementation ran THREE.Raycaster.intersectObject() against the
+// whole terrain mesh for every height sample. Raycaster has no spatial index, so
+// each sample tested every triangle of the mesh. The scatter expander takes 3-5
+// samples per try and the mountain forest alone makes ~49,000 tries, which cost
+// ~37 s of pure CPU during loading.
+//
+// A downward vertical ray against a heightfield is just "which triangle covers
+// this (x,z), and what is the interpolated y?". We therefore index each terrain
+// mesh ONCE (lazily, on first sample) into an XZ bucket grid and answer queries
+// by testing only the 1-8 triangles in the bucket. Results are identical to the
+// raycast, including front-face culling that follows material.side.
+// The index is rebuilt automatically when the position attribute changes
+// (terrain sculpting bumps attribute.version) or the mesh transform moves.
+// ---------------------------------------------------------------------------
+const _heightIndex = new WeakMap();
+const _sigTmp = new Float64Array(10);
+const BARY_EPS = 1e-7;
+
+function meshSignature(mesh, out) {
+  out[0] = mesh.position.x; out[1] = mesh.position.y; out[2] = mesh.position.z;
+  out[3] = mesh.quaternion.x; out[4] = mesh.quaternion.y; out[5] = mesh.quaternion.z; out[6] = mesh.quaternion.w;
+  out[7] = mesh.scale.x; out[8] = mesh.scale.y; out[9] = mesh.scale.z;
+  return out;
+}
+
+function buildHeightIndex(mesh) {
+  const geo = mesh.geometry;
+  const pos = geo && geo.attributes && geo.attributes.position;
+  if (!pos || pos.count < 3) return null;
+  mesh.updateWorldMatrix(true, false);
+  const m = mesh.matrixWorld.elements;
+  const n = pos.count;
+  const vx = new Float32Array(n), vy = new Float32Array(n), vz = new Float32Array(n);
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const wx = m[0] * x + m[4] * y + m[8] * z + m[12];
+    const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
+    const wz = m[2] * x + m[6] * y + m[10] * z + m[14];
+    vx[i] = wx; vy[i] = wy; vz[i] = wz;
+    if (wx < minX) minX = wx; if (wx > maxX) maxX = wx;
+    if (wz < minZ) minZ = wz; if (wz > maxZ) maxZ = wz;
+  }
+  const index = geo.index;
+  const triCount = Math.floor((index ? index.count : n) / 3);
+  if (!triCount) return null;
+  const tri = new Uint32Array(triCount * 3);
+  for (let t = 0; t < triCount * 3; t++) tri[t] = index ? index.getX(t) : t;
+
+  const w = Math.max(1e-3, maxX - minX), d = Math.max(1e-3, maxZ - minZ);
+  const cell = Math.min(32, Math.max(1.5, Math.sqrt((w * d) / Math.max(1, triCount / 4))));
+  const nx = Math.floor(w / cell) + 1, nz = Math.floor(d / cell) + 1;
+  const counts = new Uint32Array(nx * nz + 1);
+
+  const range = (t, out) => {
+    const a = tri[t * 3], b = tri[t * 3 + 1], c = tri[t * 3 + 2];
+    const x0 = Math.min(vx[a], vx[b], vx[c]), x1 = Math.max(vx[a], vx[b], vx[c]);
+    const z0 = Math.min(vz[a], vz[b], vz[c]), z1 = Math.max(vz[a], vz[b], vz[c]);
+    out[0] = Math.max(0, Math.floor((x0 - minX) / cell));
+    out[1] = Math.min(nx - 1, Math.floor((x1 - minX) / cell));
+    out[2] = Math.max(0, Math.floor((z0 - minZ) / cell));
+    out[3] = Math.min(nz - 1, Math.floor((z1 - minZ) / cell));
+  };
+  const r = [0, 0, 0, 0];
+  for (let t = 0; t < triCount; t++) {
+    range(t, r);
+    for (let cz = r[2]; cz <= r[3]; cz++) for (let cx = r[0]; cx <= r[1]; cx++) counts[cz * nx + cx + 1]++;
+  }
+  for (let i = 1; i < counts.length; i++) counts[i] += counts[i - 1];
+  const start = counts;                       // CSR offsets
+  const fill = new Uint32Array(nx * nz);
+  const items = new Uint32Array(start[start.length - 1]);
+  for (let t = 0; t < triCount; t++) {
+    range(t, r);
+    for (let cz = r[2]; cz <= r[3]; cz++) {
+      for (let cx = r[0]; cx <= r[1]; cx++) {
+        const c = cz * nx + cx;
+        items[start[c] + fill[c]++] = t;
+      }
+    }
+  }
+
+  const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+  return {
+    version: pos.version, sig: meshSignature(mesh, new Float64Array(10)),
+    vx, vy, vz, tri, start, items, minX, minZ, cell, nx, nz,
+    side: mat ? mat.side : THREE.FrontSide
+  };
+}
+
+function sampleHeightIndex(ix, x, z) {
+  const cx = Math.floor((x - ix.minX) / ix.cell), cz = Math.floor((z - ix.minZ) / ix.cell);
+  if (cx < 0 || cz < 0 || cx >= ix.nx || cz >= ix.nz) return null;
+  const c = cz * ix.nx + cx;
+  const { vx, vy, vz, tri, items, start, side } = ix;
+  let best = null;
+  for (let k = start[c], e = start[c + 1]; k < e; k++) {
+    const t = items[k] * 3;
+    const a = tri[t], b = tri[t + 1], cc = tri[t + 2];
+    const ax = vx[a], az = vz[a], bx = vx[b], bz = vz[b], qx = vx[cc], qz = vz[cc];
+    // Signed area (y component of (b-a)x(c-a)); sign decides facing for a down-ray.
+    const ny = (bz - az) * (qx - ax) - (bx - ax) * (qz - az);
+    if (ny === 0) continue;
+    if (side === THREE.FrontSide) { if (ny <= 0) continue; }
+    else if (side === THREE.BackSide) { if (ny >= 0) continue; }
+    const l1 = ((bz - qz) * (x - qx) + (qx - bx) * (z - qz)) / ((bz - qz) * (ax - qx) + (qx - bx) * (az - qz));
+    const l2 = ((qz - az) * (x - qx) + (ax - qx) * (z - qz)) / ((bz - qz) * (ax - qx) + (qx - bx) * (az - qz));
+    const l3 = 1 - l1 - l2;
+    if (l1 < -BARY_EPS || l2 < -BARY_EPS || l3 < -BARY_EPS) continue;
+    const y = l1 * vy[a] + l2 * vy[b] + l3 * vy[cc];
+    if (best === null || y > best) best = y;
+  }
+  return best;
+}
+
 const _propRay = new THREE.Raycaster();
 const _propRayDir = new THREE.Vector3(0, -1, 0);
 const _propRayOrigin = new THREE.Vector3();
+
+function raycastFallbackY(mesh, x, z) {
+  mesh.updateWorldMatrix(true, false);
+  _propRayOrigin.set(x, 10000, z);
+  _propRay.set(_propRayOrigin, _propRayDir);
+  const hits = _propRay.intersectObject(mesh, false);
+  return hits.length ? hits[0].point.y : null;
+}
 
 export function groundYForProp(x, z) {
   let best = null;
@@ -130,14 +256,25 @@ export function groundYForProp(x, z) {
     const mesh = sculptableTerrainMeshes[i];
     const tb = mesh.userData.terrainBounds;
     if (tb && (x < tb.minX || x > tb.maxX || z < tb.minZ || z > tb.maxZ)) continue;
-    mesh.updateWorldMatrix(true, false);
-    _propRayOrigin.set(x, 10000, z);
-    _propRay.set(_propRayOrigin, _propRayDir);
-    const hits = _propRay.intersectObject(mesh, false);
-    if (hits.length) {
-      const y = hits[0].point.y;
-      if (best === null || y > best) best = y;
+
+    let ix = _heightIndex.get(mesh);
+    const ver = mesh.geometry.attributes.position.version;
+    if (ix === undefined || ix.version !== ver) {
+      ix = buildHeightIndex(mesh) || { none: true, version: ver };
+      _heightIndex.set(mesh, ix);
+    } else if (!ix.none) {
+      meshSignature(mesh, _sigTmp);
+      for (let k = 0; k < 10; k++) {
+        if (_sigTmp[k] !== ix.sig[k]) {
+          ix = buildHeightIndex(mesh) || { none: true, version: ver };
+          _heightIndex.set(mesh, ix);
+          break;
+        }
+      }
     }
+
+    const y = ix.none ? raycastFallbackY(mesh, x, z) : sampleHeightIndex(ix, x, z);
+    if (y !== null && (best === null || y > best)) best = y;
   }
   if (best !== null) return best - PROP_SINK_EPS;
   return terrainHRaw(x, z) - PROP_SINK_EPS;
@@ -578,6 +715,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         }`);
   };
   mat.customProgramCacheKey = () => 'aura-terrain-blend-v4';
+  mat.userData.noBump = true;   // terrain splat already derives bump/parallax from texture brightness
   mat.userData.shared = true;
   blendCache.set(key, mat);
   return mat;
@@ -592,6 +730,7 @@ function applyTextureMicrodepth(mat, depthScale = 0.045) {
 
   const m = mat.clone();
   m.userData.shared = false;
+  m.userData.noBump = true;   // has its own brightness micro-relief shader
   m.customProgramCacheKey = () => `aura-single-microdepth-v1-${depthScale}`;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uMicroDepth = { value: depthScale };

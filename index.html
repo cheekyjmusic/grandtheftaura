@@ -6,9 +6,16 @@
     <title>Grand Theft Aura</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@600;700&family=Chakra+Petch:wght@500;600;700&display=swap" rel="stylesheet" />
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <!-- Web fonts load without blocking first paint (system fallbacks cover the swap). -->
+    <link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@600;700&family=Chakra+Petch:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@600;700&family=Chakra+Petch:wght@500;600;700&display=swap" rel="stylesheet" /></noscript>
+    <!-- Tailwind is now a prebuilt, minified stylesheet (styles/tailwind.css, linked at the end of <head>).
+         The CDN script it replaces blocked rendering, needed the network to boot, and kept a
+         MutationObserver running for the whole session, re-scanning the DOM on every HUD update. -->
     <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <!-- three.js is only discovered after several modules have loaded; start it immediately. -->
+    <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" crossorigin />
     <script type="importmap">
         {
           "imports": {
@@ -18,6 +25,7 @@
         }
     </script>
     <link rel="stylesheet" href="styles/hud.css" />
+    <link rel="stylesheet" href="styles/glass.css" />
     <style>
         #game-canvas {
             /* Bilinear upscale of the 0.75-scale render (+FXAA) = soft sub-HD console look; the old
@@ -326,6 +334,9 @@
             font-variant-numeric: tabular-nums;
         }
     </style>
+    <!-- Last in <head> on purpose: utilities must keep winning ties against component CSS, exactly as the
+         runtime CDN build did (it appended its stylesheet after everything else). -->
+    <link rel="stylesheet" href="styles/tailwind.css" />
 </head>
 <body class="menu-active">
     <!-- Loading uses the start menu itself; the right panel shows the bar and locked buttons -->

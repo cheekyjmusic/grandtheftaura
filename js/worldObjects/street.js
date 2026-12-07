@@ -83,11 +83,83 @@ function lampGeos() {
   return { flange: lampFlangeGeo, pole: lampPoleGeo };
 }
 
+// -----------------------------------------------------------------------------
+// NIGHT LIGHTING FOR STREET LAMPS (zero real-time lights)
+// The project keeps the scene's light count constant (changing it recompiles every shader),
+// so lamp light is faked: bulbs ramp their emissive with the time of day, and ONE instanced,
+// additive, depth-write-free quad per lamp lays a warm pool of light on the ground.
+// All pools share a single draw call and a single material whose opacity is the night factor.
+// -----------------------------------------------------------------------------
+let lampGlow = 0.95;
+let poolMesh = null, poolMat = null;
+const POOL_MAX = 1024;
+const _poolM = new THREE.Matrix4();
+const _poolZero = new THREE.Matrix4().makeScale(0, 0, 0);
+const _poolPos = new THREE.Vector3(), _poolQuat = new THREE.Quaternion(), _poolScale = new THREE.Vector3();
+
+function ensureLampPools() {
+  if (poolMesh) return;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0.00, 'rgba(255,222,160,0.95)');
+  grd.addColorStop(0.25, 'rgba(255,205,130,0.55)');
+  grd.addColorStop(0.55, 'rgba(255,190,110,0.18)');
+  grd.addColorStop(1.00, 'rgba(255,180,100,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  poolMat = new THREE.MeshBasicMaterial({
+    map: tex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending,
+    depthWrite: false, fog: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+  });
+  const geo = new THREE.PlaneGeometry(1, 1);
+  geo.rotateX(-Math.PI / 2);
+  geo.userData.shared = true;
+  poolMesh = new THREE.InstancedMesh(geo, poolMat, POOL_MAX);
+  poolMesh.count = 0;
+  poolMesh.frustumCulled = false;
+  poolMesh.visible = false;
+  poolMesh.renderOrder = 2;
+  poolMesh.name = 'LampPools';
+  poolMesh.userData.noDetailCull = true;
+  worldRoot.add(poolMesh);
+}
+
+function setLampPool(lp, on) {
+  if (!poolMesh || lp.poolIndex === undefined) return;
+  poolMesh.setMatrixAt(lp.poolIndex, on ? lp.poolMatrix : _poolZero);
+  poolMesh.instanceMatrix.needsUpdate = true;
+}
+
+/** Restore a lamp's lit look after it stands back up (local respawn or multiplayer sync). */
+export function restoreLamppostVisuals(lp) {
+  lp.lampMat.emissiveIntensity = lampGlow;
+  lp.lampMat.color.setHex(0xfef08a);
+  setLampPool(lp, true);
+}
+
+/** Called from the time cycle. night: 0 (day) .. 1 (full night). Cheap: only touches standing lamps. */
+export function setLampNightGlow(night) {
+  lampGlow = 0.35 + night * 2.05;
+  for (let i = 0; i < lampPosts.length; i++) {
+    const lp = lampPosts[i];
+    if (lp.state === 'standing') lp.lampMat.emissiveIntensity = lampGlow;
+  }
+  if (poolMat) {
+    poolMat.opacity = night * 0.62;
+    poolMesh.visible = night > 0.02 && poolMesh.count > 0;
+  }
+}
+
+hooks.setLampNightGlow = setLampNightGlow;
+
 export function buildKnockableLamppost(x, z) {
   const poleMat = sm(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.20, flatShading: false });
   // Bulb material is UNIQUE per post — updateLampposts flickers it individually.
   const bulbMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a, emissive: 0xfacc15, emissiveIntensity: 0.95
+    color: 0xfef08a, emissive: 0xfacc15, emissiveIntensity: lampGlow
   });
   const pivot = new THREE.Group();
   pivot.userData.studioName = 'Streetlight';
@@ -109,6 +181,17 @@ export function buildKnockableLamppost(x, z) {
     state: 'standing', fallYaw: 0, fallAngle: 0, fallVel: 0, respawnTimer: 0
   };
   lampPosts.push(lp);
+
+  ensureLampPools();
+  if (poolMesh.count < POOL_MAX) {
+    // Pool is centred slightly toward the lamp head (the arm points +z) and sits just above the ground.
+    _poolPos.set(x, 0.24, z + 0.55);
+    _poolScale.set(15, 1, 15);
+    lp.poolMatrix = new THREE.Matrix4().compose(_poolPos, _poolQuat.identity(), _poolScale);
+    lp.poolIndex = poolMesh.count++;
+    poolMesh.setMatrixAt(lp.poolIndex, lp.poolMatrix);
+    poolMesh.instanceMatrix.needsUpdate = true;
+  }
   return lp;
 }
 
@@ -121,6 +204,7 @@ export function knockOverLamppostBase(lp, impactYaw, impactSpeed = 6) {
   lp.respawnTimer = 16.0;
   lp.boxRef.minY = 999;
   lp.boxRef.maxY = 1000;
+  setLampPool(lp, false);
   sfx.metalClang();
   spawnParticles(lp.x, 1.4, lp.z, 0xfacc15, 10, 6.0);
 }
@@ -166,8 +250,7 @@ export function updateLampposts(dt, elapsed) {
           lp.fallAngle = 0;
           lp.fallVel = 0;
           lp.pivot.rotation.set(0, 0, 0);
-          lp.lampMat.emissiveIntensity = 0.95;
-          lp.lampMat.color.setHex(0xfef08a);
+          restoreLamppostVisuals(lp);
           lp.boxRef.minY = 0.18;
           lp.boxRef.maxY = 4.6;
           spawnParticles(lp.x, 1.0, lp.z, 0x38bdf8, 6, 3.0);

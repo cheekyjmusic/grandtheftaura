@@ -114,6 +114,14 @@ export const LEFT_ITEMS = {
     color: '#facc15',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M14 3l7 7-3 3-2-2-8 8H4v-4l8-8-2-2 4-2z"/></svg>`
   },
+  gas_can: {
+    id: 'gas_can',
+    name: 'Gas Can',
+    stat: 'REFILL VEHICLE [U]',
+    desc: 'Portable fuel can. Fill it at a gas station pump, then press [U] to top up your vehicle.',
+    color: '#f97316',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M6 2h9l3 3v2h2v4h-2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 3v5h7V6l-2-2H8v1H7zm-1 8v6h10v-6H6z"/></svg>`
+  },
   cash: {
     id: 'cash',
     name: 'Cash Stack',
@@ -687,6 +695,9 @@ export function buildLeftItemMesh(id) {
   } else if (id === 'cash') {
     part(g, boxGeo(0.16, 0.05, 0.09), weaponMat('liCash', 0x10b981), 0, 0, 0);
     part(g, boxGeo(0.03, 0.054, 0.094), weaponMat('liBand', 0xfef3c7), 0, 0, 0, 0, 0, 0, false);
+  } else if (id === 'gas_can') {
+    part(g, boxGeo(0.16, 0.20, 0.10), weaponMat('liGasCan', 0xf97316, { metalness: 0.4, roughness: 0.5 }), 0, 0, 0);
+    part(g, boxGeo(0.05, 0.04, 0.06), weaponMat('liGasCap', 0x1e293b), 0.05, 0.12, 0, 0, 0, 0, false);
   }
   return g;
 }
@@ -1448,6 +1459,16 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
     sfx.uiClick();
     hooks.syncEquippedMeshes();
     pushFeed(`FLASHLIGHT ${gameState.flashlightOn ? 'ON' : 'OFF'}`, 'border-l-yellow-400');
+    return;
+  }
+  if (item.id === 'gas_can') {
+    // Filling the vehicle is handled by the input/main layer (needs the active
+    // car + pump state); it returns true when the can was emptied into a car.
+    if (hooks.useGasCan && hooks.useGasCan(slotIndex)) {
+      player.leftUseTimer = 0.32;
+      sfx.heal();
+      flashEdge('rgba(249, 115, 22, 0.32)');
+    }
     return;
   }
   if (item.id === 'medkit') {

@@ -24,6 +24,7 @@ import { buildCityTraffic, buildCityTrafficAsync, updateCityTraffic } from './tr
 import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { installDetailCull, updateDetailCull, sceneAddCount, setCullMaxDist } from './perfCull.js';
 import { setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
+import { nextFrame, yieldToMain } from './yield.js';
 import { prewarmLods, prewarmLodsAsync } from './worldStream.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
@@ -328,11 +329,23 @@ function animate(now) {
   }
 }
 
+let _progressMax = 0;
+let _lastPaintWait = 0;
 async function updateLoadingProgress(percent, status) {
-  const value = Math.max(0, Math.min(100, Math.round(percent)));
-  // Dispatch event for loading screen controller
+  // Monotonic: the bar never moves backwards, whichever sub-stage reports last.
+  const value = Math.max(_progressMax, Math.max(0, Math.min(100, Math.round(percent))));
+  _progressMax = value;
+  // Dispatch event for loading screen controller (cheap DOM writes)
   window.dispatchEvent(new CustomEvent('loading-progress', { detail: { percent: value, status } }));
-  await new Promise((resolve) => requestAnimationFrame(resolve));
+  // Only wait for an actual paint at most ~10x/second. Awaiting a full animation frame on every
+  // one of the ~60 progress calls (and from inside tight loops) cost whole seconds of idle time.
+  const now = performance.now();
+  if (now - _lastPaintWait > 100) {
+    await nextFrame();
+    _lastPaintWait = performance.now();
+  } else {
+    await yieldToMain();
+  }
 }
 
 async function boot() {
@@ -345,9 +358,11 @@ async function boot() {
       const loads = ['700 16px "Chakra Petch"', '600 16px "Chakra Petch"', '700 16px "Archivo Narrow"']
         .map((f) => document.fonts.load(f, sample));
       let timeoutId;
+      // Fonts are cosmetic (system fallbacks exist and the stylesheet uses display=swap), so never
+      // hold the whole boot hostage to a slow/blocked CDN: wait briefly, then carry on.
       await Promise.race([
         Promise.all(loads).then(() => document.fonts.ready),
-        new Promise((r) => { timeoutId = setTimeout(r, 2500); })
+        new Promise((r) => { timeoutId = setTimeout(r, 350); })
       ]).finally(() => clearTimeout(timeoutId));
     }
   } catch (e) {          }
@@ -407,7 +422,7 @@ async function boot() {
     envReady = true;
     if (scene.fog) scene.fog.color.lerp(bg0, 0.5);
   }
-  await new Promise((r) => requestAnimationFrame(r));
+  await yieldToMain();
   await applySurfacePBRDetailAsync(scene, { allowMaps: true, onProgress: (done, total) => updateLoadingProgress(91 + Math.round((done / Math.max(total, 1)) * 4), 'Tuning surface materials') });
   initComposer();
 

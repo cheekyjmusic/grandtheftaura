@@ -1081,6 +1081,12 @@ function createVehicleRecord(cfg, parts, spawnY) {
   const maxHp = Number.isFinite(cfg.hp) ? cfg.hp : defaultVehicleMaxHp(carObj);
   carObj.maxHp = maxHp;
   carObj.hp = maxHp;
+  const maxFuel = Number.isFinite(cfg.fuel) ? cfg.fuel : defaultFuelCapacity(carObj);
+  carObj.maxFuel = maxFuel;
+  carObj.fuel = Number.isFinite(cfg.fuelRatio)
+    ? Math.max(0, Math.min(1, cfg.fuelRatio)) * maxFuel
+    : maxFuel;
+  carObj._lowFuel = false;
 
   parts.root.userData.vehicleUid = carObj.uid;
   vehicles.push(carObj);
@@ -1271,6 +1277,133 @@ function finalizeExitCar(idx, v, exitSpot, silent = false) {
   if (!silent) pushFeed(wasPassenger ? 'LEFT VEHICLE (PASSENGER)' : 'EXITED VEHICLE', 'border-l-slate-400');
   if (hooks.syncMobileControls) hooks.syncMobileControls(true);
   if (hooks.updateHUD) hooks.updateHUD();
+}
+
+// -----------------------------------------------------------------------------
+// GAS STATION PUMPS, REFUELING & FUEL-CAN INTERACTION
+// -----------------------------------------------------------------------------
+// Generous tank: a full tank comfortably drives end-to-end across the world a
+// couple of times before the engine dies.
+const FUEL_TANK_GALLONS = 26;
+const FUEL_LOW_RATIO    = 0.15;
+const GAS_CAN_GALLONS   = 6;
+const PUMP_REACH        = 3.4;
+
+const gasPumpPoints = [];
+export const GAS_CAN_SIZE = GAS_CAN_GALLONS;
+
+// Shared pump-handle state machine. `held` = player is carrying the handle,
+// `connectedUid` = the vehicle uid the handle is snapped into (null when free).
+export const fuelPump = {
+  held: false, stationPump: null, connectedUid: null, paid: false, theft: false
+};
+
+export function registerGasPumps(points) {
+  gasPumpPoints.length = 0;
+  for (const p of (points || [])) {
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.z)) gasPumpPoints.push(p);
+  }
+}
+
+export function getNearbyGasPump(maxDist = PUMP_REACH) {
+  let best = null, bestD = maxDist;
+  for (const p of gasPumpPoints) {
+    const d = Math.hypot(player.x - p.x, player.z - p.z);
+    if (d < bestD && Math.abs(player.y - (p.y ?? player.y)) < 2.6) { bestD = d; best = p; }
+  }
+  return best;
+}
+
+export function isPumpHeld() { return fuelPump.held; }
+export function isPumpConnectedTo(uid) { return fuelPump.connectedUid === uid; }
+
+function defaultFuelCapacity(v) {
+  if (v.isTank) return 60;
+  if (v.isSemiTruck || v.isBus || v.isTrailer) return 40;
+  return FUEL_TANK_GALLONS;
+}
+
+export function getFuelRatio(v) {
+  if (!v) return 0;
+  const max = v.maxFuel || defaultFuelCapacity(v);
+  return max > 0 ? Math.max(0, Math.min(1, (v.fuel ?? max) / max)) : 0;
+}
+
+export function refuelVehicle(v, gallons) {
+  if (!v || !Number.isFinite(gallons) || gallons <= 0) return 0;
+  const max = v.maxFuel || defaultFuelCapacity(v);
+  const before = v.fuel ?? max;
+  v.fuel = Math.min(max, before + gallons);
+  if (v.fuel > max * FUEL_LOW_RATIO) v._lowFuel = false;
+  return v.fuel - before;
+}
+
+// F while on foot near a pump / while carrying the handle. Returns true when the
+// press was consumed here, so the caller must NOT also run enter/exit-vehicle F
+// handlers (this is what keeps the F triggers from overlapping at the pump).
+export function handlePumpF() {
+  if (gameState.inCar) return false;
+
+  if (fuelPump.held) {
+    if (fuelPump.connectedUid !== null) {
+      // Disconnect from the car, then set the handle down completely.
+      fuelPump.connectedUid = null;
+      fuelPump.held = false;
+      fuelPump.stationPump = null;
+      pushFeed('PUMP DISCONNECTED', 'border-l-slate-400');
+    } else {
+      fuelPump.held = false;
+      fuelPump.stationPump = null;
+      pushFeed('SET DOWN PUMP HANDLE', 'border-l-slate-400');
+    }
+    return true;
+  }
+
+  const pump = getNearbyGasPump();
+  if (pump) {
+    fuelPump.held = true;
+    fuelPump.stationPump = pump;
+    fuelPump.paid = false;
+    fuelPump.theft = false;
+    pushFeed('PUMP IN HAND — PRESS [F] NEAR YOUR CAR TO CONNECT', 'border-l-amber-400');
+    return true;
+  }
+  return false;
+}
+
+// F while on foot, carrying the handle, standing near the car: snap it in & fill.
+export function tryConnectPumpToNearbyCar() {
+  if (!fuelPump.held || fuelPump.connectedUid !== null) return false;
+  const near = getNearestVehicle(4.2);
+  if (!near) return false;
+  fuelPump.connectedUid = near.v.uid;
+  refuelVehicle(near.v, near.v.maxFuel);
+  pushFeed(`PUMP CONNECTED TO ${near.v.name} — REFUELING`, 'border-l-emerald-400');
+  return true;
+}
+
+// Optional: settle the bill. Not required to leave.
+export function payForFuel() {
+  if (!fuelPump.held || fuelPump.paid) return;
+  fuelPump.paid = true;
+  fuelPump.theft = false;
+  if (sfx.pickup) sfx.pickup();
+  pushFeed('PAID FOR FUEL', 'border-l-emerald-400');
+}
+
+// Driving off with the handle still connected & unpaid = theft (2 stars).
+export function flagFuelTheft() {
+  if (!fuelPump.held || fuelPump.paid || fuelPump.theft) return;
+  fuelPump.theft = true;
+  if (hooks.addWantedLevel) hooks.addWantedLevel(2);
+  else if (hooks.applyCrime) hooks.applyCrime(2);
+  pushFeed('DROVE OFF WITHOUT PAYING — 2 STARS', 'border-l-rose-500');
+}
+
+// Fill a carried gas can from the connected pump. Returns gallons dispensed.
+export function fillGasCanFromPump() {
+  if (!fuelPump.held) return 0;
+  return GAS_CAN_GALLONS;
 }
 
 export function getNearestVehicle(maxDist = 5.2) {
@@ -1955,7 +2088,7 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   const water = updateVehicleWater(v, dt);
-  const engineDead = water.floodLatch || v.destroyed;
+  const engineDead = water.floodLatch || v.destroyed || (v.fuel ?? v.maxFuel) <= 0;
   const roofDown = roofDownFactor(v) > 0.35;
   const driveEnabled = !water.active && !roofDown && !v.destroyed;
 
@@ -1964,6 +2097,22 @@ export function stepVehicleDriving(dt, elapsed) {
   const brakeInput = animLock ? 1 : (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
   const steerInput = animLock ? 0 : ((keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0));
   const handbrake = animLock ? 0 : (keys['Space'] ? 1 : 0);
+
+  // Fuel burn (generous tank; the engine dies at empty).
+  if (!engineDead && !water.active) {
+    const burn = (0.006 + (throttleInput ? 0.05 : 0) + Math.abs(v.speed) * 0.0009) * dt;
+    v.fuel = Math.max(0, (v.fuel ?? v.maxFuel) - burn);
+  }
+  v._lowFuel = (v.fuel ?? v.maxFuel) > 0
+    && ((v.fuel ?? v.maxFuel) / (v.maxFuel || 1)) <= FUEL_LOW_RATIO;
+
+  // Driving away with the pump still connected & unpaid triggers the theft flag.
+  if (fuelPump.connectedUid === v.uid && Math.abs(v.speed) > 1.2) {
+    fuelPump.connectedUid = null;
+    fuelPump.held = false;
+    fuelPump.stationPump = null;
+    flagFuelTheft();
+  }
 
   const accelMul = tune('accelMultiplier') * (v.isBus ? 0.55 : 1);
   const brakeMul = tune('brakeMultiplier') * (v.isBus ? 0.74 : 1);

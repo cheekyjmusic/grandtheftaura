@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { aura, buildingLods, hooks, player, skyscrapers } from './state.js';
 import { worldRoot } from './engine.js';
+import { makeSlicer } from './yield.js';
 import {
   addSolidBox, compilePrefab, dist2, getStreamCells, removeSolidBoxes, rngFor
 } from './worldkit.js';
@@ -442,83 +443,83 @@ export function prewarmLods(renderer, scene, camera) {
 }
 
 /**
- * Async variant of prewarmLods: same shader/texture warm-up, but processes cells
- * in batches of 16 and textures in batches of 12 across animation frames so the
- * boot-time pre-warm no longer freezes the loading screen.
+ * Async variant of prewarmLods. Same goal (compile every shader permutation and upload every
+ * texture before the first frame the player sees) with the boot-time costs removed:
+ *
+ *  - BUG FIXED: the old version called renderer.compile(scene, camera) once per batch of 16
+ *    cells. Each call re-walks and re-validates the ENTIRE scene, so total work grew as
+ *    (cells / 16) x scene size, and every call blocked the main thread. All cells are now
+ *    attached once and compiled in a single pass.
+ *  - Uses renderer.compileAsync(): programs are submitted together and the driver compiles them
+ *    in parallel (KHR_parallel_shader_compile) while the main thread stays responsive.
+ *  - Texture uploads are time-sliced rather than "12 per animation frame".
+ *  - BUG FIXED: progress used to be reported as two independent done/total passes that both
+ *    mapped onto the same slice of the loading bar, so the bar jumped backwards (98% -> 95%).
+ *    A single monotonic (done, total) scale is reported now.
  */
 export async function prewarmLodsAsync(renderer, scene, camera, { onProgress = null } = {}) {
   if (!renderer || !scene || !camera) return { groups: 0, textures: 0 };
   const allCells = [];
   for (const c of cells.values()) if (c.group) allCells.push(c);
   const parent = opts.parent || worldRoot;
-  const seenTextures = new Set();
-  const texturesToInit = [];
   const slots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap',
     'emissiveMap', 'bumpMap', 'alphaMap', 'lightMap', 'specularMap'];
-  const CELL_BATCH = 16;
+  const TOTAL = 100, COMPILE_WEIGHT = 30;
+  const report = async (done) => { if (onProgress) await onProgress(Math.min(TOTAL, done), TOTAL); };
 
-  for (let i = 0; i < allCells.length; i += CELL_BATCH) {
-    const end = Math.min(i + CELL_BATCH, allCells.length);
-    const touched = [];
-    for (let k = i; k < end; k++) {
-      const g = allCells[k].group;
-      touched.push({ g, parent: g.parent, visible: g.visible });
-      if (!g.parent) parent.add(g);
-      if (!g.visible) g.visible = true;
-    }
-    try {
-      renderer.compile(scene, camera);
-      for (const r of touched) {
-        r.g.traverse((o) => {
-          const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
-          for (const m of mats) {
-            if (!m) continue;
-            for (const s of slots) {
-              const t = m[s];
-              if (t && t.isTexture && !t.isRenderTargetTexture && !seenTextures.has(t) && t.image) {
-                seenTextures.add(t);
-                texturesToInit.push(t);
-              }
-            }
-          }
-        });
-      }
-    } finally {
-      for (const r of touched) {
-        if (!r.parent && r.g.parent) r.g.parent.remove(r.g);
-        r.g.visible = r.visible;
-      }
-    }
-    if (onProgress) await onProgress(end, allCells.length);
-    await new Promise((r) => requestAnimationFrame(r));
+  const touched = [];
+  for (const c of allCells) {
+    const g = c.group;
+    touched.push({ g, parent: g.parent, visible: g.visible });
+    if (!g.parent) parent.add(g);
+    if (!g.visible) g.visible = true;
   }
 
-  scene.traverse((o) => {
-    const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
-    for (const m of mats) {
-      if (!m) continue;
-      for (const s of slots) {
-        const t = m[s];
-        if (t && t.isTexture && !t.isRenderTargetTexture && !seenTextures.has(t) && t.image) {
-          seenTextures.add(t);
-          texturesToInit.push(t);
+  const seenTextures = new Set();
+  const texturesToInit = [];
+  try {
+    await report(0);
+    try {
+      if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera);
+      else renderer.compile(scene, camera);
+    } catch (e) {
+      console.warn('[boot] compileAsync failed, falling back to sync compile', e);
+      renderer.compile(scene, camera);
+    }
+    await report(COMPILE_WEIGHT);
+
+    scene.traverse((o) => {
+      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (const m of mats) {
+        if (!m) continue;
+        for (const s of slots) {
+          const t = m[s];
+          if (t && t.isTexture && !t.isRenderTargetTexture && !seenTextures.has(t) && t.image) {
+            seenTextures.add(t);
+            texturesToInit.push(t);
+          }
         }
       }
+    });
+  } finally {
+    for (const r of touched) {
+      if (!r.parent && r.g.parent) r.g.parent.remove(r.g);
+      r.g.visible = r.visible;
     }
-  });
+  }
 
   const totalTex = texturesToInit.length;
-  const TEX_BATCH = 12;
-  let initializedCount = 0;
-  for (let i = 0; i < totalTex; i += TEX_BATCH) {
-    const end = Math.min(i + TEX_BATCH, totalTex);
-    for (let j = i; j < end; j++) {
-      try { renderer.initTexture(texturesToInit[j]); } catch (e) {     }
-      initializedCount++;
+  const slice = makeSlicer(8);
+  let initializedCount = 0, lastReport = performance.now();
+  for (let i = 0; i < totalTex; i++) {
+    try { renderer.initTexture(texturesToInit[i]); } catch (e) {     }
+    initializedCount++;
+    if (await slice() && performance.now() - lastReport > 60) {
+      lastReport = performance.now();
+      await report(COMPILE_WEIGHT + ((TOTAL - COMPILE_WEIGHT) * (i + 1)) / Math.max(totalTex, 1));
     }
-    if (onProgress) await onProgress(end, Math.max(totalTex, 1));
-    await new Promise((r) => requestAnimationFrame(r));
   }
+  await report(TOTAL);
   return { groups: allCells.length, textures: initializedCount };
 }
 

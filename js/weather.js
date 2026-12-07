@@ -875,10 +875,10 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     const overcast = THREE.MathUtils.clamp((weatherUniforms.uCloudCover.value - 0.38) / 0.52, 0, 1);
     // Storm targets darken to slate at night and lighten to cool gray by day.
     const dayF = timeUniforms.uDayFactor.value;
-    _tmpStormTop.copy(_skyTopStorm).multiplyScalar(THREE.MathUtils.lerp(0.18, 1.0, dayF));
-    _tmpStormHor.copy(_skyHorStorm).multiplyScalar(THREE.MathUtils.lerp(0.18, 1.0, dayF));
-    _tmpStormHaze.copy(_skyHazeStorm).multiplyScalar(THREE.MathUtils.lerp(0.18, 1.0, dayF));
-    _tmpStormBg.copy(_bgStorm).multiplyScalar(THREE.MathUtils.lerp(0.18, 1.0, dayF));
+    _tmpStormTop.copy(_skyTopStorm).multiplyScalar(THREE.MathUtils.lerp(0.34, 1.0, dayF));
+    _tmpStormHor.copy(_skyHorStorm).multiplyScalar(THREE.MathUtils.lerp(0.34, 1.0, dayF));
+    _tmpStormHaze.copy(_skyHazeStorm).multiplyScalar(THREE.MathUtils.lerp(0.34, 1.0, dayF));
+    _tmpStormBg.copy(_bgStorm).multiplyScalar(THREE.MathUtils.lerp(0.34, 1.0, dayF));
 
     if (skyShaderMaterial?.uniforms) {
       skyShaderMaterial.uniforms.topColor.value.copy(dayNightBase.skyTop).lerp(_tmpStormTop, overcast);
