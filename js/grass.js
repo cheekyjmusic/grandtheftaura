@@ -438,6 +438,8 @@ export function initGrass() {
       mesh.frustumCulled = true;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
+      mesh.userData.centerX = chunkGeo.boundingSphere.center.x;
+      mesh.userData.centerZ = chunkGeo.boundingSphere.center.z;
 
       worldRoot.add(mesh);
       grassChunks.push(mesh);
@@ -575,6 +577,8 @@ export async function initGrassAsync({ onProgress = null } = {}) {
       mesh.frustumCulled = true;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
+      mesh.userData.centerX = chunkGeo.boundingSphere.center.x;
+      mesh.userData.centerZ = chunkGeo.boundingSphere.center.z;
 
       worldRoot.add(mesh);
       grassChunks.push(mesh);
@@ -595,12 +599,16 @@ export function updateGrass(elapsed) {
 
   const viewX = camera ? camera.position.x : player.x;
   const viewZ = camera ? camera.position.z : player.z;
+  let visibleCount = 0;
   for (let i = 0; i < grassChunks.length; i++) {
     const mesh = grassChunks[i];
-    const dx = mesh.position.x - viewX;
-    const dz = mesh.position.z - viewZ;
+    const dx = mesh.userData.centerX - viewX;
+    const dz = mesh.userData.centerZ - viewZ;
     mesh.visible = dx * dx + dz * dz <= CHUNK_CULL_DISTANCE_SQ;
+    if (mesh.visible) visibleCount++;
   }
+
+  if (visibleCount === 0) return;
 
   windUniform.value = elapsed;
   playerPosUniform.value.set(player.x, player.y, player.z);
@@ -611,5 +619,8 @@ export function updateGrass(elapsed) {
   }
 
   const tier = gameState.settings.graphics || 'medium';
-  densityUniform.value = tier === 'low' ? 0.50 : tier === 'high' ? 1.0 : 0.80;
+  const targetDensity = tier === 'low' ? 0.50 : tier === 'high' ? 1.0 : 0.80;
+  if (densityUniform.value !== targetDensity) {
+    densityUniform.value = targetDensity;
+  }
 }

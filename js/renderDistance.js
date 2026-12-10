@@ -12,7 +12,7 @@
 //  * Sky domes, sun, clouds and custom ShaderMaterials are exempt.
 import * as THREE from 'three';
 
-export const RD_LIMITS = { min: 150, max: 1500, step: 25, def: 700 };
+export const RD_LIMITS = { min: 150, max: 1500, step: 25, def: 320 };
 // Fade begins at this fraction of the render distance.
 const FADE_START = 0.68;
 

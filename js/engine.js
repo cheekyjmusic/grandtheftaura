@@ -13,7 +13,7 @@ function effectivePixelRatio(tier) {
   return Math.min(window.devicePixelRatio || 1, maxDpr) * PIXEL_RENDER_SCALE * renderScale.dyn;
 }
 export function setDynamicResolution(f) {
-  const next = Math.max(0.75, Math.min(1, f));
+  const next = Math.max(0.6, Math.min(1, f));
   if (Math.abs(next - renderScale.dyn) < 1e-3 || !renderer) return false;
   renderScale.dyn = next;
   renderer.setPixelRatio(effectivePixelRatio(gameState.settings.graphics));
@@ -277,6 +277,7 @@ let cachedFlareEl = null;
 let cachedFlareGhosts = null;
 let cachedFlareSource = null;
 let lastFlareOpacity = '';
+let lastFlareKey = '';
 
 const BASE_FOV = 72;
 const GHOST_POSITIONS = [0.42, 0.78, 1.18];
@@ -323,6 +324,7 @@ export function updateSunLensFlare() {
       cachedFlareGhosts = Array.from(cachedFlareEl.querySelectorAll('.flare-ghost'));
       cachedFlareSource = cachedFlareEl.querySelector('.flare-source');
       lastFlareOpacity = '';
+      lastFlareKey = '';
     }
   }
 
@@ -359,6 +361,10 @@ export function updateSunLensFlare() {
 
   const sunXStr = `${sunX.toFixed(2)}%`;
   const sunYStr = `${sunY.toFixed(2)}%`;
+  // left/top writes dirty layout; skip them all when the projected sun position hasn't moved.
+  const flareKey = sunXStr + '|' + sunYStr;
+  if (flareKey === lastFlareKey) return;
+  lastFlareKey = flareKey;
   if (cachedFlareGhosts) {
     for (let index = 0; index < cachedFlareGhosts.length; index++) {
       const ghost = cachedFlareGhosts[index];

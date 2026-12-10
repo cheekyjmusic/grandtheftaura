@@ -2224,7 +2224,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   if (!jetState.flying) {
     if (stepPlayer) stepSimulation(dt, elapsed);
     jetVisuals(elapsed);
-    if (stepPlayer) enhancePerFrame(dt, elapsed);
+    if (stepPlayer && !meteorDrop.active) enhancePerFrame(dt, elapsed);
     return false;
   }
 

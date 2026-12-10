@@ -1022,9 +1022,6 @@ export function cycleRightWeapon(dir = 1) {
 
 export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
   if (!canvasEl) return;
-  if (!satelliteMapCanvas) {
-    scheduleSatelliteSnapshot();
-  }
 
   const ctx = canvasEl.getContext('2d');
   const W = canvasEl.width;

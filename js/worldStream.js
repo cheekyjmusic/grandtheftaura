@@ -156,6 +156,7 @@ export function unregisterCell(id) {
   const c = cells.get(id);
   if (!c) return;
   if (c.active) deactivate(c, true);
+  if (c.proxyGroup && c.proxyGroup.parent) c.proxyGroup.parent.remove(c.proxyGroup);
   destroyCellLights(c);
   unindexCell(c);
   inverse.delete(c);
@@ -176,7 +177,7 @@ export function adoptBuildingLods() {
     const r = Number.isFinite(e.r) ? e.r : 54;
     const off = Number.isFinite(e.off) ? e.off : Math.max(66, r * 1.22);
     if (registerCell({
-      id: `lod:${i}`, x: e.x, z: e.z, group: e.group,
+      id: `lod:${i}`, x: e.x, z: e.z, group: e.group, proxyGroup: e.proxyGroup,
       mode: 'lod', r, off, legacyRef: e
     })) n++;
   }
@@ -246,6 +247,7 @@ function activate(c) {
   if (c.active) return;
   if (c.mode === 'lod' || c.mode === 'inverse') {
     if (c.group) { c.group.visible = true; unparkLights(c); }
+    if (c.proxyGroup) c.proxyGroup.visible = false;
     if (c.legacyRef) c.legacyRef.active = true;
     c.active = true;
     active.add(c);
@@ -304,6 +306,7 @@ function deactivate(c, destroy = false) {
   // truly dispose, so normal back-and-forth streaming never re-uploads buffers.
   if (c.mode === 'lod' || c.mode === 'inverse') {
     if (c.group) { parkLights(c); c.group.visible = false; }
+    if (c.proxyGroup) c.proxyGroup.visible = true;
     if (c.legacyRef) c.legacyRef.active = false;
     c.active = false;
     active.delete(c);
@@ -347,10 +350,12 @@ export function updateWorldStream() {
   const px = player.x, pz = player.z;
 
   let unloaded = 0;
+  const unloadLimit = Math.max(0, Math.floor(opts.unloadPerFrame));
   for (const c of active) {
     const d2 = dist2(px, pz, c.x, c.z);
-    if (wantsActive(c, d2)) continue;
-    if (unloaded >= opts.unloadPerFrame && d2 < c.off * c.off * 4) continue;
+    if (wantsActive(c, d2) || unloaded >= unloadLimit) continue;
+    // Keep teardown bounded too: removing many distant cells at once can hitch
+    // after a teleport or other large player-position change.
     // destroy=false keeps c.group (and its compiled geometry) cached, so crossing
     // the boundary back re-activates instantly with NO GPU buffer re-upload.
     deactivate(c);
@@ -370,25 +375,28 @@ export function updateWorldStream() {
 
   const arr = buckets.get(bucketKey(Math.floor(px / CELL), Math.floor(pz / CELL)));
   if (arr && arr.length) {
-    const toLoad = [];
+    const candidates = [];
+    const loadLimit = Math.max(0, Math.floor(opts.loadPerFrame));
     const urgent2 = opts.urgentRadius * opts.urgentRadius;
+    const compare = (a, b) => (Number(b._urgent) - Number(a._urgent))
+      || (b.priority - a.priority) || (a._d2 - b._d2);
     for (let i = 0; i < arr.length; i++) {
       const c = arr[i];
       if (c.active) continue;
       const d2 = dist2(px, pz, c.x, c.z);
       if (!wantsActive(c, d2)) continue;
-      if (d2 < urgent2 && (c.band === 0 || Math.abs((player.y || 0) - c.y) <= c.band)) {
-        activate(c);
-      } else {
-        c._d2 = d2;
-        toLoad.push(c);
+      c._d2 = d2;
+      c._urgent = d2 < urgent2
+        && (c.band === 0 || Math.abs((player.y || 0) - c.y) <= c.band);
+      if (loadLimit === 0) continue;
+      let at = 0;
+      while (at < candidates.length && compare(candidates[at], c) <= 0) at++;
+      if (at < loadLimit) {
+        candidates.splice(at, 0, c);
+        if (candidates.length > loadLimit) candidates.pop();
       }
     }
-    if (toLoad.length > 1) {
-      toLoad.sort((a, b) => (b.priority - a.priority) || (a._d2 - b._d2));
-    }
-    const n = Math.min(opts.loadPerFrame, toLoad.length);
-    for (let i = 0; i < n; i++) activate(toLoad[i]);
+    for (const c of candidates) activate(c);
   }
 
   stats.active = active.size;
@@ -443,13 +451,11 @@ export function prewarmLods(renderer, scene, camera) {
 }
 
 /**
- * Async variant of prewarmLods. Same goal (compile every shader permutation and upload every
- * texture before the first frame the player sees) with the boot-time costs removed:
+ * Async variant of prewarmLods. Prewarms the currently active cells around the spawn; distant
+ * cached cells compile lazily when streaming activates them during play.
  *
- *  - BUG FIXED: the old version called renderer.compile(scene, camera) once per batch of 16
- *    cells. Each call re-walks and re-validates the ENTIRE scene, so total work grew as
- *    (cells / 16) x scene size, and every call blocked the main thread. All cells are now
- *    attached once and compiled in a single pass.
+ *  - Avoids attaching every cached world cell during boot, which can multiply the initial
+ *    scene's shader and texture workload by hundreds of distant groups.
  *  - Uses renderer.compileAsync(): programs are submitted together and the driver compiles them
  *    in parallel (KHR_parallel_shader_compile) while the main thread stays responsive.
  *  - Texture uploads are time-sliced rather than "12 per animation frame".
@@ -460,7 +466,7 @@ export function prewarmLods(renderer, scene, camera) {
 export async function prewarmLodsAsync(renderer, scene, camera, { onProgress = null } = {}) {
   if (!renderer || !scene || !camera) return { groups: 0, textures: 0 };
   const allCells = [];
-  for (const c of cells.values()) if (c.group) allCells.push(c);
+  for (const c of active) if (c.group) allCells.push(c);
   const parent = opts.parent || worldRoot;
   const slots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap',
     'emissiveMap', 'bumpMap', 'alphaMap', 'lightMap', 'specularMap'];
@@ -479,12 +485,8 @@ export async function prewarmLodsAsync(renderer, scene, camera, { onProgress = n
   const texturesToInit = [];
   try {
     await report(0);
-    try {
-      if (typeof renderer.compileAsync === 'function') await renderer.compileAsync(scene, camera);
-      else renderer.compile(scene, camera);
-    } catch (e) {
-      console.warn('[boot] compileAsync failed, falling back to sync compile', e);
-      renderer.compile(scene, camera);
+    if (typeof renderer.compileAsync === 'function') {
+      await renderer.compileAsync(scene, camera);
     }
     await report(COMPILE_WEIGHT);
 
@@ -553,6 +555,7 @@ export function resetWorldStream() {
   for (const c of cells.values()) {
     if (c.active) deactivate(c, true);
     if (c.group && c.group.parent) c.group.parent.remove(c.group);
+    if (c.proxyGroup && c.proxyGroup.parent) c.proxyGroup.parent.remove(c.proxyGroup);
   }
   cells.clear();
   buckets.clear();

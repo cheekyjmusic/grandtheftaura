@@ -18,6 +18,7 @@ import { makeMat, regHigh, worldRoot } from '../engine.js';
 import {
   UNIT_BOX, addRamp, addSolidBox, flushInstances, makeBox, resolveMat, xform
 } from '../worldkit.js';
+import { buildSportsCarMesh, buildMotorcycleMesh } from '../vehicleModels.js';
 import {
   flatRoof, foundY, gableRoof, hexStr, mapRect, neon, shell, wallMat, wallWithWindow, zone
 } from './shell.js';
@@ -266,8 +267,17 @@ export function buildSuburbanHouseBase(o) {
     M(0xd6d3d1, { texType: 'concrete', repeatX: 1, repeatY: 2 }), { cast: true });
   g.add(lod);
 
+  const proxy = new THREE.Group();
+  proxy.userData.studioName = 'Hillside residence proxy';
+  proxy.userData.studioSelectable = false;
+  proxy.position.set(x, y, z);
+  proxy.rotation.y = rotY;
+  worldRoot.add(proxy);
+  B(proxy, w, h, d, 0, h / 2, 0, wm, { cast: false, recv: true });
+  B(proxy, w + 1.4, 0.3, d + 1.4, 0, h + 0.15, 0, rm, { cast: false, recv: true });
+
   batcher.flush();
-  registerBuildingLod(x, z, lod);
+  registerBuildingLod(x, z, g, 32, 44, proxy);
 
   const c = Math.abs(Math.cos(rotY)), s = Math.abs(Math.sin(rotY));
   const ww = w * c + d * s, wd = w * s + d * c;
@@ -459,6 +469,54 @@ export function buildCarDealership(x, z) {
     tt.add(ttBase, ttRing);
     inn.add(tt);
   }
+
+  // Super cars on display turntables
+  const apexCar = buildSportsCarMesh({
+    name: 'AURA APEX GT SUPERCAR',
+    bodyHex: 0xf97316,
+    accentHex: 0x0f172a,
+    x: -18, y: 0.2, z: -3,
+    yaw: 0,
+    scale: 1.35,
+    isSupercar: true,
+    isCoupe: true
+  });
+  apexCar.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  inn.add(apexCar.root);
+
+  const crimsonCar = buildSportsCarMesh({
+    name: 'CRIMSON SPORTS COUPE',
+    bodyHex: 0xdc2626,
+    accentHex: 0xf8fafc,
+    x: 18, y: 0.2, z: -3,
+    yaw: 0,
+    scale: 1.35,
+    isSupercar: false,
+    isCoupe: true
+  });
+  crimsonCar.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  inn.add(crimsonCar.root);
+
+  // Motorcycle display stand
+  const bike = buildMotorcycleMesh({
+    name: 'AURA STREET BIKE',
+    bodyHex: 0x1e293b,
+    accentHex: 0xfbbf24,
+    x: 0, y: 0.2, z: 6,
+    yaw: Math.PI,
+    scale: 1.35
+  });
+  bike.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  inn.add(bike.root);
+
+  const bikeStand = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.5, 0.5, 0.12, 24),
+    M(0x334155, { metalness: 0.8, roughness: 0.2 })
+  );
+  bikeStand.position.set(0, 0.06, 6);
+  bikeStand.castShadow = true;
+  inn.add(bikeStand);
+
   solid(x - 22.8, x - 13.2, y, y + 0.5, z - 7.8, z + 1.8, 'turntable_1', true);
   solid(x + 13.2, x + 22.8, y, y + 0.5, z - 7.8, z + 1.8, 'turntable_2', true);
 

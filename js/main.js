@@ -2,19 +2,19 @@ import './renderDistance.js'; // must evaluate before any material is created (i
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
-  initEngine, scene, camera, renderer, skyGroup, applyGraphicsTier, resizeRenderer, setDynamicResolution,
+  initEngine, scene, camera, renderer, skyGroup, applyGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
   animatedWaterTex, updateSunLensFlare, updateWorldWobble,
   sunLight, hemiLight, uLight, fxFlashLight, AT
 } from './engine.js';
 import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures } from './assets.js';
 import { sfx } from './audio.js';
-import { gameState, hooks, player, sewerLights, biomeAt } from './state.js';
+import { gameState, hooks, player, sewerLights, biomeAt, meteorDrop } from './state.js';
 import { buildWorld, buildWorldAsync } from './world.js';
 import { initGrass, initGrassAsync, updateGrass } from './grass.js';
 import { buildSewerRats, prewarmWildlife } from './npcs.js';
 import { syncEquippedMeshes, applyLevelParams } from './player.js';
 import { initInput } from './input.js';
-import { initUI, updateHUD, renderMapCanvas, scheduleSatelliteSnapshot } from './ui.js';
+import { initUI, updateHUD, renderMapCanvas } from './ui.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
 import { warmMuzzleRig } from './items.js';
 import { updateFoliage } from './worldObjects/foliage.js';
@@ -25,7 +25,6 @@ import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { installDetailCull, updateDetailCull, sceneAddCount, setCullMaxDist } from './perfCull.js';
 import { setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { nextFrame, yieldToMain } from './yield.js';
-import { prewarmLods, prewarmLodsAsync } from './worldStream.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
 } from './worldObjects/shell.js';
@@ -156,7 +155,7 @@ function initComposer() {
 // ---- Adaptive resolution ---------------------------------------------------------------
 // Steps the internal render resolution down when the frame rate sags and cautiously back up
 // when there is headroom. Discrete steps + long cooldowns avoid thrashing render targets.
-const DYN_STEPS = [1, 0.88, 0.77, 0.67];
+const DYN_STEPS = [1, 0.88, 0.77, 0.67, 0.6];
 let dynLevel = 0;
 let dynEma = 16.7;
 let dynLastNow = 0;
@@ -164,13 +163,32 @@ let dynNoDropUntil = 0;
 let dynNoRaiseUntil = 0;
 let dynUpWait = 8000;
 let dynLastUp = -1e9;
+let dynSlowFrames = 0;
 function adaptResolution(now) {
   if (gameState.settings?.graphics === 'low') { dynLastNow = now; return; }
-  const raw = now - dynLastNow;
+  // applyGraphicsTier() resets renderScale.dyn to 1 behind our back; resync the level from the
+  // real scale so a stale dynLevel can never "raise" quality by actually lowering it.
+  if (Math.abs(renderScale.dyn - DYN_STEPS[dynLevel]) > 1e-3) {
+    let best = 0;
+    for (let i = 1; i < DYN_STEPS.length; i++) {
+      if (Math.abs(DYN_STEPS[i] - renderScale.dyn) < Math.abs(DYN_STEPS[best] - renderScale.dyn)) best = i;
+    }
+    dynLevel = best; dynEma = 16.7; dynNoDropUntil = now + 3000;
+  }
+  let raw = now - dynLastNow;
   dynLastNow = now;
-  if (raw <= 0 || raw > 250) return;               // ignore hitches / tab switches
+  if (raw <= 0) return;
+  if (raw > 250) {
+    dynSlowFrames = (dynSlowFrames || 0) + 1;
+    if (dynSlowFrames < 3) return;                 // ignore isolated tab-switch spikes
+    raw = 250;                                     // sustained hitch: clamp and step down
+  } else {
+    dynSlowFrames = 0;
+  }
   dynEma += (raw - dynEma) * 0.05;
-  if (dynEma > 24 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
+  // 20.5ms (was 24ms): on a 60Hz display a 24ms average means ~half the frames are already
+  // missed vsync. Reacting at ~20ms catches the 'mostly fine but stuttery' band (45-55fps).
+  if (dynEma > 20.5 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
     if (now - dynLastUp < 12000) dynUpWait = Math.min(60000, dynUpWait * 2);   // raised too eagerly
     dynLevel++;
     setDynamicResolution(DYN_STEPS[dynLevel]);
@@ -241,7 +259,7 @@ function animate(now) {
   }
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
-  if (gameState.screen === 'playing') adaptResolution(now); else dynLastNow = now;
+  adaptResolution(now);
   const elapsed = now * 0.001;
   hooks.syncMobileControls?.();
   updateFoliage(dt);            
@@ -260,7 +278,7 @@ function animate(now) {
     updateGuatemalanFestival(dt, elapsed);
     updateRemoteWorld(dt, elapsed);
     minimapTimer += dt;
-    if (minimapTimer >= 0.05) {
+    if (minimapTimer >= 0.05 && !meteorDrop.active) {
       minimapTimer = 0;
       if (!minimapCanvas || !minimapCanvas.isConnected) {
         minimapCanvas = document.getElementById('minimap-canvas');
@@ -286,7 +304,7 @@ function animate(now) {
   skyGroup.position.copy(camera.position);
   updateTimeCycle(dt, elapsed);
   updateWeather(dt, elapsed, { bio });
-  updateGrass(elapsed);
+  if (!meteorDrop.active) updateGrass(elapsed);
   updateSunLensFlare();
   // Render distance (settings slider): drives the dither-fade shader zone, the camera far plane
   // on foot (never below what the sky dome needs), and whole-object distance culling.
@@ -426,13 +444,7 @@ async function boot() {
   await applySurfacePBRDetailAsync(scene, { allowMaps: true, onProgress: (done, total) => updateLoadingProgress(91 + Math.round((done / Math.max(total, 1)) * 4), 'Tuning surface materials') });
   initComposer();
 
-  await updateLoadingProgress(95, 'Pre-warming shaders');
-  try {
-    await prewarmLodsAsync(renderer, scene, camera, { onProgress: (done, total) => updateLoadingProgress(95 + Math.round((done / Math.max(total, 1)) * 3), 'Pre-warming shaders') });
-  } catch (e) {
-    console.warn('[boot] Shader pre-warm skipped:', e);
-  }
-  await updateLoadingProgress(98, 'Surveying the map');
+  await updateLoadingProgress(98, 'Finishing setup');
 
   window.addEventListener('blur', () => {
     windowFocused = false;
@@ -462,10 +474,8 @@ async function boot() {
     await new Promise((resolve) => setTimeout(resolve, remainingLoadingTime));
   }
   await updateLoadingProgress(100, 'Ready');
-  // Dispatch game-ready event for loading screen controller
   window.dispatchEvent(new Event('game-ready'));
   requestAnimationFrame(animate);
-  scheduleSatelliteSnapshot();
 }
 
 boot().catch((err) => {

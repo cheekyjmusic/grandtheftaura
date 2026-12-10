@@ -88,6 +88,7 @@ const _cA = new THREE.Color();
 const _cB = new THREE.Color();
 const _sunDir = new THREE.Vector3();
 const _moonDir = new THREE.Vector3();
+const _sunsetDiscCol = new THREE.Color(0xf97316); // hoisted: was allocated every frame
 
 function lerpKeyColor(out, hexA, hexB, t) {
   _cA.setHex(hexA);
@@ -341,7 +342,7 @@ export function updateTimeCycle(dt, elapsed = 0) {
     sunDisc.position.copy(_sunDir).multiplyScalar(355);
     sunDisc.lookAt(0, 0, 0);
     if (sunDisc.material?.color) {
-      sunDisc.material.color.setHex(0xfffae6).lerp(new THREE.Color(0xf97316), sunsetFactor * 0.75);
+      sunDisc.material.color.setHex(0xfffae6).lerp(_sunsetDiscCol, sunsetFactor * 0.75);
     }
   }
 

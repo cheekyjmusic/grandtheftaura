@@ -13,6 +13,33 @@ try {
   }
 } catch (_) {}
 
+const CACHE_VERSION = 'v1';
+const CACHE_NAME = `gta-aura-assets-${CACHE_VERSION}`;
+const CACHE_PREFIX = 'gta-aura-assets-';
+
+async function ensureCache() {
+  if (typeof caches === 'undefined' || !caches.open) return null;
+  try {
+    return await caches.open(CACHE_NAME);
+  } catch (_) {
+    return null;
+  }
+}
+
+async function purgeOldCaches() {
+  if (typeof caches === 'undefined' || !caches.keys) return;
+  try {
+    const keys = await caches.keys();
+    for (const key of keys) {
+      if (key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME) {
+        await caches.delete(key);
+      }
+    }
+  } catch (_) {}
+}
+
+purgeOldCaches().catch(() => {});
+
 function assetKey(pathOrDataUrl) {
   return pathOrDataUrl.length > 256
     ? pathOrDataUrl.slice(0, 64) + pathOrDataUrl.length
@@ -53,6 +80,10 @@ export function hasAssetOverride(path) {
 
 const textureLoader = new THREE.TextureLoader();
 const textureCache = new Map();
+
+// Decode cache: source URL -> { bitmap: ImageBitmap|null, textures: Set<Texture> }
+// Ensures multiple texture variants sharing a source URL decode the blob only once.
+const decodeCache = new Map();
 
 const upgradeQueue = [];       
 let inFlightDecodes = 0;
@@ -161,9 +192,30 @@ function enqueueUpgrade(tex, blob) {
 
 async function fetchBlob(url) {
   if (!url || url.startsWith('data:')) return null;
+
+  // Persistent Cache API: try a cached response first
+  const cache = await ensureCache();
+  if (cache) {
+    try {
+      const cached = await cache.match(url);
+      if (cached) {
+        return await cached.blob();
+      }
+    } catch (_) {}
+  }
+
   try {
     const res = await fetch(url, { credentials: 'same-origin' });
     if (!res.ok) return null;
+
+    // Store a clone for the next visit
+    const c = await ensureCache();
+    if (c) {
+      try {
+        await c.put(url, res.clone());
+      } catch (_) {}
+    }
+
     return await res.blob();
   } catch (_) {
     return null;
@@ -366,6 +418,22 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
     const { tex, blob, stage } = item;
     if (!tex || tex.userData.failed || tex.userData.disposed) continue;
 
+    const src = tex.userData?.src;
+
+    // Share an in-flight or completed decode for this source URL
+    if (src) {
+      let entry = decodeCache.get(src);
+      if (entry) {
+        entry.textures.add(tex);
+        if (entry.bitmap) {
+          applyTextureImage(tex, entry.bitmap);
+        }
+        continue;
+      }
+      entry = { bitmap: null, textures: new Set([tex]) };
+      decodeCache.set(src, entry);
+    }
+
     const opts = { imageOrientation: 'flipY' };
 
     started++;
@@ -373,6 +441,15 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
 
     const task = createImageBitmap(blob, opts)
       .then((bitmap) => {
+        if (src) {
+          const entry = decodeCache.get(src);
+          if (entry) {
+            entry.bitmap = bitmap;
+            for (const t of entry.textures) {
+              if (!t.userData.disposed) applyTextureImage(t, bitmap);
+            }
+          }
+        }
         if (tex.userData.disposed) {
           bitmap.close();
           return;
@@ -380,10 +457,20 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
         applyTextureImage(tex, bitmap);
       })
       .catch(() => {
+        if (src) decodeCache.delete(src);
         if (tex.userData.disposed) return;
         // Try createImageBitmap without imageOrientation as fallback
         return createImageBitmap(blob)
           .then((bitmap) => {
+            if (src) {
+              const entry = decodeCache.get(src);
+              if (entry) {
+                entry.bitmap = bitmap;
+                for (const t of entry.textures) {
+                  if (!t.userData.disposed) applyTextureImage(t, bitmap);
+                }
+              }
+            }
             if (tex.userData.disposed) {
               bitmap.close();
               return;
@@ -391,6 +478,7 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
             applyTextureImage(tex, bitmap);
           })
           .catch(() => {
+            if (src) decodeCache.delete(src);
             if (tex.userData.disposed) return;
             tex.userData.failed = true;
             console.warn('[assets] progressive decode failed, falling back to TextureLoader');
@@ -438,6 +526,15 @@ export function invalidateTexture(pathOrDataUrl) {
       textureCache.delete(key);
     }
   }
+  // Evict from persistent cache so the next fetch gets the updated asset
+  (async () => {
+    const cache = await ensureCache();
+    if (cache) {
+      try {
+        await cache.delete(getAssetSource(pathOrDataUrl));
+      } catch (_) {}
+    }
+  })();
 }
 
 function isPaintable(mat) {
@@ -577,25 +674,58 @@ export function loadCustomAudio(pathOrDataUrl) {
   const hit = audioCache.get(key);
   if (hit) return hit.promise;
 
-  const el = new Audio();
-  el.preload = 'auto';
-  const entry = { status: 'loading', el, src: pathOrDataUrl, promise: null };
+  const entry = { status: 'loading', el: null, src: pathOrDataUrl, promise: null, objectUrl: null };
 
-  entry.promise = new Promise((resolve) => {
+  entry.promise = new Promise(async (resolve) => {
     const done = (ok) => {
       if (entry.status !== 'loading') return;
       entry.status = ok ? 'ready' : 'failed';
       if (!ok) console.warn('[assets] audio failed to load:', pathOrDataUrl.slice(0, 80));
+      if (!ok && entry.objectUrl) {
+        URL.revokeObjectURL(entry.objectUrl);
+        entry.objectUrl = null;
+      }
       resolve(ok);
     };
-    el.addEventListener('canplaythrough', () => done(true), { once: true });
-    el.addEventListener('error', () => done(false), { once: true });
-    setTimeout(() => done(el.readyState >= 2), 4000);
+
+    try {
+      // Persistent Cache API: try cached blob first
+      let blob = null;
+      const cache = await ensureCache();
+      if (cache && !pathOrDataUrl.startsWith('data:')) {
+        try {
+          const cached = await cache.match(pathOrDataUrl);
+          if (cached) {
+            blob = await cached.blob();
+          }
+        } catch (_) {}
+      }
+
+      if (!blob) {
+        const res = await fetch(pathOrDataUrl, { credentials: 'same-origin' });
+        if (!res.ok) { done(false); return; }
+        const c = await ensureCache();
+        if (c) {
+          try { await c.put(pathOrDataUrl, res.clone()); } catch (_) {}
+        }
+        blob = await res.blob();
+      }
+
+      const el = new Audio();
+      el.preload = 'auto';
+      entry.el = el;
+      entry.objectUrl = URL.createObjectURL(blob);
+      el.src = entry.objectUrl;
+
+      el.addEventListener('canplaythrough', () => done(true), { once: true });
+      el.addEventListener('error', () => done(false), { once: true });
+      setTimeout(() => done(el.readyState >= 2), 4000);
+    } catch (_) {
+      done(false);
+    }
   });
 
   audioCache.set(key, entry);
-  el.src = getAssetSource(pathOrDataUrl);
-  el.load();
   return entry.promise;
 }
 

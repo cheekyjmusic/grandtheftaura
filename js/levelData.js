@@ -4982,7 +4982,8 @@ export const PREFABS = {
   vehicles: [
     { key: 'veh_supercar', type: 'vehicle', name: 'Apex GT Supercar', extra: { vehicle: { bodyHex: '#f97316', accentHex: '#0f172a', isCoupe: true, isSupercar: true } } },
     { key: 'veh_coupe', type: 'vehicle', name: 'Sports Coupe', extra: { vehicle: { bodyHex: '#dc2626', accentHex: '#f8fafc', isCoupe: true, isSupercar: false } } },
-    { key: 'veh_sedan', type: 'vehicle', name: 'Muscle Sedan', extra: { vehicle: { bodyHex: '#1d4ed8', accentHex: '#38bdf8', isCoupe: false, isSupercar: false } } }
+    { key: 'veh_sedan', type: 'vehicle', name: 'Muscle Sedan', extra: { vehicle: { bodyHex: '#1d4ed8', accentHex: '#38bdf8', isCoupe: false, isSupercar: false } } },
+    { key: 'veh_motorcycle', type: 'vehicle', name: 'Street Motorcycle', extra: { vehicle: { isMotorcycle: true, bodyHex: '#1e293b', accentHex: '#fbbf24' } } }
   ],
   pickups: [
     { key: 'pk_hotdog', type: 'pickup', name: 'Hotdog Shooter Pickup', extra: { pickup: { kind: 'right', itemId: 'hotdog_shooter' } } },

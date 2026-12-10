@@ -403,33 +403,37 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
   setBrightnessBumpEnabled(gameState.settings?.graphics !== 'low');
   root.userData.bumpPassDone = true;
   let n = 0;
-  root.traverse((o) => {
-    const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
-    for (const m of mats) {
-      if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) continue;
-      pbrSeen.add(m);
-      n++;
-      syncBrightnessBump(m);
-      const roughness = m.roughness ?? 1;
-      const metalness = m.metalness ?? 0;
-      const isBright = m.color && (m.color.r > 0.85 && m.color.g > 0.85 && m.color.b > 0.85);
-      
-      if (m.transparent && m.opacity < 0.6) {
-        m.envMapIntensity = 1.35;
-      } else if (metalness >= 0.55) {
-        m.envMapIntensity = 1.15;
-      } else if (roughness >= 0.68) {
-        // Road markings (bright white/yellow lines) get very low envMapIntensity
-        // to prevent the "neon glow" effect while keeping roads properly lit
-        m.envMapIntensity = isBright ? 0.25 : 0.5;
-        if (allowMaps && !m.roughnessMap && m.map) {
-          m.roughnessMap = getPBRNoiseTex();
-          m.needsUpdate = true;
-        }
-      } else {
-        m.envMapIntensity = 0.85;
+  // Allocation-free: the old version built a throwaway [o.material] array for every node of the
+  // scene on every pass (tens of thousands of arrays -> GC churn each time it re-scanned).
+  const handle = (m) => {
+    if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) return;
+    pbrSeen.add(m);
+    n++;
+    syncBrightnessBump(m);
+    const roughness = m.roughness ?? 1;
+    const metalness = m.metalness ?? 0;
+    const isBright = m.color && (m.color.r > 0.85 && m.color.g > 0.85 && m.color.b > 0.85);
+    
+    if (m.transparent && m.opacity < 0.6) {
+      m.envMapIntensity = 1.35;
+    } else if (metalness >= 0.55) {
+      m.envMapIntensity = 1.15;
+    } else if (roughness >= 0.68) {
+      // Road markings (bright white/yellow lines) get very low envMapIntensity
+      // to prevent the "neon glow" effect while keeping roads properly lit
+      m.envMapIntensity = isBright ? 0.25 : 0.5;
+      if (allowMaps && !m.roughnessMap && m.map) {
+        m.roughnessMap = getPBRNoiseTex();
+        m.needsUpdate = true;
       }
+    } else {
+      m.envMapIntensity = 0.85;
     }
+  };
+  root.traverse((o) => {
+    const mt = o.material;
+    if (!mt) return;
+    if (Array.isArray(mt)) { for (let i = 0; i < mt.length; i++) handle(mt[i]); } else handle(mt);
   });
   return n;
 }

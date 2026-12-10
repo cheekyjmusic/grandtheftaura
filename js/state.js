@@ -119,7 +119,7 @@ export const gameState = {
   settings: {
     sensitivity: 1.0,
     graphics: 'medium',
-    renderDistance: 700,
+    renderDistance: 320,
     sfx: true,
     mobileControls: false
   }
@@ -414,14 +414,25 @@ export function addDriveableRamp({ minX, maxX, minZ, maxZ, startY, endY, axis = 
   if (minX > maxX) { const t = minX; minX = maxX; maxX = t; }
   if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
   const ramp = { minX, maxX, minZ, maxZ, startY, endY, axis, dir };
+  // Add slope metadata for precise collision
+  ramp.ramp = true;
+  ramp.x0 = minX; ramp.x1 = maxX; ramp.z0 = minZ; ramp.z1 = maxZ;
+  ramp.y0 = startY; ramp.y1 = endY;
+  ramp.heightAt = (x, z) => {
+    const t = axis === 'z'
+      ? Math.max(0, Math.min(1, (z - minZ) / (maxZ - minZ)))
+      : Math.max(0, Math.min(1, (x - minX) / (maxX - minX)));
+    return startY + (endY - startY) * t;
+  };
   driveableRamps.push(ramp);
   expandWorldBounds(minX, maxX, minZ, maxZ);
   return ramp;
 }
 
-export function registerBuildingLod(x, z, lodGroup, r = 54, off = null) {
+export function registerBuildingLod(x, z, lodGroup, r = 54, off = null, proxyGroup = null) {
   lodGroup.visible = false;
-  buildingLods.push({ x, z, group: lodGroup, active: false, r, off });
+  if (proxyGroup) proxyGroup.visible = true;
+  buildingLods.push({ x, z, group: lodGroup, proxyGroup, active: false, r, off });
   expandWorldBounds(x, x, z, z);
 }
 
@@ -458,14 +469,15 @@ export function computeSupportFloor(x, z, footY, radius) {
   const groundH = terrainH(x, z);
   if (groundH > -90) highest = Math.max(highest, groundH);
 
+  // Check driveable ramps with precise slope height
   for (let r = 0; r < driveableRamps.length; r++) {
     const rm = driveableRamps[r];
     if (x + radius > rm.minX && x - radius < rm.maxX && z + radius > rm.minZ && z - radius < rm.maxZ) {
-      const t = rm.axis === 'z'
-        ? Math.max(0, Math.min(1, (z - rm.minZ) / (rm.maxZ - rm.minZ)))
-        : Math.max(0, Math.min(1, (x - rm.minX) / (rm.maxX - rm.minX)));
-      const ry = rm.startY + (rm.endY - rm.startY) * t;
-      if (ry <= footY + 0.85 && ry > highest) highest = ry;
+      const surfaceY = rm.heightAt ? rm.heightAt(x, z) : (rm.axis === 'z'
+        ? rm.startY + (rm.endY - rm.startY) * Math.max(0, Math.min(1, (z - rm.minZ) / (rm.maxZ - rm.minZ)))
+        : rm.startY + (rm.endY - rm.startY) * Math.max(0, Math.min(1, (x - rm.minX) / (rm.maxX - rm.minX))));
+      // Accept ramp surface if within step-up range (0.85 for vehicles/player ascent)
+      if (surfaceY <= footY + 0.85 && surfaceY > highest) highest = surfaceY;
     }
   }
 
@@ -473,13 +485,20 @@ export function computeSupportFloor(x, z, footY, radius) {
   for (let i = 0; i < cands.length; i++) {
     const b = cands[i];
     if (x + radius > b.minX && x - radius < b.maxX && z + radius > b.minZ && z - radius < b.maxZ) {
-      if (b.maxY <= footY + 0.42 && b.maxY > highest) highest = b.maxY;
+      // For ramp-tagged boxes, use precise surface height instead of AABB maxY
+      let surfaceY = b.maxY;
+      if (b.ramp && b.heightAt) {
+        surfaceY = b.heightAt(x, z);
+      }
+      // Accept surface if within step-up range (0.42 for player, 0.85 for ramps)
+      const stepUp = b.ramp ? 0.85 : 0.42;
+      if (surfaceY <= footY + stepUp && surfaceY > highest) highest = surfaceY;
     }
   }
   return highest;
 }
 
-export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
+export function collidesHorizontally(nx, nz, footY, bodyH, radius, stepUp = 0.42) {
   syncWorldBounds();
 
   if (nx < WORLD_BOUNDS.minX + radius || nx > WORLD_BOUNDS.maxX - radius
@@ -505,18 +524,44 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius) {
       let authored = false;
       for (let i = 0; i < vc.length; i++) {
         const b = vc[i];
-        if (b.maxY <= footY + 0.6 && b.maxY >= footY - 1.5
+        // For ramp boxes, use precise surface height
+        let surfaceY = b.maxY;
+        if (b.ramp && b.heightAt) surfaceY = b.heightAt(nx, nz);
+        if (surfaceY <= footY + 0.6 && surfaceY >= footY - 1.5
           && nx + radius > b.minX && nx - radius < b.maxX
           && nz + radius > b.minZ && nz - radius < b.maxZ) { authored = true; break; }
       }
       if (!authored) return true;
-    } else if (th - footY > 0.45) return true;
+    } else {
+      // Allow walking up terrain slopes within step-up threshold.
+      // Compare against support floor at new position (which includes terrain height).
+      const supportAtNew = computeSupportFloor(nx, nz, footY, radius);
+      // Only block if terrain rises ABOVE what we can step up AND there's no solid surface there
+      if (th - footY > stepUp && th > supportAtNew + 0.1) return true;
+      // Smooth heightfield hills (desert dunes, etc.) are walkable if the local
+      // terrain slope is gentle enough (~55-60 deg / rise-over-run <= 1.5).
+      // Near-vertical cliffs still block because their slope exceeds the limit.
+      const eps = 0.5;
+      const slopeX = Math.abs(terrainH(nx + eps, nz) - th) / eps;
+      const slopeZ = Math.abs(terrainH(nx, nz + eps) - th) / eps;
+      if (Math.max(slopeX, slopeZ) > 1.5 && th - footY > stepUp) return true;
+    }
   }
 
   const cands = boxCandidates(nx, nz, radius);
   for (let i = 0; i < cands.length; i++) {
     const b = cands[i];
-    if (b.maxY <= footY + 0.42 || b.minY >= footY + bodyH - 0.08) continue;
+    // For ramp-tagged boxes, compute precise surface height at (nx, nz)
+    let surfaceY = b.maxY;
+    let bottomY = b.minY;
+    if (b.ramp && b.heightAt) {
+      surfaceY = b.heightAt(nx, nz);
+      // Ramp bottom follows the slope too (approximate)
+      bottomY = surfaceY - (b.maxY - b.minY);
+    }
+    // Block only if surface is above step-up threshold OR head clearance fails
+    const rampStepUp = b.ramp ? 0.85 : stepUp;
+    if (surfaceY <= footY + rampStepUp || bottomY >= footY + bodyH - 0.08) continue;
     if (nx + radius > b.minX && nx - radius < b.maxX && nz + radius > b.minZ && nz - radius < b.maxZ) {
       return true;
     }
@@ -533,7 +578,14 @@ export function resolvePlayerOverlap(pos, bodyH, radius) {
 
   for (let i = 0; i < candidates.length; i++) {
     const b = candidates[i];
-    if (b.maxY <= minY || b.minY >= maxY) continue;
+    // For ramp boxes, use precise surface height at player position
+    let boxMaxY = b.maxY;
+    let boxMinY = b.minY;
+    if (b.ramp && b.heightAt) {
+      boxMaxY = b.heightAt(pos.x, pos.z);
+      boxMinY = boxMaxY - (b.maxY - b.minY);
+    }
+    if (boxMaxY <= minY || boxMinY >= maxY) continue;
     if (maxX <= b.minX || minX >= b.maxX || maxZ <= b.minZ || minZ >= b.maxZ) continue;
 
     const pushLeft = b.minX - maxX;
@@ -623,7 +675,7 @@ export function ridge(x, z, o) {
 }
 
 export function roadC(z) { const t = -585 - z; return 116 + 64 * Math.sin(t * 0.019) + 24 * Math.sin(t * 0.052 + 1); }
-export function roadH(z) { return 0.2 + Math.min(82, (-585 - z) * 0.16); }
+export function roadH(z) { return 0.2 + Math.min(82, Math.max(0, -585 - z) * 0.16); }
 
 export const AHC = { px: -480, pz: -45 };
 export const CAR_PTS = [[2.2, 0], [2.1, .9], [2.1, -.9], [0, .95], [0, -.95], [-2.1, .9], [-2.1, -.9], [-2.2, 0]];
@@ -681,7 +733,7 @@ export function alpineH(x, z) {
 // Single source of truth for the Aura Hills authored footprint. terrainBaseH()
 // and the player collision guard MUST use these same numbers or the player can
 // walk off the heightfield into the -99 void.
-export const HILLS_BOUNDS = Object.freeze({ minX: -600, maxX: -196, minZ: -502, maxZ: 172 });
+export const HILLS_BOUNDS = Object.freeze({ minX: -600, maxX: 248, minZ: -502, maxZ: 320 });
 
 export function terrainBaseH(x, z) {
   if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return alpineH(x, z);
@@ -715,9 +767,7 @@ export function terrainBaseH(x, z) {
     const s = t * t * (3 - 2 * t);
     return 0.18 + (0.17 - 0.18) * s;
   }
-  if (z > -585) return -99;
-
-  const t = -585 - z, env = sstep(0, 120, t);
+  const t = Math.max(0, -585 - z), env = sstep(0, 120, t);
   const wx = x + (fbm(x * .006 + 9, z * .006) - .5) * 90;
   const wz = z + (fbm(x * .006, z * .006 + 4) - .5) * 90;
   const rise = .3 + .7 * sstep(30, 320, t);

@@ -277,6 +277,7 @@
             opacity: 0;
             mix-blend-mode: screen;
             transition: opacity .08s linear;
+            contain: layout style paint; /* left/top updates re-layout only this subtree */
         }
 
             #sun-lens-flare .flare {
@@ -604,9 +605,9 @@
                 <div class="glass-panel-glossy p-4 flex flex-col gap-2">
                     <div class="flex justify-between items-center">
                         <label for="start-setting-rd" class="font-tactical text-sm font-bold uppercase text-slate-200">RENDER DISTANCE</label>
-                        <span id="start-setting-rd-val" class="font-display text-sm text-sky-300">700 m</span>
+                        <span id="start-setting-rd-val" class="font-display text-sm text-sky-300">320 m</span>
                     </div>
-                    <input id="start-setting-rd" type="range" min="150" max="1500" step="25" value="700" class="pro-slider w-full" />
+                    <input id="start-setting-rd" type="range" min="150" max="1500" step="25" value="320" class="pro-slider w-full" />
                 </div>
                 <div class="glass-panel-glossy p-4 flex flex-col gap-2">
                     <span class="font-tactical text-sm font-bold uppercase text-slate-200">GRAPHICS QUALITY</span>
@@ -704,9 +705,9 @@
                 <div class="glass-panel-glossy p-4 flex flex-col gap-2">
                     <div class="flex justify-between items-center">
                         <label for="pause-setting-rd" class="font-tactical text-sm font-bold uppercase text-slate-200">RENDER DISTANCE</label>
-                        <span id="pause-setting-rd-val" class="font-display text-sm text-sky-300">700 m</span>
+                        <span id="pause-setting-rd-val" class="font-display text-sm text-sky-300">320 m</span>
                     </div>
-                    <input id="pause-setting-rd" type="range" min="150" max="1500" step="25" value="700" class="pro-slider w-full" />
+                    <input id="pause-setting-rd" type="range" min="150" max="1500" step="25" value="320" class="pro-slider w-full" />
                 </div>
                 <div class="glass-panel-glossy p-4 flex flex-col gap-2">
                     <span class="font-tactical text-sm font-bold uppercase text-slate-200">GRAPHICS QUALITY</span>
@@ -757,12 +758,12 @@
                     <label for="setting-rd" class="font-tactical text-sm font-bold uppercase text-slate-200">
                         RENDER DISTANCE
                     </label>
-                    <span id="setting-rd-val" class="font-display text-sm text-amber-400">700 m</span>
+                    <span id="setting-rd-val" class="font-display text-sm text-amber-400">320 m</span>
                 </div>
-                <input id="setting-rd" type="range" min="150" max="1500" step="25" value="700" class="pro-slider w-full" />
+                <input id="setting-rd" type="range" min="150" max="1500" step="25" value="320" class="pro-slider w-full" />
                 <div class="flex justify-between text-[10px] font-tactical text-slate-400 mt-1">
                     <span>150 m (FASTEST)</span>
-                    <span>700 m (DEFAULT)</span>
+                    <span>320 m (DEFAULT)</span>
                     <span>1500 m (FAR)</span>
                 </div>
                 <p class="text-xs text-slate-400 mt-2 leading-relaxed">

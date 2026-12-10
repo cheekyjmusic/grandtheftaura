@@ -5,6 +5,7 @@ import { sfx } from './audio.js';
 import { useLeftHandItem } from './items.js';
 import { enterVehicle, exitCurrentCar, getNearestVehicle, shiftVehicleGear, vehicles } from './vehicles.js';
 import { findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack } from './player.js';
+import { savePrefs } from './prefs.js';
 
 export function applyLookDelta(dx, dy) {
   const mult = 0.0023 * gameState.settings.sensitivity * (gameState.isAiming ? 0.55 : 1.0);
@@ -171,6 +172,7 @@ window.addEventListener('keydown', (e) => {
     }
     sfx.uiClick();
     hooks.updateHUD();
+    savePrefs({ thirdPerson: gameState.thirdPerson });
   } else if (code === 'KeyQ') {
     hooks.cycleRightWeapon(1);
   } else if (code === 'KeyU') {

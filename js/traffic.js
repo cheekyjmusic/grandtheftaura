@@ -86,10 +86,11 @@ function trafficBlockedAhead(vehicle, bucket) {
   const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.4;
 
   // Static world probe (houses, walls, etc.) just ahead of the bumper.
+  // Use vehicle stepUp (0.6) so traffic can climb ramps/bridges
   for (let d = 2.2; d <= TRAFFIC_PROBE_DIST; d += 2.2) {
     const px = vehicle.x + fx * d;
     const pz = vehicle.z + fz * d;
-    if (collidesHorizontally(px, pz, baseY, TRAFFIC_PROBE_HEIGHT, TRAFFIC_PROBE_RADIUS)) {
+    if (collidesHorizontally(px, pz, baseY, TRAFFIC_PROBE_HEIGHT, TRAFFIC_PROBE_RADIUS, 0.6)) {
       return true;
     }
   }
@@ -343,6 +344,7 @@ export function buildCityTraffic() {
     applyRealVehicleGlass(vehicle);
     vehicle.isTraffic = false;
     vehicle.speed = 0;
+    vehicle.lodFullDistance = 24;
     trafficCars.push(vehicle);
   });
 
@@ -562,6 +564,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
     applyRealVehicleGlass(vehicle);
     vehicle.isTraffic = false;
     vehicle.speed = 0;
+    vehicle.lodFullDistance = 24;
     trafficCars.push(vehicle);
   });
   if (onProgress) await onProgress(3, 5);
@@ -797,6 +800,11 @@ function trafficObstacleAhead(vehicle, bucket) {
     const boxes = querySolidBoxes(px - r, px + r, pz - r, pz + r);
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
+      // For ramp boxes, use precise surface height
+      let surfaceY = b.maxY;
+      if (b.ramp && b.heightAt) surfaceY = b.heightAt(px, pz);
+      // Block only if surface is above step-up threshold (0.6 for vehicles)
+      if (surfaceY <= baseY + 0.6) continue;
       if (b.minX < px + r && b.maxX > px - r && b.minZ < pz + r && b.maxZ > pz - r &&
           b.minY < baseY + TRAFFIC_PROBE_HEIGHT && b.maxY > baseY) {
         return true;
@@ -832,6 +840,11 @@ function resolveTrafficSlide(vehicle, nx, nz) {
     const boxes = querySolidBoxes(px - r, px + r, pz - r, pz + r);
     for (let i = 0; i < boxes.length; i++) {
       const b = boxes[i];
+      // For ramp boxes, use precise surface height
+      let surfaceY = b.maxY;
+      if (b.ramp && b.heightAt) surfaceY = b.heightAt(px, pz);
+      // Block only if surface is above step-up threshold (0.6 for vehicles)
+      if (surfaceY <= baseY + 0.6) continue;
       if (b.minX < px + r && b.maxX > px - r && b.minZ < pz + r && b.maxZ > pz - r &&
           b.minY < baseY + TRAFFIC_PROBE_HEIGHT && b.maxY > baseY) return true;
     }

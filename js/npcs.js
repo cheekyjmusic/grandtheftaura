@@ -278,6 +278,8 @@ export const CLAN_DEFS = {
   }
 };
 
+export const CLAN_LIST = Object.values(CLAN_DEFS);
+
 export const NPC_ROSTER = [
   { name: 'DEALER VANCE', role: 'stationary', aggro: 'fighter', x: -5.6, z: -53.6, yaw: 0, shirt: 0x0284c7, pants: 0x0f172a, line: '"Take the Aura Apex GT Supercar out for a spin! Downshift [K] to spit exhaust flames!"' },
   { name: 'HOTDOG VENDOR', role: 'stationary', aggro: 'fighter', x: -39.9, z: -41.1, yaw: 0, shirt: 0xdc2626, pants: 0xf8fafc, line: '"Grab the Ballistic Hotdog Shooter in the back! Refill sausages at the vat or Plaza Cart!"' },
@@ -503,6 +505,8 @@ function updateNpcLod(npc) {
 
 const _targets = [];
 const _targetPool = [];
+let _allTargetsCache = null;
+let _allTargetsCacheTime = -1;
 const _nearResult = { tgt: null, dist: Infinity };
 function pooledTarget(i) {
   let t = _targetPool[i];
@@ -536,17 +540,36 @@ function fillTargets(mode) {
   }
   return _targets;
 }
-function nearestTo(x, z) {
-  let best = _targets[0], bd = Infinity;
-  for (let i = 0; i < _targets.length; i++) {
-    const t = _targets[i];
+function nearestTo(x, z, targets = _targets) {
+  let best = targets[0], bd = Infinity;
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
     const dx = t.x - x, dz = t.z - z;
     const d2 = dx * dx + dz * dz;
     if (d2 < bd) { bd = d2; best = t; }
   }
   _nearResult.tgt = best;
   _nearResult.dist = Math.sqrt(bd);
+  _nearResult.distSq = bd;
   return _nearResult;
+}
+function nearestSqTo(x, z, targets = _targets) {
+  let best = targets[0], bd = Infinity;
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    const dx = t.x - x, dz = t.z - z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bd) { bd = d2; best = t; }
+  }
+  _nearResult.tgt = best;
+  _nearResult.distSq = bd;
+  return _nearResult;
+}
+function getAllTargets(now) {
+  if (_allTargetsCache && _allTargetsCacheTime === now) return _allTargetsCache;
+  _allTargetsCache = fillTargets('all').slice();
+  _allTargetsCacheTime = now;
+  return _allTargetsCache;
 }
 
 // Rendered facing eases toward the AI heading along the shortest arc (the AI snaps
@@ -564,7 +587,7 @@ export function updateNPCs(dt, elapsed) {
   if (hooks.mpIsGuest()) { hooks.mpGuestNpcFrame(dt, elapsed); return; }
   const SPAWN_DIST = 82, DESPAWN_DIST = 130;
   const SEWER_SPAWN = 46, SEWER_DESPAWN = 62;
-  const targets = fillTargets('all');
+  const targets = getAllTargets(elapsed);
   const playerUnderground = under();
 
   if (player.attackTimer <= 0) {
@@ -587,7 +610,7 @@ export function updateNPCs(dt, elapsed) {
   }
 
   let currentClanAlert = '';
-  for (const clan of Object.values(CLAN_DEFS)) {
+  for (const clan of CLAN_LIST) {
     if (clan.inTurf(player.x, player.z)) {
       currentClanAlert = `${clan.name} TERRITORY — THEY ARE LOOKING FOR INTRUDERS!`;
       break;
@@ -596,22 +619,22 @@ export function updateNPCs(dt, elapsed) {
 
   for (let i = 0; i < npcs.length; i++) {
     const npc = npcs[i];
-    const { tgt, dist: distToPlayer } = nearestTo(npc.x, npc.z);
+    const { tgt, distSq: distSqToPlayer } = nearestTo(npc.x, npc.z, targets);
 
     if (npc.sewer) {
-      if (!npc.spawned && playerUnderground && distToPlayer < SEWER_SPAWN) {
+      if (!npc.spawned && playerUnderground && distSqToPlayer < SEWER_SPAWN * SEWER_SPAWN) {
         if (!npc.queued) { npc.queued = true; npcSpawnQueue.push(npc); }
         continue;
       }
-      if (npc.spawned && (!playerUnderground || distToPlayer > SEWER_DESPAWN)) {
+      if (npc.spawned && (!playerUnderground || distSqToPlayer > SEWER_DESPAWN * SEWER_DESPAWN)) {
         despawnNpc(npc);
         continue;
       }
     } else {
-      if (!npc.spawned && distToPlayer < SPAWN_DIST) {
+      if (!npc.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
         if (!npc.queued) { npc.queued = true; npcSpawnQueue.push(npc); }
         continue;
-      } else if (npc.spawned && distToPlayer > DESPAWN_DIST) {
+      } else if (npc.spawned && distSqToPlayer > DESPAWN_DIST * DESPAWN_DIST) {
         despawnNpc(npc);
         continue;
       }
@@ -723,7 +746,7 @@ export function updateNPCs(dt, elapsed) {
       const clan = CLAN_DEFS[npc.clanId];
       const playerInMyTurf = clan && clan.inTurf(tgt.x, tgt.z);
       const detectRadius = tgt.crouching ? 11.5 : 23.0;
-      if (playerInMyTurf && distToPlayer < detectRadius && Math.abs(tgt.y - groundY) < 4.5) {
+      if (playerInMyTurf && distSqToPlayer < detectRadius * detectRadius && Math.abs(tgt.y - groundY) < 4.5) {
         if (npc.alertState !== 'chasing') {
           npc.alertState = 'chasing';
           npc.hostile = true;
@@ -732,7 +755,7 @@ export function updateNPCs(dt, elapsed) {
         npc.searchX = tgt.x;
         npc.searchZ = tgt.z;
         npc.searchTimer = 7.5;
-      } else if (playerInMyTurf && distToPlayer < 44.0 && npc.alertState === 'patrol') {
+      } else if (playerInMyTurf && distSqToPlayer < 44.0 * 44.0 && npc.alertState === 'patrol') {
         npc.alertState = 'searching';
         npc.searchX = tgt.x + (Math.random() - 0.5) * 14;
         npc.searchZ = tgt.z + (Math.random() - 0.5) * 14;
@@ -754,7 +777,7 @@ export function updateNPCs(dt, elapsed) {
     }
 
     if (npc.aggro === 'thug' && !meteorDrop.active && !npc.hostile && !tgt.inCar
-      && distToPlayer < (tgt.crouching ? 8 : 16) && Math.abs(tgt.y - groundY) < 3) {
+      && distSqToPlayer < (tgt.crouching ? 64 : 256) && Math.abs(tgt.y - groundY) < 3) {
       npc.hostile = true; npc.alertState = 'chasing';
       if (tgt.local) pushFeed(`${npc.name}: ${npc.line.replace(/"/g, '')}`, 'border-l-rose-500');
     }
@@ -1002,7 +1025,12 @@ export function updateNPCs(dt, elapsed) {
     npc.mesh.rotation.y = smoothFacing(npc, dt);
   }
 
+  // Building a character rig (clothing/shoe geometry) is the single most expensive thing this loop does.
+  // Always allow one per frame, but only take a second if the first was cheap, so two heavy rigs
+  // can never land in the same frame and produce a visible hitch.
+  const _spawnT0 = performance.now();
   for (let k = 0; k < 2 && npcSpawnQueue.length; k++) {
+    if (k > 0 && performance.now() - _spawnT0 > 3) break;
     const npc = npcSpawnQueue.shift();
     npc.queued = false;
     if (npc.spawned) continue;
@@ -1655,7 +1683,7 @@ export function copFrame(dt, t) {
   }
 
   const s = stars(), pu = under();
-  const targets = fillTargets('all');
+  const targets = getAllTargets(t);
 
   const hitTarget = (tp, amount, label) => {
     if (tp.local) hooks.applyPlayerDamage(amount, label);
@@ -1732,7 +1760,7 @@ export function copFrame(dt, t) {
 
   for (let i = AO.cops.length - 1; i >= 0; i--) {
     const c = AO.cops[i];
-    const { tgt, dist: d } = nearestTo(c.x, c.z);
+    const { tgt, dist: d } = nearestTo(c.x, c.z, targets);
     const dx = tgt.x - c.x, dz = tgt.z - c.z;
     const dd = Math.hypot(dx, dz) || 1;
     const py = tgt.inCar ? (tgt.carY === undefined ? tgt.y : tgt.carY) : tgt.y;
@@ -1797,7 +1825,7 @@ export function copFrame(dt, t) {
 
   for (let i = AO.cars.length - 1; i >= 0; i--) {
     const c = AO.cars[i];
-    const { tgt, dist: d } = nearestTo(c.x, c.z);
+    const { tgt, dist: d } = nearestTo(c.x, c.z, targets);
     const dx = tgt.x - c.x, dz = tgt.z - c.z;
     const dd = Math.hypot(dx, dz) || 1;
     const want = Math.atan2(dx, dz);
@@ -1988,12 +2016,11 @@ function wildlifeBlocked(x, z, radius = 0.55) {
   const h = terrainH(x, z);
   if (isSouthernForestExcluded(x, z, h)) return true;
 
-  const walls = npcWallBoxes();
-  for (let i = 0; i < walls.length; i++) {
-    const wb = walls[i];
-    if (x + radius > wb.minX && x - radius < wb.maxX && z + radius > wb.minZ && z - radius < wb.maxZ) {
-      return true;
-    }
+  const candidates = querySolidBoxes(x - radius, x + radius, z - radius, z + radius);
+  for (let i = 0; i < candidates.length; i++) {
+    const wb = candidates[i];
+    if (wb.maxY <= 0.45 || wb.minY >= 1.8) continue;
+    if (x + radius > wb.minX && x - radius < wb.maxX && z + radius > wb.minZ && z - radius < wb.maxZ) return true;
   }
   return false;
 }
@@ -2382,7 +2409,7 @@ export function updateWildlife(dt, elapsed) {
 
   const SPAWN_DIST = 120;
   const DESPAWN_DIST = 165;
-  const targets = fillTargets('all');
+  const targets = getAllTargets(elapsed);
   const localTgt = targets[0];
 
   if (localTgt) {
@@ -2439,16 +2466,16 @@ export function updateWildlife(dt, elapsed) {
 
   for (let i = 0; i < deer.length; i++) {
     const d = deer[i];
-    const { tgt, dist: distToPlayer } = nearestTo(d.x, d.z);
+    const { tgt, distSq: distSqToPlayer } = nearestTo(d.x, d.z, targets);
 
-    if (!d.spawned && distToPlayer < SPAWN_DIST) {
+    if (!d.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
       d.y = terrainH(d.x, d.z);
       if (!Number.isFinite(d.y)) d.y = 2.0;
       d.mesh = buildDeerMesh({ id: d.id, variant: d.variant, species: d.species });
       worldRoot.add(d.mesh);
       d.spawned = true;
       alignAnimalToTerrain(d, 1);
-    } else if (d.spawned && distToPlayer > DESPAWN_DIST) {
+    } else if (d.spawned && distSqToPlayer > DESPAWN_DIST * DESPAWN_DIST) {
       despawnAnimal(d);
       continue;
     }
@@ -2502,20 +2529,21 @@ export function updateWildlife(dt, elapsed) {
 
     if (!d.spawned) continue;
 
-    let threatDist = Infinity;
+    let threatDistSq = Infinity;
     let threatX = 0, threatZ = 0;
 
-    if (distToPlayer < 22.0 && Math.abs(tgt.y - d.y) < 6.0) {
-      threatDist = distToPlayer;
+    if (distSqToPlayer < 22.0 * 22.0 && Math.abs(tgt.y - d.y) < 6.0) {
+      threatDistSq = distSqToPlayer;
       threatX = tgt.x;
       threatZ = tgt.z;
     }
     for (let bi = 0; bi < bears.length; bi++) {
       const b = bears[bi];
       if (b.state === 'dead') continue;
-      const bd = Math.hypot(b.x - d.x, b.z - d.z);
-      if (bd < 22.0 && bd < threatDist) {
-        threatDist = bd;
+      const bdx = b.x - d.x, bdz = b.z - d.z;
+      const bdSq = bdx * bdx + bdz * bdz;
+      if (bdSq < 22.0 * 22.0 && bdSq < threatDistSq) {
+        threatDistSq = bdSq;
         threatX = b.x;
         threatZ = b.z;
       }
@@ -2572,8 +2600,9 @@ export function updateWildlife(dt, elapsed) {
         const mate = herd.members[m];
         if (mate === d || mate.state === 'dead') continue;
         const sx = d.x - mate.x, sz = d.z - mate.z;
-        const sd = Math.hypot(sx, sz);
-        if (sd > 0.01 && sd < 2.2) {
+        const sd2 = sx * sx + sz * sz;
+        if (sd2 > 0.0001 && sd2 < 4.84) {
+          const sd = Math.sqrt(sd2);
           sepX += (sx / sd) * (2.2 - sd);
           sepZ += (sz / sd) * (2.2 - sd);
         }
@@ -2620,16 +2649,16 @@ export function updateWildlife(dt, elapsed) {
 
   for (let i = 0; i < bears.length; i++) {
     const b = bears[i];
-    const { tgt, dist: distToPlayer } = nearestTo(b.x, b.z);
+    const { tgt, distSq: distSqToPlayer } = nearestTo(b.x, b.z, targets);
 
-    if (!b.spawned && distToPlayer < SPAWN_DIST) {
+    if (!b.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
       b.y = terrainH(b.x, b.z);
       if (!Number.isFinite(b.y)) b.y = 8.0;
       b.mesh = buildBearMesh({ id: b.id, variant: b.variant, scale: b.scale });
       worldRoot.add(b.mesh);
       b.spawned = true;
       alignAnimalToTerrain(b, 1);
-    } else if (b.spawned && distToPlayer > DESPAWN_DIST) {
+    } else if (b.spawned && distSqToPlayer > DESPAWN_DIST * DESPAWN_DIST) {
       despawnAnimal(b);
       continue;
     }
@@ -3073,14 +3102,14 @@ function updatePigeons(dt, elapsed) {
 
   for (let i = 0; i < pigeons.length; i++) {
     const p = pigeons[i];
-    const distToPlayer = localTgt ? Math.hypot(p.x - localTgt.x, p.z - localTgt.z) : Infinity;
+    const distSqToPlayer = localTgt ? (p.x - localTgt.x) * (p.x - localTgt.x) + (p.z - localTgt.z) * (p.z - localTgt.z) : Infinity;
 
-    if (!p.spawned && distToPlayer < 140) {
+    if (!p.spawned && distSqToPlayer < 140 * 140) {
       p.mesh = buildPigeonMesh();
       p.mesh.position.set(p.x, p.y, p.z);
       worldRoot.add(p.mesh);
       p.spawned = true;
-    } else if (p.spawned && distToPlayer > 180) {
+    } else if (p.spawned && distSqToPlayer > 180 * 180) {
       if (p.mesh) {
         worldRoot.remove(p.mesh);
         freeGeo(p.mesh);

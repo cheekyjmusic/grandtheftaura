@@ -19,6 +19,7 @@ import {
   buildSemiTruckMesh,
   buildSportsCarMesh,
   buildTrailerMesh,
+  buildMotorcycleMesh,
   buildVehicleLodProxy
 } from './vehicleModels.js';
 
@@ -29,7 +30,15 @@ export const vehicles = [];
 export const GEAR_LABELS = ['R', 'N', '1', '2', '3', '4', '5', '6'];
 export const GEAR_CAPS_MPH = [36, 0, 39, 66, 95, 125, 154, 180];
 export const BUS_GEAR_CAPS_MPH = [26, 0, 30, 50, 70, 88, 104, 118];
+export const MOTORCYCLE_GEAR_CAPS_MPH = [30, 0, 45, 70, 95, 120, 145, 170];
 export const GEAR_RATIO_MULT = [-0.55, 0, 1.0, 0.66, 0.46, 0.34, 0.26, 0.21];
+
+let _gameTimeSeconds = 0;
+export function setGameTime(seconds) { _gameTimeSeconds = seconds; }
+function isNightTime(t) {
+  const hour = ((t / 60) % 24);
+  return hour >= 19 || hour <= 5;
+}
 
 export const BUS_SEAT_COUNT = BUS_SEAT_ANCHORS.length;
 
@@ -54,10 +63,10 @@ const ROOF_DOWN_FACTOR   = 0.30;
 const ROOF_SCRAPE_DRAG   = 3.6;
 const ROOF_RIGHT_SPEED   = 1.5;
 
-// Distance-based vehicle LOD: full detail up close, a low-poly proxy in the mid
-// band, and nothing once the car is beyond the scene fog (invisible anyway).
-const VEHICLE_LOD_MID2 = 240 * 240;
-export const VEHICLE_LOD_FAR2 = 600 * 600;
+// Distance-based vehicle LOD: preserve full detail only near the player, then use a
+// low-poly proxy until the car is beyond the camera's normal render distance.
+const VEHICLE_LOD_FULL_DISTANCE = 50;
+export const VEHICLE_LOD_FAR2 = 520 * 520;
 
 // Vehicle damage, fire & explosion constants
 const FIRE_HP_RATIO      = 0.30;
@@ -256,15 +265,18 @@ export function getGearCaps(v = null) {
     veh = vehicles[gameState.activeCarIndex] || null;
   }
   const isBus = Boolean(veh && veh.isBus);
+  const isMoto = Boolean(veh && veh.isMotorcycle);
   if (_gearCacheLevel === levelData) {
-    const cached = isBus ? _gearCache.bus : _gearCache.car;
-    if (cached) return cached;
+    if (isBus && _gearCache.bus) return _gearCache.bus;
+    if (isMoto && _gearCache.moto) return _gearCache.moto;
+    if (!isBus && !isMoto && _gearCache.car) return _gearCache.car;
   } else {
     _gearCacheLevel = levelData;
     _gearCache.car = null;
     _gearCache.bus = null;
+    _gearCache.moto = null;
   }
-  const out = (isBus ? BUS_GEAR_CAPS_MPH : GEAR_CAPS_MPH).slice();
+  const out = (isBus ? BUS_GEAR_CAPS_MPH : isMoto ? MOTORCYCLE_GEAR_CAPS_MPH : GEAR_CAPS_MPH).slice();
   const src = isBus
     ? levelData?.params?.vehicles?.busGearCapsMph
     : levelData?.params?.vehicles?.gearCapsMph;
@@ -277,6 +289,7 @@ export function getGearCaps(v = null) {
   }
   for (let i = 3; i < out.length; i++) out[i] = Math.max(out[i], out[i - 1] + 1);
   if (isBus) _gearCache.bus = out;
+  else if (isMoto) _gearCache.moto = out;
   else _gearCache.car = out;
   return out;
 }
@@ -287,31 +300,34 @@ function tune(key, fallback = 1) {
 }
 
 function footprintScale(v) {
-  return (v.carScale || DEFAULT_SCALE) * (v.isTank ? 1.28 : v.isSemiTruck ? 1.5 : v.isTrailer ? 1.6 : 1);
+  return (v.carScale || DEFAULT_SCALE) * (v.isTank ? 1.28 : v.isSemiTruck ? 1.5 : v.isTrailer ? 1.6 : v.isMotorcycle ? 0.55 : 1);
 }
 function wheelHalfX(v) {
   if (v.isBus) return 1.08 * (v.carScale || BUS_DEFAULT_SCALE);
   if (v.isSemiTruck) return 1.22 * (v.carScale || TRUCK_DEFAULT_SCALE);
   if (v.isTrailer) return 1.22 * (v.carScale || TRAILER_DEFAULT_SCALE);
+  if (v.isMotorcycle) return 0.35 * (v.carScale || DEFAULT_SCALE);
   return (v.isTank ? 1.55 : 0.98) * (v.carScale || DEFAULT_SCALE);
 }
 function wheelHalfZ(v) {
   if (v.isBus) return 2.80 * (v.carScale || BUS_DEFAULT_SCALE);
   if (v.isSemiTruck) return 3.35 * (v.carScale || TRUCK_DEFAULT_SCALE);
   if (v.isTrailer) return 5.55 * (v.carScale || TRAILER_DEFAULT_SCALE);
+  if (v.isMotorcycle) return 1.10 * (v.carScale || DEFAULT_SCALE);
   return (v.isTank ? 2.05 : 1.38) * (v.carScale || DEFAULT_SCALE);
 }
 function wheelRadius(v) { return v.wheelRadius || 0.38; }
 function chaseDistance(v) {
-  return 11.4 * (v.carScale || DEFAULT_SCALE) * (v.isBus ? 1.45 : v.isSemiTruck || v.isTrailer ? 1.7 : 1);
+  return 11.4 * (v.carScale || DEFAULT_SCALE) * (v.isBus ? 1.45 : v.isSemiTruck || v.isTrailer ? 1.7 : v.isMotorcycle ? 0.85 : 1);
 }
-function chaseLookHeight(v) { return v.isBus ? 1.70 : (v.isSemiTruck ? 2.30 : 0.95); }
+function chaseLookHeight(v) { return v.isBus ? 1.70 : (v.isSemiTruck ? 2.30 : v.isMotorcycle ? 1.10 : 0.95); }
 
 function footprintLayout(v) {
   const scale = footprintScale(v);
   if (v.isBus) return { d: 2.35 * scale, r: 1.18 * scale, offsets: [1.35, 0.45, -0.45, -1.35] };
   if (v.isSemiTruck) return { d: 3.0 * scale, r: 1.2 * scale, offsets: [1.6, 0.5, -0.6, -1.7] };
   if (v.isTrailer) return { d: 3.4 * scale, r: 1.2 * scale, offsets: [1.8, 0.6, -0.6, -1.8] };
+  if (v.isMotorcycle) return { d: 0.62 * scale, r: 0.42 * scale, offsets: [0.85, 0, -0.85] };
   return { d: 1.02 * scale, r: 0.96 * scale, offsets: [1.15, 0, -1.15] };
 }
 
@@ -320,15 +336,18 @@ function roofTopLocal(v) {
   if (v.isSemiTruck) return 3.60;
   if (v.isTrailer) return 3.94;
   if (v.isTank) return 1.90;
+  if (v.isMotorcycle) return 1.10;
   return v.isSupercar ? 1.29 : 1.65;
 }
 function roofHeight(v) { return roofTopLocal(v) * (v.carScale || DEFAULT_SCALE); }
 function bodyHalfWidth(v) {
   const s = v.carScale || DEFAULT_SCALE;
+  if (v.isMotorcycle) return 0.45 * s;
   return (v.isBus ? 1.20 : v.isTank ? 1.62 : (v.isSemiTruck || v.isTrailer) ? 1.26 : 1.06) * s;
 }
 function bodyHalfLength(v) {
   const s = v.carScale || DEFAULT_SCALE;
+  if (v.isMotorcycle) return 1.10 * s;
   return (v.isBus ? 4.40 : v.isTank ? 2.90 : v.isSemiTruck ? 4.20 : v.isTrailer ? 6.30 : 2.30) * s;
 }
 
@@ -337,6 +356,7 @@ function defaultVehicleMaxHp(v) {
   if (v.isTrailer) return 520;
   if (v.isSemiTruck) return 720;
   if (v.isBus) return 520;
+  if (v.isMotorcycle) return 110;
   if (v.isSupercar) return 260;
   return 320;
 }
@@ -717,7 +737,7 @@ export function explodeVehicle(v) {
 export function damageVehicle(v, amount, worldContact = null, worldInwardNormal = null) {
   if (!v || v.destroyed || !Number.isFinite(amount) || amount <= 0) return;
 
-  const resistance = v.isTank ? 0.30 : v.isSemiTruck ? 0.50 : v.isTrailer ? 0.70 : v.isBus ? 0.55 : 0.85;
+  const resistance = v.isTank ? 0.30 : v.isSemiTruck ? 0.50 : v.isTrailer ? 0.70 : v.isBus ? 0.55 : v.isMotorcycle ? 0.92 : 0.85;
   const dmg = amount * resistance;
   v.hp = Math.max(0, (v.hp ?? v.maxHp) - dmg);
 
@@ -802,6 +822,7 @@ function waterBedY(x, z, surf) {
 
 function getVehicleSupportY(x, z, footY, radius) {
   const surf = waterSurfaceY(x, z);
+  // Use larger stepUp (0.6) for vehicles to climb ramps smoothly
   const rawSupport = computeSupportFloor(x, z, footY, radius);
   if (surf === null) return rawSupport;
 
@@ -827,6 +848,7 @@ function updateVehicleWater(v, dt) {
     contactY = v.y - bodySupportOffset(v);
     bed = waterBedY(v.x, v.z, surf);
     const waterColumnDepth = Math.max(0, surf - bed);
+    // Use vehicle stepUp (0.6) for support check so bridge decks above water count as ground
     const support = computeSupportFloor(v.x, v.z, v.y + 0.55, v.isBus ? 1.3 : 0.8);
     const standingOnDeck = support > surf + 0.14 && contactY >= support - 0.35;
     active = !standingOnDeck
@@ -917,6 +939,7 @@ export function seatCapacity(v) {
   if (!v) return 0;
   if (v.isTrailer) return 0;
   if (v.isBus) return BUS_SEAT_COUNT;
+  if (v.isMotorcycle) return 2;
   if (v.isTank) return 2;
   if (v.isSemiTruck) return 2;
   if (v.isSupercar) return 2;
@@ -940,6 +963,9 @@ function seatLocalPos(v, seatIndex, out = _seatTmp) {
   }
   if (v.isSemiTruck) {
     return seatIndex === 0 ? out.set(-0.58, 2.26, 0.62) : out.set(0.58, 2.26, 0.62);
+  }
+  if (v.isMotorcycle) {
+    return seatIndex === 0 ? out.set(0, 1.18, -0.05) : out.set(0, 1.15, 0.55);
   }
   const y = v.isSupercar ? 1.02 : 1.30;
   switch (seatIndex) {
@@ -1015,6 +1041,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
     isSupercar: Boolean(parts.isSupercar),
     isCoupe: parts.isCoupe,
     isBus: Boolean(parts.isBus),
+    isMotorcycle: Boolean(parts.isMotorcycle),
     isTank: Boolean(cfg.isTank),
     isSemiTruck: Boolean(parts.isSemiTruck),
     isTrailer: Boolean(parts.isTrailer),
@@ -1060,6 +1087,8 @@ function createVehicleRecord(cfg, parts, spawnY) {
     steeringPivot: parts.steeringPivot,
     wheelPivots: parts.wheelPivots,
     wheelSpinners: parts.wheelSpinners,
+    headlightL: parts.headlightL || null,
+    headlightR: parts.headlightR || null,
     water: null,
     _inWater: false,
     _roofWasDown: false,
@@ -1087,6 +1116,9 @@ function createVehicleRecord(cfg, parts, spawnY) {
     ? Math.max(0, Math.min(1, cfg.fuelRatio)) * maxFuel
     : maxFuel;
   carObj._lowFuel = false;
+  if (carObj.isMotorcycle) {
+    carObj.lean = 0;
+  }
 
   parts.root.userData.vehicleUid = carObj.uid;
   vehicles.push(carObj);
@@ -1131,11 +1163,21 @@ export function buildTrailer(cfg = {}) {
   return createVehicleRecord(merged, parts, spawnY);
 }
 
+export function buildMotorcycle(cfg = {}) {
+  const merged = { name: 'MOTORBIKE', scale: DEFAULT_SCALE, ...cfg, isMotorcycle: true };
+  const { x = 0, z = 0 } = merged;
+  const spawnY = Number.isFinite(merged.y) ? merged.y : getVehicleSupportY(x, z, 0.55, 0.45) + 0.02;
+  const parts = buildMotorcycleMesh({ ...merged, y: spawnY });
+  worldRoot.add(parts.root);
+  return createVehicleRecord(merged, parts, spawnY);
+}
+
 export function buildVehicle(cfg = {}) {
   const t = String(cfg.type || '').toLowerCase();
   if (t === 'trailer' || cfg.isTrailer) return buildTrailer(cfg);
   if (t === 'semi' || t === 'truck' || t === 'semi_truck' || cfg.isSemiTruck || /\b(18[\s-]?wheeler|semi|tractor)\b/i.test(cfg.name || '')) return buildSemiTruck(cfg);
   if (t === 'bus' || cfg.isBus || /\b(bus|coach)\b/i.test(cfg.name || '')) return buildBus(cfg);
+  if (t === 'motorcycle' || t === 'motorbike' || cfg.isMotorcycle || /\b(motorcycle|motorbike|bike)\b/i.test(cfg.name || '')) return buildMotorcycle(cfg);
   return buildSportsCar(cfg);
 }
 
@@ -1320,6 +1362,7 @@ export function isPumpConnectedTo(uid) { return fuelPump.connectedUid === uid; }
 function defaultFuelCapacity(v) {
   if (v.isTank) return 60;
   if (v.isSemiTruck || v.isBus || v.isTrailer) return 40;
+  if (v.isMotorcycle) return 5;
   return FUEL_TANK_GALLONS;
 }
 
@@ -1466,17 +1509,19 @@ export function enterVehicle(idx) {
 
   const sideSign = seatSideSign(seat, v);
   const side = sideSign > 0 ? 'R' : 'L';
-  if (side === 'R') {
-    v.doorTargetR = 1;
-    v.doorTargetL = 0;
-  } else {
-    v.doorTargetL = 1;
-    v.doorTargetR = 0;
+  if (!v.isMotorcycle) {
+    if (side === 'R') {
+      v.doorTargetR = 1;
+      v.doorTargetL = 0;
+    } else {
+      v.doorTargetL = 1;
+      v.doorTargetR = 0;
+    }
+    v.doorAutoCloseTimer = 0;
   }
-  v.doorAutoCloseTimer = 0;
 
-  const doorZ = v.isBus ? (seat === 0 ? 3.45 : 3.55) : (seat >= 2 ? -0.8 : 0.05);
-  const doorwayLocal = new THREE.Vector3(sideSign * (v.isBus ? 1.62 : 1.48), 0.05, doorZ);
+  const doorZ = v.isBus ? (seat === 0 ? 3.45 : 3.55) : v.isMotorcycle ? 0 : (seat >= 2 ? -0.8 : 0.05);
+  const doorwayLocal = new THREE.Vector3(sideSign * (v.isBus ? 1.62 : v.isMotorcycle ? 0.3 : 1.48), 0.05, doorZ);
   const outsideWorld = v.root.localToWorld(doorwayLocal);
   outsideWorld.y = Math.max(player.y, v.y + 0.04);
 
@@ -1556,14 +1601,16 @@ export function exitCurrentCar(silent = false) {
 
   const sideSign = seatSideSign(seat, v);
   const side = sideSign > 0 ? 'R' : 'L';
-  if (side === 'R') {
-    v.doorTargetR = 1;
-    v.doorTargetL = 0;
-  } else {
-    v.doorTargetL = 1;
-    v.doorTargetR = 0;
+  if (!v.isMotorcycle) {
+    if (side === 'R') {
+      v.doorTargetR = 1;
+      v.doorTargetL = 0;
+    } else {
+      v.doorTargetL = 1;
+      v.doorTargetR = 0;
+    }
+    v.doorAutoCloseTimer = 0;
   }
-  v.doorAutoCloseTimer = 0;
 
   const seatWorld = v.root.localToWorld(seatLocalPos(v, seat, new THREE.Vector3()).setY(0.25));
   const proxy = buildEntryProxyMesh();
@@ -1602,7 +1649,7 @@ function stepVehicleEntryExitAnim(v, dt) {
   const seatFloorWorld = v.root.localToWorld(_eaFloorW.copy(seatAnchor).setY(0.24));
 
   if (anim.type === 'enter') {
-    if (rawT >= 0.62) {
+    if (!v.isMotorcycle && rawT >= 0.62) {
       v.doorTargetL = 0;
       v.doorTargetR = 0;
       if (!anim.doorClosedSound) {
@@ -1666,7 +1713,7 @@ function stepVehicleEntryExitAnim(v, dt) {
     }
   } else if (anim.type === 'exit') {
     const exitPos = _eaExit.set(anim.exitSpot.x, anim.exitSpot.y, anim.exitSpot.z);
-    if (rawT >= 0.72) {
+    if (!v.isMotorcycle && rawT >= 0.72) {
       v.doorTargetL = 0;
       v.doorTargetR = 0;
       if (!anim.doorClosedSound) {
@@ -1761,8 +1808,8 @@ export function shiftVehicleGear(delta) {
   }
 }
 
-function getCarCircles(v) {
-  const { d, r, offsets } = footprintLayout(v);
+function getCarCircles(v, layout = footprintLayout(v)) {
+  const { d, r, offsets } = layout;
   const fx = Math.sin(v.yaw);
   const fz = Math.cos(v.yaw);
   return offsets.map((o) => ({
@@ -1796,13 +1843,25 @@ function vehicleMass(v) {
   if (v.isSemiTruck) return 4.4;
   if (v.isTrailer) return 4.0;
   if (v.isBus) return 3.2;
+  if (v.isMotorcycle) return 0.45;
   return v.carScale || DEFAULT_SCALE;
 }
+
+const carCollisionLayouts = [];
+const carCollisionSupportYs = [];
 
 function resolveVehicleCollisions(dt) {
   const now = performance.now();
   const numCars = vehicles.length;
   if (numCars < 2) return;
+
+  carCollisionLayouts.length = numCars;
+  carCollisionSupportYs.length = numCars;
+  for (let i = 0; i < numCars; i++) {
+    const v = vehicles[i];
+    carCollisionLayouts[i] = v ? footprintLayout(v) : null;
+    if (v) carCollisionSupportYs[i] = v.y - bodySupportOffset(v) * 0.5;
+  }
 
   if (carCollisionCooldowns.size > 256) {
     for (const [key, stamp] of carCollisionCooldowns) {
@@ -1815,28 +1874,23 @@ function resolveVehicleCollisions(dt) {
   for (let iter = 0; iter < iterations; iter++) {
     for (let i = 0; i < numCars; i++) {
       const v1 = vehicles[i];
-      if (!v1) continue;
+      const l1 = carCollisionLayouts[i];
+      if (!v1 || !l1) continue;
       for (let j = i + 1; j < numCars; j++) {
         const v2 = vehicles[j];
-        if (!v2) continue;
-
-        const y1 = v1.y - bodySupportOffset(v1) * 0.5;
-        const y2 = v2.y - bodySupportOffset(v2) * 0.5;
-        if (Math.abs(y1 - y2) > 2.4) continue;
+        const l2 = carCollisionLayouts[j];
+        if (!v2 || !l2) continue;
 
         const dx = v2.x - v1.x;
         const dz = v2.z - v1.z;
-        const dist = Math.hypot(dx, dz);
-        const l1 = footprintLayout(v1);
-        const l2 = footprintLayout(v2);
         const reach = (l1.d * 1.4 + l1.r) + (l2.d * 1.4 + l2.r);
-        if (dist > reach || dist < 0.0001) continue;
+        if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue;
+        if (Math.abs(carCollisionSupportYs[i] - carCollisionSupportYs[j]) > 2.4) continue;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > reach * reach || distSq < 1e-8) continue;
 
-        if (Math.abs(dx) > (l1.r + l2.r + (l1.d + l2.d) * 1.4) ||
-            Math.abs(dz) > (l1.r + l2.r + (l1.d + l2.d) * 1.4)) continue;
-
-        const circles1 = getCarCircles(v1);
-        const circles2 = getCarCircles(v2);
+        const circles1 = getCarCircles(v1, l1);
+        const circles2 = getCarCircles(v2, l2);
         let maxOverlap = 0;
         let colNormalX = 0;
         let colNormalZ = 0;
@@ -2026,6 +2080,11 @@ function resolveWorldStrikes(v, fromX, fromZ, speedMag) {
   }
 }
 
+// Ramp-aware collision check for vehicles - uses larger stepUp (0.6)
+function vehicleCollidesHorizontally(nx, nz, footY, bodyH, radius) {
+  return collidesHorizontally(nx, nz, footY, bodyH, radius, 0.6);
+}
+
 function stepPassengerRiding(v, dt, elapsed) {
   const mine = localOccupant(v);
   const seat = mine ? mine.seat : 1;
@@ -2089,7 +2148,7 @@ export function stepVehicleDriving(dt, elapsed) {
 
   const water = updateVehicleWater(v, dt);
   const engineDead = water.floodLatch || v.destroyed || (v.fuel ?? v.maxFuel) <= 0;
-  const roofDown = roofDownFactor(v) > 0.35;
+  const roofDown = v.isMotorcycle ? 0 : roofDownFactor(v);
   const driveEnabled = !water.active && !roofDown && !v.destroyed;
 
   const animLock = Boolean(v.entryAnim);
@@ -2187,12 +2246,12 @@ export function stepVehicleDriving(dt, elapsed) {
     v.speed *= Math.max(0, 1 - (v.isBus ? 1.6 : v.isSupercar ? 2.1 : 3.2) * dt);
   }
 
-  const targetSteer = steerInput * (v.isBus ? 0.40 : v.isSupercar ? 0.54 : 0.46) * steerMul;
-  v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * (v.isBus ? 7.5 : 11));
-  const speedFactor = Math.min(1, Math.abs(v.speed) / (v.isBus ? 6.0 : 4.2));
+  const targetSteer = steerInput * (v.isBus ? 0.40 : v.isSupercar ? 0.54 : v.isMotorcycle ? 0.62 : 0.46) * steerMul;
+  v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * (v.isBus ? 7.5 : v.isMotorcycle ? 14 : 11));
+  const speedFactor = Math.min(1, Math.abs(v.speed) / (v.isBus ? 6.0 : v.isMotorcycle ? 5.0 : 4.2));
   const dirSign = v.speed >= 0 ? 1 : -1;
-  const driftYawMult = handbrake ? (v.isSupercar ? 1.55 : 1.32) : 1.0;
-  const yawRate = (water.active ? 0.35 : 1.0) * (v.isBus ? 1.55 : 2.45);
+  const driftYawMult = handbrake ? (v.isSupercar ? 1.55 : v.isMotorcycle ? 1.45 : 1.32) : 1.0;
+  const yawRate = (water.active ? 0.35 : 1.0) * (v.isBus ? 1.55 : v.isMotorcycle ? 3.10 : 2.45);
   v.yaw += (v.steerAngle * yawRate * speedFactor * dirSign * driftYawMult + (v.yawVel || 0)) * dt;
   v.yawVel = (v.yawVel || 0) * Math.max(0, 1 - 6.5 * dt);
 
@@ -2223,6 +2282,25 @@ export function stepVehicleDriving(dt, elapsed) {
   v.velX += (targetVx - v.velX) * Math.min(1, lateralGrip * gripMul * dt);
   v.velZ += (targetVz - v.velZ) * Math.min(1, lateralGrip * gripMul * dt);
 
+  // Motorcycle lean into turns (single-track vehicle dynamics)
+  if (v.isMotorcycle && !water.active) {
+    const leanTarget = v.steerAngle * Math.min(1, Math.abs(v.speed) / 12) * 0.55;
+    v.roll += (leanTarget - v.roll) * Math.min(1, dt * 8);
+    if (Math.abs(v.speed) < 1.5) {
+      v.roll *= Math.max(0, 1 - dt * 3);
+    }
+  }
+
+  // Motorcycle lean into turns (single-track vehicle dynamics)
+  if (v.isMotorcycle && !water.active) {
+    const leanTarget = v.steerAngle * Math.min(1, Math.abs(v.speed) / 12) * 0.55;
+    v.roll += (leanTarget - v.roll) * Math.min(1, dt * 8);
+    // Balance torque at low speed to prevent tipping when stopped
+    if (Math.abs(v.speed) < 1.5) {
+      v.roll *= Math.max(0, 1 - dt * 3);
+    }
+  }
+
   const slipSpeed = Math.hypot(v.velX - targetVx, v.velZ - targetVz);
   const isSkidding = !water.active && !roofDown && !v.destroyed && (
     (handbrake && Math.abs(v.speed) > 4.5)
@@ -2246,8 +2324,8 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
-  const nextX = v.x + v.velX * dt;
-  const nextZ = v.z + v.velZ * dt;
+  let nextX = v.x + v.velX * dt;
+  let nextZ = v.z + v.velZ * dt;
   const cfx = headX, cfz = headZ;
   const crx = sideX, crz = sideZ;
   const wheelZ = wheelHalfZ(v);
@@ -2260,6 +2338,23 @@ export function stepVehicleDriving(dt, elapsed) {
     probeReachY,
     0.42
   );
+
+  // Ramp-aware horizontal collision for vehicle body
+  const bodyH = v.isBus ? 2.8 : v.isSemiTruck ? 3.2 : v.isTrailer ? 3.5 : 1.8;
+  const bodyRadius = Math.max(wheelX, wheelZ) * 0.9;
+  if (vehicleCollidesHorizontally(nextX, nextZ, v.y, bodyH, bodyRadius)) {
+    // Try sliding along X
+    if (!vehicleCollidesHorizontally(nextX, v.z, v.y, bodyH, bodyRadius)) {
+      nextZ = v.z;
+    } else if (!vehicleCollidesHorizontally(v.x, nextZ, v.y, bodyH, bodyRadius)) {
+      nextX = v.x;
+    } else {
+      // Blocked - stop horizontal movement
+      v.velX = 0;
+      v.velZ = 0;
+      v.speed = 0;
+    }
+  }
 
   v.vy = v.vy || 0;
   v.pitch = v.pitch || 0;
@@ -2597,7 +2692,7 @@ export function stepVehicleDriving(dt, elapsed) {
     camera.position.copy(v.root.localToWorld(seatLocalPos(v, 0)));
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
-    v.steeringPivot.rotation.z = -v.steerAngle * 1.7;
+    if (!v.isMotorcycle) v.steeringPivot.rotation.z = -v.steerAngle * 1.7;
   } else {
     v.cameraLookIdle = (v.cameraLookIdle || 0) + dt;
     if (v.cameraLookIdle > 2) {
@@ -2697,6 +2792,7 @@ function buildVehicleProxy(v) {
     isSemiTruck: v.isSemiTruck,
     isTrailer: v.isTrailer,
     isSupercar: v.isSupercar,
+    isMotorcycle: v.isMotorcycle,
     carScale: v.carScale
   });
   proxy.traverse((o) => { if (o.isMesh) o.castShadow = false; });
@@ -2720,8 +2816,11 @@ function updateVehicleLod(v, activeHere) {
   const dy = v.y - camera.position.y;
   const dz = v.z - camera.position.z;
   const d2 = dx * dx + dy * dy + dz * dz;
+  const fullDetailDistance = Number.isFinite(v.lodFullDistance)
+    ? Math.max(0, v.lodFullDistance)
+    : VEHICLE_LOD_FULL_DISTANCE;
 
-  if (activeHere || d2 < VEHICLE_LOD_MID2) {
+  if (activeHere || d2 < fullDetailDistance * fullDetailDistance) {
     setVehicleFullVisible(v, true);
     if (v._lodProxy) v._lodProxy.visible = false;
     if (v._lodShadow !== true) setVehicleShadows(v, true);
@@ -2756,12 +2855,44 @@ export function suspFrame(dt, t) {
 
     stepVehicleFire(v, dt, t);
 
+    // Auto headlights at night
+    const lightsOn = isNightTime(t);
+    if (v.headlightL) v.headlightL.visible = lightsOn;
+    if (v.headlightR) v.headlightR.visible = lightsOn;
+
+    if (v.isMotorcycle) {
+      // Motorcycles use lean-based physics, not car suspension
+      v.root.position.set(v.x, v.y, v.z);
+      v.root.rotation.order = 'YXZ';
+      v.root.rotation.y = v.yaw;
+      v.root.rotation.x = v.pitch;
+      v.root.rotation.z = v.roll;
+      v.chassis.rotation.x = v.pitchSway || 0;
+      v.chassis.rotation.z = v.rollSway || 0;
+      if (v.wheelPivots[0]) v.wheelPivots[0].rotation.y = v.steerAngle;
+      if (v.wheelPivots[1]) v.wheelPivots[1].rotation.y = v.steerAngle;
+      const wheelRot = (v.speed * dt) / v.wheelRadius;
+      v.wheelSpinners.forEach((ws) => { ws.rotation.x += wheelRot; });
+      continue;
+    }
+    if (v.isMotorcycle) {
+      v.root.position.set(v.x, v.y, v.z);
+      v.root.rotation.order = 'YXZ';
+      v.root.rotation.y = v.yaw;
+      v.root.rotation.x = v.pitch;
+      v.root.rotation.z = v.roll;
+      v.chassis.rotation.x = v.pitchSway || 0;
+      v.chassis.rotation.z = v.rollSway || 0;
+      const wheelRot = (v.speed * dt) / v.wheelRadius;
+      v.wheelSpinners.forEach((ws) => { ws.rotation.x += wheelRot; });
+      continue;
+    }
     const S = v.sus || (v.sus = { hy: 0, hv: 0, p: 0, pv: 0, r: 0, rv: 0, pa: 0, ps: v.speed || 0, lat: 0 });
     const driven = gameState.inCar && gameState.activeCarIndex === vi && !gameState.isPassenger;
     const owner = hooks.mpCarOwner ? hooks.mpCarOwner(vi) : null;
     const remoteDriven = !!owner && owner !== (hooks.mpLocalId ? hooks.mpLocalId() : 'local');
 
-    if (v.doorLeftPivot && v.doorRightPivot) {
+    if (!v.isMotorcycle && v.doorLeftPivot && v.doorRightPivot) {
       if (v.doorAutoCloseTimer > 0) {
         v.doorAutoCloseTimer -= dt;
         if (v.doorAutoCloseTimer <= 0 && !v.destroyed) {

@@ -27,17 +27,18 @@ export function installDetailCull(renderer) {
 
   const origIntersects = THREE.Frustum.prototype.intersectsObject;
   THREE.Frustum.prototype.intersectsObject = function patchedIntersectsObject(object) {
-    if (!origIntersects.call(this, object)) return false;
-    if (!state.enabled || state.suspended > 0) return true;
-    if (object.isInstancedMesh || object.isSkinnedMesh || object.isBatchedMesh) return true;
+    if (!state.enabled || state.suspended > 0 || object.isInstancedMesh || object.isSkinnedMesh || object.isBatchedMesh) {
+      return origIntersects.call(this, object);
+    }
     const g = object.geometry;
-    const bs = g && g.boundingSphere;           
-    if (!bs || bs.radius <= 0) return true;
-    if (object.userData && object.userData.noDetailCull) return true;
+    const bs = g && g.boundingSphere;
+    if (!bs || bs.radius <= 0 || (object.userData && object.userData.noDetailCull)) {
+      return origIntersects.call(this, object);
+    }
 
-    // Measure to the bounding-sphere CENTRE, not the object origin: meshes with baked
-    // world-space geometry (roads, rivers, merged props) have origins far from their
-    // geometry and could be culled while the camera is right next to them.
+    // Reject out-of-range meshes before the more expensive frustum-plane test.
+    // Measure to the bounding-sphere centre: baked world-space geometry can have an
+    // object origin far from its geometry.
     const c = bs.center;
     let wx, wy, wz;
     if (c.x === 0 && c.y === 0 && c.z === 0) {
@@ -55,7 +56,7 @@ export function installDetailCull(renderer) {
       if (d2 > lim * lim) return false;
     }
     const k = state.inShadow ? state.kShadow : state.kMain;
-    return r * r > k * k * d2;
+    return r * r > k * k * d2 && origIntersects.call(this, object);
   };
 
   const sm = renderer && renderer.shadowMap;

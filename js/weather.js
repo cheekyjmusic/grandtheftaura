@@ -113,7 +113,7 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
   if (mat.userData?._wetnessHooked) return mat;
 
   const prof = getWetnessProfile(surfaceType, opts);
-  const bucketKey = `${prof.darken.toFixed(2)}_${prof.wetRough.toFixed(2)}_${prof.puddleScale.toFixed(2)}`;
+  const bucketKey = `${prof.darken.toFixed(1)}_${prof.wetRough.toFixed(1)}_${prof.puddleScale.toFixed(1)}`;
   const prevCompile = mat.onBeforeCompile;
   const prevCacheKey = typeof mat.customProgramCacheKey === 'function'
     ? mat.customProgramCacheKey.bind(mat)
@@ -216,11 +216,11 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
           roughnessFactor = mix(roughnessFactor, 0.04, wetPuddle);
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (wetPuddle > 0.01) {
+        if (wetPuddle > 0.03 && uRainIntensity > 0.03) {
           vec2 rippleGrad = vec2(0.0);
           float camDistW = length(cameraPosition - vWetWorldPos);
-          if (uRainIntensity > 0.02 && camDistW < 42.0) {
-            float rFade = smoothstep(42.0, 8.0, camDistW) * uRainIntensity;
+          if (camDistW < 26.0) {
+            float rFade = smoothstep(26.0, 8.0, camDistW) * uRainIntensity;
             rippleGrad = wetRainRipples(vWetWorldPos.xz, uWetTime) * (0.14 * rFade);
           }
           vec3 viewRippleNorm = normalize((viewMatrix * vec4(rippleGrad.x, 1.0, rippleGrad.y, 0.0)).xyz);
@@ -355,6 +355,7 @@ export function initWeather() {
     fog: false,
     uniforms: {
       uTime: weatherUniforms.uTime,
+      uCloudOffset: { value: new THREE.Vector2() },
       uCloudCover: weatherUniforms.uCloudCover,
       uRainIntensity: weatherUniforms.uRainIntensity,
       uSunDir: weatherUniforms.uSunDir,
@@ -363,6 +364,9 @@ export function initWeather() {
     },
     vertexShader: `
       attribute float aPuffH;
+      attribute float aSpeedMul;
+      uniform vec2 uCloudOffset;
+      uniform float uRainIntensity; // was only declared in the fragment stage -> vertex compile error
       varying vec3 vNormalW;
       varying vec3 vWorldPos;
       varying float vPuffH;
@@ -374,6 +378,18 @@ export function initWeather() {
           wp = instanceMatrix * wp;
           nMat = mat3(instanceMatrix);
         #endif
+        // GPU drift: advance by wind * speed mul, wrap around cloud span
+        wp.xz += uCloudOffset * aSpeedMul;
+        // NB: 'half' is a reserved word in GLSL ES 3.00 (WebGL2) - using it as an identifier makes this
+        // whole program fail to compile, so the cumulus clouds never drew and three.js re-bound an
+        // invalid program every frame.
+        float wrapHalf = 780.0 * 0.5;
+        if (wp.x > wrapHalf) wp.x -= 780.0;
+        else if (wp.x < -wrapHalf) wp.x += 780.0;
+        if (wp.z > wrapHalf) wp.z -= 780.0;
+        else if (wp.z < -wrapHalf) wp.z += 780.0;
+        // Scale height by rain cover
+        wp.y *= (0.85 + uRainIntensity * 0.35);
         vec4 worldPos = modelMatrix * wp;
         vWorldPos = worldPos.xyz;
         vNormalW = normalize(mat3(modelMatrix) * (nMat * normal));
@@ -461,6 +477,13 @@ export function initWeather() {
     cumulusMesh.setMatrixAt(i, _dummy.matrix);
   }
   cumulusMesh.instanceMatrix.needsUpdate = true;
+
+  // Per-instance speed multiplier for GPU drift
+  const aSpeedMuls = new Float32Array(CUMULUS_COUNT);
+  for (let i = 0; i < CUMULUS_COUNT; i++) {
+    aSpeedMuls[i] = weather.cumulusSeeds[i].speedMul;
+  }
+  cumulusGeo.setAttribute('aSpeedMul', new THREE.BufferAttribute(aSpeedMuls, 1));
 
   if (legacyClouds && legacyClouds.isInstancedMesh) {
     skyGroup.remove(legacyClouds);
@@ -565,7 +588,7 @@ export function initWeather() {
     `
   });
 
-  const canopyMesh = new THREE.Mesh(new THREE.SphereGeometry(348, 28, 16), canopyMat);
+  const canopyMesh = new THREE.Mesh(new THREE.SphereGeometry(348, 24, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), canopyMat);
   canopyMesh.renderOrder = -1;
   canopyMesh.userData.noDetailCull = true;
   skyGroup.add(canopyMesh);
@@ -603,7 +626,7 @@ export function initWeather() {
       varying float vUvY;
       void main() {
         vUvY = uv.y;
-        float active = step(aSeed, uRainIntensity);
+        float rainActive = step(aSeed, uRainIntensity); // ('active' is reserved in GLSL ES 3.00)
         vec3 boxSize = vec3(38.0, 24.0, 38.0);
         float fallSpeed = 24.0 + aSeed * 10.0;
         vec3 windVel = vec3(uWindDir.x * 4.5, -fallSpeed, uWindDir.y * 4.5);
@@ -620,7 +643,7 @@ export function initWeather() {
 
         vec3 wp = worldCenter + localPos;
         float distFade = 1.0 - smoothstep(11.0, 19.0, length(wrapped.xz));
-        vAlpha = active * distFade * (0.22 + uRainIntensity * 0.32);
+        vAlpha = rainActive * distFade * (0.22 + uRainIntensity * 0.32);
 
         gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }
@@ -684,6 +707,7 @@ export function initWeather() {
   weather.rainMat = rainMat;
   weather.splashMesh = splashMesh;
   weather.splashMat = splashMat;
+  weather.splashBufferCleared = false;
 }
 
 function advanceAutoWeather(dt) {
@@ -801,28 +825,19 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
       .normalize();
   }
 
-  // Drift 3D cumulus cloud clusters linearly with wind and wrap around skyGroup origin
+  // Advance GPU cloud offset uniform; vertex shader wraps per-instance positions
+  if (weather.cumulusMat) {
+    const wx = weatherUniforms.uWindDir.value.x * weather.windSpeed * dt;
+    const wz = weatherUniforms.uWindDir.value.y * weather.windSpeed * dt;
+    weather.cumulusMat.uniforms.uCloudOffset.value.x += wx;
+    weather.cumulusMat.uniforms.uCloudOffset.value.y += wz;
+  }
+
+  // The cumulus puffs are ~17k transparent triangles of sky overdraw. They were silently broken (shader
+  // compile error) and are now live, so keep them off the low tier where fill-rate is scarcest.
   if (weather.cumulusMesh) {
-    const wx = weatherUniforms.uWindDir.value.x * weather.windSpeed;
-    const wz = weatherUniforms.uWindDir.value.y * weather.windSpeed;
-    const coverScale = 0.72 + weatherUniforms.uCloudCover.value * 0.68;
-
-    for (let i = 0; i < CUMULUS_COUNT; i++) {
-      const s = weather.cumulusSeeds[i];
-      s.x += wx * s.speedMul * dt;
-      s.z += wz * s.speedMul * dt;
-      if (s.x > CUMULUS_HALF) s.x -= CUMULUS_SPAN;
-      else if (s.x < -CUMULUS_HALF) s.x += CUMULUS_SPAN;
-      if (s.z > CUMULUS_HALF) s.z -= CUMULUS_SPAN;
-      else if (s.z < -CUMULUS_HALF) s.z += CUMULUS_SPAN;
-
-      _dummy.position.set(s.x, s.y, s.z);
-      _dummy.rotation.set(0, s.rotY, 0);
-      _dummy.scale.set(s.sx * coverScale, s.sy * (0.85 + rain * 0.35), s.sz * coverScale);
-      _dummy.updateMatrix();
-      weather.cumulusMesh.setMatrixAt(i, _dummy.matrix);
-    }
-    weather.cumulusMesh.instanceMatrix.needsUpdate = true;
+    const showCumulus = gameState.settings?.graphics !== 'low';
+    if (weather.cumulusMesh.visible !== showCumulus) weather.cumulusMesh.visible = showCumulus;
   }
 
   // Toggle rain particles & animate ground splashes
@@ -836,15 +851,17 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     if (activeSplashes > 0) {
       const px = camera.position.x;
       const pz = camera.position.z;
-      const maxCheckY = (player?.y ?? camera.position.y) + 12;
+      const m = weather.splashMesh.instanceMatrix.array;
 
       for (let i = 0; i < weather.splashes.length; i++) {
         const sp = weather.splashes[i];
+        const base = i * 16;
         if (i >= activeSplashes) {
-          _dummy.position.set(0, -999, 0);
-          _dummy.scale.setScalar(0.001);
-          _dummy.updateMatrix();
-          weather.splashMesh.setMatrixAt(i, _dummy.matrix);
+          m[base + 12] = 0;
+          m[base + 13] = -999;
+          m[base + 14] = 0;
+          m[base + 0] = 0.001; m[base + 5] = 0.001; m[base + 10] = 0.001;
+          m[base + 15] = 1;
           continue;
         }
 
@@ -859,13 +876,26 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
         }
 
         const scale = 0.35 + sp.age * 1.45;
-        _dummy.position.set(sp.x, sp.y, sp.z);
-        _dummy.rotation.set(0, 0, 0);
-        _dummy.scale.setScalar(scale);
-        _dummy.updateMatrix();
-        weather.splashMesh.setMatrixAt(i, _dummy.matrix);
+        m[base + 12] = sp.x;
+        m[base + 13] = sp.y;
+        m[base + 14] = sp.z;
+        m[base + 0] = scale; m[base + 5] = scale; m[base + 10] = scale;
+        m[base + 15] = 1;
       }
       weather.splashMesh.instanceMatrix.needsUpdate = true;
+      weather.splashBufferCleared = false;
+    } else if (!weather.splashBufferCleared) {
+      const m = weather.splashMesh.instanceMatrix.array;
+      for (let i = 0; i < weather.splashes.length; i++) {
+        const base = i * 16;
+        m[base + 12] = 0;
+        m[base + 13] = -999;
+        m[base + 14] = 0;
+        m[base + 0] = 0.001; m[base + 5] = 0.001; m[base + 10] = 0.001;
+        m[base + 15] = 1;
+      }
+      weather.splashMesh.instanceMatrix.needsUpdate = true;
+      weather.splashBufferCleared = true;
     }
   }
 

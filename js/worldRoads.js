@@ -592,28 +592,6 @@ export function buildFreeway(row) {
   return { object: g, boxes };
 }
 
-export function buildBridgeDeck(row) {
-  const [x, z] = row.at;
-  const w = row.w, d = row.d, y = num(row.y, 0.29);
-  const mat = row.mat === 'stone' ? stoneMat(4, 2) : woodMat(4, 2, row.color ?? 0x78350f);
-  const parent = P(row);
-  const g = new THREE.Group();
-  g.userData.studioName = row.name || 'Bridge deck';
-  parent.add(g);
-  makeBox(g, w, 0.22, d, x, y - 0.11, z, mat, { cast: true, recv: true });
-  const boxes = [addSolidBox(x - w / 2, x + w / 2, y - 0.22, y, z - d / 2, z + d / 2, row.tag || 'footbridge', true)];
-  const rail = num(row.rails, 0);
-  if (rail > 0) {
-    for (const s of [-1, 1]) {
-      makeBox(g, w, rail, 0.24, x, y + rail / 2, z + s * (d / 2 - 0.12), mat, { cast: true, recv: true });
-      boxes.push(addSolidBox(x - w / 2, x + w / 2, y, y + rail, z + s * (d / 2 - 0.12) - 0.12, z + s * (d / 2 - 0.12) + 0.12, 'bridge_rail', true));
-    }
-  }
-  addKeepout(x, z, Math.max(w, d) / 2 + 2, 'bridge');
-  mapRect(x, z, w, d, row.mat === 'stone' ? '#9aa0a6' : '#78350f', '#fcd34d');
-  return { object: g, boxes };
-}
-
 export function buildDriveableRamp(row) {
   const [x0, x1, z0, z1] = row.bounds;
   const axis = row.axis || 'z', dir = row.dir ?? 1;
@@ -642,6 +620,51 @@ export function buildDriveableRamp(row) {
   }
   addKeepout(cx, cz, Math.max(x1 - x0, z1 - z0) / 2 + 1.5, 'ramp');
   return { object, ramp: ref, anchors: { top: [cx, Math.max(startY, endY), cz] } };
+}
+
+// Bridge deck collider with ramp metadata for sloped bridge sections
+export function buildBridgeDeck(row) {
+  const [x, z] = row.at;
+  const w = row.w, d = row.d, y = num(row.y, 0.29);
+  const mat = row.mat === 'stone' ? stoneMat(4, 2) : woodMat(4, 2, row.color ?? 0x78350f);
+  const parent = P(row);
+  const g = new THREE.Group();
+  g.userData.studioName = row.name || 'Bridge deck';
+  parent.add(g);
+  makeBox(g, w, 0.22, d, x, y - 0.11, z, mat, { cast: true, recv: true });
+  
+  // Determine if this bridge deck is sloped (has startY/endY different from y)
+  const isSloped = row.startY !== undefined && row.endY !== undefined && Math.abs(row.endY - row.startY) > 0.01;
+  const axis = row.axis || 'z';
+  const dir = row.dir ?? 1;
+  
+  let boxes;
+  if (isSloped) {
+    // Sloped bridge deck - use ramp metadata for precise collision
+    const startY = resolveY(row.startY, x, z, y);
+    const endY = resolveY(row.endY, x, z, y);
+    const rampMeta = {
+      x0: x - w / 2, x1: x + w / 2,
+      z0: z - d / 2, z1: z + d / 2,
+      y0: startY, y1: endY,
+      axis: axis
+    };
+    boxes = [addSolidBoxWithRamp(x - w / 2, x + w / 2, startY - 0.22, startY, z - d / 2, z + d / 2, row.tag || 'footbridge', true, rampMeta)];
+  } else {
+    // Flat bridge deck - regular AABB collider
+    boxes = [addSolidBox(x - w / 2, x + w / 2, y - 0.22, y, z - d / 2, z + d / 2, row.tag || 'footbridge', true)];
+  }
+  
+  const rail = num(row.rails, 0);
+  if (rail > 0) {
+    for (const s of [-1, 1]) {
+      makeBox(g, w, rail, 0.24, x, y + rail / 2, z + s * (d / 2 - 0.12), mat, { cast: true, recv: true });
+      boxes.push(addSolidBox(x - w / 2, x + w / 2, y, y + rail, z + s * (d / 2 - 0.12) - 0.12, z + s * (d / 2 - 0.12) + 0.12, 'bridge_rail', true));
+    }
+  }
+  addKeepout(x, z, Math.max(w, d) / 2 + 2, 'bridge');
+  mapRect(x, z, w, d, row.mat === 'stone' ? '#9aa0a6' : '#78350f', '#fcd34d');
+  return { object: g, boxes };
 }
 
 export function buildPulloutRow(row) {

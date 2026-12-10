@@ -1673,6 +1673,32 @@ export function removeRamp(ref) {
   if (i !== -1) driveableRamps.splice(i, 1);
 }
 
+// Add a solid box with optional ramp metadata for sloped surfaces
+export function addSolidBoxWithRamp(x0, x1, y0, y1, z0, z1, tag, climbable, rampMeta = null) {
+  const box = addSolidBox(x0, x1, y0, y1, z0, z1, tag, climbable);
+  if (rampMeta) {
+    box.ramp = true;
+    box.x0 = rampMeta.x0; box.x1 = rampMeta.x1;
+    box.z0 = rampMeta.z0; box.z1 = rampMeta.z1;
+    box.y0 = rampMeta.y0; box.y1 = rampMeta.y1;
+    box.axis = rampMeta.axis;
+    box.heightAt = (x, z) => {
+      const t = rampMeta.axis === 'z'
+        ? Math.max(0, Math.min(1, (z - rampMeta.z0) / (rampMeta.z1 - rampMeta.z0)))
+        : Math.max(0, Math.min(1, (x - rampMeta.x0) / (rampMeta.x1 - rampMeta.x0)));
+      return rampMeta.y0 + (rampMeta.y1 - rampMeta.y0) * t;
+    };
+    // Register as a driveable ramp so computeSupportFloor picks it up with slope metadata
+    addDriveableRamp({
+      minX: rampMeta.x0, maxX: rampMeta.x1,
+      minZ: rampMeta.z0, maxZ: rampMeta.z1,
+      startY: rampMeta.y0, endY: rampMeta.y1,
+      axis: rampMeta.axis, dir: 1
+    });
+  }
+  return box;
+}
+
 // =============================================================================
 // SECTION 14 — DISPOSAL
 // =============================================================================

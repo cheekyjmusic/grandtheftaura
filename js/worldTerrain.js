@@ -45,6 +45,7 @@ function tileKey(tx, tz) {
 function tileCellsAt(tx, tz) {
   const cx = tx * TILE_SIZE + TILE_SIZE * 0.5;
   const cz = tz * TILE_SIZE + TILE_SIZE * 0.5;
+  if (cx > 100 && cx < 300 && cz > -585 && cz < 108) return TILE_STEEP_CELLS;
   if (cx > -196 && cx < 248 && cz > -172 && cz < 108) return TILE_FLAT_CELLS;
   const steep = (cx < -196 && cx > -600 && cz > -502 && cz < 172) ||
                 cz <= -172 ||

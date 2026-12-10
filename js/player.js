@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
-import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, renderer, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
+import { AT, SUN_OFFSET, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, renderer, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
 import { LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, updateProjectileWieners } from './items.js';
@@ -506,17 +506,20 @@ export function findMantleTarget() {
   const landZ = player.z + fwdZ * 1.48;
   const landMinX = landX - 0.3, landMaxX = landX + 0.3;
   const landMinZ = landZ - 0.3, landMaxZ = landZ + 0.3;
+  const query = hooks.queryWorldBoxes;
   let bestTop = null;
-  for (let i = 0; i < worldBoxes.length; i++) {
-    const b = worldBoxes[i];
+  const probeCands = query ? query(probeX, probeZ, 1.0) : worldBoxes;
+  for (let i = 0; i < probeCands.length; i++) {
+    const b = probeCands[i];
     if (!b.climbable) continue;
     if (probeX < b.minX - 0.35 || probeX > b.maxX + 0.35 || probeZ < b.minZ - 0.35 || probeZ > b.maxZ + 0.35) continue;
     const rise = b.maxY - player.y;
     if (rise >= 0.45 && rise <= 2.38 && (bestTop === null || b.maxY > bestTop)) {
       let blockedAbove = false;
-      for (let j = 0; j < worldBoxes.length; j++) {
-        if (i === j) continue;
-        const ob = worldBoxes[j];
+      const landCands = query ? query(landX, landZ, 0.5) : worldBoxes;
+      for (let j = 0; j < landCands.length; j++) {
+        const ob = landCands[j];
+        if (ob === b) continue;
         if (landMaxX > ob.minX && landMinX < ob.maxX && landMaxZ > ob.minZ && landMinZ < ob.maxZ) {
           if (ob.maxY > b.maxY + 0.1 && ob.minY < b.maxY + 1.55) {
             blockedAbove = true;
@@ -1009,6 +1012,10 @@ function stepParticles(dt) {
 }
 
 const _predPosOut = { x: 0, z: 0 };
+let meteorReticleSurfaceTimer = 0;
+let meteorReticleSurfaceX = NaN;
+let meteorReticleSurfaceZ = NaN;
+let meteorReticleSurfaceY = 0;
 
 // --- Camera solid/terrain clearance -----------------------------------------
 // After the camera is placed each frame, make sure it never sits inside opaque
@@ -1106,9 +1113,17 @@ export function stepSimulation(dt, elapsed) {
     );
     const predX = predictedPosition.x;
     const predZ = predictedPosition.z;
-    const predSurfaceY = computeSupportFloor(predX, predZ, 90, 0.5);
+    meteorReticleSurfaceTimer -= dt;
+    const targetDx = predX - meteorReticleSurfaceX;
+    const targetDz = predZ - meteorReticleSurfaceZ;
+    if (meteorReticleSurfaceTimer <= 0 || targetDx * targetDx + targetDz * targetDz > 4) {
+      meteorReticleSurfaceY = computeSupportFloor(predX, predZ, 90, 0.5);
+      meteorReticleSurfaceX = predX;
+      meteorReticleSurfaceZ = predZ;
+      meteorReticleSurfaceTimer = 0.1;
+    }
     meteorReticle.visible = true;
-    meteorReticle.position.set(predX, predSurfaceY + 0.08, predZ);
+    meteorReticle.position.set(predX, meteorReticleSurfaceY + 0.08, predZ);
     meteorReticle.rotation.y += dt * 2.5;
     const pulseScale = 1 + Math.sin(elapsed * 10) * 0.12;
     if (meteorReticle.children[0]) meteorReticle.children[0].scale.setScalar(pulseScale);
@@ -1136,8 +1151,6 @@ export function stepSimulation(dt, elapsed) {
       meteorFlamePlanes[i].rotation.y += dt * (2.2 + i * 1.7);
     }
     flameMat.opacity = 0.82 + Math.sin(elapsed * 23) * 0.14;
-    spawnParticles(player.x, player.y + 1.1, player.z, 0xf97316, 3, 4.5);
-    spawnParticles(player.x, player.y + 1.4, player.z, 0xfacc15, 2, 3.2);
     const diveFov = fastDive ? 92 : 78;
     if (Math.abs(camera.fov - diveFov) > 0.2) {
       camera.fov += (diveFov - camera.fov) * Math.min(1, dt * 8);
@@ -1470,6 +1483,15 @@ export function stepSimulation(dt, elapsed) {
         player.vy = 0;
       } else {
         player.pvz = 0;
+      }
+      // Snap to terrain height when grounded so player.y follows hills/dunes
+      // without lagging behind and causing false wall blocks next frame.
+      if (player.grounded) {
+        const groundY = terrainH(player.x, player.z);
+        if (groundY > -90 && player.y < groundY) {
+          player.y = groundY;
+          player.vy = 0;
+        }
       }
       if (wbHere && swimState.wading) {
         const driftX = wbHere.currentX * dt * 0.2;
@@ -1869,7 +1891,7 @@ export function stepSimulation(dt, elapsed) {
       const pivotY = legBreak.active
         ? player.y + 0.55 + (1 - lbPose.k) * 0.9
         : swimState.active ? player.y + 0.90 : player.y + (player.crouching ? 1.15 : 1.56);
-      const camDist = 3.65;
+      const camDist = 6.5;  // Increased from 3.65 for proper 3rd person view
       const sinYaw = Math.sin(player.yaw);
       const cosYaw = Math.cos(player.yaw);
       const sinPitch = Math.sin(player.pitch);
@@ -1878,12 +1900,20 @@ export function stepSimulation(dt, elapsed) {
       const idealY = pivotY - camSign * sinPitch * camDist + 0.35;
       const idealZ = player.z + camSign * cosYaw * cosPitch * camDist;
       let safeDist = camDist;
-      for (let s = 0.25; s <= 1.0; s += 0.25) {
+      // Check camera path for collisions with solids and terrain
+      for (let s = 0.1; s <= 1.0; s += 0.1) {
         const tx = player.x + (idealX - player.x) * s;
         const tz = player.z + (idealZ - player.z) * s;
         const ty = pivotY + (idealY - pivotY) * s;
+        // Check both solid collision and terrain
         if (collidesHorizontally(tx, tz, ty - 0.3, 0.5, 0.25)) {
-          safeDist = Math.max(0.75, camDist * (s - 0.22));
+          safeDist = Math.max(1.0, camDist * (s - 0.08));
+          break;
+        }
+        // Also check terrain height at camera position
+        const th = terrainH(tx, tz);
+        if (th > -90 && ty < th + 0.5) {
+          safeDist = Math.max(1.0, camDist * (s - 0.08));
           break;
         }
       }
@@ -1905,9 +1935,14 @@ export function stepSimulation(dt, elapsed) {
         const dx = player.x - camX;
         const dz = player.z - camZ;
         const distToPlayer = Math.hypot(dx, dz);
-        if (distToPlayer <= 0.6 || !collidesHorizontally(camX, camZ, camY - 0.3, 0.6, 0.3)) break;
+        if (distToPlayer <= 1.0 || !collidesHorizontally(camX, camZ, camY - 0.3, 0.6, 0.3)) break;
         camX += (dx / distToPlayer) * 0.25;
         camZ += (dz / distToPlayer) * 0.25;
+      }
+      // Also ensure camera doesn't go below terrain
+      if (!swimState.active) {
+        const th = terrainH(camX, camZ);
+        if (th > -90 && camY < th + 0.5) camY = th + 0.5;
       }
       if (swimState.active) {
         const bed = getWaterBedAt(camX, camZ);
@@ -1935,6 +1970,13 @@ export function stepSimulation(dt, elapsed) {
         : legBreak.active
         ? Math.sin(elapsed * 2.2) * 0.03 + lbPose.k * 0.14
         : 0;
+    }
+    // Ensure camera never clips through terrain in first person either
+    if (!swimState.active && !gameState.inCar) {
+      const th = terrainH(camera.position.x, camera.position.z);
+      if (th > -90 && camera.position.y < th + 0.3) {
+        camera.position.y = th + 0.3;
+      }
     }
   }
   for (let i = worldPickups.length - 1; i >= 0; i--) {
@@ -1986,22 +2028,21 @@ export function stepSimulation(dt, elapsed) {
   const sqz = Math.round(player.z / SH_CELL) * SH_CELL;
   const sqy = Math.round(sunY / SH_CELL) * SH_CELL;
   const sh = aura._shadowAt || (aura._shadowAt = { x: NaN, y: NaN, z: NaN });
-  const now = performance.now();
   const cellChanged = sh.x !== sqx || sh.z !== sqz || sh.y !== sqy;
-  const shadowStale = now - (aura._shadowT || 0) > (gameState.inCar ? 350 : 450);
-  if (cellChanged || shadowStale) {
-    if (cellChanged) {
-      sunLight.position.set(sqx + 78, sqy + 130, sqz + 52);
-      sunLight.target.position.set(sqx, sqy, sqz);
-      sunLight.target.updateMatrixWorld();
-      sh.x = sqx; sh.y = sqy; sh.z = sqz;
-    }
+  if (cellChanged) {
+    sunLight.target.position.set(sqx, sqy, sqz);
+    sunLight.target.updateMatrixWorld();
+    sh.x = sqx; sh.y = sqy; sh.z = sqz;
     // Underground the sun is forced to intensity 0, so re-rendering the shadow map is wasted GPU
     // work (and extra depth-shader compiles). It resumes within ~450ms of surfacing.
     if (!under()) renderer.shadowMap.needsUpdate = true;
-    aura._shadowT = now;
   }
-  enforceCameraClearance();
+  // Keep the light on the day/night arc (SUN_OFFSET is driven by timeCycle). This used to be a
+  // hard-coded (78,130,52) applied only on cell change, which froze light + shadow direction while
+  // timeCycle kept invalidating the shadow map for a light that never moved. Setting a position is
+  // free; the expensive shadow re-render is still gated by the cell change / timeCycle invalidation.
+  if (sh.x === sh.x) sunLight.position.set(sh.x + SUN_OFFSET.x, sh.y + SUN_OFFSET.y, sh.z + SUN_OFFSET.z);
+  if (!gameState.thirdPerson) enforceCameraClearance();
   updateZoneAndPrompts();
   hooks.updateHUD();
 }
@@ -2009,10 +2050,11 @@ export function stepSimulation(dt, elapsed) {
 export function enhancePerFrame(dt, elapsed) {
   for (let i = 0; i < npcs.length; i++) {
     const n = npcs[i];
-    if (n.mesh && n.mesh.userData.face) {
-      const bl = n.asleep || ((elapsed * 0.8 + n.id * 1.37) % 3.6) < 0.13;
-      setFaceMood(n.mesh.userData.face, n.asleep ? 'neutral' : n.hostile ? 'angry' : n.fleeTimer > 0 ? 'scared' : (n.age === 'child' ? 'happy' : 'neutral'), bl);
-    }
+    if (!n.spawned || !n.mesh || !n.mesh.visible || !n.mesh.userData?.face) continue;
+    const dx = n.x - camera.position.x, dz = n.z - camera.position.z;
+    if (dx * dx + dz * dz > 32 * 32) continue;
+    const bl = n.asleep || ((elapsed * 0.8 + n.id * 1.37) % 3.6) < 0.13;
+    setFaceMood(n.mesh.userData.face, n.asleep ? 'neutral' : n.hostile ? 'angry' : n.fleeTimer > 0 ? 'scared' : (n.age === 'child' ? 'happy' : 'neutral'), bl);
   }
   // 10 Hz cadence for the pickpocket scan and flashlight-beam refresh: these do
   // not need per-frame precision, and running them every frame wasted CPU/GPU.
@@ -2115,18 +2157,14 @@ export function auraFrame(dt, t) {
     uLight.intensity = u ? uLight.userData.baseIntensity : 0;
     if (!u) {
       const hiExit = gameState.settings.graphics === 'high';
-      sunLight.intensity = hiExit ? 1.65 : 1.45;
-      hemiLight.intensity = hiExit ? 0.62 : 0.55;
+      sunLight.intensity = Math.max(0.25, hiExit ? 1.65 : 1.45);
+      hemiLight.intensity = Math.max(0.2, hiExit ? 0.62 : 0.55);
     }
   }
   if (u) {
     if (scene.fog) { scene.fog.color.set(0x0a100d); if ('density' in scene.fog) scene.fog.density = 0.016; }
     sunLight.intensity = 0; hemiLight.intensity = 0.22; uLight.position.set(player.x, player.y + 2.2, player.z);
   } else {
-    // Above ground: never let a stray zero/light-loss black out the world. The
-    // day/night cycle owns the actual intensity — we only enforce a safe floor.
-    sunLight.intensity = Math.max(0.25, sunLight.intensity);
-    hemiLight.intensity = Math.max(0.2, hemiLight.intensity);
     if (player.z < -175 && scene.fog) {
       scene.fog.color.lerp(hazeC, 0.02);
     }
