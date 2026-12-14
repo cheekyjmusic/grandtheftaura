@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import PLAN from './worldPlan.js';
 import { addWorldBox, enterableZones, hooks, mapShapes, npcs, player } from './state.js';
 import { worldRoot } from './engine.js';
 import { buildNpcMeshRaw } from './npcs.js';
@@ -508,9 +509,10 @@ export function decorateGuatemalanNpc(npc, mesh) {
 
 export function renderGuatemalanMap(ctx, canvas, centered) {
   if (!festival.built) return;
-  const scale = centered ? 0.65 : 0.38;
-  const refX = centered ? player.x : -29;
-  const refZ = centered ? player.z : -190;
+  const fm = centered ? null : PLAN.fullMapTransform(canvas.width, canvas.height);
+  const scale = centered ? 0.65 : fm.scale;
+  const refX = centered ? player.x : fm.refX;
+  const refZ = centered ? player.z : fm.refZ;
   const x = (wx) => canvas.width / 2 + (wx - refX) * scale;
   const y = (wz) => canvas.height / 2 + (wz - refZ) * scale;
   ctx.fillStyle = '#facc15';

@@ -334,6 +334,7 @@ export function mpResetConnectionState() {
   multiplayer.remotePlayers.clear();
   clearRemoteRender();
   worldStreamState.clear();
+  hitCooldown.clear();
   hooks.mpJetApplyRemote?.(null);
   syncLobbyRoomCodeUI();
   updateHud();
@@ -539,7 +540,11 @@ function disposeProxyCar(remote) {
   }
   if (remote.hiddenCarIdx !== undefined && remote.hiddenCarIdx >= 0) {
     const v = vehicles[remote.hiddenCarIdx];
-    if (v?.root) v.root.visible = true;
+    if (v?.root) {
+      v.root.position.set(v.x, v.y, v.z);
+      v.root.rotation.y = v.yaw;
+      v.root.visible = true;
+    }
     remote.hiddenCarIdx = -1;
   }
 }
@@ -785,13 +790,17 @@ export function updateRemotePlayers(dt) {
         if (vehicles[remote.hiddenCarIdx]?.root) vehicles[remote.hiddenCarIdx].root.visible = true;
         remote.hiddenCarIdx = -1;
       }
-      // Keep shared world vehicle coordinates aligned without z-fighting
+      // Keep shared world vehicle coordinates and mesh aligned without z-fighting
       if (remote.carIdx >= 0 && vehicles[remote.carIdx]) {
         const wv = vehicles[remote.carIdx];
         wv.x = cx; wv.y = cy; wv.z = cz; wv.yaw = cyaw;
-        if (wv.root && wv.root.visible) {
-          wv.root.visible = false;
-          remote.hiddenCarIdx = remote.carIdx;
+        if (wv.root) {
+          wv.root.position.set(cx, cy, cz);
+          wv.root.rotation.y = cyaw;
+          if (wv.root.visible) {
+            wv.root.visible = false;
+            remote.hiddenCarIdx = remote.carIdx;
+          }
         }
       }
 
@@ -1374,8 +1383,9 @@ function applyWorldEvent(ev) {
       if (!worldPickups.some(p => p.netId === ev.netId)) spawnWorldPickup(ev.type, ev.id, ev.x, ev.y, ev.z, { netId: ev.netId });
       break;
     case 'pickup_taken': {
-      const rec = removePickupByNetId(ev.netId);
-      if (rec && ev.by === me && isGuest()) { grantPickupRec(rec); pendingPickups.delete(ev.netId); }
+      const rec = removePickupByNetId(ev.netId) || pendingPickups.get(ev.netId);
+      pendingPickups.delete(ev.netId);
+      if (rec && ev.by === me && isGuest()) { grantPickupRec(rec); }
       break;
     }
     case 'npc_looted': {
@@ -1445,6 +1455,10 @@ function mpWorldEvent(ev) {
     multiplayer.lastJetSend = now;
     sendHost({ type: 'wevt', ev });
     return;
+  }
+  if (isGuest() && ev.t === 'pickup_take' && ev.netId !== undefined) {
+    const rec = worldPickups.find(p => p.netId === ev.netId);
+    if (rec) pendingPickups.set(ev.netId, rec);
   }
   applyWorldEvent(ev);
   if (isHost()) {
@@ -1684,10 +1698,7 @@ export function broadcastShoot(origin, dir, weapon = 'pistol') {
   }
 }
 
-export function broadcastChatMessage(text) {
-  const clean = String(text || '').trim().slice(0, 160);
-  if (!clean) return;
-  const sender = multiplayer.username || (isHost() ? 'HOST' : multiplayer.localId);
+function appendChatLine(sender, clean) {
   pushFeed(`${sender}: ${clean}`, 'border-l-amber-400');
   const chatBox = document.getElementById('mp-chat-messages');
   if (chatBox) {
@@ -1696,6 +1707,13 @@ export function broadcastChatMessage(text) {
     chatBox.appendChild(line);
     chatBox.scrollTop = chatBox.scrollHeight;
   }
+}
+
+export function broadcastChatMessage(text) {
+  const clean = String(text || '').trim().slice(0, 160);
+  if (!clean) return;
+  const sender = multiplayer.username || (isHost() ? 'HOST' : multiplayer.localId);
+  appendChatLine(sender, clean);
   if (!isActive()) return;
   const pkt = { type: 'chat', id: multiplayer.localId, name: sender, text: clean };
   if (isHost()) broadcast(pkt);
@@ -1978,8 +1996,10 @@ function hostData(id, data) {
     case 'hello': {
       if (data.s) feedRemoteState(id, data.s);
       else if (data.name) setRemotePlayerName(id, data.name);
-      const guestState = multiplayer.remotePlayers.get(id) || { name: sanitizeUsername(data.name, id) };
-      broadcast({ type: 'pstate', id, s: { ...currentState(), ...guestState, name: guestState.name } }, id);
+      const rawGuest = multiplayer.remotePlayers.get(id);
+      const { rig, limbs, tag, proxyCar, proxyCarKey, proxyCopLights, weaponMount, snapshots, carSnapshots, hiddenCarIdx, weaponId, walkPhase, renderX, renderY, renderZ, renderYaw, lastHeard, ...serializableGuest } = rawGuest || {};
+      const guestName = serializableGuest.name || sanitizeUsername(data.name, id);
+      broadcast({ type: 'pstate', id, s: { ...currentState(), ...serializableGuest, name: guestName } }, id);
       multiplayer.connections.get(id)?.send({
         type: 'welcome',
         playerId: id,
@@ -2035,7 +2055,7 @@ function hostData(id, data) {
         const sender = String(data.name || id).slice(0, 24);
         const clean = String(data.text).trim().slice(0, 160);
         if (clean) {
-          pushFeed(`${sender}: ${clean}`, 'border-l-amber-400');
+          appendChatLine(sender, clean);
           broadcast({ type: 'chat', id, name: sender, text: clean }, id);
         }
       }
@@ -2063,17 +2083,19 @@ function hostData(id, data) {
     case 'car_req': {
       const idx = Number(data.idx);
       const owner = multiplayer.carOwners.get(idx);
-      if (!owner) {
-        multiplayer.carOwners.set(idx, id);
-        const v = vehicles[idx];
-        if (v && v.isTraffic) {
-          v.isTraffic = false;
-          hooks.onVehicleEnter(v);
-          broadcast({ type: 'wevt', ev: { t: 'driver_eject', idx, by: id } });
-          multiplayer.worldVersion++;
+      if (!owner || owner === id) {
+        if (!owner) {
+          multiplayer.carOwners.set(idx, id);
+          const v = vehicles[idx];
+          if (v && v.isTraffic) {
+            v.isTraffic = false;
+            hooks.onVehicleEnter(v);
+            broadcast({ type: 'wevt', ev: { t: 'driver_eject', idx, by: id } });
+            multiplayer.worldVersion++;
+          }
+          broadcastLocks();
         }
         multiplayer.connections.get(id)?.send({ type: 'car_grant', idx });
-        broadcastLocks();
       } else multiplayer.connections.get(id)?.send({ type: 'car_deny', idx });
       break;
     }
@@ -2269,7 +2291,7 @@ function guestData(data) {
       if (data.id !== multiplayer.localId && data.text) {
         const sender = String(data.name || data.id || 'PLAYER').slice(0, 24);
         const clean = String(data.text).trim().slice(0, 160);
-        if (clean) pushFeed(`${sender}: ${clean}`, 'border-l-amber-400');
+        if (clean) appendChatLine(sender, clean);
       }
       break;
     case 'wstream':
@@ -2301,10 +2323,19 @@ function guestData(data) {
     case 'locks':
       multiplayer.carOwners = new Map(data.owners || []);
       break;
-    case 'car_grant':
-      multiplayer.grantBypass = Number(data.idx);
-      enterVehicle(Number(data.idx));
+    case 'car_grant': {
+      const idx = Number(data.idx);
+      const v = vehicles[idx];
+      if (v && !gameState.inCar && !player.inCar && Math.hypot((v.x ?? 0) - player.x, (v.z ?? 0) - player.z) < 12) {
+        multiplayer.grantBypass = idx;
+        enterVehicle(idx);
+      }
+      multiplayer.grantBypass = -1;
+      if (!gameState.inCar && !player.inCar) {
+        sendHost({ type: 'car_exit', idx });
+      }
       break;
+    }
     case 'car_deny':
       pushFeed('VEHICLE LOCKED BY ANOTHER PLAYER', 'border-l-rose-500');
       break;

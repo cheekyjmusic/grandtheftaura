@@ -480,7 +480,8 @@ export function buildNuclearFacility(row) {
     topRim.rotation.x = Math.PI / 2;
     g.add(topRim);
 
-    S(tx - 13.8, tx + 13.8, PAD_H, TOWER_BASE_Y + TOWER_SHELL_H, tz - 13.8, tz + 13.8, 'cooling_tower', false);
+    const towerR = 14.8 + WALL_PAD;
+    S(tx - towerR, tx + towerR, PAD_H, TOWER_BASE_Y + TOWER_SHELL_H, tz - towerR, tz + towerR, 'cooling_tower', false);
 
     const steamOuter = new THREE.Mesh(
       new THREE.CylinderGeometry(9.5, 7.8, 6.5, 20),
@@ -578,7 +579,8 @@ export function buildNuclearFacility(row) {
   hatchDoor.position.set(0, PAD_H + 2.6, drumRadius + 2.12);
   reactorGroup.add(hatchDoor);
 
-  S(rxX - 15.2, rxX + 15.2, PAD_H, domeTopY + PAD_H, rxZ - 15.2, rxZ + 15.2, 'reactor_dome', false);
+  const reactorR = 16.0 + WALL_PAD;
+  S(rxX - reactorR, rxX + reactorR, PAD_H, domeTopY + PAD_H, rxZ - reactorR, rxZ + reactorR, 'reactor_dome', false);
 
   const beacons = [];
   const beaconRadius = 5.2;
@@ -1230,30 +1232,27 @@ export function buildNuclearFacility(row) {
       sb.x0 = 0; sb.x1 = 0;
       sb.y0 = -9999; sb.y1 = -9998;
       sb.z0 = 0; sb.z1 = 0;
-      sb.disabled = true;
-      for (const list of [boxes, aura.boxes, aura.solids, aura.solidBoxes, aura.colliders]) {
-        if (Array.isArray(list)) {
-          const idx = list.indexOf(sb);
-          if (idx >= 0) list.splice(idx, 1);
-        }
+      if ('minX' in sb) {
+        sb.minX = 0; sb.maxX = 0;
+        sb.minY = -9999; sb.maxY = -9998;
+        sb.minZ = 0; sb.maxZ = 0;
       }
+      sb.disabled = true;
+      sb.dead = true;
     }
   }
 
   function restoreDoorColliders(door) {
     if (!door.collidersRemoved) return;
     door.collidersRemoved = false;
-    if (door.leftSolid && door.closedBounds?.left) {
-      Object.assign(door.leftSolid, door.closedBounds.left, { disabled: false });
-      if (!boxes.includes(door.leftSolid)) boxes.push(door.leftSolid);
-      if (Array.isArray(aura.solids) && !aura.solids.includes(door.leftSolid)) aura.solids.push(door.leftSolid);
-      if (Array.isArray(aura.boxes) && !aura.boxes.includes(door.leftSolid)) aura.boxes.push(door.leftSolid);
-    }
-    if (door.rightSolid && door.closedBounds?.right) {
-      Object.assign(door.rightSolid, door.closedBounds.right, { disabled: false });
-      if (!boxes.includes(door.rightSolid)) boxes.push(door.rightSolid);
-      if (Array.isArray(aura.solids) && !aura.solids.includes(door.rightSolid)) aura.solids.push(door.rightSolid);
-      if (Array.isArray(aura.boxes) && !aura.boxes.includes(door.rightSolid)) aura.boxes.push(door.rightSolid);
+    for (const [sb, b] of [[door.leftSolid, door.closedBounds?.left], [door.rightSolid, door.closedBounds?.right]]) {
+      if (!sb || !b) continue;
+      Object.assign(sb, b, { disabled: false, dead: false });
+      if ('minX' in sb) {
+        sb.minX = b.x0; sb.maxX = b.x1;
+        sb.minY = b.y0; sb.maxY = b.y1;
+        sb.minZ = b.z0; sb.maxZ = b.z1;
+      }
     }
   }
 
@@ -1320,7 +1319,12 @@ export function buildNuclearFacility(row) {
   }
 
   let lastFallbackMs = 0;
-  inn.onBeforeRender = () => {
+  const doorTickHook = new THREE.Mesh(
+    new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3)),
+    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
+  );
+  doorTickHook.frustumCulled = false;
+  doorTickHook.onBeforeRender = () => {
     const now = performance.now();
     // If worldSystems/nuclear.js is not ticking this frame, drive sliding doors automatically
     if (now - (facilityData._lastSystemTickMs || 0) > 40) {
@@ -1329,6 +1333,7 @@ export function buildNuclearFacility(row) {
       stepSlidingDoors(dt, now / 1000, false);
     }
   };
+  inn.add(doorTickHook);
 
   const facilityData = {
     object: g,

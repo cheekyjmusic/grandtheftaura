@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import PLAN from './worldPlan.js';
 import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
 import { AT, SUN_OFFSET, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, renderer, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
@@ -6,10 +7,28 @@ import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
 import { LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, updateProjectileWieners } from './items.js';
 import { GEAR_CAPS_MPH, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame } from './vehicles.js';
+import { forceChunkUpdateAt } from './physics.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateLampposts, updateSkyscraperInteriors } from './world.js';
 import { clearWantedLevel, copFrame, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
 import { getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
 import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
+
+// Reusable meteor impact meshes (avoid GC/allocation stutter on landing)
+const _craterGeo = new THREE.CircleGeometry(3.4, 24);
+const _craterMat = new THREE.MeshBasicMaterial({ color: 0x1c1917 });
+const _shockGeo = new THREE.RingGeometry(0.8, 1.4, 28);
+const _shockMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+
+// Pre-create crater and shockwave meshes at startup
+const _craterMesh = new THREE.Mesh(_craterGeo, _craterMat);
+_craterMesh.rotation.x = -Math.PI / 2;
+_craterMesh.visible = false;
+worldRoot.add(_craterMesh);
+
+const _shockwaveMesh = new THREE.Mesh(_shockGeo, _shockMat);
+_shockwaveMesh.rotation.x = -Math.PI / 2;
+_shockwaveMesh.visible = false;
+worldRoot.add(_shockwaveMesh);
 
 export { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm };
 
@@ -77,7 +96,7 @@ const flameMat = new THREE.MeshBasicMaterial({
 const meteorFlame = new THREE.Group();
 const meteorFlamePlanes = [];
 {
-  const FW = 2.3, FL = 4.6;
+  const FW = 1.65, FL = 5.4;
   const flameGeo = new THREE.PlaneGeometry(FW, FL);
   flameGeo.translate(0, FL / 2, 0);
   for (const spin of [0, Math.PI / 2]) {
@@ -90,8 +109,76 @@ const meteorFlamePlanes = [];
     meteorFlame.add(wrap);
     meteorFlamePlanes.push(plane);
   }
-  meteorFlame.position.set(0, 0, -0.55);
+  meteorFlame.position.set(0, 0, -0.22);
   meteorGroup.add(meteorFlame);
+}
+
+// Pooled world-space flame trail sprites using flame.png
+const SKYDIVE_TRAIL_COUNT = 28;
+const _skydiveTrailGeo = new THREE.PlaneGeometry(1.75, 2.35);
+const _skydiveTrailPool = Array.from({ length: SKYDIVE_TRAIL_COUNT }, () => {
+  const mat = new THREE.MeshBasicMaterial({
+    map: flameTexture, transparent: true, opacity: 0,
+    depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(_skydiveTrailGeo, mat);
+  mesh.visible = false;
+  mesh.renderOrder = 4;
+  worldRoot.add(mesh);
+  return { mesh, mat, life: 0, maxLife: 0.48, vx: 0, vy: 0, vz: 0, baseScale: 1, spin: 0 };
+});
+let _skydiveTrailCursor = 0;
+let _skydiveTrailAccum = 0;
+let _skydiveDiveBlend = 0;
+
+function resetSkydiveFlameTrail() {
+  _skydiveTrailAccum = 0;
+  _skydiveDiveBlend = 0;
+  for (let i = 0; i < _skydiveTrailPool.length; i++) {
+    const p = _skydiveTrailPool[i];
+    p.life = 0;
+    p.mesh.visible = false;
+  }
+}
+
+function spawnSkydiveFlameNode(x, y, z, vx, vy, vz, fastDive) {
+  const p = _skydiveTrailPool[_skydiveTrailCursor++ % _skydiveTrailPool.length];
+  p.maxLife = fastDive ? 0.56 : 0.44;
+  p.life = p.maxLife;
+  p.mesh.position.set(
+    x + (Math.random() - 0.5) * 0.34,
+    y + (Math.random() - 0.5) * 0.28,
+    z + (Math.random() - 0.5) * 0.34
+  );
+  p.vx = vx * 0.14 + (Math.random() - 0.5) * 1.4;
+  p.vy = Math.max(1.2, -vy * 0.08) + Math.random() * 1.6;
+  p.vz = vz * 0.14 + (Math.random() - 0.5) * 1.4;
+  p.baseScale = (fastDive ? 1.25 : 0.95) * (0.85 + Math.random() * 0.35);
+  p.spin = Math.random() * Math.PI * 2;
+  p.mat.opacity = 0.9;
+  p.mesh.scale.setScalar(p.baseScale * 0.65);
+  p.mesh.visible = true;
+}
+
+function stepSkydiveFlameTrail(dt) {
+  for (let i = 0; i < _skydiveTrailPool.length; i++) {
+    const p = _skydiveTrailPool[i];
+    if (!p.mesh.visible) continue;
+    p.life -= dt;
+    if (p.life <= 0) {
+      p.mesh.visible = false;
+      continue;
+    }
+    const age = 1 - p.life / p.maxLife;
+    p.mesh.position.x += p.vx * dt;
+    p.mesh.position.y += p.vy * dt;
+    p.mesh.position.z += p.vz * dt;
+    p.mesh.quaternion.copy(camera.quaternion);
+    p.mesh.rotateZ(p.spin + age * 1.4);
+    const expand = p.baseScale * (0.65 + age * 1.15);
+    p.mesh.scale.set(expand, expand * (1 + age * 0.45), 1);
+    p.mat.opacity = Math.max(0, (1 - age) * (1 - age) * 0.92);
+  }
 }
 
 const initialPlayerParams = levelData?.params?.player || {};
@@ -151,8 +238,10 @@ export function syncEquippedMeshes() {
 function disposeMeteorMesh(m) {
   if (!m) return;
   worldRoot.remove(m);
-  if (m.geometry) m.geometry.dispose();
-  if (m.material) m.material.dispose();
+  // Note: crater/shockwave meshes now use shared geometries/materials, so don't dispose them here.
+  // Only dispose if it's a unique mesh (e.g., meteorCore).
+  if (m.userData?.uniqueGeometry && m.geometry) m.geometry.dispose();
+  if (m.userData?.uniqueMaterial && m.material) m.material.dispose();
 }
 
 const LEG_BREAK_FALL = 7.6;
@@ -493,6 +582,24 @@ function animateSwimFirstPerson() {
 function updateSwimFeedback(dt) {
   const sprinting = swimInputActive() && swimSprintHeld();
   gameState.stamina = Math.max(0, Math.min(100, gameState.stamina + (sprinting ? -6 : 12) * dt));
+  if (swimState.submerged) {
+    swimState.oxygen = Math.max(0, swimState.oxygen - (sprinting ? 8.5 : 5.5) * dt);
+    if (swimState.oxygen <= 25 && !swimO2Warned) {
+      swimO2Warned = true;
+      pushFeed('LOW OXYGEN — SURFACE FOR AIR!', 'border-l-amber-400');
+    }
+    if (swimState.oxygen <= 0) {
+      swimDrownT += dt;
+      if (swimDrownT >= 1.0) {
+        swimDrownT = 0;
+        applyPlayerDamage(12, 'DROWNING');
+      }
+    }
+  } else {
+    swimState.oxygen = Math.min(swimState.maxOxygen, swimState.oxygen + 22 * dt);
+    if (swimState.oxygen > 35) swimO2Warned = false;
+    swimDrownT = 0;
+  }
 }
 
 export function findMantleTarget() {
@@ -626,6 +733,7 @@ export function evaluateMeleeHit() {
 }
 
 export function applyPlayerDamage(amount, sourceLabel) {
+  if (cinematicRespawnActive) return;
   if (gameState.damageCooldown > 0) return;
   gameState.damageCooldown = 0.45;
   gameState.hp = Math.max(0, gameState.hp - amount);
@@ -724,8 +832,12 @@ export function triggerMeteorLanding(targetX, targetZ, startAlt = 260) {
   player.grounded = false;
   player.peakAirY = spawnY;
 
+  resetSkydiveFlameTrail();
   fpRoot.visible = false;
-  tpRig.visible = false;
+  tpRig.visible = true;
+  tpRig.position.set(player.x, player.y, player.z);
+  tpRig.rotation.set(0, player.yaw, 0);
+  meteorCore.visible = false;
   meteorGroup.visible = true;
   meteorGroup.position.set(player.x, player.y + 0.9, player.z);
   meteorReticle.visible = true;
@@ -734,7 +846,7 @@ export function triggerMeteorLanding(targetX, targetZ, startAlt = 260) {
   if (banner) banner.style.display = 'flex';
 
   if (typeof sfx.meteorDive === 'function') sfx.meteorDive();
-  pushFeed('ORBITAL METEOR DROP INBOUND — STEER WITH [WASD] • [SHIFT] FAST DIVE', 'border-l-amber-400');
+  pushFeed('SKYDIVE DROP INBOUND — STEER WITH [WASD] • [SHIFT] FAST DIVE', 'border-l-amber-400');
   updateZoneAndPrompts(true);
 }
 
@@ -905,7 +1017,7 @@ function updateCinematicRespawn(dt) {
       tpRig.visible = Boolean(gameState.thirdPerson);
       const hudEl = getEl('hud');
       if (hudEl) hudEl.style.display = 'block';
-      pushFeed('REVIVED VIA ORBITAL METEOR DROP (-$50 MEDICAL FEE)', 'border-l-emerald-400');
+      pushFeed('REVIVED VIA SKYDIVE DROP (-$50 MEDICAL FEE)', 'border-l-emerald-400');
       hooks.updateHUD();
     }
   }
@@ -920,7 +1032,13 @@ const BIOME_LABELS = {
   alpine: 'FROSTPINE ALPINE',
   woods: 'EMERALD WOODS',
   cove: 'SUNSET COVE',
-  jungle: 'VERDANT JUNGLE'
+  jungle: 'VERDANT JUNGLE',
+  desert: 'REDROCK DESERT',
+  japan: 'JAPAN - AURAFUJI ISLAND',
+  hills: 'AURA HILLS',
+  mountains: 'SOUTHERN RANGE',
+  highland: 'AURA HEIGHTS',
+  sea: 'OPEN WATER'
 };
 
 export function updateZoneAndPrompts(force = false) {
@@ -937,11 +1055,14 @@ export function updateZoneAndPrompts(force = false) {
   }
   if (zone === 'SUNNYVALE CITY') {
     const b = biomeAt(player.x, player.z);
-    if (player.x >= 164) zone = 'REDROCK DESERT';
-    else if ((player.x >= 140 && player.x <= 164) || (player.z >= 87 && player.z <= 109 && player.y > 2.2)) zone = 'I-88 INTERSTATE FREEWAY';
+    const pz = PLAN.planZone(player.x, player.z);
+    const onI88 = (player.x >= 140 && player.x <= 164 && player.z > -200 && player.z < 920) || (player.z >= 87 && player.z <= 109 && player.y > 2.2);
+    if (onI88) zone = 'I-88 INTERSTATE FREEWAY';
+    else if (pz) zone = pz;
     else if (b !== 'city') zone = BIOME_LABELS[b] || 'SUNNYVALE CITY';
+    else if (player.z > 380) zone = player.z < 450 ? 'SANTA AURA BOARDWALK' : 'LOS AURA';
     else if (Math.abs(player.x) < 17 && Math.abs(player.z) < 17) zone = 'CENTRAL PLAZA';
-    else if (player.z < -72) zone = 'DOWNTOWN SKYSCRAPER DISTRICT';
+    else if (player.z < -72) zone = player.z < -192 ? 'SUNNYVALE' : 'DOWNTOWN SKYSCRAPER DISTRICT';
     else if (player.x < -22 && player.z < -22) zone = 'COMMERCIAL DISTRICT';
     else if (player.x > 22 && player.z < -22) zone = 'BRICKWOOD APARTMENTS';
     else if (player.x > 22 && player.z > 22) zone = 'HARBOR CONTAINER YARD';
@@ -1029,10 +1150,17 @@ function cameraSolidBlocks(b) {
   return !CAM_NONOPAQUE_TAG.test(String(b.tag || ''));
 }
 
+function isPlayerUnderground() {
+  if (!under() || swimState.active) return false;
+  const th = terrainH(player.x, player.z);
+  if (th > -90 && player.y >= th - 0.6) return false;
+  return true;
+}
+
 function enforceCameraClearance() {
   const cam = camera.position;
   // Never sink below the terrain while above ground.
-  if (!under()) {
+  if (!isPlayerUnderground()) {
     const th = terrainH(cam.x, cam.z);
     if (th > -90 && cam.y < th + 0.25) cam.y = th + 0.25;
   }
@@ -1076,11 +1204,12 @@ export function stepSimulation(dt, elapsed) {
   if (meteorDrop.active) {
     wasSwimming = false;
     fpRoot.visible = false;
-    tpRig.visible = false;
+    tpRig.visible = true;
+    meteorCore.visible = false;
     meteorDrop.timer += dt;
     const moveFwd = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
     const moveRight = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
-    const fastDive = keys['ShiftLeft'] || keys['ShiftRight'] || keys['Space'];
+    const fastDive = Boolean(keys['ShiftLeft'] || keys['ShiftRight'] || keys['Space']);
     const sinYaw = Math.sin(player.yaw);
     const cosYaw = Math.cos(player.yaw);
     const sinPitch = Math.sin(player.pitch);
@@ -1105,6 +1234,55 @@ export function stepSimulation(dt, elapsed) {
     player.x = meteorDrop.x;
     player.y = meteorDrop.y;
     player.z = meteorDrop.z;
+
+    // Pose the third-person player rig in a belly-to-earth skydive arch (or head-first fast dive)
+    _skydiveDiveBlend += ((fastDive ? 1 : 0) - _skydiveDiveBlend) * Math.min(1, dt * 8);
+    const db = _skydiveDiveBlend;
+    const horizSpd = Math.hypot(meteorDrop.vx, meteorDrop.vz);
+    const desiredSkyYaw = horizSpd > 3.5 ? Math.atan2(-meteorDrop.vx, -meteorDrop.vz) : player.yaw;
+    if (typeof player.bodyYaw !== 'number') player.bodyYaw = player.yaw;
+    player.bodyYaw += wrapAngleDiff(desiredSkyYaw, player.bodyYaw) * Math.min(1, dt * 8);
+
+    const flutterFreq = fastDive ? 26 : 16;
+    const flutterAmp = fastDive ? 0.06 : 0.14;
+    const wL = Math.sin(elapsed * flutterFreq) * flutterAmp;
+    const wR = Math.sin(elapsed * flutterFreq + 1.9) * flutterAmp;
+
+    tpRig.position.set(player.x, player.y + 0.35, player.z);
+    tpRig.rotation.set(0, player.bodyYaw, 0);
+    tpHip.scale.y = 1;
+    tpHip.position.y = 0.90;
+    tpHip.rotation.x = THREE.MathUtils.lerp(-1.38, -2.52, db);
+    tpHip.rotation.z = THREE.MathUtils.clamp(-moveRight * 0.28, -0.35, 0.35);
+    tpTorso.rotation.set(THREE.MathUtils.lerp(-0.22, 0.06, db), 0, 0);
+    tpHead.rotation.set(THREE.MathUtils.lerp(0.68, 0.85, db), 0, 0);
+
+    tpArmL.rotation.set(
+      THREE.MathUtils.lerp(1.25 + wL, -0.25 + wL * 0.5, db),
+      0,
+      THREE.MathUtils.lerp(-0.98, -0.16, db)
+    );
+    tpArmR.rotation.set(
+      THREE.MathUtils.lerp(1.25 + wR, -0.25 + wR * 0.5, db),
+      0,
+      THREE.MathUtils.lerp(0.98, 0.16, db)
+    );
+    tpElbowL.rotation.x = THREE.MathUtils.lerp(0.85 + wL * 0.5, 0.16, db);
+    tpElbowR.rotation.x = THREE.MathUtils.lerp(0.85 + wR * 0.5, 0.16, db);
+
+    tpLegL.rotation.set(
+      THREE.MathUtils.lerp(-0.36 + wR * 0.45, -0.06, db),
+      0,
+      THREE.MathUtils.lerp(-0.18, -0.04, db)
+    );
+    tpLegR.rotation.set(
+      THREE.MathUtils.lerp(-0.36 + wL * 0.45, -0.06, db),
+      0,
+      THREE.MathUtils.lerp(0.18, 0.04, db)
+    );
+    tpKneeL.rotation.x = THREE.MathUtils.lerp(0.74, 0.10, db);
+    tpKneeR.rotation.x = THREE.MathUtils.lerp(0.74, 0.10, db);
+
     const timeToImpact = Math.max(0.05, (meteorDrop.y - 0.18) / Math.max(12, Math.abs(meteorDrop.vy)));
     const predictedPosition = clampMeteorPosition(
       meteorDrop.x + meteorDrop.vx * timeToImpact * 0.55,
@@ -1135,36 +1313,54 @@ export function stepSimulation(dt, elapsed) {
         : 'SUNNYVALE CITY';
       targetLabelEl.textContent = `TARGET: ${locTag} (${Math.round(predX)}, ${Math.round(predZ)}) • ALT ${Math.max(0, Math.round(meteorDrop.y))}M`;
     }
+
+    // Stream the flame.png wake and world-space flame trail behind the skydiver
     meteorGroup.visible = true;
-    meteorGroup.position.set(player.x, player.y + 0.9, player.z);
+    meteorGroup.position.set(player.x, player.y + 0.95, player.z);
     meteorGroup.lookAt(
       player.x + meteorDrop.vx * 0.25,
-      player.y + 0.9 + meteorDrop.vy * 0.25,
+      player.y + 0.95 + meteorDrop.vy * 0.25,
       player.z + meteorDrop.vz * 0.25
     );
-    meteorCore.rotation.x += dt * 9.5;
-    meteorCore.rotation.y += dt * 7.2;
     const flamePulse = 1 + Math.sin(elapsed * 31) * 0.12 + Math.random() * 0.08;
-    const flameStretch = (fastDive ? 1.8 : 1.15) * flamePulse;
+    const flameStretch = (fastDive ? 1.55 : 0.95) * flamePulse;
     for (let i = 0; i < meteorFlame.children.length; i++) {
       meteorFlame.children[i].scale.set(1, flameStretch, 1);
-      meteorFlamePlanes[i].rotation.y += dt * (2.2 + i * 1.7);
+      meteorFlamePlanes[i].rotation.y += dt * (2.6 + i * 1.9);
     }
-    flameMat.opacity = 0.82 + Math.sin(elapsed * 23) * 0.14;
-    const diveFov = fastDive ? 92 : 78;
+    flameMat.opacity = 0.84 + Math.sin(elapsed * 23) * 0.12;
+
+    const velLen = Math.hypot(meteorDrop.vx, meteorDrop.vy, meteorDrop.vz) || 1;
+    const trailRate = fastDive ? 55 : 38;
+    _skydiveTrailAccum += dt * trailRate;
+    while (_skydiveTrailAccum >= 1) {
+      _skydiveTrailAccum -= 1;
+      spawnSkydiveFlameNode(
+        player.x - (meteorDrop.vx / velLen) * 0.75,
+        player.y + 0.95 - (meteorDrop.vy / velLen) * 0.75,
+        player.z - (meteorDrop.vz / velLen) * 0.75,
+        meteorDrop.vx,
+        meteorDrop.vy,
+        meteorDrop.vz,
+        fastDive
+      );
+    }
+    stepSkydiveFlameTrail(dt);
+
+    const diveFov = fastDive ? 90 : 76;
     if (Math.abs(camera.fov - diveFov) > 0.2) {
       camera.fov += (diveFov - camera.fov) * Math.min(1, dt * 8);
       camera.updateProjectionMatrix();
     }
-    const camBackDist = 9.5;
+    const camBackDist = 6.2;
     const camOffsetX = sinYaw * cosPitch * camBackDist;
-    const camOffsetY = -sinPitch * camBackDist + 2.4;
+    const camOffsetY = -sinPitch * camBackDist + 2.1;
     const camOffsetZ = cosYaw * cosPitch * camBackDist;
     camera.position.set(player.x + camOffsetX, player.y + camOffsetY, player.z + camOffsetZ);
     camera.lookAt(
-      player.x - sinYaw * 14,
-      Math.max(0.2, player.y + sinPitch * 14 - 4),
-      player.z - cosYaw * 14
+      player.x - sinYaw * 12,
+      Math.max(0.2, player.y + sinPitch * 12 - 3.2),
+      player.z - cosYaw * 12
     );
     // Probe from the previous (higher) altitude so a fast dive can't tunnel
     // through the ground between frames.
@@ -1177,54 +1373,56 @@ export function stepSimulation(dt, elapsed) {
     if (player.y <= surfaceAtMeteor + 0.2) {
       meteorDrop.active = false;
       meteorGroup.visible = false;
+      meteorCore.visible = true;
       meteorReticle.visible = false;
+      tpHip.rotation.set(0, 0, 0);
+      tpTorso.rotation.set(0, 0, 0);
+      tpHead.rotation.set(0, 0, 0);
+      tpLegL.rotation.z = 0;
+      tpLegR.rotation.z = 0;
+      fpRoot.visible = !gameState.thirdPerson;
+      tpRig.visible = Boolean(gameState.thirdPerson);
       const aimBanner = getEl('meteor-aim-banner');
       if (aimBanner) aimBanner.style.display = 'none';
       player.y = surfaceAtMeteor;
       player.vy = 0;
       player.grounded = true;
       player.peakAirY = surfaceAtMeteor;
+      player._airTime = 0;
+      player.lastSafe = { x: player.x, y: player.y, z: player.z };
       player.pitch = -0.04;
       camera.fov = 72;
       camera.updateProjectionMatrix();
       sfx.meteorImpact();
+      // Prime physics chunks at new position to avoid streaming spike next frame
+      forceChunkUpdateAt(player.x, player.z);
       meteorDrop.cameraShake = 0.72;
       flashEdge('rgba(249, 115, 22, 0.65)');
       const impactWb = getWaterBodyAt(player.x, player.z);
       const impactSurf = impactWb ? getWaterHeightAt(player.x, player.z, elapsed) : null;
       const waterImpact = impactWb && impactSurf !== null && surfaceAtMeteor < impactSurf - 0.25;
-      spawnParticles(player.x, player.y + 0.4, player.z, 0xf97316, 26, 14.0);
-      spawnParticles(player.x, player.y + 0.4, player.z, 0xfacc15, 20, 12.0);
-      spawnParticles(player.x, player.y + 0.4, player.z, 0x44403c, 16, 10.0);
+      spawnParticles(player.x, player.y + 0.4, player.z, 0xf97316, 10, 14.0);
+      spawnParticles(player.x, player.y + 0.4, player.z, 0xfacc15, 7, 12.0);
+      spawnParticles(player.x, player.y + 0.4, player.z, 0x44403c, 6, 10.0);
       if (waterImpact) {
         player.y = impactSurf - 0.86;
         player.vy = -1.2;
         player.grounded = false;
         player.peakAirY = player.y;
-        spawnParticles(player.x, impactSurf + 0.25, player.z, 0xe0f2fe, 30, 13.0);
-        spawnParticles(player.x, impactSurf + 0.1, player.z, 0x38bdf8, 22, 9.0);
-        pushFeed('METEOR SPLASHDOWN — THE OCEAN SWALLOWS THE IMPACT', 'border-l-cyan-400');
+        spawnParticles(player.x, impactSurf + 0.25, player.z, 0xe0f2fe, 10, 13.0);
+        spawnParticles(player.x, impactSurf + 0.1, player.z, 0x38bdf8, 7, 9.0);
+        pushFeed('SKYDIVE SPLASHDOWN — RIGHT INTO THE WATER', 'border-l-cyan-400');
       } else {
-        if (meteorDrop.craterMesh) { disposeMeteorMesh(meteorDrop.craterMesh); meteorDrop.craterMesh = null; }
-        const crater = new THREE.Mesh(
-          new THREE.CircleGeometry(3.4, 24),
-          new THREE.MeshBasicMaterial({ color: 0x1c1917 })
-        );
-        crater.rotation.x = -Math.PI / 2;
-        crater.position.set(player.x, player.y + 0.035, player.z);
-        worldRoot.add(crater);
-        meteorDrop.craterMesh = crater;
-        pushFeed('METEOR TOUCHDOWN — LANDED AT YOUR TARGET!', 'border-l-amber-400');
+        // Reuse pre-created crater mesh (permanent mark)
+        _craterMesh.position.set(player.x, player.y + 0.035, player.z);
+        _craterMesh.visible = true;
+        pushFeed('SKYDIVE TOUCHDOWN — LANDED AT YOUR TARGET!', 'border-l-amber-400');
       }
-      if (meteorDrop.shockwaveMesh) { disposeMeteorMesh(meteorDrop.shockwaveMesh); meteorDrop.shockwaveMesh = null; }
-      const shock = new THREE.Mesh(
-        new THREE.RingGeometry(0.8, 1.4, 28),
-        new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
-      );
-      shock.rotation.x = -Math.PI / 2;
-      shock.position.set(player.x, (waterImpact ? impactSurf : player.y) + 0.06, player.z);
-      worldRoot.add(shock);
-      meteorDrop.shockwaveMesh = shock;
+      // Reuse pre-created shockwave mesh (temporary effect)
+      _shockwaveMesh.position.set(player.x, (waterImpact ? impactSurf : player.y) + 0.06, player.z);
+      _shockwaveMesh.scale.set(1, 1, 1);
+      _shockwaveMesh.material.opacity = 0.9;
+      _shockwaveMesh.visible = true;
       meteorDrop.shockwaveLife = 0.65;
       for (let i = 0; i < lampPosts.length; i++) {
         const lp = lampPosts[i];
@@ -1239,14 +1437,14 @@ export function stepSimulation(dt, elapsed) {
     hooks.updateHUD();
     return;
   }
-  if (meteorDrop.shockwaveMesh) {
+  stepSkydiveFlameTrail(dt);
+  if (_shockwaveMesh.visible) {
     meteorDrop.shockwaveLife -= dt;
     const sc = 1 + (0.65 - meteorDrop.shockwaveLife) * 26;
-    meteorDrop.shockwaveMesh.scale.set(sc, sc, 1);
-    meteorDrop.shockwaveMesh.material.opacity = Math.max(0, meteorDrop.shockwaveLife / 0.65);
+    _shockwaveMesh.scale.set(sc, sc, 1);
+    _shockwaveMesh.material.opacity = Math.max(0, meteorDrop.shockwaveLife / 0.65);
     if (meteorDrop.shockwaveLife <= 0) {
-      disposeMeteorMesh(meteorDrop.shockwaveMesh);
-      meteorDrop.shockwaveMesh = null;
+      _shockwaveMesh.visible = false;
     }
   }
   if (meteorDrop.cameraShake > 0) {
@@ -1366,6 +1564,7 @@ export function stepSimulation(dt, elapsed) {
       const locked = legBreak.active || player.ragdoll;
       const realFall = (player._airTime || 0) > 0.2;
       const crouchInput = !locked && Boolean(keys['KeyC'] || keys['ControlLeft']);
+      const canStand = !collidesHorizontally(player.x, player.z, player.y, player.height, player.radius);
       if (!crouchInput) {
         player.crouchJumped = false;
       }
@@ -1374,13 +1573,13 @@ export function stepSimulation(dt, elapsed) {
         player.grounded = false;
         player.coyote = 0;
         if (player.crouching || player.slideTimer > 0) {
-          player.crouching = false;
+          if (canStand) player.crouching = false;
           player.crouchJumped = true;
           player.slideTimer = 0;
         }
       } else if (crouchInput && !player.crouchJumped) {
         player.crouching = true;
-      } else if (!crouchInput) {
+      } else if (!crouchInput && canStand) {
         player.crouching = false;
       }
       const moveFwd = locked ? 0 : (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
@@ -1470,7 +1669,7 @@ export function stepSimulation(dt, elapsed) {
         player.x = nextX;
       } else if (player.grounded && !collidesHorizontally(nextX, player.z, player.y + stepH, bodyH - stepH, player.radius)) {
         player.x = nextX;
-        player.y = Math.max(player.y, computeSupportFloor(player.x, player.z, player.y, player.radius));
+        player.y = Math.max(player.y, computeSupportFloor(player.x, player.z, player.y + stepH, player.radius));
         player.vy = 0;
       } else {
         player.pvx = 0;
@@ -1479,7 +1678,7 @@ export function stepSimulation(dt, elapsed) {
         player.z = nextZ;
       } else if (player.grounded && !collidesHorizontally(player.x, nextZ, player.y + stepH, bodyH - stepH, player.radius)) {
         player.z = nextZ;
-        player.y = Math.max(player.y, computeSupportFloor(player.x, player.z, player.y, player.radius));
+        player.y = Math.max(player.y, computeSupportFloor(player.x, player.z, player.y + stepH, player.radius));
         player.vy = 0;
       } else {
         player.pvz = 0;
@@ -1554,7 +1753,7 @@ export function stepSimulation(dt, elapsed) {
     // authored terrain instead of leaving them stuck on invisible ground.
     if (!swimState.active) {
       const hereGroundH = terrainH(player.x, player.z);
-      if (player.grounded && hereGroundH > -90 && player.y > -1.0 && !under()) {
+      if (player.grounded && hereGroundH > -90 && !isPlayerUnderground()) {
         if (!player.lastSafe) player.lastSafe = { x: 0, y: 0, z: 0 };
         player.lastSafe.x = player.x;
         player.lastSafe.y = player.y;
@@ -1654,25 +1853,86 @@ export function stepSimulation(dt, elapsed) {
       fpLeft.pivot.visible = true;
       const isRightHook = gameState.activeRightWeapon === 'fists' && player.punchCombo === 0 && player.attackTimer > 0;
       const isLeftHook = gameState.activeRightWeapon === 'fists' && player.punchCombo === 1 && player.attackTimer > 0;
+
+      // Smooth walk/sprint gait blend for first-person viewmodel arms
+      const fpHorizSpd = Math.hypot(player.pvx || 0, player.pvz || 0);
+      const fpMoveInput = Boolean(
+        keys['KeyW'] || keys['KeyS'] || keys['KeyA'] || keys['KeyD'] ||
+        keys['ArrowUp'] || keys['ArrowDown'] || keys['ArrowLeft'] || keys['ArrowRight']
+      );
+      const fpMoving = !legBreak.active && !swimState.active && player.grounded && (fpMoveInput || fpHorizSpd > 0.35);
+      const fpTargetGait = fpMoving ? Math.min(1, Math.max(fpMoveInput ? 0.65 : 0, fpHorizSpd / 4.5)) : 0;
+      player._fpGaitBlend = (player._fpGaitBlend || 0) + (fpTargetGait - (player._fpGaitBlend || 0)) * Math.min(1, dt * 12);
+      player._fpSprintBlend = (player._fpSprintBlend || 0) + ((isSprintingNow ? 1 : 0) - (player._fpSprintBlend || 0)) * Math.min(1, dt * 10);
+
+      const g = player._fpGaitBlend;
+      const s = player._fpSprintBlend;
+      const rWave = -Math.sin(player.walkCycle);
+      const lWave = Math.sin(player.walkCycle);
+      const bounce = Math.cos(player.walkCycle * 2);
+      const sway = Math.cos(player.walkCycle);
+
+      // Item-aware swing scaling and carry posture
+      const rWeaponId = gameState.activeRightWeapon || 'fists';
+      const rWeaponDef = RIGHT_WEAPONS[rWeaponId];
+      const hasRightItem = rWeaponId !== 'fists' && Boolean(rWeaponDef);
+      const isRangedRight = Boolean(rWeaponDef?.isRanged);
+      const rAttackEase = player.attackTimer > 0 ? 0.15 : 1.0;
+      const rScale = (isRangedRight ? 0.26 : hasRightItem ? 0.48 : 1.0) * rAttackEase;
+
+      const lSlot = gameState.leftHotbar?.[gameState.activeLeftSlot];
+      const hasLeftItem = Boolean(lSlot && LEFT_ITEMS[lSlot.id]);
+      const isActiveFlashlight = Boolean(hasLeftItem && lSlot.id === 'flashlight' && gameState.flashlightOn);
+      const lBusyEase = (player.leftUseTimer > 0 || isLeftHook) ? 0.15 : 1.0;
+      const lScale = (isActiveFlashlight ? 0.22 : hasLeftItem ? 0.42 : 1.0) * lBusyEase;
+
+      // Right arm swing & carry pose
+      const rFwd = Math.max(0, rWave);
+      const rSwingX = (sway * 0.008 + rFwd * (0.014 + 0.026 * s)) * g * rScale;
+      const rSwingY = (-bobY * 0.35 + (rFwd * (0.018 + 0.032 * s) - bounce * (0.007 + 0.009 * s)) * rScale) * g;
+      const rSwingZ = -(rWave * (0.045 + 0.055 * s)) * g * rScale;
+      const rSwingPitch = (rWave * (0.14 + 0.20 * s) + 0.06 * s) * g * rScale;
+      const rSwingYaw = (rFwd * (0.08 + 0.14 * s)) * g * rScale;
+      const rSwingRoll = (rWave * (0.06 + 0.10 * s)) * g * rScale;
+
+      const rCarryY = isRangedRight ? (-0.012 * s * g) : hasRightItem ? (0.014 * g) : 0;
+      const rCarryZ = isRangedRight ? (0.02 * s * g) : hasRightItem ? (-0.018 * g) : 0;
+      const rCarryPitch = isRangedRight ? (-0.04 * s * g) : hasRightItem ? ((0.08 + 0.06 * s) * g) : 0;
+      const rCarryRoll = isRangedRight ? (0.15 * s * g) : hasRightItem ? ((0.06 + 0.08 * s) * g) : 0;
+
+      // Left arm swing & carry pose
+      const lFwd = Math.max(0, lWave);
+      const lSwingX = (-sway * 0.008 + lFwd * (0.014 + 0.026 * s)) * g * lScale;
+      const lSwingY = (-bobY * 0.35 + (lFwd * (0.018 + 0.032 * s) - bounce * (0.007 + 0.009 * s)) * lScale) * g;
+      const lSwingZ = -(lWave * (0.045 + 0.055 * s)) * g * lScale;
+      const lSwingPitch = (lWave * (0.14 + 0.20 * s) + 0.06 * s) * g * lScale;
+      const lSwingYaw = -(lFwd * (0.08 + 0.14 * s)) * g * lScale;
+      const lSwingRoll = -(lWave * (0.06 + 0.10 * s)) * g * lScale;
+
+      const lCarryY = isActiveFlashlight ? (0.01 * g) : hasLeftItem ? (0.014 * g) : 0;
+      const lCarryZ = isActiveFlashlight ? (-0.025 * g) : hasLeftItem ? (-0.018 * g) : 0;
+      const lCarryPitch = isActiveFlashlight ? (0.03 * g) : hasLeftItem ? (0.06 * g) : 0;
+      const lCarryRoll = isActiveFlashlight ? 0 : hasLeftItem ? (-0.05 * g) : 0;
+
       fpRight.pivot.position.set(
-        0.32 - (isRightHook ? punchSwingX : 0),
-        -0.26 - bobY * 0.5 + (isRightHook ? 0.05 : 0),
-        -0.34 - (isRightHook ? punchZ : 0) + recoilZ
+        0.32 - rSwingX - (isRightHook ? punchSwingX : 0),
+        -0.26 + rSwingY + rCarryY + (isRightHook ? 0.05 : 0),
+        -0.34 + rSwingZ + rCarryZ - (isRightHook ? punchZ : 0) + recoilZ
       );
       fpRight.pivot.rotation.set(
-        swingPitch,
-        isRightHook ? punchYaw : 0,
-        isRightHook ? punchRoll : 0
+        swingPitch + rSwingPitch + rCarryPitch,
+        rSwingYaw + (isRightHook ? punchYaw : 0),
+        rSwingRoll + rCarryRoll + (isRightHook ? punchRoll : 0)
       );
       fpLeft.pivot.position.set(
-        -0.32 + (isLeftHook ? punchSwingX : 0),
-        -0.26 - bobY * 0.5 + leftRaise + (isLeftHook ? 0.05 : 0),
-        -0.34 - (isLeftHook ? punchZ : 0)
+        -0.32 + lSwingX + (isLeftHook ? punchSwingX : 0),
+        -0.26 + lSwingY + lCarryY + leftRaise + (isLeftHook ? 0.05 : 0),
+        -0.34 + lSwingZ + lCarryZ - (isLeftHook ? punchZ : 0)
       );
       fpLeft.pivot.rotation.set(
-        isLeftHook ? swingPitch : 0,
-        isLeftHook ? -punchYaw : 0,
-        isLeftHook ? -punchRoll : 0
+        lSwingPitch + lCarryPitch + (isLeftHook ? swingPitch : 0),
+        lSwingYaw + (isLeftHook ? -punchYaw : 0),
+        lSwingRoll + lCarryRoll + (isLeftHook ? -punchRoll : 0)
       );
     }
 
@@ -1696,10 +1956,8 @@ export function stepSimulation(dt, elapsed) {
 
       tpHip.rotation.x = 0;
       tpHip.rotation.z = 0;
-      tpTorso.rotation.y = 0;
-      tpHead.rotation.x = 0;
-      tpHead.rotation.y = 0;
-      tpHead.rotation.z = 0;
+      tpTorso.rotation.set(0, 0, 0);
+      tpHead.rotation.set(0, 0, 0);
       tpArmL.rotation.set(0, 0, 0);
       tpArmR.rotation.set(0, 0, 0);
       tpElbowL.rotation.x = 0;
@@ -1797,36 +2055,63 @@ export function stepSimulation(dt, elapsed) {
           tpArmR.rotation.z = 0.38;
           tpElbowR.rotation.x = 0.35;
         }
-      } else if (isSprintingNow) {
-        const sPhase = player.walkCycle;
-        const stride = Math.sin(sPhase);
-        const oppStride = Math.sin(sPhase + Math.PI);
-        tpHip.rotation.x = -0.26;
-        tpTorso.rotation.y = -stride * 0.18;
-        tpLegL.rotation.x = stride * 1.12;
-        tpKneeL.rotation.x = Math.max(0.12, -stride * 1.15 + 0.35);
-        tpLegR.rotation.x = oppStride * 1.12;
-        tpKneeR.rotation.x = Math.max(0.12, -oppStride * 1.15 + 0.35);
-        tpArmL.rotation.x = -stride * 1.18 + 0.15;
-        tpArmL.rotation.z = -0.08;
-        tpElbowL.rotation.x = 1.52;
-        tpArmR.rotation.x = -oppStride * 1.18 + 0.15;
-        tpArmR.rotation.z = 0.08;
-        tpElbowR.rotation.x = 1.52;
       } else {
-        const legSwing = movingSpeed ? Math.sin(player.walkCycle) * 0.58 : 0;
-        const wade = swimState.wading && movingSpeed;
-        if (wade) tpHip.rotation.x = -0.12;
-        tpLegL.rotation.x = legSwing * (wade ? 1.25 : 1);
-        tpKneeL.rotation.x = movingSpeed ? Math.max(0, -legSwing * 0.55) + (wade ? 0.3 : 0) : 0;
-        tpLegR.rotation.x = -legSwing * (wade ? 1.25 : 1);
-        tpKneeR.rotation.x = movingSpeed ? Math.max(0, legSwing * 0.55) + (wade ? 0.3 : 0) : 0;
-        tpArmL.rotation.x = -legSwing * 0.65 + leftRaise * 3.5;
-        tpArmL.rotation.z = wade ? -0.22 : 0;
-        tpElbowL.rotation.x = movingSpeed ? 0.22 : 0.08;
-        tpArmR.rotation.x = legSwing * 0.65;
-        tpArmR.rotation.z = wade ? 0.22 : 0;
-        tpElbowR.rotation.x = movingSpeed ? 0.22 : 0.08;
+        const groundSpd = Math.hypot(player.pvx || 0, player.pvz || 0);
+        const activeMove = movingSpeed || groundSpd > 0.35;
+        const targetGait = activeMove ? Math.min(1, Math.max(movingSpeed ? 0.65 : 0, groundSpd / 4.5)) : 0;
+        player._gaitBlend = (player._gaitBlend || 0) + (targetGait - (player._gaitBlend || 0)) * Math.min(1, dt * 12);
+        player._sprintBlend = (player._sprintBlend || 0) + ((isSprintingNow ? 1 : 0) - (player._sprintBlend || 0)) * Math.min(1, dt * 10);
+
+        const gb = player._gaitBlend;
+        const sb = player._sprintBlend;
+        const bodyFwdX = -Math.sin(player.bodyYaw);
+        const bodyFwdZ = -Math.cos(player.bodyYaw);
+        const fwdDot = (player.pvx || 0) * bodyFwdX + (player.pvz || 0) * bodyFwdZ;
+        const dirSign = fwdDot < -0.25 ? -1 : 1;
+
+        const phase = player.walkCycle;
+        const stride = Math.sin(phase) * dirSign;
+        const oppStride = -stride;
+        const fwdL = Math.max(0, stride);
+        const backL = Math.max(0, -stride);
+        const fwdR = Math.max(0, oppStride);
+        const backR = Math.max(0, -oppStride);
+        const armFwdL = Math.max(0, -stride);
+        const armBackL = Math.max(0, stride);
+        const armFwdR = Math.max(0, stride);
+        const armBackR = Math.max(0, -stride);
+        const wade = swimState.wading && activeMove;
+
+        // Pelvic lean, roll, and double-step vertical bounce
+        tpHip.rotation.x = -(0.04 + 0.18 * sb) * gb - (wade ? 0.10 : 0);
+        tpHip.rotation.z = stride * (0.045 + 0.03 * sb) * gb;
+
+        // Upper torso counter-twist & shoulder roll opposing hip swing
+        tpTorso.rotation.x = (0.04 + 0.12 * sb) * gb;
+        tpTorso.rotation.y = -stride * (0.11 + 0.13 * sb) * gb;
+        tpTorso.rotation.z = -stride * (0.035 + 0.035 * sb) * gb;
+
+        // Stabilize head forward against torso twist and lean
+        tpHead.rotation.y += stride * (0.06 + 0.08 * sb) * gb;
+        tpHead.rotation.x += (0.02 + 0.12 * sb) * gb;
+
+        // Legs & dynamic knee lift / recovery fold
+        const legAmp = (0.62 + 0.50 * sb) * gb * (wade ? 1.2 : 1);
+        tpLegL.rotation.x = stride * legAmp;
+        tpLegR.rotation.x = oppStride * legAmp;
+        tpKneeL.rotation.x = (0.08 + fwdL * (0.28 + 0.32 * sb) + backL * (0.48 + 0.65 * sb)) * gb + (wade ? 0.28 : 0);
+        tpKneeR.rotation.x = (0.08 + fwdR * (0.28 + 0.32 * sb) + backR * (0.48 + 0.65 * sb)) * gb + (wade ? 0.28 : 0);
+
+        // Natural counter-swinging arms with inward cross-body sweep and dynamic elbow pump
+        tpArmL.rotation.x = (armFwdL * (0.72 + 0.56 * sb) - armBackL * (0.54 + 0.44 * sb) + 0.12 * sb) * gb + leftRaise * 3.5;
+        tpArmL.rotation.y = -armFwdL * (0.10 + 0.12 * sb) * gb;
+        tpArmL.rotation.z = (-0.07 - 0.03 * sb + (armFwdL * (0.14 + 0.12 * sb) - armBackL * 0.05) * gb) + (wade ? -0.20 : 0);
+        tpElbowL.rotation.x = 0.12 * (1 - gb) + (0.16 + 0.89 * sb + armFwdL * (0.42 + 0.35 * sb)) * gb;
+
+        tpArmR.rotation.x = (armFwdR * (0.72 + 0.56 * sb) - armBackR * (0.54 + 0.44 * sb) + 0.12 * sb) * gb;
+        tpArmR.rotation.y = armFwdR * (0.10 + 0.12 * sb) * gb;
+        tpArmR.rotation.z = (0.07 + 0.03 * sb - (armFwdR * (0.14 + 0.12 * sb) - armBackR * 0.05) * gb) + (wade ? 0.20 : 0);
+        tpElbowR.rotation.x = 0.12 * (1 - gb) + (0.16 + 0.89 * sb + armFwdR * (0.42 + 0.35 * sb)) * gb;
       }
       if (!swimState.active && !legBreak.active && !player.mantle.active) {
         if (gameState.activeRightWeapon === 'hotdog_shooter') {
@@ -1861,8 +2146,8 @@ export function stepSimulation(dt, elapsed) {
         tpHip.scale.y = 1;
         tpHip.position.y = 0.90 - 0.30 * cb;
         tpHip.rotation.x += -0.28 * cb;
-        tpTorso.rotation.x = 0.16 * cb;
-        tpHead.rotation.x = -0.08 * cb;
+        tpTorso.rotation.x += 0.16 * cb;
+        tpHead.rotation.x += -0.08 * cb;
         tpLegL.rotation.x += 0.5 * cb;
         tpLegR.rotation.x += 0.5 * cb;
         tpKneeL.rotation.x += 1.15 * cb;
@@ -2042,7 +2327,7 @@ export function stepSimulation(dt, elapsed) {
   // timeCycle kept invalidating the shadow map for a light that never moved. Setting a position is
   // free; the expensive shadow re-render is still gated by the cell change / timeCycle invalidation.
   if (sh.x === sh.x) sunLight.position.set(sh.x + SUN_OFFSET.x, sh.y + SUN_OFFSET.y, sh.z + SUN_OFFSET.z);
-  if (!gameState.thirdPerson) enforceCameraClearance();
+  enforceCameraClearance();
   updateZoneAndPrompts();
   hooks.updateHUD();
 }
@@ -2128,7 +2413,7 @@ function setTextCached(el, text) {
 
 export function auraFrame(dt, t) {
   climbFrame(dt); ratFrame(dt, t); if (aura.ahCull) aura.ahCull(dt);
-  const u = under();
+  const u = isPlayerUnderground();
 
   // Idempotent, allocation-free backdrop assertion EVERY frame: if a transition
   // throws part-way (or a stray write leaves the sewer colour / hidden sky), the

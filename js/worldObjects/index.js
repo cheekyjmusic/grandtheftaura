@@ -23,6 +23,7 @@ import {
   AHC, ahRz, ahRzD, fbm, hillsH, hooks, iceZones, riverX, roadC, terrainH
 } from '../state.js';
 import { towerMetrics, towerFloorY } from './towers.js';
+import './cityKit.js';
 import { registerFoliage } from './foliage.js';
 import { groundYForProp } from '../worldTerrain.js';
 import { makeSlicer } from '../yield.js';

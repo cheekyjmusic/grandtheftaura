@@ -176,7 +176,7 @@ function isBlockedByObstacle(x, y, z) {
   return false;
 }
 
-const GRASS_BIOMES = new Set(['woods', 'hills', 'mountains', 'north', 'plain', 'jungle', 'alpine', 'range']);
+const GRASS_BIOMES = new Set(['woods', 'hills', 'mountains', 'north', 'plain', 'jungle', 'alpine', 'range', 'japan', 'highland']);
 
 function sampleForestGrassPoint(wx, wz, out) {
   if (wx <= WORLD_BOUNDS.minX + 1.5 || wx >= WORLD_BOUNDS.maxX - 1.5) return false;
@@ -185,6 +185,7 @@ function sampleForestGrassPoint(wx, wz, out) {
   if (REJECT_SURFACES.has(surfaceAt(wx, wz))) return false;
   if (isInWater(wx, wz)) return false;
   for (const zone of waterZones) {
+    if (zone.landAware) continue;       // sea rectangles overlap the land; isInWater() + the height test cover them
     if (wx >= zone.minX - WATER_MARGIN && wx <= zone.maxX + WATER_MARGIN
       && wz >= zone.minZ - WATER_MARGIN && wz <= zone.maxZ + WATER_MARGIN) return false;
   }
@@ -314,291 +315,173 @@ function disposeGrassChunks() {
     const mesh = grassChunks[i];
     worldRoot.remove(mesh);
     mesh.geometry.dispose();
-    mesh.instanceMatrix?.dispose();
-    mesh.instanceColor?.dispose();
-    mesh.geometry.attributes.aSeed?.dispose?.();
+    if (typeof mesh.dispose === 'function') mesh.dispose();
   }
   grassChunks.length = 0;
 }
 
-export function initGrass() {
-  disposeGrassChunks();
+// ---------------------------------------------------------------------------------------------
+// Streaming grass: the world is ~10 km² now, so chunks are planted lazily around the camera
+// (time-sliced, ~3 ms per frame) and evicted behind it, instead of scanning the whole map at boot.
+// ---------------------------------------------------------------------------------------------
+const BUILD_RADIUS_CHUNKS = 3;      // 120 m: comfortably beyond CHUNK_CULL_DISTANCE
+const EVICT_RADIUS_CHUNKS = 6;
+const chunkMap = new Map();          // "cx,cz" -> mesh | null (empty)
+let _baseGeo = null;
+let _pending = null;                 // { key, gen }
+let _lastScan = 0;
 
-  buildObstacleBuckets();
-
-  const baseGeo = createCrossedTuftGeometry();
-  if (!sharedGrassMat) {
-    sharedGrassMat = createGrassMaterial();
+function* chunkGenerator(cx, cz) {
+  const cMinX = cx * CHUNK_SIZE, cMaxX = cMinX + CHUNK_SIZE;
+  const cMinZ = cz * CHUNK_SIZE, cMaxZ = cMinZ + CHUNK_SIZE;
+  // Cheap reject: none of 9 probes lands in a grass biome (or the whole chunk is sea).
+  let any = false;
+  for (let i = 0; i < 3 && !any; i++) for (let j = 0; j < 3; j++) {
+    if (GRASS_BIOMES.has(biomeAt(cMinX + (i + 0.5) * CHUNK_SIZE / 3, cMinZ + (j + 0.5) * CHUNK_SIZE / 3))) { any = true; break; }
   }
+  if (!any) return null;
 
-  const minX = Number.isFinite(WORLD_BOUNDS?.minX) ? WORLD_BOUNDS.minX : -260;
-  const maxX = Number.isFinite(WORLD_BOUNDS?.maxX) ? WORLD_BOUNDS.maxX : 260;
-  const minZ = Number.isFinite(WORLD_BOUNDS?.minZ) ? WORLD_BOUNDS.minZ : -260;
-  const maxZ = Number.isFinite(WORLD_BOUNDS?.maxZ) ? WORLD_BOUNDS.maxZ : 260;
-
-  const chunksX = Math.ceil((maxX - minX) / CHUNK_SIZE);
-  const chunksZ = Math.ceil((maxZ - minZ) / CHUNK_SIZE);
-  const chunkW = CHUNK_SIZE;
-  const chunkD = CHUNK_SIZE;
-
-  for (let cz = 0; cz < chunksZ; cz++) {
-    const cMinZ = minZ + cz * chunkD;
-    const cMaxZ = cMinZ + chunkD;
-
-    for (let cx = 0; cx < chunksX; cx++) {
-      const cMinX = minX + cx * chunkW;
-      const cMaxX = cMinX + chunkW;
-
-      const xStart = Math.floor(cMinX / TUFT_SPACING);
-      const xEnd = Math.floor(cMaxX / TUFT_SPACING);
-      const zStart = Math.floor(cMinZ / TUFT_SPACING);
-      const zEnd = Math.floor(cMaxZ / TUFT_SPACING);
-
-      const maxCells = Math.max(1, (xEnd - xStart + 1) * (zEnd - zStart + 1));
-      const matrices = new Float32Array(maxCells * 16);
-      const colors = new Float32Array(maxCells * 3);
-      const seeds = new Float32Array(maxCells);
-
-      let count = 0;
-      let bMinX = Infinity, bMinY = Infinity, bMinZ = Infinity;
-      let bMaxX = -Infinity, bMaxY = -Infinity, bMaxZ = -Infinity;
-
-      for (let gz = zStart; gz < zEnd; gz++) {
-        for (let gx = xStart; gx < xEnd; gx++) {
-          const wx = (gx + hash2D(gx, gz, 1)) * TUFT_SPACING;
-          const wz = (gz + hash2D(gx, gz, 2)) * TUFT_SPACING;
-          if (wx < cMinX || wx >= cMaxX || wz < cMinZ || wz >= cMaxZ) continue;
-
-          if (count >= MAX_INSTANCES_PER_CHUNK) break;
-          if (!sampleForestGrassPoint(wx, wz, _sampleOut)) continue;
-
-          const rSize = hash2D(gx, gz, 3);
-          const seed = hash2D(gx, gz, 4);
-          const heightScale = 0.64 + rSize * 0.68;
-          const widthScale = 0.92 + rSize * 0.52;
-          const yaw = rSize * Math.PI * 2;
-          const wy = _sampleOut.y - 0.02;
-
-          const cos = Math.cos(yaw) * widthScale;
-          const sin = Math.sin(yaw) * widthScale;
-          const off = count * 16;
-
-          matrices[off]      = cos;
-          matrices[off + 1]  = 0;
-          matrices[off + 2]  = -sin;
-          matrices[off + 3]  = 0;
-          matrices[off + 4]  = 0;
-          matrices[off + 5]  = heightScale;
-          matrices[off + 6]  = 0;
-          matrices[off + 7]  = 0;
-          matrices[off + 8]  = sin;
-          matrices[off + 9]  = 0;
-          matrices[off + 10] = cos;
-          matrices[off + 11] = 0;
-          matrices[off + 12] = wx;
-          matrices[off + 13] = wy;
-          matrices[off + 14] = wz;
-          matrices[off + 15] = 1;
-
-          const cOff = count * 3;
-          colors[cOff]     = 0.42 + rSize * 0.18;
-          colors[cOff + 1] = 0.74 + rSize * 0.18;
-          colors[cOff + 2] = 0.34 + rSize * 0.13;
-
-          seeds[count] = seed;
-          count++;
-
-          if (wx < bMinX) bMinX = wx;
-          if (wx > bMaxX) bMaxX = wx;
-          if (wy < bMinY) bMinY = wy;
-          if (wy + heightScale > bMaxY) bMaxY = wy + heightScale;
-          if (wz < bMinZ) bMinZ = wz;
-          if (wz > bMaxZ) bMaxZ = wz;
-        }
-      }
-
-      if (count === 0) continue;
-
-      const chunkGeo = baseGeo.clone();
-      chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.slice(0, count), 1));
-
-      const pad = 1.6;
-      const maxGrassHeight = 1.5;
-      chunkGeo.boundingBox = new THREE.Box3(
-        new THREE.Vector3(bMinX - pad, bMinY - 0.2, bMinZ - pad),
-        new THREE.Vector3(bMaxX + pad, bMaxY + maxGrassHeight, bMaxZ + pad)
-      );
-      chunkGeo.boundingSphere = new THREE.Sphere();
-      chunkGeo.boundingBox.getBoundingSphere(chunkGeo.boundingSphere);
-
-      const mesh = new THREE.InstancedMesh(chunkGeo, sharedGrassMat, count);
-      mesh.instanceMatrix = new THREE.InstancedBufferAttribute(matrices.slice(0, count * 16), 16);
-      mesh.instanceColor = new THREE.InstancedBufferAttribute(colors.slice(0, count * 3), 3);
-      mesh.count = count;
-      mesh.frustumCulled = true;
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      mesh.userData.centerX = chunkGeo.boundingSphere.center.x;
-      mesh.userData.centerZ = chunkGeo.boundingSphere.center.z;
-
-      worldRoot.add(mesh);
-      grassChunks.push(mesh);
+  const xStart = Math.floor(cMinX / TUFT_SPACING), xEnd = Math.floor(cMaxX / TUFT_SPACING);
+  const zStart = Math.floor(cMinZ / TUFT_SPACING), zEnd = Math.floor(cMaxZ / TUFT_SPACING);
+  const maxCells = Math.max(1, (xEnd - xStart + 1) * (zEnd - zStart + 1));
+  const matrices = new Float32Array(maxCells * 16);
+  const colors = new Float32Array(maxCells * 3);
+  const seeds = new Float32Array(maxCells);
+  let count = 0;
+  let bMinX = Infinity, bMinY = Infinity, bMinZ = Infinity, bMaxX = -Infinity, bMaxY = -Infinity, bMaxZ = -Infinity;
+  let work = 0;
+  for (let gz = zStart; gz < zEnd; gz++) {
+    for (let gx = xStart; gx < xEnd; gx++) {
+      if ((++work & 127) === 0) yield;
+      const wx = (gx + hash2D(gx, gz, 1)) * TUFT_SPACING;
+      const wz = (gz + hash2D(gx, gz, 2)) * TUFT_SPACING;
+      if (wx < cMinX || wx >= cMaxX || wz < cMinZ || wz >= cMaxZ) continue;
+      if (count >= MAX_INSTANCES_PER_CHUNK) break;
+      if (!sampleForestGrassPoint(wx, wz, _sampleOut)) continue;
+      const rSize = hash2D(gx, gz, 3), seed = hash2D(gx, gz, 4);
+      const heightScale = 0.64 + rSize * 0.68, widthScale = 0.92 + rSize * 0.52, yaw = rSize * Math.PI * 2;
+      const wy = _sampleOut.y - 0.02;
+      const cos = Math.cos(yaw) * widthScale, sin = Math.sin(yaw) * widthScale;
+      const off = count * 16;
+      matrices[off] = cos; matrices[off + 1] = 0; matrices[off + 2] = -sin; matrices[off + 3] = 0;
+      matrices[off + 4] = 0; matrices[off + 5] = heightScale; matrices[off + 6] = 0; matrices[off + 7] = 0;
+      matrices[off + 8] = sin; matrices[off + 9] = 0; matrices[off + 10] = cos; matrices[off + 11] = 0;
+      matrices[off + 12] = wx; matrices[off + 13] = wy; matrices[off + 14] = wz; matrices[off + 15] = 1;
+      const cOff = count * 3;
+      colors[cOff] = 0.42 + rSize * 0.18; colors[cOff + 1] = 0.74 + rSize * 0.18; colors[cOff + 2] = 0.34 + rSize * 0.13;
+      seeds[count] = seed;
+      count++;
+      if (wx < bMinX) bMinX = wx; if (wx > bMaxX) bMaxX = wx;
+      if (wy < bMinY) bMinY = wy; if (wy + heightScale > bMaxY) bMaxY = wy + heightScale;
+      if (wz < bMinZ) bMinZ = wz; if (wz > bMaxZ) bMaxZ = wz;
     }
   }
+  if (count === 0) return null;
+  const chunkGeo = _baseGeo.clone();
+  chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.slice(0, count), 1));
+  const pad = 1.6, maxGrassHeight = 1.5;
+  chunkGeo.boundingBox = new THREE.Box3(new THREE.Vector3(bMinX - pad, bMinY - 0.2, bMinZ - pad), new THREE.Vector3(bMaxX + pad, bMaxY + maxGrassHeight, bMaxZ + pad));
+  chunkGeo.boundingSphere = new THREE.Sphere();
+  chunkGeo.boundingBox.getBoundingSphere(chunkGeo.boundingSphere);
+  const mesh = new THREE.InstancedMesh(chunkGeo, sharedGrassMat, count);
+  mesh.instanceMatrix = new THREE.InstancedBufferAttribute(matrices.slice(0, count * 16), 16);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(colors.slice(0, count * 3), 3);
+  mesh.count = count;
+  mesh.frustumCulled = true; mesh.castShadow = false; mesh.receiveShadow = true;
+  mesh.userData.centerX = chunkGeo.boundingSphere.center.x;
+  mesh.userData.centerZ = chunkGeo.boundingSphere.center.z;
+  return mesh;
+}
 
-  baseGeo.dispose();
+function adoptChunk(key, mesh) {
+  chunkMap.set(key, mesh);
+  if (mesh) { worldRoot.add(mesh); grassChunks.push(mesh); }
+}
+
+function evictFarChunks(ccx, ccz) {
+  for (const [key, mesh] of chunkMap) {
+    const [cx, cz] = key.split(',').map(Number);
+    if (Math.abs(cx - ccx) <= EVICT_RADIUS_CHUNKS && Math.abs(cz - ccz) <= EVICT_RADIUS_CHUNKS) continue;
+    chunkMap.delete(key);
+    if (!mesh) continue;
+    const i = grassChunks.indexOf(mesh);
+    if (i >= 0) grassChunks.splice(i, 1);
+    worldRoot.remove(mesh);
+    mesh.geometry.dispose(); if (typeof mesh.dispose === 'function') mesh.dispose();
+  }
+}
+
+/** Advance chunk planting for up to `budgetMs`. Returns true when nothing is left to plant near the camera. */
+function streamGrass(budgetMs) {
+  const viewX = camera ? camera.position.x : player.x, viewZ = camera ? camera.position.z : player.z;
+  const ccx = Math.floor(viewX / CHUNK_SIZE), ccz = Math.floor(viewZ / CHUNK_SIZE);
+  const t0 = performance.now();
+  for (;;) {
+    if (!_pending) {
+      // nearest missing chunk first
+      let best = null, bd = Infinity;
+      for (let dz = -BUILD_RADIUS_CHUNKS; dz <= BUILD_RADIUS_CHUNKS; dz++) for (let dx = -BUILD_RADIUS_CHUNKS; dx <= BUILD_RADIUS_CHUNKS; dx++) {
+        const key = `${ccx + dx},${ccz + dz}`;
+        if (chunkMap.has(key)) continue;
+        const d = dx * dx + dz * dz;
+        if (d < bd) { bd = d; best = { key, cx: ccx + dx, cz: ccz + dz }; }
+      }
+      if (!best) return true;
+      _pending = { key: best.key, gen: chunkGenerator(best.cx, best.cz) };
+    }
+    let r;
+    do {
+      r = _pending.gen.next();
+      if (r.done) break;
+    } while (performance.now() - t0 < budgetMs);
+    if (r.done) { adoptChunk(_pending.key, r.value); _pending = null; }
+    if (performance.now() - t0 >= budgetMs) return false;
+  }
+}
+
+function prepareGrass() {
+  disposeGrassChunks();
+  chunkMap.clear();
+  _pending = null;
+  buildObstacleBuckets();
+  if (_baseGeo) _baseGeo.dispose();
+  _baseGeo = createCrossedTuftGeometry();
+  if (!sharedGrassMat) sharedGrassMat = createGrassMaterial();
+}
+
+export function initGrass() {
+  prepareGrass();
+  while (!streamGrass(1e6)) { /* plant everything in range synchronously */ }
   updateGrass(0);
   return grassChunks;
 }
 
 export async function initGrassAsync({ onProgress = null } = {}) {
-  disposeGrassChunks();
-
-  buildObstacleBuckets();
-
-  const baseGeo = createCrossedTuftGeometry();
-  if (!sharedGrassMat) {
-    sharedGrassMat = createGrassMaterial();
-  }
-
-  const minX = Number.isFinite(WORLD_BOUNDS?.minX) ? WORLD_BOUNDS.minX : -260;
-  const maxX = Number.isFinite(WORLD_BOUNDS?.maxX) ? WORLD_BOUNDS.maxX : 260;
-  const minZ = Number.isFinite(WORLD_BOUNDS?.minZ) ? WORLD_BOUNDS.minZ : -260;
-  const maxZ = Number.isFinite(WORLD_BOUNDS?.maxZ) ? WORLD_BOUNDS.maxZ : 260;
-
-  const chunksX = Math.ceil((maxX - minX) / CHUNK_SIZE);
-  const chunksZ = Math.ceil((maxZ - minZ) / CHUNK_SIZE);
-  const chunkW = CHUNK_SIZE;
-  const chunkD = CHUNK_SIZE;
-  let buildStarted = performance.now();
-  let lastProgress = buildStarted;
-
-  for (let cz = 0; cz < chunksZ; cz++) {
-    const cMinZ = minZ + cz * chunkD;
-    const cMaxZ = cMinZ + chunkD;
-
-    for (let cx = 0; cx < chunksX; cx++) {
-      if (performance.now() - buildStarted >= ASYNC_BUILD_BUDGET_MS) {
-        if (onProgress && performance.now() - lastProgress > 100) {
-          await onProgress(Math.min(cz * chunksX + cx, chunksX * chunksZ), chunksX * chunksZ);
-          lastProgress = performance.now();
-        }
-        await new Promise((r) => requestAnimationFrame(r));
-        buildStarted = performance.now();
-      }
-      const cMinX = minX + cx * chunkW;
-      const cMaxX = cMinX + chunkW;
-
-      const xStart = Math.floor(cMinX / TUFT_SPACING);
-      const xEnd = Math.floor(cMaxX / TUFT_SPACING);
-      const zStart = Math.floor(cMinZ / TUFT_SPACING);
-      const zEnd = Math.floor(cMaxZ / TUFT_SPACING);
-
-      const maxCells = Math.max(1, (xEnd - xStart + 1) * (zEnd - zStart + 1));
-      const matrices = new Float32Array(maxCells * 16);
-      const colors = new Float32Array(maxCells * 3);
-      const seeds = new Float32Array(maxCells);
-
-      let count = 0;
-      let bMinX = Infinity, bMinY = Infinity, bMinZ = Infinity;
-      let bMaxX = -Infinity, bMaxY = -Infinity, bMaxZ = -Infinity;
-
-      for (let gz = zStart; gz < zEnd; gz++) {
-        for (let gx = xStart; gx < xEnd; gx++) {
-          const wx = (gx + hash2D(gx, gz, 1)) * TUFT_SPACING;
-          const wz = (gz + hash2D(gx, gz, 2)) * TUFT_SPACING;
-          if (wx < cMinX || wx >= cMaxX || wz < cMinZ || wz >= cMaxZ) continue;
-
-          if (!sampleForestGrassPoint(wx, wz, _sampleOut)) continue;
-
-          const rSize = hash2D(gx, gz, 3);
-          const seed = hash2D(gx, gz, 4);
-          const heightScale = 0.64 + rSize * 0.68;
-          const widthScale = 0.92 + rSize * 0.52;
-          const yaw = rSize * Math.PI * 2;
-          const wy = _sampleOut.y - 0.02;
-
-          const cos = Math.cos(yaw) * widthScale;
-          const sin = Math.sin(yaw) * widthScale;
-          const off = count * 16;
-
-          matrices[off]      = cos;
-          matrices[off + 1]  = 0;
-          matrices[off + 2]  = -sin;
-          matrices[off + 3]  = 0;
-          matrices[off + 4]  = 0;
-          matrices[off + 5]  = heightScale;
-          matrices[off + 6]  = 0;
-          matrices[off + 7]  = 0;
-          matrices[off + 8]  = sin;
-          matrices[off + 9]  = 0;
-          matrices[off + 10] = cos;
-          matrices[off + 11] = 0;
-          matrices[off + 12] = wx;
-          matrices[off + 13] = wy;
-          matrices[off + 14] = wz;
-          matrices[off + 15] = 1;
-
-          const cOff = count * 3;
-          colors[cOff]     = 0.42 + rSize * 0.18;
-          colors[cOff + 1] = 0.74 + rSize * 0.18;
-          colors[cOff + 2] = 0.34 + rSize * 0.13;
-
-          seeds[count] = seed;
-          count++;
-
-          if (wx < bMinX) bMinX = wx;
-          if (wx > bMaxX) bMaxX = wx;
-          if (wy < bMinY) bMinY = wy;
-          if (wy + heightScale > bMaxY) bMaxY = wy + heightScale;
-          if (wz < bMinZ) bMinZ = wz;
-          if (wz > bMaxZ) bMaxZ = wz;
-        }
-      }
-
-      if (count === 0) continue;
-
-      const chunkGeo = baseGeo.clone();
-      chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.slice(0, count), 1));
-
-      const pad = 1.6;
-      const maxGrassHeight = 1.5;
-      chunkGeo.boundingBox = new THREE.Box3(
-        new THREE.Vector3(bMinX - pad, bMinY - 0.2, bMinZ - pad),
-        new THREE.Vector3(bMaxX + pad, bMaxY + maxGrassHeight, bMaxZ + pad)
-      );
-      chunkGeo.boundingSphere = new THREE.Sphere();
-      chunkGeo.boundingBox.getBoundingSphere(chunkGeo.boundingSphere);
-
-      const mesh = new THREE.InstancedMesh(chunkGeo, sharedGrassMat, count);
-      mesh.instanceMatrix = new THREE.InstancedBufferAttribute(matrices.slice(0, count * 16), 16);
-      mesh.instanceColor = new THREE.InstancedBufferAttribute(colors.slice(0, count * 3), 3);
-      mesh.count = count;
-      mesh.frustumCulled = true;
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      mesh.userData.centerX = chunkGeo.boundingSphere.center.x;
-      mesh.userData.centerZ = chunkGeo.boundingSphere.center.z;
-
-      worldRoot.add(mesh);
-      grassChunks.push(mesh);
-    }
-
-    if (onProgress) await onProgress(Math.min(cz + 1, chunksZ), chunksZ);
+  prepareGrass();
+  const total = (BUILD_RADIUS_CHUNKS * 2 + 1) ** 2;
+  for (let i = 0; ; i++) {
+    const done = streamGrass(14);
+    if (onProgress) await onProgress(Math.min(chunkMap.size, total), total);
+    if (done) break;
     await new Promise((r) => requestAnimationFrame(r));
-    buildStarted = performance.now();
   }
-
-  baseGeo.dispose();
   updateGrass(0);
   return grassChunks;
 }
 
 export function updateGrass(elapsed) {
+  if (!_baseGeo) return;
+  // Stream new chunks a few ms per frame (only scans when the camera has moved or work is queued)
+  const now = performance.now();
+  if (_pending || now - _lastScan > 400) { _lastScan = now; streamGrass(3); }
+  const viewX0 = camera ? camera.position.x : player.x, viewZ0 = camera ? camera.position.z : player.z;
+  if (now - (updateGrass._evictAt || 0) > 2000) {
+    updateGrass._evictAt = now;
+    evictFarChunks(Math.floor(viewX0 / CHUNK_SIZE), Math.floor(viewZ0 / CHUNK_SIZE));
+  }
   if (grassChunks.length === 0) return;
 
-  const viewX = camera ? camera.position.x : player.x;
-  const viewZ = camera ? camera.position.z : player.z;
+  const viewX = viewX0, viewZ = viewZ0;
   let visibleCount = 0;
   for (let i = 0; i < grassChunks.length; i++) {
     const mesh = grassChunks[i];
@@ -607,20 +490,14 @@ export function updateGrass(elapsed) {
     mesh.visible = dx * dx + dz * dz <= CHUNK_CULL_DISTANCE_SQ;
     if (mesh.visible) visibleCount++;
   }
-
   if (visibleCount === 0) return;
 
   windUniform.value = elapsed;
   playerPosUniform.value.set(player.x, player.y, player.z);
-  if (camera) {
-    camPosUniform.value.copy(camera.position);
-  } else {
-    camPosUniform.value.set(player.x, player.y, player.z);
-  }
+  if (camera) camPosUniform.value.copy(camera.position);
+  else camPosUniform.value.set(player.x, player.y, player.z);
 
   const tier = gameState.settings.graphics || 'medium';
   const targetDensity = tier === 'low' ? 0.50 : tier === 'high' ? 1.0 : 0.80;
-  if (densityUniform.value !== targetDensity) {
-    densityUniform.value = targetDensity;
-  }
+  if (densityUniform.value !== targetDensity) densityUniform.value = targetDensity;
 }

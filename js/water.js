@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { camera, scene, skyGroup, worldRoot } from './engine.js';
+import PLAN from './worldPlan.js';
+import { camera, scene, skyGroup, sunLight, worldRoot } from './engine.js';
 import {
-  collidesHorizontally, computeSupportFloor, gameState, hooks, keys, player, pushFeed, waterZones
+  collidesHorizontally, computeSupportFloor, gameState, hooks, keys, player, pushFeed, waterZones, terrainH
 } from './state.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
@@ -147,56 +148,18 @@ const PRECOMPUTED_SHORE_SEGS = OCEAN_SHORE_SEGMENTS.map(([ax, az, bx, bz, topY])
   };
 });
 
+// The seabed is part of the world heightfield (worldPlan), so the bed IS the terrain.
 export function getOceanBedY(x, z) {
-  let minDistSq = 999999;
-  let weightedTopY = 0;
-  let totalWeight = 0;
-
-  for (let i = 0; i < PRECOMPUTED_SHORE_SEGS.length; i++) {
-    const seg = PRECOMPUTED_SHORE_SEGS[i];
-    const wx = x - seg.ax;
-    const wz = z - seg.az;
-    const rawT = (wx * seg.vx + wz * seg.vz) * seg.invLenSq;
-    const t = rawT <= 0 ? 0 : rawT >= 1 ? 1 : rawT;
-    const dx = x - (seg.ax + t * seg.vx);
-    const dz = z - (seg.az + t * seg.vz);
-    const dSq = dx * dx + dz * dz;
-
-    if (dSq < minDistSq) {
-      minDistSq = dSq;
-    }
-    if (dSq < 1296.0) {
-      const w = 1.0 / (dSq + 0.25);
-      weightedTopY += seg.topY * w;
-      totalWeight += w;
-    }
-  }
-
-  let baseDepthY;
-  let smooth;
-  if (minDistSq >= 1296.0) {
-    baseDepthY = -6.80;
-    smooth = 1.0;
-  } else {
-    const shoreStartY = totalWeight > 0 ? weightedTopY / totalWeight : 0.155;
-    const minDist = Math.sqrt(Math.max(0, minDistSq));
-    const t = Math.min(1, minDist / 18.0);
-    smooth = t * t * (3 - 2 * t);
-    baseDepthY = THREE.MathUtils.lerp(shoreStartY, -6.80, smooth);
-  }
-
-  const microUndulation =
-    (Math.sin(x * 0.08) * Math.cos(z * 0.08) * 0.18 +
-      Math.sin(x * 0.19 + z * 0.15) * 0.05) *
-    smooth;
-
-  return baseDepthY + microUndulation;
+  // Direct plan lookup: cheap (no height-tile cache), identical to the terrain mesh at sea.
+  return PLAN.planHeight(x, z);
 }
 
 export function getWaterBodyAt(x, z) {
   for (let i = waterBodies.length - 1; i >= 0; i--) {
     const wb = waterBodies[i];
     if (x >= wb.minX && x <= wb.maxX && z >= wb.minZ && z <= wb.maxZ) {
+      // Sea / lake rectangles overlap the land; only the part below the surface is water.
+      if (wb.landAware && terrainH(x, z) >= wb.surfaceY - 0.015) continue;
       // River segments are axis-aligned boxes that also cover the banks. On mountain
       // slopes the bank can sit BELOW the river surface, which used to flip the camera
       // into dense underwater fog (and swimming) while standing on dry land. Only count
@@ -241,6 +204,109 @@ export function isSwimming() {
 
 const waterShaderUniforms = [];
 const seabedShaderUniforms = [];
+const _sunDirVec = new THREE.Vector3(0.44, 0.66, -0.61);
+const _sunColorVec = new THREE.Color(1.0, 0.97, 0.90);
+
+let _waterDetailTex = null;
+function getWaterDetailTexture() {
+  if (_waterDetailTex) return _waterDetailTex;
+  const size = 128;
+  const mask = size - 1;
+  const data = new Uint8Array(size * size * 4);
+
+  const hash = (x, y, seed) => {
+    let n = Math.imul(x & mask, 374761393) + Math.imul(y & mask, 668265263) + Math.imul(seed, 1442695041);
+    n = (n ^ (n >>> 13)) >>> 0;
+    n = Math.imul(n, 1274126177) >>> 0;
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+  };
+
+  const smoothNoise = (u, v, period, seed) => {
+    const x = u * period;
+    const y = v * period;
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const pMask = period - 1;
+    const x0 = ix & pMask, x1 = (ix + 1) & pMask;
+    const y0 = iy & pMask, y1 = (iy + 1) & pMask;
+    const a = hash(x0, y0, seed);
+    const b = hash(x1, y0, seed);
+    const c = hash(x0, y1, seed);
+    const d = hash(x1, y1, seed);
+    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+  };
+
+  const voronoiCaustic = (u, v, cells, seed) => {
+    const x = u * cells;
+    const y = v * cells;
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const cMask = cells - 1;
+    let d1 = 8.0, d2 = 8.0;
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        const cx = (ix + ox) & cMask;
+        const cy = (iy + oy) & cMask;
+        const px = ox + hash(cx, cy, seed) - fx;
+        const py = oy + hash(cx, cy, seed + 97) - fy;
+        const d = Math.hypot(px, py);
+        if (d < d1) { d2 = d1; d1 = d; }
+        else if (d < d2) { d2 = d; }
+      }
+    }
+    const edge = Math.max(0, 1.0 - Math.min(1.0, (d2 - d1) * 2.4));
+    return Math.pow(edge, 2.2);
+  };
+
+  const rippleH = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const idx = y * size + x;
+      // R: 3-octave organic noise for shoreline foam & whitecap breakup
+      const foam = smoothNoise(u, v, 8, 11) * 0.55
+        + smoothNoise(u, v, 16, 23) * 0.30
+        + smoothNoise(u, v, 32, 37) * 0.15;
+      // G: crisp Voronoi cellular caustic web
+      const caust = Math.min(1.0, voronoiCaustic(u, v, 8, 53) * 0.72 + voronoiCaustic(u + 0.37, v + 0.19, 16, 71) * 0.45);
+      data[idx * 4] = Math.round(foam * 255);
+      data[idx * 4 + 1] = Math.round(caust * 255);
+      // Tileable wave micro-heightfield for BA normal gradient
+      rippleH[idx] = smoothNoise(u, v, 8, 101) * 0.50
+        + smoothNoise(u, v, 16, 131) * 0.32
+        + smoothNoise(u, v, 32, 163) * 0.18;
+    }
+  }
+
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1) & mask, yp = (y + 1) & mask;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1) & mask, xp = (x + 1) & mask;
+      const idx = y * size + x;
+      const dx = (rippleH[y * size + xp] - rippleH[y * size + xm]) * 2.6;
+      const dz = (rippleH[yp * size + x] - rippleH[ym * size + x]) * 2.6;
+      data[idx * 4 + 2] = Math.max(0, Math.min(255, Math.round(128 + dx * 127)));
+      data[idx * 4 + 3] = Math.max(0, Math.min(255, Math.round(128 + dz * 127)));
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  _waterDetailTex = tex;
+  return tex;
+}
 
 function createOceanWaterMaterial({
   shallowColor = 0x22d3ee,
@@ -250,11 +316,12 @@ function createOceanWaterMaterial({
 } = {}) {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.10,
-    metalness: 0.16,
+    roughness: 0.12,
+    metalness: 0.05,
+    envMapIntensity: 0.0,
     transparent: true,
-    opacity: 0.92,
-    side: THREE.DoubleSide,
+    opacity: 0.94,
+    side: THREE.FrontSide,
     depthWrite: false
   });
 
@@ -262,16 +329,19 @@ function createOceanWaterMaterial({
     uTime: { value: 0 },
     uWaveScale: { value: waveScale },
     uQuality: { value: resolveGraphicsTier() },
+    uDetailMap: { value: getWaterDetailTexture() },
     uShallowColor: { value: new THREE.Color(shallowColor) },
     uDeepColor: { value: new THREE.Color(deepColor) },
     uFoamColor: { value: new THREE.Color(foamColor) },
     uSkyColor: { value: DEFAULT_SKY_COLOR.clone() },
     uHorizonColor: { value: DEFAULT_HORIZON_COLOR.clone() },
+    uSunDir: { value: _sunDirVec.clone() },
+    uSunColor: { value: _sunColorVec.clone() },
     uPlayerWake: { value: _playerWakeVec.clone() }
   };
   waterShaderUniforms.push(uniforms);
 
-  mat.customProgramCacheKey = () => 'aura-ocean-water-v3';
+  mat.customProgramCacheKey = () => 'aura-ocean-water-v4';
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
 
@@ -340,6 +410,8 @@ function createOceanWaterMaterial({
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+        // Gerstner horizontal chop sharpens wave crests and widens troughs at zero extra ALU cost
+        transformed.xz -= vec2(waveData.x, waveData.z) * 0.46 * shoreAtten;
         transformed.y += waveDispY;
         vec4 finalWorldW = modelMatrix * vec4(transformed, 1.0);
         vDepth = aDepth;
@@ -357,90 +429,66 @@ function createOceanWaterMaterial({
         uniform float uTime;
         uniform float uWaveScale;
         uniform float uQuality;
+        uniform sampler2D uDetailMap;
         uniform vec3 uShallowColor;
         uniform vec3 uDeepColor;
         uniform vec3 uFoamColor;
         uniform vec3 uSkyColor;
         uniform vec3 uHorizonColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
         uniform vec4 uPlayerWake;
         varying float vDepth;
         varying float vShoreAtten;
         varying float vWaveCrest;
         varying vec3 vWorldPosW;
         varying vec3 vWorldMacroNormal;
-        varying vec3 vToCam;
-
-        vec2 evalCapillaryGrad(vec2 p, float t, float strength, float q) {
-          if (strength <= 0.001) return vec2(0.0);
-          vec2 g = vec2(0.0);
-
-          float ph1 = p.x * 1.18 + p.y * 0.84 + t * 2.35;
-          g += vec2(1.18, 0.84) * (cos(ph1) * 0.048);
-
-          if (q > 0.5) {
-            float ph2 = -p.x * 0.94 + p.y * 1.52 - t * 2.05;
-            g += vec2(-0.94, 1.52) * (cos(ph2) * 0.040);
-
-            float ph3 = p.x * 2.45 - p.y * 1.95 + t * 3.15;
-            g += vec2(2.45, -1.95) * (cos(ph3) * 0.024);
-          }
-
-          if (q > 1.5) {
-            float ph4 = p.x * 4.15 + p.y * 3.65 - t * 4.25;
-            g += vec2(4.15, 3.65) * (cos(ph4) * 0.015);
-
-            float ph5 = -p.x * 6.40 + p.y * 5.80 + t * 5.10;
-            g += vec2(-6.40, 5.80) * (cos(ph5) * 0.009);
-          }
-
-          return g * strength;
-        }`
+        varying vec3 vToCam;`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        // Two rotated, dual-speed texture taps provide mipmapped ripples, Voronoi caustics, and organic foam
+        vec2 uvDet1 = vWorldPosW.xz * 0.055 + vec2(uTime * 0.022, uTime * 0.015);
+        vec2 uvDet2 = vec2(vWorldPosW.x * 0.072 - vWorldPosW.z * 0.058, vWorldPosW.x * 0.058 + vWorldPosW.z * 0.072)
+          + vec2(-uTime * 0.018, uTime * 0.026);
+        vec4 det1 = texture2D(uDetailMap, uvDet1);
+        vec4 det2 = texture2D(uDetailMap, uvDet2);
+
         float viewDistC = length(vToCam);
         float detailFadeC = smoothstep(230.0, 18.0, viewDistC);
 
-        // Refracted dual-layer caustics in shallow water
-        vec2 uvA = vWorldPosW.xz * 0.28 + vec2(uTime * 0.095, uTime * 0.065);
-        vec2 uvB = vWorldPosW.xz * 0.46 - vec2(uTime * 0.075, -uTime * 0.105);
-        float cWebA = 1.0 - abs(sin(uvA.x * 5.2 + sin(uvA.y * 4.3)));
-        float cWebB = 1.0 - abs(cos(uvB.y * 5.2 + cos(uvB.x * 4.3)));
-        float shimmer = pow(max(cWebA * cWebB, 0.0), 2.4) * detailFadeC;
+        // Refracted dual-layer Voronoi caustics in shallow water
+        float shimmer = pow(max(det1.g * det2.g * 1.65, 0.0), 1.6) * detailFadeC;
 
-        // Beer-Lambert exponential depth absorption
-        vec3 warmSandTint = mix(vec3(0.82, 0.86, 0.76), uShallowColor, 0.48);
-        float shoreBlend = smoothstep(0.015, 0.48, vDepth);
-        float beerFactor = 1.0 - exp(-max(vDepth - 0.15, 0.0) * 0.62);
-        vec3 baseWater = mix(warmSandTint, uShallowColor, shoreBlend);
-        baseWater = mix(baseWater, uDeepColor, clamp(beerFactor, 0.0, 1.0));
+        // Channel-specific Beer-Lambert depth absorption (red absorbs fastest, blue deepest)
+        vec3 wetSandTint = mix(vec3(0.56, 0.58, 0.50), uShallowColor, 0.36);
+        float shoreBlend = smoothstep(0.01, 0.42, vDepth);
+        float dAbs = max(vDepth - 0.12, 0.0);
+        vec3 transmittance = exp(-vec3(1.18, 0.56, 0.34) * dAbs);
+        vec3 baseWater = mix(wetSandTint, uShallowColor, shoreBlend);
+        baseWater = mix(uDeepColor, baseWater, clamp(transmittance, vec3(0.0), vec3(1.0)));
 
-        float causticWeight = (1.0 - smoothstep(0.45, 4.6, vDepth)) * (0.45 + 0.55 * step(0.5, uQuality));
-        baseWater += vec3(0.14, 0.25, 0.28) * shimmer * causticWeight;
+        float causticWeight = (1.0 - smoothstep(0.45, 4.8, vDepth)) * (0.45 + 0.55 * step(0.5, uQuality));
+        baseWater += vec3(0.16, 0.28, 0.30) * shimmer * causticWeight;
 
-        // Subtle crest brightening and trough shading
-        baseWater *= 1.0 + clamp(vWaveCrest * 0.42, -0.09, 0.14);
+        // Crest brightening & trough self-shadowing
+        baseWater *= 1.0 + clamp(vWaveCrest * 0.48, -0.10, 0.16);
 
-        // Cellular domain-warped shoreline surf & crest whitecaps
-        vec2 fUv = vWorldPosW.xz;
-        float warp = sin(fUv.x * 0.42 + uTime * 1.1) * cos(fUv.y * 0.42 - uTime * 0.9);
-        float cell1 = sin((fUv.x + warp * 1.4) * 1.35 + uTime * 1.6) * cos((fUv.y - warp * 1.4) * 1.35 - uTime * 1.3) * 0.5 + 0.5;
-        float cell2 = sin(fUv.x * 2.9 - uTime * 2.2) * cos(fUv.y * 2.9 + uTime * 1.9) * 0.5 + 0.5;
-        float lacePattern = mix(cell1, cell1 * 0.65 + cell2 * 0.45, step(0.5, uQuality));
-
-        float swashPhase = sin(uTime * 2.2 + warp * 1.2) * 0.06;
+        // Organic lacy shoreline surf & wave-crest whitecaps from detail noise
+        float lacePattern = mix(det1.r, det1.r * 0.58 + det2.r * 0.52, step(0.5, uQuality));
+        float swashPhase = sin(uTime * 2.1 + det1.r * 3.2) * 0.055;
         float effDepth = max(0.0, vDepth + swashPhase);
-        float surfWave1 = sin(effDepth * 12.0 - uTime * 3.1 + warp * 2.0) * 0.5 + 0.5;
-        float shoreMask = 1.0 - smoothstep(0.02, 1.25, effDepth);
-        float edgeLap = 1.0 - smoothstep(0.0, 0.18, effDepth);
+        float surfLines = sin(effDepth * 13.5 - uTime * 3.0 + det1.r * 2.4) * 0.5 + 0.5;
+        float shoreMask = 1.0 - smoothstep(0.02, 1.30, effDepth);
+        float edgeLap = 1.0 - smoothstep(0.0, 0.16, effDepth);
         float shoreFoam = clamp(
-          shoreMask * smoothstep(0.42, 0.88, surfWave1 * 0.65 + lacePattern * 0.55 + shoreMask * 0.30) + edgeLap * 0.62,
+          shoreMask * smoothstep(0.44, 0.86, surfLines * 0.58 + lacePattern * 0.62 + shoreMask * 0.26) + edgeLap * 0.68,
           0.0,
           1.0
         );
 
-        float crestFoam = smoothstep(0.14, 0.30, vWaveCrest) * smoothstep(0.6, 2.2, vDepth) * smoothstep(0.32, 0.85, lacePattern);
+        float crestFoam = smoothstep(0.13, 0.28, vWaveCrest) * smoothstep(0.55, 2.1, vDepth) * smoothstep(0.36, 0.82, lacePattern);
 
         // Player swimming/wading wake ring foam
         float wakeFoam = 0.0;
@@ -453,20 +501,22 @@ function createOceanWaterMaterial({
           }
         }
 
-        float totalFoam = clamp(shoreFoam * 0.90 + crestFoam + wakeFoam, 0.0, 1.0);
+        float totalFoam = clamp(shoreFoam * 0.92 + crestFoam + wakeFoam, 0.0, 1.0);
         diffuseColor.rgb = mix(baseWater, uFoamColor, totalFoam);
 
-        float edgeAlpha = smoothstep(0.004, 0.24, effDepth);
-        float depthAlpha = mix(0.48, 0.94, 1.0 - exp(-max(effDepth, 0.0) * 1.15));
-        diffuseColor.a = max(depthAlpha, totalFoam * 0.95) * edgeAlpha;`
+        float edgeAlpha = smoothstep(0.003, 0.20, effDepth);
+        float depthAlpha = mix(0.44, 0.95, 1.0 - exp(-max(effDepth, 0.0) * 1.25));
+        diffuseColor.a = max(depthAlpha, totalFoam * 0.96) * edgeAlpha;`
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
         float viewDistN = length(vToCam);
-        float detailFadeN = smoothstep(240.0, 14.0, viewDistN);
-        float capStrength = clamp(uWaveScale, 0.25, 1.25) * detailFadeN * (0.25 + 0.75 * vShoreAtten);
-        vec2 capGrad = evalCapillaryGrad(vWorldPosW.xz, uTime, capStrength, uQuality);
+        float detailFadeN = smoothstep(260.0, 14.0, viewDistN);
+        float capStrength = clamp(uWaveScale, 0.25, 1.25) * detailFadeN * (0.28 + 0.72 * vShoreAtten);
+        vec2 n1 = det1.ba * 2.0 - 1.0;
+        vec2 n2 = det2.ba * 2.0 - 1.0;
+        vec2 capGrad = (n1 * 0.24 + n2 * 0.19 * step(0.5, uQuality)) * capStrength;
 
         if (uPlayerWake.z > 0.01) {
           vec2 toP = vWorldPosW.xz - uPlayerWake.xy;
@@ -488,43 +538,54 @@ function createOceanWaterMaterial({
         float faceSign = gl_FrontFacing ? 1.0 : -1.0;
         vec3 macroN = normalize(vWorldMacroNormal) * faceSign;
         vec3 wNorm = normalize(vec3(
-          macroN.x - capGrad.x * 0.55 * faceSign,
+          macroN.x - capGrad.x * 0.65 * faceSign,
           macroN.y,
-          macroN.z - capGrad.y * 0.55 * faceSign
+          macroN.z - capGrad.y * 0.65 * faceSign
         ));
 
         float NdotV = max(dot(wNorm, V_w), 0.0);
-        float fresnel = 0.025 + 0.975 * pow(max(1.0 - NdotV, 0.0), 4.6);
-        vec3 sunDir = normalize(vec3(0.44, 0.66, -0.61));
+        // Physically-based Schlick Fresnel (F0 = 0.02 for water)
+        float fresnel = 0.02 + 0.98 * pow(max(1.0 - NdotV, 0.0), 5.0);
+
+        vec3 rawSun = normalize(uSunDir);
+        float dayAmount = smoothstep(-0.08, 0.16, rawSun.y);
+        vec3 activeLightDir = dayAmount > 0.01
+          ? normalize(vec3(rawSun.x, max(rawSun.y, 0.04), rawSun.z))
+          : normalize(vec3(-rawSun.x, 0.35, -rawSun.z));
+        vec3 activeLightCol = mix(vec3(0.28, 0.42, 0.68), uSunColor, dayAmount);
 
         if (gl_FrontFacing) {
           vec3 R_w = reflect(-V_w, wNorm);
           float reflUp = clamp(R_w.y, 0.0, 1.0);
-          vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(max(reflUp, 0.0), 0.55));
+          // Sky gradient + bright atmospheric horizon band
+          float horizonBand = pow(1.0 - reflUp, 6.0);
+          vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(max(reflUp, 0.0), 0.48));
+          skyRefl += activeLightCol * horizonBand * 0.18 * dayAmount;
 
-          float RdotL = max(dot(R_w, sunDir), 0.0);
-          float specTight = pow(max(RdotL, 0.0), mix(160.0, 360.0, step(1.5, uQuality))) * mix(1.2, 2.0, step(1.5, uQuality));
-          float specBroad = pow(max(RdotL, 0.0), 32.0) * 0.24;
-          vec3 sunGlint = vec3(1.0, 0.97, 0.90) * (specTight + specBroad);
+          // Dual-lobe micro-facet sun/moon glitter sparkle
+          float RdotL = max(dot(R_w, activeLightDir), 0.0);
+          float specSparkle = pow(max(RdotL, 0.0), mix(180.0, 420.0, step(1.5, uQuality))) * mix(1.3, 2.4, step(1.5, uQuality));
+          float specSheen = pow(max(RdotL, 0.0), 28.0) * 0.22;
+          vec3 sunGlint = activeLightCol * (specSparkle + specSheen);
 
           // Wave-crest subsurface scattering (emerald-turquoise backlit glow)
-          float sssTerm = pow(max(clamp(dot(V_w, -sunDir + wNorm * 0.58), 0.0, 1.0), 0.0), 3.6);
+          float sssTerm = pow(max(clamp(dot(V_w, -activeLightDir + wNorm * 0.62), 0.0, 1.0), 0.0), 3.4);
           float crestMask = smoothstep(-0.01, 0.22, vWaveCrest) * smoothstep(0.25, 2.2, vDepth);
-          vec3 sssGlow = vec3(0.06, 0.84, 0.78) * sssTerm * crestMask * 0.58 * step(0.5, uQuality);
+          vec3 sssGlow = vec3(0.05, 0.86, 0.78) * activeLightCol * sssTerm * crestMask * 0.62 * step(0.5, uQuality);
 
-          float reflStrength = fresnel * mix(0.50, 0.76, step(1.5, uQuality)) * smoothstep(0.02, 0.42, vDepth);
+          float reflStrength = clamp(fresnel * mix(0.68, 0.94, step(1.5, uQuality)), 0.0, 0.94) * smoothstep(0.015, 0.38, vDepth);
           outgoingLight = mix(outgoingLight, skyRefl, reflStrength);
-          outgoingLight += sssGlow + sunGlint;
+          outgoingLight += (sssGlow + sunGlint) * (1.0 - totalFoam * 0.75);
 
           // Smooth distant horizon atmospheric blend
           float horizonHaze = smoothstep(220.0, 680.0, viewDistO);
-          outgoingLight = mix(outgoingLight, uHorizonColor, horizonHaze * 0.78);
+          outgoingLight = mix(outgoingLight, uHorizonColor, horizonHaze * 0.80);
         } else {
           // Underwater Snell's window & internal reflection when looking up from below
           float snellWindow = smoothstep(0.32, 0.78, NdotV);
           vec3 underwaterTint = vec3(0.03, 0.26, 0.38);
-          vec3 snellSky = mix(uShallowColor, uSkyColor, 0.55) * 1.15;
-          outgoingLight = mix(underwaterTint, snellSky, snellWindow * 0.72);
+          vec3 snellSky = mix(uShallowColor, uSkyColor, 0.55) * (0.45 + 0.70 * dayAmount);
+          outgoingLight = mix(underwaterTint, snellSky, snellWindow * 0.75);
         }
 
         // Sanitize NaN/Inf and clamp HDR spikes before output
@@ -557,14 +618,15 @@ export function createWaterSurface({
   foamColor = 0xf0f9ff,
   isOcean = false,
   registerZone = true,
+  landAware = false,
   segmentSize = 3.0
 }) {
   const tier = resolveGraphicsTier();
-  const effectiveSegSize = tier >= 2 ? segmentSize * 0.8 : tier === 1 ? segmentSize : segmentSize * 1.35;
+  const effectiveSegSize = tier >= 2 ? segmentSize * 1.15 : tier === 1 ? segmentSize * 1.45 : segmentSize * 1.9;
   const width = maxX - minX;
   const depth = maxZ - minZ;
-  const segX = Math.max(4, Math.min(300, Math.ceil(width / effectiveSegSize)));
-  const segZ = Math.max(4, Math.min(160, Math.ceil(depth / effectiveSegSize)));
+  const segX = Math.max(4, Math.min(220, Math.ceil(width / effectiveSegSize)));
+  const segZ = Math.max(4, Math.min(120, Math.ceil(depth / effectiveSegSize)));
 
   const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
   geo.rotateX(-Math.PI / 2);
@@ -585,7 +647,7 @@ export function createWaterSurface({
   const mat = createOceanWaterMaterial({ shallowColor, deepColor, foamColor, waveScale });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(cx, surfaceY, cz);
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = false;
   mesh.renderOrder = 2;
   mesh.userData.studioName = `Water: ${id}`;
   parent.add(mesh);
@@ -603,12 +665,13 @@ export function createWaterSurface({
     currentX,
     currentZ,
     isOcean,
+    landAware: !!landAware,
     mesh
   };
   waterBodies.push(body);
 
   if (registerZone) {
-    waterZones.push({ minX, maxX, minZ, maxZ });
+    waterZones.push({ minX, maxX, minZ, maxZ, surfaceY, landAware: !!landAware });
   }
 
   return body;
@@ -675,71 +738,10 @@ function createSeabedMaterial() {
 }
 
 export function buildOceanSeabed(parent = worldRoot) {
+  // Retired: the seabed is now part of the continuous world heightfield.
   const grp = new THREE.Group();
-  grp.userData.studioName = 'Ocean Seabed';
+  grp.userData.studioName = 'Ocean Seabed (merged into terrain)';
   parent.add(grp);
-
-  const cDryBeachSand = new THREE.Color(0xead196);
-  const cWetSand = new THREE.Color(0xa6926c);
-  const cSeagrass = new THREE.Color(0x2b5b49);
-  const cDeepSilt = new THREE.Color(0x163242);
-  const tmpColor = new THREE.Color();
-  const seabedMat = createSeabedMaterial();
-
-  const buildBedPatch = (x0, x1, z0, z1, step = 3.2) => {
-    const w = x1 - x0;
-    const d = z1 - z0;
-    const sx = Math.max(4, Math.ceil(w / step));
-    const sz = Math.max(4, Math.ceil(d / step));
-    const geo = new THREE.PlaneGeometry(w, d, sx, sz);
-    geo.rotateX(-Math.PI / 2);
-
-    const cx = (x0 + x1) * 0.5;
-    const cz = (z0 + z1) * 0.5;
-    const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-
-    for (let i = 0; i < pos.count; i++) {
-      const wx = cx + pos.getX(i);
-      const wz = cz + pos.getZ(i);
-      const by = getOceanBedY(wx, wz);
-      pos.setY(i, by);
-
-      const waterDepth = Math.max(0, 0.20 - by);
-      const patchNoise = Math.sin(wx * 0.06) * Math.cos(wz * 0.06) * 0.5 + 0.5;
-      tmpColor.copy(cDryBeachSand);
-      tmpColor.lerp(cWetSand, THREE.MathUtils.smoothstep(waterDepth, 0.0, 1.35));
-      if (waterDepth > 1.4 && patchNoise > 0.56) {
-        tmpColor.lerp(cSeagrass, (patchNoise - 0.56) * 1.65);
-      }
-      tmpColor.lerp(cDeepSilt, THREE.MathUtils.smoothstep(waterDepth, 2.4, 6.3));
-
-      colors[i * 3] = tmpColor.r;
-      colors[i * 3 + 1] = tmpColor.g;
-      colors[i * 3 + 2] = tmpColor.b;
-    }
-
-    pos.needsUpdate = true;
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-
-    const mesh = new THREE.Mesh(geo, seabedMat);
-    mesh.position.set(cx, 0, cz);
-    mesh.receiveShadow = true;
-    grp.add(mesh);
-    return mesh;
-  };
-
-  buildBedPatch(26, 140, 166.0, 208, 2.5);
-  buildBedPatch(-50, 164, 206.0, 320, 3.5);
-  buildBedPatch(164, 368, 218.0, 320, 3.5);
-  buildBedPatch(-260, MAINLAND_EAST_X, 320, 382.0, 3.5);
-
-  buildBedPatch(MAINLAND_EAST_X, 1060, 220, 1060, 7);
-  buildBedPatch(1060, 1560, 220, 460, 7);
-  buildBedPatch(1060, 1560, 840, 1060, 7);
-  buildBedPatch(1420, 1560, 460, 840, 7);
-
   return grp;
 }
 
@@ -1193,12 +1195,35 @@ export function updateWater(dt, elapsed) {
   _playerWakeVec.z += (targetWake - _playerWakeVec.z) * Math.min(1, dt * 6.0);
   _playerWakeVec.w = speed;
 
+  if (sunLight && sunLight.target) {
+    _sunDirVec.subVectors(sunLight.position, sunLight.target.position);
+    if (_sunDirVec.lengthSq() > 1e-4) _sunDirVec.normalize();
+    else _sunDirVec.set(0.44, 0.66, -0.61);
+    const sInt = Math.min(1.5, Math.max(0, sunLight.intensity ?? 1));
+    _sunColorVec.copy(sunLight.color).multiplyScalar(sInt);
+  }
+
+  const camY = camera.position.y;
+  for (let i = 0; i < waterBodies.length; i++) {
+    const wb = waterBodies[i];
+    const m = wb.mesh && wb.mesh.material;
+    if (!m) continue;
+    const dy = camY - wb.surfaceY;
+    const desiredSide = Math.abs(dy) < 0.45 ? THREE.DoubleSide : (dy > 0 ? THREE.FrontSide : THREE.BackSide);
+    if (m.side !== desiredSide) {
+      m.side = desiredSide;
+      m.needsUpdate = true;
+    }
+  }
+
   for (let i = 0; i < waterShaderUniforms.length; i++) {
     const u = waterShaderUniforms[i];
     u.uTime.value = elapsed;
     u.uQuality.value = quality;
     u.uSkyColor.value.copy(skyCol);
     u.uHorizonColor.value.copy(horizonCol);
+    u.uSunDir.value.copy(_sunDirVec);
+    u.uSunColor.value.copy(_sunColorVec);
     u.uPlayerWake.value.copy(_playerWakeVec);
   }
 

@@ -41,8 +41,7 @@
 
 /* Always-on HUD pieces: lighter blur (cheaper, and the HUD is small and busy anyway). */
 #hud, #vehicle-hud, #ammo-hud-card, #npc-dialogue, #interact-prompt, #mantle-prompt,
-.toast-item, .hotbar-slot, .mobile-btn, .mobile-stick-wrap, .mobile-extra-actions,
-.mobile-car-controls, .mobile-jet-controls, .mobile-shifter,
+.toast-item, .hotbar-slot,
 #ao-stars, #ao-compass, #ao-tip {
     --glass-blur: 10px;
     --glass-sat: 140%;
@@ -72,12 +71,6 @@
 .glass-panel-glossy-amber,
 .hotbar-slot,
 .toast-item,
-.mobile-btn,
-.mobile-stick-wrap,
-.mobile-extra-actions,
-.mobile-car-controls,
-.mobile-jet-controls,
-.mobile-shifter,
 .menu-btn,
 .menu-btn-glass,
 #start-menu button:not(.menu-btn-primary):not(.menu-btn-glass),
@@ -190,15 +183,6 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
     box-shadow: var(--glass-shadow), 0 4px 22px rgba(245, 158, 11, 0.22);
 }
 
-/* Pressed mobile pad: flip to a bright glass tint instead of an opaque slab */
-.mobile-btn:active, .mobile-btn.pressed {
-    transform: scale(0.96);
-    background-color: rgba(245, 158, 11, 0.62);
-    color: #1c1100;
-    border-color: rgba(253, 211, 77, 0.9);
-    border-left: 4px solid #fde68a;
-}
-.mobile-stick-wrap { border-radius: 50%; }
 
 /* ---- Nested glass: no second blur, flat inset tile -------------------------
    (Key-cap chips that carry an explicit solid bg-amber-500 / bg-sky-400 are exempt: they are
@@ -212,12 +196,6 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .glass-panel .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
@@ -227,12 +205,6 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .glass-panel-amber .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-amber .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-amber .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-amber .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-amber .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-amber .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-amber .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-amber .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-amber .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-amber .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-amber .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-amber .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
@@ -242,12 +214,6 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .glass-panel-glossy .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
@@ -257,90 +223,9 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .glass-panel-glossy-amber .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy-amber .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy-amber .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy-amber .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy-amber .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy-amber .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy-amber .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy-amber .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy-amber .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy-amber .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy-amber .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy-amber .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .glass-panel:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .glass-panel-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .glass-panel-glossy:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .glass-panel:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .glass-panel-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .glass-panel-glossy:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .glass-panel:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .glass-panel-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .glass-panel-glossy:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .glass-panel:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .glass-panel-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .glass-panel-glossy:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .glass-panel:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .glass-panel-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .glass-panel-glossy:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .glass-panel-glossy-amber:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .hotbar-slot:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .toast-item:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .mobile-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .mobile-stick-wrap:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .mobile-extra-actions:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .mobile-car-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .mobile-jet-controls:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .mobile-shifter:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .menu-btn:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .menu-btn-glass:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .menu-btn-primary:not(.bg-amber-500):not(.bg-sky-400),
 #start-menu .glass-panel button:not(.menu-btn-primary):not(.menu-btn-glass):not(.bg-amber-500):not(.bg-sky-400),
 #inventory-menu .glass-panel button:not(.menu-btn):not(.menu-btn-primary):not(.bg-amber-500):not(.bg-sky-400),
 #inventory-menu .glass-panel [data-item]:not(.bg-amber-500):not(.bg-sky-400),
@@ -360,32 +245,7 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 #inventory-menu .glass-panel-glossy-amber button:not(.menu-btn):not(.menu-btn-primary):not(.bg-amber-500):not(.bg-sky-400),
 #inventory-menu .glass-panel-glossy-amber [data-item]:not(.bg-amber-500):not(.bg-sky-400),
 #inventory-menu .glass-panel-glossy-amber [data-weapon]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .glass-panel-glossy-amber [data-slot]:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-car-controls button:not(.menu-btn-primary):not(.menu-btn-glass):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-car-controls button:not(.menu-btn):not(.menu-btn-primary):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-car-controls [data-item]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-car-controls [data-weapon]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-car-controls [data-slot]:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-jet-controls button:not(.menu-btn-primary):not(.menu-btn-glass):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-jet-controls button:not(.menu-btn):not(.menu-btn-primary):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-jet-controls [data-item]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-jet-controls [data-weapon]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-jet-controls [data-slot]:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-extra-actions button:not(.menu-btn-primary):not(.menu-btn-glass):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-extra-actions button:not(.menu-btn):not(.menu-btn-primary):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-extra-actions [data-item]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-extra-actions [data-weapon]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-extra-actions [data-slot]:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-shifter button:not(.menu-btn-primary):not(.menu-btn-glass):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-shifter button:not(.menu-btn):not(.menu-btn-primary):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-shifter [data-item]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-shifter [data-weapon]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-shifter [data-slot]:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-stick-wrap button:not(.menu-btn-primary):not(.menu-btn-glass):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-stick-wrap button:not(.menu-btn):not(.menu-btn-primary):not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-stick-wrap [data-item]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-stick-wrap [data-weapon]:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-stick-wrap [data-slot]:not(.bg-amber-500):not(.bg-sky-400) {
+#inventory-menu .glass-panel-glossy-amber [data-slot]:not(.bg-amber-500):not(.bg-sky-400) {
     --glass-bf: none;
     background-color: rgba(255, 255, 255, 0.05);
     background-image: none;
@@ -397,39 +257,15 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .glass-panel .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-amber .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-amber .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-amber .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-amber .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy-amber .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy-amber .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
 .glass-panel-glossy-amber .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.glass-panel-glossy-amber .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-car-controls .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-jet-controls .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-extra-actions .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-shifter .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .menu-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .menu-btn-glass:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .hotbar-slot:hover:not(.bg-amber-500):not(.bg-sky-400),
-.mobile-stick-wrap .mobile-btn:hover:not(.bg-amber-500):not(.bg-sky-400),
 #start-menu .glass-panel button:not(.menu-btn-primary):not(.menu-btn-glass):hover:not(.bg-amber-500):not(.bg-sky-400),
 #inventory-menu .glass-panel button:not(.menu-btn):not(.menu-btn-primary):hover:not(.bg-amber-500):not(.bg-sky-400),
 #inventory-menu .glass-panel [data-item]:hover:not(.bg-amber-500):not(.bg-sky-400),
@@ -449,32 +285,7 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 #inventory-menu .glass-panel-glossy-amber button:not(.menu-btn):not(.menu-btn-primary):hover:not(.bg-amber-500):not(.bg-sky-400),
 #inventory-menu .glass-panel-glossy-amber [data-item]:hover:not(.bg-amber-500):not(.bg-sky-400),
 #inventory-menu .glass-panel-glossy-amber [data-weapon]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .glass-panel-glossy-amber [data-slot]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-car-controls button:not(.menu-btn-primary):not(.menu-btn-glass):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-car-controls button:not(.menu-btn):not(.menu-btn-primary):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-car-controls [data-item]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-car-controls [data-weapon]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-car-controls [data-slot]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-jet-controls button:not(.menu-btn-primary):not(.menu-btn-glass):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-jet-controls button:not(.menu-btn):not(.menu-btn-primary):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-jet-controls [data-item]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-jet-controls [data-weapon]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-jet-controls [data-slot]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-extra-actions button:not(.menu-btn-primary):not(.menu-btn-glass):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-extra-actions button:not(.menu-btn):not(.menu-btn-primary):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-extra-actions [data-item]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-extra-actions [data-weapon]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-extra-actions [data-slot]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-shifter button:not(.menu-btn-primary):not(.menu-btn-glass):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-shifter button:not(.menu-btn):not(.menu-btn-primary):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-shifter [data-item]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-shifter [data-weapon]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-shifter [data-slot]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#start-menu .mobile-stick-wrap button:not(.menu-btn-primary):not(.menu-btn-glass):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-stick-wrap button:not(.menu-btn):not(.menu-btn-primary):hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-stick-wrap [data-item]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-stick-wrap [data-weapon]:hover:not(.bg-amber-500):not(.bg-sky-400),
-#inventory-menu .mobile-stick-wrap [data-slot]:hover:not(.bg-amber-500):not(.bg-sky-400) {
+#inventory-menu .glass-panel-glossy-amber [data-slot]:hover:not(.bg-amber-500):not(.bg-sky-400) {
     background-color: rgba(255, 255, 255, 0.10);
     border-color: rgba(var(--glass-accent), 0.4);
     border-left: 3px solid rgb(var(--glass-accent));
@@ -484,12 +295,7 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .glass-panel .menu-btn-primary,
 .glass-panel-amber .menu-btn-primary,
 .glass-panel-glossy .menu-btn-primary,
-.glass-panel-glossy-amber .menu-btn-primary,
-.mobile-car-controls .menu-btn-primary,
-.mobile-jet-controls .menu-btn-primary,
-.mobile-extra-actions .menu-btn-primary,
-.mobile-shifter .menu-btn-primary,
-.mobile-stick-wrap .menu-btn-primary {
+.glass-panel-glossy-amber .menu-btn-primary {
     background-color: rgba(245, 158, 11, 0.26);
     background-image: linear-gradient(180deg, rgba(255, 236, 170, 0.22), rgba(255, 236, 170, 0));
     border-color: rgba(253, 211, 77, 0.55);
@@ -499,12 +305,7 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .glass-panel .menu-btn-primary:hover,
 .glass-panel-amber .menu-btn-primary:hover,
 .glass-panel-glossy .menu-btn-primary:hover,
-.glass-panel-glossy-amber .menu-btn-primary:hover,
-.mobile-car-controls .menu-btn-primary:hover,
-.mobile-jet-controls .menu-btn-primary:hover,
-.mobile-extra-actions .menu-btn-primary:hover,
-.mobile-shifter .menu-btn-primary:hover,
-.mobile-stick-wrap .menu-btn-primary:hover {
+.glass-panel-glossy-amber .menu-btn-primary:hover {
     background-color: rgba(245, 158, 11, 0.4);
 }
 
@@ -564,10 +365,7 @@ input[type="range"].pro-slider:focus-visible {
 }
 
 /* ---- Performance / compatibility tiers ------------------------------------ */
-html.mobile-device { --glass-blur: 7px; }
-
-html[data-gfx="low"],
-html.mobile-device[data-gfx="low"] {
+html[data-gfx="low"] {
     --glass-bf: none;
     --glass-alpha: 0.80;
     --glass-alpha-hover: 0.88;

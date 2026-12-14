@@ -49,7 +49,7 @@ canvas.addEventListener('mousedown', (e) => {
     return;
   }
 
-  if ((!gameState.settings.mobileControls || navigator.maxTouchPoints === 0) && document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+  if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
     try {
       const res = canvas.requestPointerLock();
       if (res && res.catch) res.catch(() => {});

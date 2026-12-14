@@ -41,6 +41,7 @@
 // SYSTEM INSTALL ORDER IS LOAD-BEARING: estates installs before armory,
 // because armory CHAINS aura.ahF / aura.ahHint onto whatever estates left.
 // =============================================================================
+import { EXTENT as PLAN_EXTENT } from './worldPlan.js';
 import * as THREE from 'three';
 import { colorToHex, levelData } from './levelData.js';
 import {
@@ -62,6 +63,7 @@ import { buildSportsCar, buildSportsCarMesh, vehicles } from './vehicles.js';
 import {
   getWaterDepthAt, getWaterHeightAt, isSwimming, resetWaterSystem, swimState, updateWater
 } from './water.js';
+import { resetPhysics } from './physics.js';
 
 import {
   WORLD, TERRAIN, WATER, ROADS, DISTRICTS, SCATTERS, PLACEMENTS, SYSTEMS, BOOT
@@ -287,6 +289,9 @@ const PLACEMENT_STEP = {
   'jg/': 'biome:jungle',
   'sv/tw_': 'towers',
   'sv/': 'district:sunnyvale',
+  'eg/': 'district:sunnyvale',
+  'de/': 'biome:redrock',
+  'jx/': 'district:tokyo_metro',
   'ah/hospital': 'district:aura_hills+estates',
   'ah/': 'district:aura_hills+estates',
   'ws/': 'district:westside',
@@ -310,6 +315,10 @@ const PLACEMENT_STEP = {
 const ROAD_STEP = {
   'rd/sv_grid': 'roads:city+desert',
   'rd/desert_': 'roads:city+desert',
+  'rd/eg_': 'roads:city+desert',
+  'rd/dz_': 'roads:city+desert',
+  'rd/jg_': 'biome:jungle',
+  'rd/jx_': 'district:tokyo_metro',
   'rd/i88': 'roads:city+desert',
   'rd/forest': 'biome:frostpine+woods+cove',
   'rd/cove': 'biome:frostpine+woods+cove',
@@ -318,6 +327,7 @@ const ROAD_STEP = {
   'br/frost': 'biome:frostpine+woods+cove',
   'br/woods': 'biome:frostpine+woods+cove',
   'br/jungle': 'biome:jungle',
+  'br/jg_': 'biome:jungle',
   'br/aura_': 'terrain:mountains',
   'rd/hills': 'district:aura_hills+estates',
   'rd/westside': 'district:westside',
@@ -344,6 +354,7 @@ const TERRAIN_STEP = {
 };
 
 const WATER_STEP = {
+  'wat/sea_': 'terrain',
   'wat/aura_river': 'terrain:mountains',
   'wat/seabed': 'water:seabed',
   'wat/frostpine_creek': 'biome:frostpine+woods+cove',
@@ -370,7 +381,11 @@ const SCATTER_STEP = {
   'sc/woods_': 'biome:frostpine+woods+cove',
   'sc/cove_': 'biome:frostpine+woods+cove',
   'sc/jungle_': 'biome:jungle',
+  'sc/dz_': 'biome:redrock',
+  'sc/jx_': 'district:tokyo_metro',
+  'sc/lx_': 'district:boardwalk+lax+nuclear',
   'sc/mtn_': 'terrain:mountains',
+  'sc/mt2_': 'terrain:mountains',
   'sc/hills_': 'district:westside',
   'sc/tk_': 'district:tokyo_metro',
   'sc/jp_': 'district:tokyo_metro'
@@ -473,11 +488,11 @@ async function runStep(step, ctx) {
   switch (step) {
     case 'terrain':
       placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       break;
 
     case 'roads:city+desert':
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      mapShapes.push({ x: 280, z: 10, w: 220, d: 396, color: '#d97706', border: '#92400e', enterable: false });
       break;
 
     case 'biome:redrock':
@@ -502,7 +517,6 @@ async function runStep(step, ctx) {
       placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       await placeScatters(step, ctx);
-      mapShapes.unshift({ x: 450.5, z: 30, w: 165, d: 420, color: '#14532d', border: '#166534', enterable: false });
       break;
 
     case 'district:sunnyvale':
@@ -560,8 +574,6 @@ async function runStep(step, ctx) {
       systems.airport?.install?.({ spec: SYSTEMS.airport });
       systems.concertHall?.install?.();
       systems.nuclear?.install?.({ spec: SYSTEMS.nuclear });
-      mapShapes.unshift({ x: 120, z: 655, w: 740, d: 550, color: '#4d7c0f', border: '#365314', enterable: false });
-      mapShapes.push({ x: 120, z: 299, w: 760, d: 162, color: '#0284c7', border: '#38bdf8', enterable: false });
       mapShapes.push({ x: 50, z: 780, w: 120, d: 100, color: '#dc2626', border: '#fbbf24', enterable: false });
       camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
       camera.updateProjectionMatrix();
@@ -575,8 +587,6 @@ async function runStep(step, ctx) {
       ctx.async ? await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet)) : placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       await placeScatters(step, ctx);
       // Eastern ocean + Japan island on the minimap (island drawn after the sea so it sits on top).
-      mapShapes.push({ x: 1060, z: 640, w: 996, d: 840, color: '#0369a1', border: '#38bdf8', enterable: false });
-      mapShapes.push({ x: 1240, z: 650, w: 360, d: 380, color: '#7c3aed', border: '#a855f7', enterable: false });
       // Perimeter of the open ocean. The sea is the last thing on the map, so everything past it is
       // void: keep the player inside it with invisible walls and clamp WORLD_BOUNDS to them (the
       // generic 24 m bounds padding would otherwise leave a strip of invisible floor).
@@ -630,18 +640,15 @@ async function runStep(step, ctx) {
 // =============================================================================
 // EASTERN OCEAN PERIMETER
 // =============================================================================
-const OCEAN_LIMITS = { minX: 562, maxX: 1560, minZ: 220, maxZ: 1060 };
-
+// World perimeter: the sea runs to the edge of the plan; invisible walls keep everyone inside it.
 function sealEasternOcean() {
-  const { minX, maxX, minZ, maxZ } = OCEAN_LIMITS;
-  const T = 2, H = 90;
-  // north wall (the void north of the sea), east wall, south wall
-  addWorldBox(minX, maxX + T, -6, H, minZ - T, minZ, 'ocean_wall', false);
-  addWorldBox(maxX, maxX + T, -6, H, minZ - T, maxZ + T, 'ocean_wall', false);
-  addWorldBox(minX, maxX + T, -6, H, maxZ, maxZ + T, 'ocean_wall', false);
-  // the mainland's NE edge: nothing exists east of x = 562 north of the sea
-  addWorldBox(minX, minX + T, -6, H, -600, minZ, 'ocean_wall', false);
-  setWorldLimits({ maxX: maxX - 1, maxZ: maxZ - 1 });
+  const { minX, maxX, minZ, maxZ } = PLAN_EXTENT;
+  const T = 2, H = 140;
+  addWorldBox(minX - T, maxX + T, -12, H, minZ - T, minZ, 'ocean_wall', false);
+  addWorldBox(minX - T, maxX + T, -12, H, maxZ, maxZ + T, 'ocean_wall', false);
+  addWorldBox(minX - T, minX, -12, H, minZ, maxZ, 'ocean_wall', false);
+  addWorldBox(maxX, maxX + T, -12, H, minZ, maxZ, 'ocean_wall', false);
+  setWorldLimits({ minX: minX + 1, maxX: maxX - 1, minZ: minZ + 1, maxZ: maxZ - 1 });
 }
 
 // =============================================================================
@@ -732,6 +739,7 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
     const ms = performance.now() - t0;
     accMs += ms;
     stepTimings.push({ step: BOOT[i], ms: Math.round(ms * 100) / 100 });
+    globalThis.__bootSteps = stepTimings;
     // Weight the bar by measured cost so far so one heavy step no longer parks it at ~41%.
     const avg = accMs / (i + 1);
     const frac = accMs / (accMs + avg * (BOOT.length - i - 1));
@@ -821,6 +829,7 @@ function clearBuiltWorld() {
   lastWaterFrame = -Infinity;
 
   resetWorldState();          
+  resetPhysics();
   resetKitSession();          
   clearKeepouts();
   heightRefs.clear();

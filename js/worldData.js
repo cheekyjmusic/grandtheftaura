@@ -76,7 +76,7 @@ function carvePlane(row, holes) {
   return out;
 }
 
-export const TERRAIN = [
+const L_TERRAIN = [
   // City + desert ground used to run straight over the sunset-cove pool and out past the
   // north shoreline, so dry sand sat 2-10 cm under the (transparent) water and fought
   // with the real seabed. Carve the water footprints out of them.
@@ -149,7 +149,7 @@ export const TERRAIN = [
     seg: [185, 138], surface: 'grass', color: 0x5a9a4e, repeat: [72, 60], roughness: 0.94 }
 ];
 
-export const WATER = [
+const L_WATER = [
   { id: 'wat/frostpine_creek', prefab: 'river_system', center: 'frostCreekX',
     z: [136, 312], halfW: 3.2, lift: 0.24, wave: 0.12, current: [0, 0.7], flow: 0.55,
     shallow: 0x7dd3fc, deep: 0x0369a1, foam: 0xe0f2fe, keepoutStep: 12 },
@@ -191,7 +191,7 @@ export const WATER = [
 ];
 
 const PI = Math.PI;
-export const ROADS = [
+const L_ROADS = [
   { id: 'rd/sv_grid', prefab: 'road_grid', at: [0, 0], top: 0.08, thick: 0.08, solid: false,
     surface: 'concrete', color: 0x9aa0a6, map: ['#9ca3af', '#6b7280'],
     ns: { at: [-120, -72, -24, 24, 72, 120], w: 12, d: 648, c: -240 },
@@ -320,7 +320,7 @@ export const ROADS = [
   { id: 'lax/rwy_2', prefab: 'runway', at: [394, 565], w: 22, d: 240, y: 0.29 }
 ];
 
-export const DISTRICTS = [
+const L_DISTRICTS = [
   { id: 'sunnyvale',
     blocks: {
       xs: [-96, -48, 0, 48, 96], zs: [-528, -480, -432, -384, -336, -288, -240, -192, -144, -96, -48, 0, 48],
@@ -362,7 +362,7 @@ export const DISTRICTS = [
     } }
 ];
 
-export const SCATTERS = [
+const L_SCATTERS = [
   { id: 'sc/frost_pines', prefab: 'prop_pine', bounds: [-700, 108, -50, 320],
     count: 340, tries: 1400, s: [0.7, 1.3], snow: 'random', keepout: 1.2,
     filter: { groveMin: 0.34, groveFreq: 0.035, avoid: 'keepouts' } },
@@ -450,7 +450,7 @@ const tw = (id, at, w, d, h, style, glass, frame, name, o = {}) => {
     lobbyH, style, glass, frame, name, crown, pad: !!o.pad, program };
 };
 
-export const PLACEMENTS = [
+const L_PLACEMENTS = [
   { id: 'rr/mesa_1', prefab: 'mesa', at: [215, -45], w: 26, d: 22, h: 7.5 },
   { id: 'rr/mesa_2', prefab: 'mesa', at: [295, -85], w: 34, d: 28, h: 11.0 },
   { id: 'rr/mesa_3', prefab: 'mesa', at: [225, 125], w: 28, d: 24, h: 8.5 },
@@ -820,7 +820,7 @@ export const PLACEMENTS = [
   tw('wb/tw_08', [-215, 660], 16, 16, 46, 'glass', 0x2563eb, 0x0f172a, 'NORTHSHORE TOWER', { pad: true })
 ];
 
-export const SYSTEMS = {
+const L_SYSTEMS = {
   retiredEntityIds: ['road_mwr8epy21', 'road_mwr8fxyy2', 'road_mwsebg0p1'],
 
   sewer: {
@@ -905,5 +905,16 @@ export const SYSTEMS = {
     wreckage: false
   }
 };
+
+import { compose } from './worldGen.js';
+const COMPOSED = compose({ TERRAIN: L_TERRAIN, WATER: L_WATER, ROADS: L_ROADS, DISTRICTS: L_DISTRICTS,
+  SCATTERS: L_SCATTERS, PLACEMENTS: L_PLACEMENTS, SYSTEMS: L_SYSTEMS });
+export const TERRAIN = COMPOSED.TERRAIN;
+export const WATER = COMPOSED.WATER;
+export const ROADS = COMPOSED.ROADS;
+export const DISTRICTS = COMPOSED.DISTRICTS;
+export const SCATTERS = COMPOSED.SCATTERS;
+export const PLACEMENTS = COMPOSED.PLACEMENTS;
+export const SYSTEMS = COMPOSED.SYSTEMS;
 
 export default { WORLD, BOOT, TERRAIN, WATER, ROADS, DISTRICTS, SCATTERS, PLACEMENTS, SYSTEMS };

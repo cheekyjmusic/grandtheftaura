@@ -15,12 +15,15 @@
          MutationObserver running for the whole session, re-scanning the DOM on every HUD update. -->
     <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <!-- three.js is only discovered after several modules have loaded; start it immediately. -->
+    <!-- three.js and Rapier are only discovered after several modules have loaded; start them immediately. -->
     <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" crossorigin />
+    <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/+esm" crossorigin />
     <script type="importmap">
         {
           "imports": {
             "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+            "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/+esm"
           }
         }
     </script>
@@ -83,7 +86,9 @@
                     object-fit: contain;
                 }
 
-            .menu-shell .menu-panel {
+            .menu-shell .menu-panel,
+            #start-menu .menu-panel,
+            #pause-menu .menu-panel {
                 position: relative;
                 flex: 0 0 40%;
                 height: 100%;
@@ -101,10 +106,18 @@
             }
 
         /* Text-only menu lines (no button outline) */
-        .menu-line {
-            background: none;
-            border: none;
-            padding: 12px 0;
+        .menu-line,
+        #start-menu button.menu-line,
+        #start-menu-buttons button.menu-line,
+        #pause-menu button.menu-line {
+            background: none !important;
+            background-color: transparent !important;
+            background-image: none !important;
+            border: none !important;
+            box-shadow: none !important;
+            border-radius: 0 !important;
+            width: 100%;
+            padding: 12px 0 !important;
             text-align: left;
             font-family: 'Chakra Petch', sans-serif;
             font-weight: 500;
@@ -117,14 +130,29 @@
             transition: color .14s ease, transform .14s ease, text-shadow .14s ease;
         }
 
-            .menu-line:hover {
+            .menu-line:hover,
+            #start-menu button.menu-line:hover,
+            #start-menu-buttons button.menu-line:hover,
+            #pause-menu button.menu-line:hover {
+                background: none !important;
+                background-color: transparent !important;
+                background-image: none !important;
+                border: none !important;
+                box-shadow: none !important;
                 color: #bfe0ff;
                 transform: translateX(6px);
                 text-shadow: 0 0 16px rgba(150, 200, 255, 0.65);
             }
 
             .menu-line:disabled,
-            .menu-shell.is-loading .menu-line {
+            .menu-shell.is-loading .menu-line,
+            #start-menu.is-loading button.menu-line,
+            #start-menu-buttons button.menu-line:disabled {
+                background: none !important;
+                background-color: transparent !important;
+                background-image: none !important;
+                border: none !important;
+                box-shadow: none !important;
                 color: #5b6b82;
                 cursor: default;
                 transform: none;
@@ -257,15 +285,6 @@
                     min-height: 0;
                     max-height: none;
                 }
-        }
-
-        #ps3-filter {
-            position: fixed;
-            inset: 0;
-            z-index: 4;
-            pointer-events: none;
-            opacity: .10;
-            background: repeating-linear-gradient(0deg,rgba(255,255,255,.10) 0 1px,rgba(0,0,0,.16) 1px 3px),radial-gradient(ellipse at center,transparent 62%,rgba(5,8,14,.30) 100%);
         }
 
         #sun-lens-flare {
@@ -790,14 +809,6 @@
                 <p id="setting-gfx-detail" class="text-xs text-slate-400 mt-2 leading-relaxed">
                     Procedural PBR textures with metallic clearcoat vehicles, real transparent glass windows, proximity LODs, and 1024x1024 shadows.
                 </p>
-            </div>
-
-            <div class="glass-panel-glossy flex items-center justify-between mb-6 p-4">
-                <div>
-                    <div class="font-tactical text-sm font-bold uppercase text-slate-200">MOBILE CONTROLS</div>
-                    <div class="text-xs text-slate-400">Touch joystick, buttons, and drag-to-look</div>
-                </div>
-                <button id="btn-setting-mobile" class="menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer">DISABLED</button>
             </div>
 
             <div id="desktop-controls-overview" class="glass-panel-glossy mb-6 p-4">

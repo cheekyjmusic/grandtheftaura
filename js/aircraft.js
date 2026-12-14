@@ -1,5 +1,67 @@
 import * as THREE from 'three';
+import * as Physics from './physics.js';
+import PLAN from './worldPlan.js';
 import { AIRFIELD, AO, addWorldBox, aura, collidesHorizontally, computeSupportFloor, flashEdge, gameState, hillsH, hooks, inputState, keys, meteorDrop, npcs, player, pushFeed, terrainH, worldBoxes } from './state.js';
+
+function getRapierCtx() {
+  const R = Physics.RAPIER || globalThis.RAPIER;
+  const world = Physics.world || (typeof Physics.getWorld === 'function' ? Physics.getWorld() : null);
+  return (R && world) ? { R, world } : null;
+}
+
+function getAircraftColliders() {
+  const cols = [];
+  for (const ac of aircraftFleet) {
+    if (ac && ac._rapierCol) cols.push(ac._rapierCol);
+  }
+  return cols;
+}
+
+function syncAircraftRapierBody(ac, pos, q, alive) {
+  if (!ac) return;
+  const ctx = getRapierCtx();
+  if (!ctx) return;
+  const { R, world } = ctx;
+
+  if (!alive) {
+    removeAircraftRapierBody(ac);
+    return;
+  }
+
+  const sp = ac.specs;
+  const rot = { x: q.x, y: q.y, z: q.z, w: q.w };
+  if (!ac._rapierRb) {
+    const rb = world.createRigidBody(
+      R.RigidBodyDesc.kinematicPositionBased()
+        .setTranslation(pos.x, pos.y, pos.z)
+        .setRotation(rot)
+    );
+    const col = world.createCollider(
+      R.ColliderDesc.cuboid(sp.halfSpan * 0.72, sp.halfHeight, sp.halfLength * 0.85)
+        .setFriction(0.5)
+        .setRestitution(0.05),
+      rb
+    );
+    ac._rapierRb = rb;
+    ac._rapierCol = col;
+  } else if (typeof ac._rapierRb.setNextKinematicTranslation === 'function') {
+    ac._rapierRb.setNextKinematicTranslation({ x: pos.x, y: pos.y, z: pos.z });
+    ac._rapierRb.setNextKinematicRotation(rot);
+  } else {
+    ac._rapierRb.setTranslation({ x: pos.x, y: pos.y, z: pos.z }, true);
+    ac._rapierRb.setRotation(rot, true);
+  }
+}
+
+function removeAircraftRapierBody(ac) {
+  if (!ac || !ac._rapierRb) return;
+  const ctx = getRapierCtx();
+  if (ctx) {
+    try { ctx.world.removeRigidBody(ac._rapierRb); } catch (_) {}
+  }
+  ac._rapierRb = null;
+  ac._rapierCol = null;
+}
 import { camera, canvas, fxFlashLight, scene, worldRoot } from './engine.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
@@ -12,7 +74,7 @@ export { AIRFIELD };
 const GEAR = 1.6, STALL = 22, ROTATE = 28, MAX_SPEED = 140, AFTERBURNER_SPEED = 210;
 const BOEING_GEAR = 2.6;
 const LAX_AIRPORT = { x: 336, z: 465, yaw: 0, minX: 180, maxX: 468, minZ: 435, maxZ: 695 };
-const AIRSPACE = { minX: -720, maxX: 1600, minZ: -720, maxZ: 1100, centerX: 420, centerZ: 300, ceiling: 850 };
+const AIRSPACE = { minX: -900, maxX: 2900, minZ: -1100, maxZ: 1480, centerX: 1000, centerZ: 200, ceiling: 1100 };
 const Z_FORWARD = new THREE.Vector3(0, 0, 1), X_LEFT = new THREE.Vector3(1, 0, 0), Y_UP = new THREE.Vector3(0, 1, 0);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -268,29 +330,37 @@ function clearJetKeys() {
   for (const k in keysJet) keysJet[k] = false;
 }
 
-function groundHeight(x, z) {
-  // The bunker hangar, apron and taxiway are flat geometry built at AIRFIELD.y,
-  // but the Aura Hills heightfield overlaps this footprint. Carve the pad out
-  // first and feather the edges; otherwise hillsH() rises across the hangar exit
-  // corridor and the jet collides with an invisible terrain slope on the way out.
-  // The pad ends at the runway threshold (AIRFIELD.rx1); east of that the visible
-  // terrain already feathers down through hillsH(), so the carve must stop there too.
-  // (It used to run on to x = -150, leaving a phantom 38-unit-high floor over the city.)
+function isWaterSurface(x, z) {
+  if (x <= AIRFIELD.rx1 && x >= -412 && z >= -128 && z <= -84) return false;
+  if (x >= 180 && x <= 468 && z >= 435 && z <= 695) return false;
+  if (z > 208 && z < 380 && x >= -260 && x <= 500) return true;
+  const th = terrainH(x, z);
+  return Number.isFinite(th) && th <= 0.05;
+}
+
+function groundHeight(x, z, refY = null) {
   if (x <= AIRFIELD.rx1 && x >= -412 && z >= -128 && z <= -84) {
     const edge = Math.min(x + 412, z + 128, -84 - z);
     if (edge > 8) return AIRFIELD.y;
     const t = Math.max(0, edge) / 8;
     return AIRFIELD.y * t + hillsH(x, z) * (1 - t);
   }
-  if (x < -196 && x > -560 && z > -172 && z < 172) return hillsH(x, z);
-  if (z < -170 && z > -590 && x > -138 && x < 370) return Math.max(0.18, terrainH(x, z));
-  if (x >= 368 && x <= 533 && z >= -180 && z <= 240) return 1.5;
-  if (z > 208 && z < 380 && x >= -260 && x <= 500) return 0.20;
-  if (x >= -250 && x <= 490 && z >= 380 && z <= 930) {
-    if (x >= 180 && x <= 468 && z >= 435 && z <= 695) return 0.24;
-    return 0.18;
+  if (x >= 180 && x <= 468 && z >= 435 && z <= 695) return 0.24; // LAX apron
+
+  const th = terrainH(x, z);
+  const baseGround = Number.isFinite(th) ? Math.max(0.1, th) : 0.1;
+
+  if (typeof Physics.raycastGround === 'function') {
+    const probeStart = Number.isFinite(refY) ? Math.max(refY + 2.0, baseGround + 2.0) : (baseGround + 6.0);
+    const maxDist = Math.max(8.0, probeStart - baseGround + 2.0);
+    const excludeCol = activeAircraft && activeAircraft._rapierCol ? activeAircraft._rapierCol : null;
+    const hit = Physics.raycastGround(x, probeStart, z, maxDist, excludeCol);
+    if (hit && hit.normal && hit.normal.y > 0.45 && Number.isFinite(hit.distance)) {
+      const hitY = probeStart - hit.distance;
+      if (hitY >= baseGround - 0.15) return hitY;
+    }
   }
-  return x >= 164 ? 0.02 : 0.18;
+  return baseGround;
 }
 
 function material(color, options = {}) {
@@ -1222,7 +1292,6 @@ export function boardJet() {
   clearParachute();
   loadRecordToJetState(targetAc);
   jetState.flying = true; inputState.isPrimaryFireHeld = false; gameState.isAiming = false; player.crouching = false;
-  hooks.syncMobileControls(true);
   jetState.sx = jetState.sy = 0; jetState.cameraMode = 0; jetState.cameraQ.copy(jetState.q); jetState.help = 14;
   netSyncTimer = 0;
 
@@ -1252,7 +1321,6 @@ export function endJetFlight() {
   stopEngineAudio();
   clearJetKeys();
   gunTimerInternal = 0;
-  hooks.syncMobileControls(true);
   const hud = hudEls.root || document.getElementById('jet-hud'); if (hud) hud.style.display = 'none';
   const crosshair = hudEls.crosshair || document.getElementById('crosshair'); if (crosshair) crosshair.style.display = '';
   camera.up.set(0, 1, 0); camera.rotation.z = 0; camera.fov = 72; camera.near = 0.14; camera.far = 760; camera.updateProjectionMatrix();
@@ -1364,6 +1432,7 @@ function crashExplosion(position) {
 }
 
 function crash(message) {
+  if (!jetState.flying) return;
   const ac = activeAircraft || aircraftFleet[0];
   const crashSite = jetState.pos.clone();
   crashExplosion(crashSite);
@@ -1392,6 +1461,23 @@ export function damageJet(amount) {
 
 function rayHit(origin, direction, maxDistance, hitEntities = false) {
   let best = maxDistance;
+
+  const ctx = getRapierCtx();
+  if (ctx && typeof ctx.world.castRay === 'function') {
+    try {
+      const ray = new ctx.R.Ray(
+        { x: origin.x, y: origin.y, z: origin.z },
+        { x: direction.x, y: direction.y, z: direction.z }
+      );
+      const excludeCol = activeAircraft && activeAircraft._rapierCol ? activeAircraft._rapierCol : undefined;
+      const rHit = ctx.world.castRay(ray, best, true, undefined, undefined, excludeCol);
+      const toi = rHit ? (rHit.timeOfImpact ?? rHit.toi) : null;
+      if (Number.isFinite(toi) && toi > 0.05 && toi < best) {
+        best = toi;
+      }
+    } catch (_) {}
+  }
+
   for (const b of worldBoxes) {
     if ((b.type && b.type !== 'solid') || b.solid === false) continue;
     if (b.maxY - b.minY < 1.5) continue;
@@ -1470,6 +1556,9 @@ function impact(x, y, z) {
       c.hp -= 40;
       spawnParticles(c.x, cy + 1, c.z, 0xf97316, 5, 6);
     }
+  }
+  if (typeof hooks.damageVehicle === 'function') {
+    hooks.damageVehicle(x, y, z, 4.5, 35);
   }
 }
 
@@ -1855,7 +1944,7 @@ function jetUpdate(dt) {
   jetState.pos.addScaledVector(_vForward, jetState.speed * dt);
   if (!jetState.ground) jetState.pos.y -= jetState.sink * dt;
 
-  const gh = groundHeight(jetState.pos.x, jetState.pos.z);
+  const gh = groundHeight(jetState.pos.x, jetState.pos.z, prevGroundY);
   jetState.agl = jetState.pos.y - sp.gearHeight - gh;
   jetState.verticalSpeed = _vForward.y * jetState.speed - jetState.sink;
 
@@ -1865,11 +1954,12 @@ function jetUpdate(dt) {
       jetState.gp = 0;
       jetState.sink = 2;
     } else {
-      jetState.pos.y = gh + sp.gearHeight;
+      const targetGroundY = gh + sp.gearHeight;
+      jetState.pos.y += (targetGroundY - jetState.pos.y) * Math.min(1, dt * 18);
     }
   } else if (jetState.agl <= 0 && (jetState.verticalSpeed <= 0.2 || jetState.agl < -2.2)) {
-    const ahead = (groundHeight(jetState.pos.x + _vForward.x * 6, jetState.pos.z + _vForward.z * 6) - gh) / 6;
-    const overOcean = gh <= 0.05 || (jetState.pos.z > 208 && jetState.pos.z < 380 && jetState.pos.x >= -260 && jetState.pos.x <= 500) || (jetState.pos.x >= 164 && jetState.pos.z <= 208);
+    const ahead = (groundHeight(jetState.pos.x + _vForward.x * 6, jetState.pos.z + _vForward.z * 6, gh) - gh) / 6;
+    const overOcean = isWaterSurface(jetState.pos.x, jetState.pos.z);
     if (!overOcean && _vUp.y > 0.65 && jetState.verticalSpeed > -24 && _vForward.y > -0.35 && _vForward.y < 0.55 && ahead < 0.35 && jetState.speed < 75 && jetState.agl > -2.5) {
       jetState.ground = true;
       jetState.gp = 0;
@@ -2040,6 +2130,7 @@ function syncAircraftVisuals(ac, elapsed) {
 
   ac.mesh.position.copy(pos);
   ac.mesh.quaternion.copy(q);
+  syncAircraftRapierBody(ac, pos, q, ac.dead <= 0 && ac.mesh.visible);
   if (ac.mesh.userData.gear) ac.mesh.userData.gear.visible = ground || (agl < 16 && speed < 95);
   if (ac.mesh.userData.bomb) ac.mesh.userData.bomb.visible = nukes > 0;
   if (ac.mesh.userData.can) ac.mesh.userData.can.visible = !(isFlown && jetState.cameraMode);
@@ -2063,7 +2154,6 @@ export function getAircraftInteractionHint() {
   return '';
 }
 
-export function setJetMobileKey(code, down) { keysJet[code] = !!down; }
 export function applyJetLookDelta(dx, dy) {
   if (!jetState.flying || isUiBlocked()) return;
   jetState.sx = clamp(jetState.sx + dx * 0.0018, -1, 1);
@@ -2189,7 +2279,10 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
     }
     player.vy = Math.max(player.vy, -5.5);
     player.peakAirY = player.y;
-    const gh = groundHeight(player.x, player.z);
+    const gh = Math.max(
+      groundHeight(player.x, player.z, player.y),
+      computeSupportFloor(player.x, player.z, player.y + 0.6, 0.42)
+    );
     if (player.grounded || player.y <= gh + 0.4) {
       clearParachute();
       player.vy = 0;
@@ -2289,10 +2382,21 @@ export function applyRemoteJet(d) {
     }
     return false;
   }
-  if (d.dead) { jet.visible = false; return true; }
+  if (d.dead) {
+    jet.visible = false;
+    strikeAc.dead = Math.max(strikeAc.dead, 1);
+    removeAircraftRapierBody(strikeAc);
+    return true;
+  }
+  strikeAc.dead = 0;
+  strikeAc.pos.set(d.x, d.y, d.z);
+  strikeAc.q.set(d.qx, d.qy, d.qz, d.qw);
+  strikeAc.ground = !!d.ground;
+  strikeAc.nukes = d.nukes ?? strikeAc.nukes;
   jet.visible = true;
-  jet.position.set(d.x, d.y, d.z);
-  jet.quaternion.set(d.qx, d.qy, d.qz, d.qw);
+  jet.position.copy(strikeAc.pos);
+  jet.quaternion.copy(strikeAc.q);
+  syncAircraftRapierBody(strikeAc, strikeAc.pos, strikeAc.q, true);
   jet.userData.gear.visible = d.ground || (d.y < 60 && d.speed < 95);
   jet.userData.bomb.visible = (d.nukes ?? 0) > 0;
   if (jet.userData.can) jet.userData.can.visible = true;
@@ -2320,7 +2424,7 @@ export function jetDigest() {
 export function drawAircraftMapOverlay(canvas, centerOnPlayer) {
   if (!canvas) return;
   if (player.y < -1.2) return;
-  const ctx = canvas.getContext('2d'), scale = centerOnPlayer ? 0.65 : 0.38, rx = centerOnPlayer ? player.x : -29, rz = centerOnPlayer ? player.z : -190, X = w => canvas.width / 2 + (w - rx) * scale, Y = w => canvas.height / 2 + (w - rz) * scale;
+  const ctx = canvas.getContext('2d'), fm = centerOnPlayer ? null : PLAN.fullMapTransform(canvas.width, canvas.height), scale = centerOnPlayer ? 0.65 : fm.scale, rx = centerOnPlayer ? player.x : fm.refX, rz = centerOnPlayer ? player.z : fm.refZ, X = w => canvas.width / 2 + (w - rx) * scale, Y = w => canvas.height / 2 + (w - rz) * scale;
   ctx.save();
 
   ctx.fillStyle = 'rgba(55,60,68,.9)';
@@ -2329,7 +2433,7 @@ export function drawAircraftMapOverlay(canvas, centerOnPlayer) {
   ctx.fillRect(X(AIRFIELD.hangerX0), Y(AIRFIELD.hangerZ0), (AIRFIELD.hangerX1 - AIRFIELD.hangerX0) * scale, (AIRFIELD.hangerZ1 - AIRFIELD.hangerZ0) * scale);
   ctx.fillStyle = '#fcd34d';
   ctx.font = 'bold 10px sans-serif';
-  ctx.fillText('AIR BUNKER', X(-535), Y(-131));
+  ctx.fillText('AIR BUNKER', X(AIRFIELD.hangerX0), Y(AIRFIELD.hangerZ0 - 6));
 
   ctx.fillStyle = '#38bdf8';
   ctx.fillText('LAX', X(365), Y(448));
@@ -2402,6 +2506,7 @@ export function disposeAircraft() {
   }
   windowListeners.length = 0;
 
+  for (const ac of aircraftFleet) removeAircraftRapierBody(ac);
   disposeObjectTree(bunker);
   disposeObjectTree(jet);
   disposeObjectTree(boeing);
@@ -2449,4 +2554,4 @@ export function disposeAircraft() {
   initialized = false;
 }
 
-export const aircraftAPI = Object.freeze({ initAircraft, updateAircraft, boardJet, leaveJet, endJetFlight, warpToAirBunker, dropNuke, damageJet, isJetFlying, isNearJet, getJetState, getAircraftInteractionHint, drawAircraftMapOverlay, setAircraftScreen, setJetMobileKey, applyJetLookDelta, disposeAircraft });
+export const aircraftAPI = Object.freeze({ initAircraft, updateAircraft, boardJet, leaveJet, endJetFlight, warpToAirBunker, dropNuke, damageJet, isJetFlying, isNearJet, getJetState, getAircraftInteractionHint, drawAircraftMapOverlay, setAircraftScreen, applyJetLookDelta, disposeAircraft });

@@ -1,5 +1,6 @@
 import { terrainHeightOffset } from './levelData.js';
 import { querySolidBoxes } from './worldkit.js';
+import PLAN from './worldPlan.js';
 
 export const noop = () => {};
 
@@ -15,8 +16,6 @@ export const hooks = {
   closeSettingsModal: noop,
   openMapModal: noop,
   closeMapModal: noop,
-  syncMobileControls: noop,
-  persistMobilePreference: noop,
   decorateNpc: noop,
   drawMapOverlay: noop,
   drawAircraftMapOverlay: noop,
@@ -49,8 +48,12 @@ export const hooks = {
   mpAward: noop,
   mpWorldEvent: noop,
   mpVehicleImpact: noop,
+  sampleTerrainCached: null,
+  clearTerrainHeightCache: null,
   mpCarEnter: () => true,
   mpCarExit: noop,
+  mpCarEnterSeat: () => true,
+  mpCarExitSeat: noop,
   mpCarLocked: () => false,
   mpCarOwner: () => null,
   mpNpcLoot: () => 'local',
@@ -111,6 +114,7 @@ export const gameState = {
   inspectedLeftSlot: 0,
   flashlightOn: false,
   inCar: false,
+  isPassenger: false,
   activeCarIndex: -1,
   zoneName: 'CENTRAL PLAZA',
   damageCooldown: 0,
@@ -120,8 +124,7 @@ export const gameState = {
     sensitivity: 1.0,
     graphics: 'medium',
     renderDistance: 320,
-    sfx: true,
-    mobileControls: false
+    sfx: true
   }
 };
 
@@ -192,10 +195,9 @@ export const sausageRefillZones = [];
 export const waterZones = [];
 export const iceZones = [];
 
-const boxCandidates = (x, z, r) => {
-  const candidates = querySolidBoxes(x - r, x + r, z - r, z + r);
-  return candidates.length ? candidates : (hooks.queryWorldBoxes ? hooks.queryWorldBoxes(x, z, r) : worldBoxes);
-};
+const boxCandidates = (x, z, r) => (
+  hooks.queryWorldBoxes ? hooks.queryWorldBoxes(x, z, r) : querySolidBoxes(x - r, x + r, z - r, z + r)
+);
 
 export const I88 = Object.freeze({
   x: 152,
@@ -229,8 +231,8 @@ export function onFreeway(x, z, pad = 0) {
 
 const WORLD_BOUNDS_PAD = 24;
 const BASE_WORLD_BOUNDS = { minX: -260, maxX: 260, minZ: -260, maxZ: 260 };
-const TERRAIN_EDGE_MIN_X = -760;
-const TERRAIN_EDGE_MIN_Z = -1040;
+const TERRAIN_EDGE_MIN_X = PLAN.EXTENT.minX;
+const TERRAIN_EDGE_MIN_Z = PLAN.EXTENT.minZ;
 
 export const WORLD_BOUNDS = {
   minX: BASE_WORLD_BOUNDS.minX,
@@ -418,10 +420,11 @@ export function addDriveableRamp({ minX, maxX, minZ, maxZ, startY, endY, axis = 
   ramp.ramp = true;
   ramp.x0 = minX; ramp.x1 = maxX; ramp.z0 = minZ; ramp.z1 = maxZ;
   ramp.y0 = startY; ramp.y1 = endY;
+  const span = axis === 'z' ? (maxZ - minZ) : (maxX - minX);
   ramp.heightAt = (x, z) => {
-    const t = axis === 'z'
-      ? Math.max(0, Math.min(1, (z - minZ) / (maxZ - minZ)))
-      : Math.max(0, Math.min(1, (x - minX) / (maxX - minX)));
+    const t = span > 1e-6
+      ? Math.max(0, Math.min(1, ((axis === 'z' ? z - minZ : x - minX) / span)))
+      : 0;
     return startY + (endY - startY) * t;
   };
   driveableRamps.push(ramp);
@@ -462,12 +465,9 @@ export const inputState = { isDraggingLook: false, isPrimaryFireHeld: false, las
 export function computeSupportFloor(x, z, footY, radius) {
   if (footY < -1.0 && !isInWater(x, z)) return sewerFloor(x, z);
 
-  const inJungle = x >= 368 && x <= 533 && z >= -180 && z <= 240;
-  const inNorth = x >= -250 && x <= 490 && z >= 380 && z <= 930;
-  const base = inJungle ? 1.5 : (inNorth ? 0.18 : (inJapanIsland(x, z) ? 0.2 : (x >= 164 ? 0.02 : 0.18)));
-  let highest = base + terrainHeightOffset(x, z);
+  // The terrain is one continuous plan-driven surface (land AND seabed), so it is the floor.
   const groundH = terrainH(x, z);
-  if (groundH > -90) highest = Math.max(highest, groundH);
+  let highest = groundH > -90 ? groundH : 0;
 
   // Check driveable ramps with precise slope height
   for (let r = 0; r < driveableRamps.length; r++) {
@@ -504,47 +504,41 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius, stepUp = 0.42
   if (nx < WORLD_BOUNDS.minX + radius || nx > WORLD_BOUNDS.maxX - radius
     || nz < WORLD_BOUNDS.minZ + radius || nz > WORLD_BOUNDS.maxZ - radius) return true;
 
-  // Only block the Aura Hills interior where nothing has been built yet.
-  // hasDetectedMapRegionAt() is true for any road/box/zone/ramp, so this no
-  // longer walls off areas the world compiler actually filled (invisible wall).
-  if (nx < HILLS_BOUNDS.maxX && nx > HILLS_BOUNDS.minX
-    && (nz < HILLS_BOUNDS.minZ + radius || nz > HILLS_BOUNDS.maxZ - radius)
-    && !(nx >= -700 && nx <= -50 && nz >= 108 && nz <= 320)
-    && !hasDetectedMapRegionAt(nx, nz, 40)) return true;
-
   if (footY < -1.0 && !isInWater(nx, nz) && !sewerOK(nx, nz, radius)) return true;
 
   if (footY > -0.5) {
     const th = terrainH(nx, nz);
     if (th <= -90) {
-      // Void cell: walkable only where an authored solid (slab / patch / deck)
-      // supplies the floor. Otherwise it is a wall so the player can never leave
-      // the authored terrain and fall into the black abyss.
+      // Void cell: walkable only where an authored solid (slab / patch / deck / ramp)
+      // supplies the floor below the entity.
       const vc = boxCandidates(nx, nz, radius);
       let authored = false;
       for (let i = 0; i < vc.length; i++) {
         const b = vc[i];
-        // For ramp boxes, use precise surface height
         let surfaceY = b.maxY;
         if (b.ramp && b.heightAt) surfaceY = b.heightAt(nx, nz);
-        if (surfaceY <= footY + 0.6 && surfaceY >= footY - 1.5
+        if (surfaceY <= footY + stepUp
           && nx + radius > b.minX && nx - radius < b.maxX
           && nz + radius > b.minZ && nz - radius < b.maxZ) { authored = true; break; }
       }
+      if (!authored) {
+        for (let r = 0; r < driveableRamps.length; r++) {
+          const rm = driveableRamps[r];
+          if (nx + radius > rm.minX && nx - radius < rm.maxX && nz + radius > rm.minZ && nz - radius < rm.maxZ) {
+            const surfaceY = rm.heightAt ? rm.heightAt(nx, nz) : rm.startY;
+            if (surfaceY <= footY + 0.85) { authored = true; break; }
+          }
+        }
+      }
       if (!authored) return true;
-    } else {
-      // Allow walking up terrain slopes within step-up threshold.
-      // Compare against support floor at new position (which includes terrain height).
-      const supportAtNew = computeSupportFloor(nx, nz, footY, radius);
-      // Only block if terrain rises ABOVE what we can step up AND there's no solid surface there
-      if (th - footY > stepUp && th > supportAtNew + 0.1) return true;
+    } else if (th - footY > stepUp) {
       // Smooth heightfield hills (desert dunes, etc.) are walkable if the local
       // terrain slope is gentle enough (~55-60 deg / rise-over-run <= 1.5).
       // Near-vertical cliffs still block because their slope exceeds the limit.
       const eps = 0.5;
       const slopeX = Math.abs(terrainH(nx + eps, nz) - th) / eps;
       const slopeZ = Math.abs(terrainH(nx, nz + eps) - th) / eps;
-      if (Math.max(slopeX, slopeZ) > 1.5 && th - footY > stepUp) return true;
+      if (Math.max(slopeX, slopeZ) > 1.5) return true;
     }
   }
 
@@ -572,12 +566,12 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius, stepUp = 0.42
 /** Push a player cylinder out of any solid it is embedded in. */
 export function resolvePlayerOverlap(pos, bodyH, radius) {
   const candidates = boxCandidates(pos.x, pos.z, radius + 0.25);
-  const minX = pos.x - radius, maxX = pos.x + radius;
-  const minZ = pos.z - radius, maxZ = pos.z + radius;
   const minY = pos.y + 0.42, maxY = pos.y + bodyH - 0.08;
 
   for (let i = 0; i < candidates.length; i++) {
     const b = candidates[i];
+    const minX = pos.x - radius, maxX = pos.x + radius;
+    const minZ = pos.z - radius, maxZ = pos.z + radius;
     // For ramp boxes, use precise surface height at player position
     let boxMaxY = b.maxY;
     let boxMinY = b.minY;
@@ -600,7 +594,6 @@ export function resolvePlayerOverlap(pos, bodyH, radius) {
     } else {
       pos.z += Math.max(-0.6, Math.min(0.6, pushZ));
     }
-    break;
   }
 
   pos.x = Math.max(WORLD_BOUNDS.minX + radius, Math.min(WORLD_BOUNDS.maxX - radius, pos.x));
@@ -612,27 +605,33 @@ export const rnd = () => { _seed = (_seed * 1664525 + 1013904223) >>> 0; return 
 export const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
 
 export function biomeAt(x, z) {
-  if (x >= 368 && x <= 533 && z >= -180 && z <= 240) return 'jungle';
-  if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return 'alpine';
-  if (z >= 108 && z <= 208) {
-    if (x >= -52 && x < 28) return 'woods';
-    if (x >= 28 && x <= 138) return 'cove';
-  }
-  return 'city';
+  return PLAN.planBiome(x, z);
 }
 
-export const JAPAN_ISLAND = Object.freeze({ minX: 1060, maxX: 1420, minZ: 460, maxZ: 840 });
+export const JAPAN_ISLAND = Object.freeze({ minX: 1840, maxX: 2780, minZ: 150, maxZ: 1350 });
 export const inJapanIsland = (x, z) =>
-  x >= JAPAN_ISLAND.minX && x <= JAPAN_ISLAND.maxX && z >= JAPAN_ISLAND.minZ && z <= JAPAN_ISLAND.maxZ;
+  x >= JAPAN_ISLAND.minX && x <= JAPAN_ISLAND.maxX && z >= JAPAN_ISLAND.minZ && z <= JAPAN_ISLAND.maxZ
+  && PLAN.landSDF(x, z) > 0;
 
+// Water zones are big rectangles; the coast is the terrain itself. A point only counts as
+// "in the water" when the ground there is actually below the surface of the zone.
 export function isInWater(x, z) {
-  if (inJapanIsland(x, z)) return false;
-  for (const w of waterZones) if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) return true;
+  for (let i = 0; i < waterZones.length; i++) {
+    const w = waterZones[i];
+    if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) {
+      if (w.landAware === false) return true;
+      return terrainH(x, z) < (w.surfaceY ?? PLAN.SEA) - 0.015;
+    }
+  }
   return false;
 }
 
 export function surfaceGrip(x, z) {
-  for (const ic of iceZones) if (Math.hypot(x - ic.x, z - ic.z) < ic.r) return 1.5;
+  for (let i = 0; i < iceZones.length; i++) {
+    const ic = iceZones[i];
+    const dx = x - ic.x, dz = z - ic.z;
+    if (dx * dx + dz * dz < ic.r * ic.r) return 1.5;
+  }
   if (isInWater(x, z)) return 7;
   if (onFreeway(x, z, 1)) return 14;
   const b = biomeAt(x, z);
@@ -735,38 +734,8 @@ export function alpineH(x, z) {
 // walk off the heightfield into the -99 void.
 export const HILLS_BOUNDS = Object.freeze({ minX: -600, maxX: 248, minZ: -502, maxZ: 320 });
 
-export function terrainBaseH(x, z) {
-  if (x >= -700 && x <= -50 && z >= 108 && z <= 320) return alpineH(x, z);
-
-  // Verdant Jungle: a FLAT raised table at y=1.5. The jungle heightfields render
-  // this plateau (MODES.jungle, sculpt:true), so terrainH() must return the SAME
-  // 1.5 (+ terrainHeightOffset) — otherwise every scatter/slope/footprint test
-  // runs against a phantom -99 void and rejects all trees. Keep in lockstep with
-  // MODES.jungle in worldTerrain.js.
-  if (x >= 336 && x <= 533 && z >= -180 && z <= 240) return 1.5;
-
-  // Emerald Woods + Sunset Cove lowland: flat sand/grass shelf at y=0.17,
-  // rendered by the woods/cove terrain planes. Sampling must match so trees root
-  // on the visible surface instead of the -99 void.
-  if (x >= -92 && x <= 330 && z >= 108 && z <= 208) return 0.17;
-
-  // Northern lowland plain (Northland) at y=0.18.
-  if (x >= -260 && x <= 500 && z >= 380 && z <= 940) return 0.18;
-
-  // Aura Hills continues south and east into the Emerald Woods (no cliff / void):
-  // full hills height in the core, easing down to the forest floor to the south.
-  if (x < HILLS_BOUNDS.maxX && x > HILLS_BOUNDS.minX && z > HILLS_BOUNDS.minZ && z < HILLS_BOUNDS.maxZ) {
-    const core = hillsH(x, z);
-    if (z >= -172) return core;
-    const t = Math.min(1, (-172 - z) / 300);
-    const s = t * t * (3 - 2 * t);
-    return core * (1 - s) + 0.17 * s;
-  }
-  if (x >= -196 && x < 248 && z > -502 && z < -172) {
-    const t = Math.min(1, (-172 - z) / 300);
-    const s = t * t * (3 - 2 * t);
-    return 0.18 + (0.17 - 0.18) * s;
-  }
+// Southern mountains (hand-authored legacy formula). Used by worldPlan for z < -505.
+export function legacyMountainsH(x, z) {
   const t = Math.max(0, -585 - z), env = sstep(0, 120, t);
   const wx = x + (fbm(x * .006 + 9, z * .006) - .5) * 90;
   const wz = z + (fbm(x * .006, z * .006 + 4) - .5) * 90;
@@ -784,6 +753,14 @@ export function terrainBaseH(x, z) {
   const hh = roadH(z) * (1 - w) + (0.2 + m) * w;
   const cv = 5 * (1 - sstep(3, 18, Math.abs(x - riverX(z)))) * sstep(20, 120, t);
   return cv > 0.01 ? Math.max(.3, hh - cv) : hh;
+}
+
+// The old rectangle-by-rectangle height table is gone: worldPlan.js owns the geography
+// (coastlines, seabed, biomes, pads). The three hand-built regions are injected here.
+PLAN.setLegacy({ hills: hillsH, alpine: alpineH, mountains: legacyMountainsH });
+
+export function terrainBaseH(x, z) {
+  return PLAN.planHeight(x, z);
 }
 
 /** Exact (uncached) terrain height — mesh generation & exact-placement callers. */
@@ -906,6 +883,8 @@ export function resetWorldState() {
   aura.estates = null;
 
   _seed = 1337;
+  _underState = false;
+  _underCandidateSince = 0;
 
   if (hooks.clearTerrainHeightCache) hooks.clearTerrainHeightCache();
   resetWorldBounds();

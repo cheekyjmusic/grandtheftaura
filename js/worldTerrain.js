@@ -15,6 +15,7 @@ import {
 import { spawnParticles } from './items.js';
 import { barkMaterial } from './worldObjects/foliage.js';
 import { weatherUniforms } from './weather.js';
+import PLAN from './worldPlan.js';
 
 // ============================================================================
 // Terrain height sampling cache (lazy, per-region tiles)
@@ -45,6 +46,9 @@ function tileKey(tx, tz) {
 function tileCellsAt(tx, tz) {
   const cx = tx * TILE_SIZE + TILE_SIZE * 0.5;
   const cz = tz * TILE_SIZE + TILE_SIZE * 0.5;
+  if (PLAN.landSDF(cx, cz) < -70) return TILE_FLAT_CELLS;      // open sea
+  if (cx > -460 && cx < 150 && cz > -560 && cz < 150) return TILE_FLAT_CELLS; // Sunnyvale plain
+  if (cx > -330 && cx < 880 && cz > 390 && cz < 960) return TILE_FLAT_CELLS;  // Los Aura plain
   if (cx > 100 && cx < 300 && cz > -585 && cz < 108) return TILE_STEEP_CELLS;
   if (cx > -196 && cx < 248 && cz > -172 && cz < 108) return TILE_FLAT_CELLS;
   const steep = (cx < -196 && cx > -600 && cz > -502 && cz < 172) ||
@@ -838,7 +842,16 @@ export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0, dirt
 
     let grass = 0, dirt = 0, rock = 0, sand = 0, conc = 0;
 
-    if (mode === 'mountains') {
+    if (mode === 'world') {
+      const R = PLAN.regionWeights(x, z);
+      const nearSea = 1 - sstep(0.15, 1.6, h);
+      const rockSlope = sstep(0.38, 0.8, slope);
+      grass = R.jungle * 1.0 + R.jp * (1 - sstep(70, 120, h)) + R.north * 0.85 + R.hills * (1 - sstep(45, 85, h)) + R.alpine * (1 - sstep(5, 9, h)) + R.mountains * (1 - sstep(55, 105, h)) + (1 - R.desert) * 0.35 * (1 - R.jungle);
+      sand = R.desert * 1.0 + nearSea * 1.4 + (h < 0.0 ? 1 : 0);
+      dirt = R.desert * 0.18 + sstep(0.2, 0.5, slope) * 0.45 + R.jungle * 0.12;
+      rock = rockSlope * 0.9 + sstep(95, 150, h) * (R.mountains + R.hills + R.jp) + R.desert * sstep(10, 40, h) * 0.5;
+      if (h < -0.5) { sand = 1.6; grass *= 0.0; rock *= 0.3; }
+    } else if (mode === 'mountains') {
       const riverBed = 1 - sstep(4, 14, Math.abs(x - riverX(z)));
       grass = 1 - sstep(55, 105, h);
       dirt = sstep(35, 85, h) * (1 - sstep(105, 150, h));
@@ -917,6 +930,7 @@ export function paintMeshTerrainSplat(mesh, mode) {
 
 const _c = new THREE.Color();
 const _c2 = new THREE.Color();
+const _c3 = new THREE.Color();
 const SCREE = new THREE.Color(0x8a8175);
 
 const MODES = {
@@ -971,6 +985,65 @@ const MODES = {
   cove:   { sample: false, sink: 0, splat: 'cove',   blend: true, sculpt: true },
   desert: { sample: false, sink: 0, splat: 'desert', blend: true, sculpt: true },
   north:  { sample: false, sink: 0, splat: 'north',  blend: true, sculpt: true },
+
+  world: {
+    sample: true, sink: 0, splat: 'world', blend: true, sculpt: true,
+    color(c, { x, z, h, sl }) {
+      const R = PLAN.regionWeights(x, z);
+      const n = fbm(x * 0.035, z * 0.035, 3), n2 = fbm(x * 0.008 + 5, z * 0.008, 3);
+      // base: lowland green-grey (city plain / north plain)
+      c.set(0x6f8a58).lerp(_c2.set(0x84945c), n);
+      // desert
+      if (R.desert > 0.01) {
+        _c3.set(0xd9b878).lerp(_c2.set(0xcfa465), n).lerp(_c2.set(0xe6cf9a), n2 * 0.6);
+        _c3.lerp(_c2.set(0xa8603a), sstep(8, 38, h) * 0.8 + sstep(0.45, 0.9, sl) * 0.5);
+        c.lerp(_c3, R.desert);
+      }
+      if (R.jungle > 0.01) {
+        _c3.set(0x2f6b2c).lerp(_c2.set(0x3f8a38), n).lerp(_c2.set(0x23521f), n2);
+        _c3.lerp(_c2.set(0x5a4a34), sstep(0.5, 0.95, sl) * 0.8);
+        _c3.lerp(_c2.set(0x6e6e66), sstep(55, 95, h));
+        c.lerp(_c3, R.jungle);
+      }
+      if (R.north > 0.01) {
+        _c3.set(0x7c8a58).lerp(_c2.set(0x9a9560), n);
+        _c3.lerp(_c2.set(0x8a7f68), sstep(25, 90, h)).lerp(_c2.set(0x6a6358), sstep(0.45, 0.9, sl));
+        c.lerp(_c3, R.north);
+      }
+      if (R.jp > 0.01) {
+        _c3.set(0x5f9a45).lerp(_c2.set(0x7dae55), n).lerp(_c2.set(0x3e7a3a), sstep(10, 50, h) * n2);
+        _c3.lerp(_c2.set(0x77705f), sstep(0.5, 0.95, sl) * 0.8);
+        _c3.lerp(_c2.set(0x6c6a64), sstep(80, 112, h));
+        _c3.lerp(_c2.set(0xf2f6fa), sstep(104, 124, h) * (1 - sstep(0.75, 1.0, sl)));
+        c.lerp(_c3, R.jp);
+      }
+      if (R.mountains > 0.01) {
+        _c3.set(0x547a3a).lerp(_c2.set(0x6e8a45), n).lerp(_c2.set(0x34502f), sstep(35, 70, h));
+        _c3.lerp(_c2.set(0x8a8070), sstep(95, 140, h)).lerp(_c2.set(0x6d655b), sstep(0.4, 0.85, sl));
+        _c3.lerp(_c2.set(0xf2f6fa), sstep(150, 175, h) * (1 - sstep(0.7, 1.0, sl)));
+        c.lerp(_c3, R.mountains);
+      }
+      if (R.hills > 0.01) {
+        _c3.set(0x5b7d3c).lerp(_c2.set(0x8a8f52), n).lerp(_c2.set(0xa59a76), sstep(40, 85, h));
+        _c3.lerp(_c2.set(0x76705f), sstep(0.35, 0.75, sl));
+        c.lerp(_c3, R.hills);
+      }
+      if (R.alpine > 0.01) {
+        _c3.set(0x6b7a5c).lerp(_c2.set(0x8a9a6b), sstep(3, 6, h)).lerp(_c2.set(0xb3b380), sstep(4, 8, h));
+        _c3.lerp(_c2.set(0xffffff), sstep(7, 10, h));
+        c.lerp(_c3, R.alpine);
+      }
+      // shoreline: wet sand ring, then the seabed fades sand -> silt
+      const beachW = 1 - sstep(0.1, 1.5, h);
+      if (beachW > 0) c.lerp(_c2.set(0xe5d3a1), beachW * 0.9);
+      if (h < 0.1) {
+        const dep = sstep(0.0, 5.5, -h);
+        c.set(0xcdb98a).lerp(_c2.set(0xa6926c), sstep(-0.1, 0.4, -h)).lerp(_c2.set(0x2b5b49), sstep(1.2, 2.8, -h) * 0.5 * n2)
+          .lerp(_c2.set(0x163242), dep);
+      }
+      c.multiplyScalar(0.92 + 0.16 * n);
+    }
+  },
 
   range: {
     sample: true, sink: 0.1, splat: null, blend: false, sculpt: false,
@@ -1988,6 +2061,7 @@ export function buildWaterSurfaceRow(row) {
     currentX: (row.current || [0, 0])[0],
     currentZ: (row.current || [0, 0])[1],
     isOcean: !!row.ocean,
+    landAware: row.landAware ?? !!row.ocean,
     shallowColor: row.shallow, deepColor: row.deep, foamColor: row.foam,
     segmentSize: row.seg ?? 4
   });
@@ -1996,6 +2070,7 @@ export function buildWaterSurfaceRow(row) {
 export function buildRiverRow(row) {
   const centerFn = row.center === 'frostCreekX' ? frostCreekX
     : row.center === 'roadC' ? roadC
+    : row.center === 'jungleRiverX' ? PLAN.jungleRiverX
     : typeof row.center === 'function' ? row.center : riverX;
   return buildRiverSystem({
     id: row.id, parent: row.parent || worldRoot, centerX: centerFn,

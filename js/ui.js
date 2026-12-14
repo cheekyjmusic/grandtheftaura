@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import PLAN_FULL, { EXTENT as PLAN_EXT } from './worldPlan.js';
+import { revealAllCells, restoreCulling } from './worldStream.js';
+import { withoutDetailCull } from './perfCull.js';
 import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, riverX, roadC, sausageRefillZones, under } from './state.js';
 import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
 import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
@@ -82,15 +85,11 @@ const WHEEL_STEP = WHEEL_CARD_H + WHEEL_GAP;
 const WHEEL_VIEW_H = 148;
 const WHEEL_REST_Y = -30;
 
-const MAP_WORLD = { minX: -720, maxX: 1560, minZ: -600, maxZ: 1060 };
+// The whole plan (both mainlands, the strait and the Japan island) - see worldPlan.js EXTENT.
+const MAP_WORLD = { minX: PLAN_EXT.minX, maxX: PLAN_EXT.maxX, minZ: PLAN_EXT.minZ, maxZ: PLAN_EXT.maxZ };
 
 function getFullMapTransform(W, H) {
-  const spanX = MAP_WORLD.maxX - MAP_WORLD.minX;
-  const spanZ = MAP_WORLD.maxZ - MAP_WORLD.minZ;
-  const scale = Math.min((W - 24) / spanX, (H - 24) / spanZ);
-  const refX = (MAP_WORLD.minX + MAP_WORLD.maxX) / 2;
-  const refZ = (MAP_WORLD.minZ + MAP_WORLD.maxZ) / 2;
-  return { scale, refX, refZ };
+  return PLAN_FULL.fullMapTransform(W, H);
 }
 
 export function captureSatelliteSnapshot() {
@@ -110,7 +109,7 @@ export function captureSatelliteSnapshot() {
     const spanZ = bounds.maxZ - bounds.minZ;
     // Lower resolution keeps the one-shot readback/render cheap; the cached 2D
     // mapShapes layer is shown until this finishes in idle time.
-    const w = 512;
+    const w = 1280;
     const h = Math.max(256, Math.round(w * spanZ / spanX));
     canvasOut = document.createElement('canvas');
     canvasOut.width = w;
@@ -128,15 +127,16 @@ export function captureSatelliteSnapshot() {
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerZ = (bounds.minZ + bounds.maxZ) / 2;
 
-    const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 1, 2500);
-    orthoCam.position.set(centerX, 900, centerZ);
+    const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 1, 2600);
+    orthoCam.position.set(centerX, 1300, centerZ);
     orthoCam.up.set(0, 0, -1);
     orthoCam.lookAt(centerX, 0, centerZ);
     orthoCam.updateProjectionMatrix();
 
     renderTarget = new THREE.WebGLRenderTarget(w, h);
     const currentTarget = renderer.getRenderTarget();
-    withoutRenderFade(() => {
+    revealAllCells();
+    withoutDetailCull(() => {
       renderer.setRenderTarget(renderTarget);
       renderer.render(scene, orthoCam);
       renderer.setRenderTarget(currentTarget);
@@ -157,6 +157,7 @@ export function captureSatelliteSnapshot() {
     console.warn('Satellite snapshot capture failed (minimap falls back to flat shapes):', err);
   } finally {
     // Restore everything defensively: one failing line must never leave the scene fogless.
+    try { restoreCulling(); } catch (_) {}
     try { if (renderTarget) renderTarget.dispose(); } catch (_) {}
     try { renderer.setRenderTarget(null); } catch (_) {}
     renderer.shadowMap.enabled = prevShadows;
@@ -1202,7 +1203,6 @@ export function setScreen(nextScreen) {
   document.body.classList.toggle('menu-active', nextScreen === 'start');
   closeSubModals();
   hooks.setAircraftScreen(nextScreen);
-  hooks.syncMobileControls(true);
   setDisp(getEl('start-menu'), nextScreen === 'start' ? 'flex' : 'none');
   setDisp(getEl('hud'), nextScreen === 'playing' ? 'block' : 'none');
   setDisp(getEl('pause-menu'), nextScreen === 'paused' ? 'flex' : 'none');
@@ -1238,13 +1238,11 @@ export function openInventoryModal() {
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   renderInventoryModal();
   setDisp(getEl('inventory-menu'), 'flex');
-  hooks.syncMobileControls(true);
 }
 
 export function closeInventoryModal() {
   gameState.inventoryOpen = false;
   setDisp(getEl('inventory-menu'), 'none');
-  hooks.syncMobileControls(true);
 }
 
 export function renderInventoryModal() {
@@ -1463,7 +1461,6 @@ function syncRenderDistanceControls() {
 export function openSettingsModal() {
   closeSubModals();
   gameState.settingsOpen = true;
-  hooks.syncMobileControls(true);
   const sensSlider = getEl('setting-sens');
   if (sensSlider) sensSlider.value = gameState.settings.sensitivity;
   setText(getEl('setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
@@ -1475,7 +1472,6 @@ export function openSettingsModal() {
 export function closeSettingsModal() {
   gameState.settingsOpen = false;
   setDisp(getEl('settings-menu'), 'none');
-  hooks.syncMobileControls(true);
 }
 
 const GFX_DESC_MAP = {
@@ -1526,13 +1522,6 @@ export function syncSettingsButtons() {
   const pauseGfxDesc = getEl('pause-setting-gfx-desc');
   if (pauseGfxDesc) setText(pauseGfxDesc, (GFX_DESC_MAP[tier] || GFX_DESC_MAP.medium)[0]);
 
-  const mobileBtn = getEl('btn-setting-mobile');
-  if (mobileBtn) {
-    setText(mobileBtn, gameState.settings.mobileControls ? 'ENABLED' : 'DISABLED');
-    setClass(mobileBtn, gameState.settings.mobileControls
-      ? 'menu-btn px-4 py-2 font-display text-xs uppercase text-emerald-400 border-emerald-500/40 cursor-pointer'
-      : 'menu-btn px-4 py-2 font-display text-xs uppercase text-rose-400 border-rose-500/40 cursor-pointer');
-  }
 }
 
 export function openMapModal() {
@@ -1540,7 +1529,6 @@ export function openMapModal() {
   closeSubModals();
   hideWeaponWheel();
   gameState.mapOpen = true;
-  hooks.syncMobileControls(true);
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   renderMapCanvas(getEl('fullmap-canvas'), false);
   setDisp(getEl('map-modal'), 'flex');
@@ -1549,7 +1537,6 @@ export function openMapModal() {
 export function closeMapModal() {
   gameState.mapOpen = false;
   setDisp(getEl('map-modal'), 'none');
-  hooks.syncMobileControls(true);
 }
 
 export function exportSaveFile() {
@@ -1658,12 +1645,8 @@ export function importSaveFromFile(file) {
         gameState.settings.sfx = st.settings.sfx !== false;
         gameState.settings.renderDistance = clampRenderDistance(st.settings.renderDistance);
         syncRenderDistanceControls();
-        if (typeof st.settings.mobileControls === 'boolean') {
-          gameState.settings.mobileControls = st.settings.mobileControls;
-        }
         sfx.enabled = gameState.settings.sfx;
         applyGraphicsTier(gameState.settings.graphics);
-        hooks.syncMobileControls(true);
       }
 
       syncEquippedMeshes();
@@ -1811,6 +1794,12 @@ export function buildAuraUI() {
   hud.appendChild(tip);
 }
 
+const MAP_REGION_LABELS = [
+  ['AURA HILLS', -470, -250], ['SOUTHERN RANGE', 380, -850], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1250, -800],
+  ['SUNNYVALE', -30, -300], ['EASTGATE', 340, -340], ['REDROCK DESERT', 650, -80], ['VERDANT JUNGLE', 1220, -40],
+  ['FROSTPINE', -380, 215], ['GOLDEN GATE', 152, 300], ['LOS AURA', 20, 640], ['PORT', 640, 650], ['AURA HEIGHTS', -250, 1180],
+  ['AURA BAY', 1400, 520], ['TOKYO', 2040, 640], ['MT. AURAFUJI', 2470, 560], ['KYOTO', 2262, 1000], ['JAPAN', 2420, 300]
+];
 let _miniLastT = 0;
 export function renderMapCanvas(cv, center) {
   if (!cv) return;
@@ -1838,13 +1827,12 @@ export function renderMapCanvas(cv, center) {
   const sirenCol = Math.sin(performance.now() / 120) > 0 ? '#ef4444' : '#3b82f6';
 
   if (!center) {
-    ctx.fillStyle = 'rgba(120,130,120,.55)'; ctx.fillRect(X(-138), Y(-170) - 420 * sc, 508 * sc, 420 * sc);
-    ctx.fillStyle = 'rgba(139,125,86,.6)'; ctx.fillRect(X(-560), Y(-172), 364 * sc, 344 * sc);
-    ctx.fillStyle = 'rgba(79,138,63,.85)'; ctx.beginPath(); ctx.arc(X(-480), Y(-45), 70 * sc, 0, TWO_PI); ctx.fill();
     ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let q = 0; q <= 274; q += 6) { const x = -196 - q; q ? ctx.lineTo(X(x), Y(ahRz(x))) : ctx.moveTo(X(x), Y(ahRz(x))); } ctx.stroke();
     ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -176; z > -584; z -= 8) { z === -176 ? ctx.moveTo(X(riverX(z)), Y(z)) : ctx.lineTo(X(riverX(z)), Y(z)); } ctx.stroke();
     if (aura.hospitalSpawn) { const hx = aura.hospitalSpawn.x + 14, hz = aura.hospitalSpawn.z + 7.4; ctx.fillStyle = '#fff'; ctx.fillRect(X(hx) - 5, Y(hz) - 5, 10, 10); ctx.fillStyle = '#dc2626'; ctx.fillRect(X(hx) - 4, Y(hz) - 1, 8, 2); ctx.fillRect(X(hx) - 1, Y(hz) - 4, 2, 8); }
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 10px sans-serif'; ctx.fillText('AURA HILLS', X(-470), Y(-150)); ctx.fillText('MOUNTAINS', X(60), Y(-400));
+    ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,16,28,.85)'; ctx.fillStyle = '#f8fafc';
+    for (const [name, lx, lz] of MAP_REGION_LABELS) { ctx.strokeText(name, X(lx), Y(lz)); ctx.fillText(name, X(lx), Y(lz)); }
+    ctx.textAlign = 'start';
     ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -170; z > -584; z -= 8) { const px = X(roadC(z)), py = Y(z); z === -170 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); } ctx.stroke();
 
     if (!under()) {
@@ -1912,10 +1900,8 @@ export function initUI() {
     triggerMeteorLanding();
     if (canvas.requestPointerLock) {
       try {
-        if (!gameState.settings.mobileControls || navigator.maxTouchPoints === 0) {
-          const p = canvas.requestPointerLock();
-          if (p && p.catch) p.catch(() => {});
-        }
+        const p = canvas.requestPointerLock();
+        if (p && p.catch) p.catch(() => {});
       } catch (_) {}
     }
   };
@@ -2070,15 +2056,6 @@ export function initUI() {
     syncSettingsButtons();
   };
 
-  const mobileBtn = getEl('btn-setting-mobile');
-  if (mobileBtn) {
-    mobileBtn.onclick = () => {
-      gameState.settings.mobileControls = !gameState.settings.mobileControls;
-      sfx.uiClick();
-      syncSettingsButtons();
-      hooks.persistMobilePreference();
-    };
-  }
 
   getEl('btn-inv-close').onclick = () => { sfx.uiClick(); closeInventoryModal(); };
 

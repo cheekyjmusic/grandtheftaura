@@ -18,7 +18,6 @@ import { initUI, updateHUD, renderMapCanvas } from './ui.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
 import { warmMuzzleRig } from './items.js';
 import { updateFoliage } from './worldObjects/foliage.js';
-import { initMobileControls } from './mobile.js';
 import { buildGuatemalanFestival, updateGuatemalanFestival } from './guatemala.js';
 import { buildCityTraffic, buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
@@ -37,11 +36,163 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
+import { initPhysics, stepPhysics, resetPhysics } from './physics.js';
 
 let lastTime = performance.now();
 let minimapTimer = 0;
 let minimapCanvas = null;
 let windowFocused = true;
+
+const blackDiag = {
+  tick: 0,
+  reported: false,
+  bypassComposer: false,
+  bypassShadows: false,
+  bypassDynRes: false
+};
+window.__blackDiag = blackDiag;
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'F6') {
+    blackDiag.bypassComposer = !blackDiag.bypassComposer;
+    console.warn('[BLACK-DIAG] F6 bypassComposer =', blackDiag.bypassComposer);
+  } else if (e.code === 'F7') {
+    blackDiag.bypassShadows = !blackDiag.bypassShadows;
+    console.warn('[BLACK-DIAG] F7 bypassShadows =', blackDiag.bypassShadows);
+  } else if (e.code === 'F8') {
+    blackDiag.bypassDynRes = !blackDiag.bypassDynRes;
+    if (blackDiag.bypassDynRes) setDynamicResolution(1);
+    console.warn('[BLACK-DIAG] F8 bypassDynRes =', blackDiag.bypassDynRes);
+  }
+});
+
+function sampleCenterIsBlack() {
+  const gl = renderer?.getContext?.();
+  if (!gl) return false;
+  const w = gl.drawingBufferWidth || 0;
+  const h = gl.drawingBufferHeight || 0;
+  if (w < 4 || h < 4) return false;
+  const px = new Uint8Array(16);
+  gl.readPixels(Math.floor(w * 0.5), Math.floor(h * 0.5), 2, 2, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  for (let i = 0; i < 16; i += 4) {
+    if (px[i] > 3 || px[i + 1] > 3 || px[i + 2] > 3) return false;
+  }
+  return true;
+}
+
+function diagnoseAndRecoverBlackFrame() {
+  const gl = renderer.getContext();
+  const glErr = gl.getError();
+  const info = {
+    pos: { x: +player.x.toFixed(1), y: +player.y.toFixed(1), z: +player.z.toFixed(1) },
+    biome: biomeAt(player.x, player.z),
+    gfx: gameState.settings?.graphics,
+    dynScale: renderScale.dyn,
+    camPos: camera.position.toArray().map((n) => +n.toFixed(2)),
+    camFar: camera.far,
+    camFov: camera.fov,
+    fogDensity: scene.fog?.density,
+    fogColor: scene.fog?.color?.getHexString?.(),
+    bg: scene.background?.getHexString?.(),
+    exposure: renderer.toneMappingExposure,
+    envIntensity: scene.environmentIntensity,
+    glErr
+  };
+
+  // Test 1: Isolate which specific EffectComposer pass turned the image black
+  renderer.setRenderTarget(null);
+  renderer.render(scene, camera);
+  if (!sampleCenterIsBlack()) {
+    let culpritPass = 'UnknownComposerPass';
+    if (composer) {
+      const rp = composer.passes[0];
+      const outPass = composer.passes.find((p) => p.constructor?.name === 'OutputPass');
+      let rt1Works = false;
+      if (rp && outPass) {
+        rp.render(renderer, composer.renderTarget2, composer.renderTarget1, 0, false);
+        outPass.renderToScreen = true;
+        outPass.render(renderer, composer.renderTarget2, composer.renderTarget1, 0, false);
+        outPass.renderToScreen = false;
+        rt1Works = !sampleCenterIsBlack();
+      }
+      if (!rt1Works) {
+        culpritPass = 'RenderPass (HalfFloatType FBO)';
+        blackDiag.bypassComposer = true;
+      } else if (bloomPass && bloomPass.enabled) {
+        bloomPass.enabled = false;
+        composer.render();
+        if (!sampleCenterIsBlack()) {
+          culpritPass = 'UnrealBloomPass';
+        } else {
+          bloomPass.enabled = true;
+        }
+      }
+      if (culpritPass === 'UnknownComposerPass' && fxaaPass && fxaaPass.enabled) {
+        fxaaPass.enabled = false;
+        composer.render();
+        if (!sampleCenterIsBlack()) {
+          culpritPass = 'FXAAShader';
+        } else {
+          fxaaPass.enabled = true;
+        }
+      }
+      if (culpritPass === 'UnknownComposerPass' && vignettePass && vignettePass.enabled) {
+        vignettePass.enabled = false;
+        composer.render();
+        if (!sampleCenterIsBlack()) {
+          culpritPass = 'VignetteShaderPass';
+        } else {
+          vignettePass.enabled = true;
+        }
+      }
+      if (culpritPass === 'UnknownComposerPass') {
+        blackDiag.bypassComposer = true;
+      }
+    } else {
+      blackDiag.bypassComposer = true;
+    }
+    console.error(
+      '[BLACK-SCREEN-CULPRIT] Pass=' + culpritPass +
+      ' | pos=(' + info.pos.x + ',' + info.pos.y + ',' + info.pos.z + ')' +
+      ' | biome=' + info.biome +
+      ' | gfx=' + info.gfx +
+      ' | dynScale=' + info.dynScale +
+      ' | glErr=' + info.glErr
+    );
+    return;
+  }
+
+  // Test 2: Disable ShadowMap
+  const prevShadows = renderer.shadowMap.enabled;
+  renderer.shadowMap.enabled = false;
+  renderer.render(scene, camera);
+  if (!sampleCenterIsBlack()) {
+    blackDiag.bypassShadows = true;
+    console.error('[BLACK-SCREEN-CULPRIT] ShadowMap caused the black screen! Disabling shadows automatically.', info);
+    return;
+  }
+  renderer.shadowMap.enabled = prevShadows;
+
+  // Test 3: Scan for broken/NaN materials, lights, or geometries
+  const badItems = [];
+  scene.traverse((o) => {
+    if (badItems.length >= 15) return;
+    if (o.isLight && (!Number.isFinite(o.intensity) || o.intensity < 0)) {
+      badItems.push({ type: 'Light', name: o.name, intensity: o.intensity });
+    }
+    const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+    for (const m of mats) {
+      if (m.uniforms) {
+        for (const [k, u] of Object.entries(m.uniforms)) {
+          const v = u?.value;
+          if (typeof v === 'number' && !Number.isFinite(v)) {
+            badItems.push({ type: 'UniformNaN', obj: o.name, mat: m.name, uniform: k, v });
+          }
+        }
+      }
+    }
+  });
+  console.error('[BLACK-SCREEN-CULPRIT] Direct render is also black. Scene state:', { info, badItems });
+}
 
 let composer = null;
 let bloomPass = null;
@@ -106,11 +257,12 @@ function initComposer() {
         uniform float smoothness;
         uniform float uAltitude;
         varying vec2 vUv;
+        float sanitizeChan(float x) {
+          return (x >= 0.0 && x <= 10.0) ? x : (x > 10.0 ? 10.0 : 0.22);
+        }
         void main() {
           vec4 tex = texture2D(tDiffuse, vUv);
-          vec3 c = tex.rgb;
-          if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
-          c = clamp(c, vec3(0.0), vec3(10.0));
+          vec3 c = vec3(sanitizeChan(tex.r), sanitizeChan(tex.g), sanitizeChan(tex.b));
           vec2 center = vUv - 0.5;
           float dist = length(center * 2.0);
           float falloff = pow(max(smoothstep(0.5, 1.0, dist), 1e-5), smoothness);
@@ -119,8 +271,9 @@ function initComposer() {
           // High-altitude sky blackening: thin air scatters far less light,
           // so the sky fades toward a deep near-black blue like a jet view.
           vec3 highSky = vec3(0.015, 0.02, 0.045);
-          c = mix(c, highSky, clamp(uAltitude, 0.0, 1.0));
-          gl_FragColor = vec4(c, tex.a);
+          float altMix = (uAltitude >= 0.0 && uAltitude <= 1.0) ? uAltitude : 0.0;
+          c = mix(c, highSky, altMix);
+          gl_FragColor = vec4(c, 1.0);
         }
       `
     };
@@ -134,6 +287,29 @@ function initComposer() {
     const bloomSetSize = bloomPass.setSize.bind(bloomPass);
     bloomPass.setSize = (w, h) => bloomSetSize(Math.max(2, Math.round(w * 0.5)), Math.max(2, Math.round(h * 0.5)));
     composer.addPass(bloomPass);
+
+    const postBloomSanitizePass = new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        varying vec2 vUv;
+        float sanitizeChan(float x) {
+          return (x >= 0.0 && x <= 10.0) ? x : (x > 10.0 ? 10.0 : 0.22);
+        }
+        void main() {
+          vec4 tex = texture2D(tDiffuse, vUv);
+          gl_FragColor = vec4(sanitizeChan(tex.r), sanitizeChan(tex.g), sanitizeChan(tex.b), 1.0);
+        }
+      `
+    });
+    composer.addPass(postBloomSanitizePass);
 
     composer.addPass(new OutputPass());
 
@@ -165,7 +341,7 @@ let dynUpWait = 8000;
 let dynLastUp = -1e9;
 let dynSlowFrames = 0;
 function adaptResolution(now) {
-  if (gameState.settings?.graphics === 'low') { dynLastNow = now; return; }
+  if (gameState.settings?.graphics === 'low' || blackDiag.bypassDynRes || Boolean(composer)) { dynLastNow = now; return; }
   // applyGraphicsTier() resets renderScale.dyn to 1 behind our back; resync the level from the
   // real scale so a stale dynLevel can never "raise" quality by actually lowering it.
   if (Math.abs(renderScale.dyn - DYN_STEPS[dynLevel]) > 1e-3) {
@@ -205,6 +381,8 @@ function syncComposerSize() {
   if (!composer) return;
   renderer.getSize(_sizeV);
   const pr = renderer.getPixelRatio();
+  if (!Number.isFinite(_sizeV.x) || !Number.isFinite(_sizeV.y) || !Number.isFinite(pr)) return;
+  if (_sizeV.x < 2 || _sizeV.y < 2 || pr <= 0) return;
   if (composer._w !== _sizeV.x || composer._h !== _sizeV.y || composer._pr !== pr) {
     composer._w = _sizeV.x;
     composer._h = _sizeV.y;
@@ -212,6 +390,13 @@ function syncComposerSize() {
     composer.setPixelRatio(pr);
     composer.setSize(_sizeV.x, _sizeV.y);
     if (fxaaPass) fxaaPass.material.uniforms['resolution'].value.set(1 / (_sizeV.x * pr), 1 / (_sizeV.y * pr));
+    const gl = renderer.getContext();
+    renderer.setRenderTarget(composer.renderTarget1);
+    const ok1 = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    renderer.setRenderTarget(composer.renderTarget2);
+    const ok2 = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    renderer.setRenderTarget(null);
+    composer._fboOk = ok1 && ok2;
   }
 }
 
@@ -261,7 +446,6 @@ function animate(now) {
   lastTime = now;
   adaptResolution(now);
   const elapsed = now * 0.001;
-  hooks.syncMobileControls?.();
   updateFoliage(dt);            
   if (animatedWaterTex) {
     animatedWaterTex.offset.x = (elapsed * 0.08) % 1;
@@ -273,6 +457,7 @@ function animate(now) {
     camera.lookAt(0, 6, -32);
     updateEnvironment(dt);
   } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
+    stepPhysics(dt);
     updateAircraft(dt, elapsed);
     updateCityTraffic(dt);
     updateGuatemalanFestival(dt, elapsed);
@@ -328,22 +513,66 @@ function animate(now) {
 
   if (scene.fog && scene.fog.isFogExp2) {
     // Scale the biome-set ground density by altitude so biome fog stays visible.
-    updateHeightFog(camera, scene.fog, { baseDensity: bio.groundDensity });
+    const safeBaseDensity = Number.isFinite(bio?.groundDensity) ? bio.groundDensity : 0.0028;
+    updateHeightFog(camera, scene.fog, { baseDensity: safeBaseDensity });
+    if (!Number.isFinite(scene.fog.density) || scene.fog.density < 0) {
+      scene.fog.density = 0.0028;
+    }
+    if (!Number.isFinite(scene.fog.color.r) || !Number.isFinite(scene.fog.color.g) || !Number.isFinite(scene.fog.color.b)) {
+      scene.fog.color.setHex(0xd6a374);
+    }
   }
   if (vignettePass) {
     // Fade the sky toward black at very high altitude (thin-air effect).
+    const camY = Number.isFinite(camera.position.y) ? camera.position.y : 0;
     vignettePass.uniforms.uAltitude.value =
-      THREE.MathUtils.clamp((camera.position.y - 350) / 900, 0, 1) * 0.85;
+      THREE.MathUtils.clamp((camY - 350) / 900, 0, 1) * 0.85;
   }
 
   stepProgressiveTextures(1);
 
-  const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low';
+  if (!Number.isFinite(renderer.toneMappingExposure) || renderer.toneMappingExposure <= 0) {
+    renderer.toneMappingExposure = 1.15;
+  }
+  if (!Number.isFinite(scene.environmentIntensity)) {
+    scene.environmentIntensity = 0.45;
+  }
+
+  if (blackDiag.bypassShadows && renderer.shadowMap.enabled) {
+    renderer.shadowMap.enabled = false;
+  }
+  const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low' && !blackDiag.bypassComposer;
   if (useComposer) {
-    syncComposerSize();
-    composer.render();
+    try {
+      syncComposerSize();
+      if (composer._fboOk === false) {
+        renderer.render(scene, camera);
+      } else {
+        composer.render();
+      }
+    } catch (err) {
+      if (!animate._composerErrLogged) {
+        animate._composerErrLogged = true;
+        console.error('[render] EffectComposer aborted mid-frame; falling back to direct render:', err);
+      }
+      renderer.setRenderTarget(null);
+      try {
+        renderer.render(scene, camera);
+      } catch (shadowErr) {
+        renderer.shadowMap.enabled = false;
+        renderer.render(scene, camera);
+      }
+    }
   } else {
     renderer.render(scene, camera);
+  }
+
+  if (gameState.screen === 'playing' && gameState.settings?.graphics !== 'low') {
+    blackDiag.tick = (blackDiag.tick + 1) % 6;
+    if (blackDiag.tick === 0 && !blackDiag.reported && sampleCenterIsBlack()) {
+      blackDiag.reported = true;
+      diagnoseAndRecoverBlackFrame();
+    }
   }
 }
 
@@ -391,6 +620,8 @@ async function boot() {
   applyLevelParams(levelData);
   preloadRegisteredTextures(levelData);
   preloadBoundAudio(levelData);
+  await updateLoadingProgress(22, 'Initializing physics');
+  await initPhysics();
   await updateLoadingProgress(30, 'Building Sunnyvale');
   await buildWorldAsync(levelData, {
     register: true,
@@ -412,7 +643,6 @@ async function boot() {
   syncEquippedMeshes();
   initUI();
   initMultiplayer();
-  initMobileControls();
   initInput();
   updateHUD();
 

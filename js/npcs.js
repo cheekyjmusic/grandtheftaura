@@ -1,9 +1,104 @@
 import * as THREE from 'three';
+import * as Physics from './physics.js';
 import {
   AO, SFY, WORLD_BOUNDS, climb, collidesHorizontally, computeSupportFloor, crime, flashEdge,
   gameState, hooks, keys, meteorDrop, npcs, player, projectileWieners, pushFeed, rnd,
   sewerOK, stars, terrainH, under, worldBoxes
 } from './state.js';
+
+function getRapierCtx() {
+  const R = Physics.RAPIER || globalThis.RAPIER;
+  const world = Physics.world || (typeof Physics.getWorld === 'function' ? Physics.getWorld() : null);
+  return (R && world) ? { R, world } : null;
+}
+
+function rapierGroundY(x, z, refY, fallbackFn, excludeCol = null) {
+  if (typeof Physics.raycastGround === 'function') {
+    const originY = (Number.isFinite(refY) ? refY : 2.0) + 1.35;
+    const hit = Physics.raycastGround(x, originY, z, 3.6, excludeCol);
+    if (hit && hit.normal && hit.normal.y > 0.35 && Number.isFinite(hit.distance)) {
+      return originY - hit.distance;
+    }
+  }
+  const fb = fallbackFn();
+  return Number.isFinite(fb) ? fb : (Number.isFinite(refY) ? refY : 0.18);
+}
+
+function syncKinematicCapsule(entity, radius, halfHeight, centerY) {
+  const ctx = getRapierCtx();
+  if (!ctx) return;
+  const { R, world } = ctx;
+  if (!entity._rapierRb) {
+    const rb = world.createRigidBody(
+      R.RigidBodyDesc.kinematicPositionBased().setTranslation(entity.x, centerY, entity.z)
+    );
+    const col = world.createCollider(
+      R.ColliderDesc.capsule(halfHeight, radius).setFriction(0.2).setRestitution(0.0),
+      rb
+    );
+    entity._rapierRb = rb;
+    entity._rapierCol = col;
+  } else if (typeof entity._rapierRb.setNextKinematicTranslation === 'function') {
+    entity._rapierRb.setNextKinematicTranslation({ x: entity.x, y: centerY, z: entity.z });
+  } else {
+    entity._rapierRb.setTranslation({ x: entity.x, y: centerY, z: entity.z }, true);
+  }
+}
+
+function syncKinematicHull(entity, hx, hy, hz, centerY, yaw) {
+  const ctx = getRapierCtx();
+  if (!ctx) return;
+  const { R, world } = ctx;
+  const q = { x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) };
+  if (!entity._rapierRb) {
+    const rb = world.createRigidBody(
+      R.RigidBodyDesc.kinematicPositionBased().setTranslation(entity.x, centerY, entity.z).setRotation(q)
+    );
+    const col = world.createCollider(
+      R.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.4).setRestitution(0.05),
+      rb
+    );
+    entity._rapierRb = rb;
+    entity._rapierCol = col;
+  } else if (typeof entity._rapierRb.setNextKinematicTranslation === 'function') {
+    entity._rapierRb.setNextKinematicTranslation({ x: entity.x, y: centerY, z: entity.z });
+    entity._rapierRb.setNextKinematicRotation(q);
+  } else {
+    entity._rapierRb.setTranslation({ x: entity.x, y: centerY, z: entity.z }, true);
+    entity._rapierRb.setRotation(q, true);
+  }
+}
+
+function removeRapierEntity(entity) {
+  if (!entity || !entity._rapierRb) return;
+  const ctx = getRapierCtx();
+  if (ctx) {
+    try { ctx.world.removeRigidBody(entity._rapierRb); } catch (_) {}
+  }
+  entity._rapierRb = null;
+  entity._rapierCol = null;
+}
+
+function checkVehicleStrike(x, y, z, radius, cooldownObj, dt, onHit) {
+  if ((cooldownObj._vehHitCd || 0) > 0) {
+    cooldownObj._vehHitCd -= dt;
+    return;
+  }
+  for (let vi = 0; vi < vehicles.length; vi++) {
+    const v = vehicles[vi];
+    const spd = Math.abs(v.speed || 0);
+    if (spd < 4.5) continue;
+    const dx = x - v.x, dz = z - v.z;
+    const hitR = radius + (v.isBus ? 1.85 : 1.35);
+    if (dx * dx + dz * dz < hitR * hitR && Math.abs(y - (v.y || 0)) < 2.2) {
+      cooldownObj._vehHitCd = 0.65;
+      const impactYaw = Math.atan2(v.velX || Math.sin(v.yaw) * v.speed, v.velZ || Math.cos(v.yaw) * v.speed);
+      const isLocalDriver = gameState.inCar && gameState.activeCarIndex === vi;
+      onHit(spd, impactYaw, isLocalDriver);
+      break;
+    }
+  }
+}
 import { camera, worldRoot } from './engine.js';
 import { querySolidBoxes } from './worldkit.js';
 import { sfx } from './audio.js';
@@ -254,7 +349,7 @@ export const CLAN_DEFS = {
     shirt: 0xb91c1c,
     pants: 0x18181b,
     bandana: 0xfacc15,
-    inTurf: (x, z) => (x >= 22 && x <= 126 && z >= 22 && z <= 78) || (x >= 175 && x >= -120 && z <= 210)
+    inTurf: (x, z) => (x >= 22 && x <= 126 && z >= 22 && z <= 78) || (x >= 175 && x <= 420 && z >= -120 && z <= 210)
   },
   iron_jackals: {
     id: 'iron_jackals',
@@ -307,6 +402,7 @@ NPC_ROSTER.push(...makeExtraRoster());
 NPC_ROSTER.push(...makeNorthernRoster());
 NPC_ROSTER.push(...makeSewerRoster());
 NPC_ROSTER.push(...makeSunnyvaleResidents());
+NPC_ROSTER.push(...makeRegionResidents());
 
 NPC_ROSTER.forEach((def, idx) => {
   const clan = def.clanId ? CLAN_DEFS[def.clanId] : null;
@@ -383,6 +479,7 @@ export function damageNpcBase(npc, amount, knockYaw) {
     npc.sleepTimer = 18.0;
     npc.stunTimer = 0;
     npc.isKnockedElder = true;
+    removeRapierEntity(npc);
     pushFeed(`${npc.name} WAS KNOCKED TO THE GROUND!`, 'border-l-amber-500');
     if (!npc.picked) {
       const lt = lootFor(npc, 0.5);
@@ -406,6 +503,7 @@ export function damageNpcBase(npc, amount, knockYaw) {
     npc.alertState = 'patrol';
     npc.sleepTimer = 22.0;
     npc.stunTimer = 0;
+    removeRapierEntity(npc);
     if (npc.mesh && !npc.sleepZGroup) {
       const zzz = buildSleepZzzGroup();
       zzz.position.set(npc.x, (npc.y || 0.18) + 0.67, npc.z);
@@ -619,7 +717,7 @@ export function updateNPCs(dt, elapsed) {
 
   for (let i = 0; i < npcs.length; i++) {
     const npc = npcs[i];
-    const { tgt, distSq: distSqToPlayer } = nearestTo(npc.x, npc.z, targets);
+    const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(npc.x, npc.z, targets);
 
     if (npc.sewer) {
       if (!npc.spawned && playerUnderground && distSqToPlayer < SEWER_SPAWN * SEWER_SPAWN) {
@@ -1023,6 +1121,15 @@ export function updateNPCs(dt, elapsed) {
 
     npc.mesh.position.set(npc.x, npc.y, npc.z);
     npc.mesh.rotation.y = smoothFacing(npc, dt);
+
+    const npcH = npc.height || (npc.age === 'child' ? 1.24 : 1.75);
+    const npcR = 0.28;
+    const npcHH = Math.max(0.2, npcH * 0.5 - npcR);
+    syncKinematicCapsule(npc, npcR, npcHH, npc.y + npcHH + npcR);
+    checkVehicleStrike(npc.x, npc.y, npc.z, npcR, npc, dt, (spd, impactYaw, isLocalDriver) => {
+      damageNpcBase(npc, Math.round(spd * 6.5), impactYaw);
+      if (isLocalDriver) crime(0.35);
+    });
   }
 
   // Building a character rig (clothing/shoe geometry) is the single most expensive thing this loop does.
@@ -1034,11 +1141,13 @@ export function updateNPCs(dt, elapsed) {
     const npc = npcSpawnQueue.shift();
     npc.queued = false;
     if (npc.spawned) continue;
-    const { dist } = nearestTo(npc.x, npc.z);
+    const { dist } = nearestTo(npc.x, npc.z, targets);
     if (npc.sewer) {
       if (!under() || dist > SEWER_DESPAWN) continue;
     } else if (dist > DESPAWN_DIST) continue;
-    npc.y = npc.sewer ? SFY + 0.02 : computeSupportFloor(npc.x, npc.z, 3.0, 0.4);
+    npc.y = npc.sewer
+      ? SFY + 0.02
+      : rapierGroundY(npc.x, npc.z, terrainH(npc.x, npc.z) + 1.5, () => computeSupportFloor(npc.x, npc.z, terrainH(npc.x, npc.z) + 3.0, 0.4));
     if (!Number.isFinite(npc.y)) npc.y = 0.18;
     npc.mesh = buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
     npc.mesh.position.set(npc.x, npc.y, npc.z);
@@ -1059,6 +1168,7 @@ export function updateNPCs(dt, elapsed) {
 }
 
 function despawnNpc(npc) {
+  removeRapierEntity(npc);
   if (npc.mesh) {
     worldRoot.remove(npc.mesh);
     freeGeo(npc.mesh);
@@ -1070,12 +1180,23 @@ function despawnNpc(npc) {
     npc.sleepZGroup = null;
   }
   npc.spawned = false;
+  npc.asleep = false;
+  npc.isKnockedElder = false;
+  npc.hostile = false;
+  npc.alertState = 'patrol';
+  npc.hp = npc.maxHp;
   npc.chatTarget = null;
   npc.phoneTimer = 0;
 }
 function snapNpcGround(npc) {
-  const y = computeSupportFloor(npc.x, npc.z, (npc.y || 1) + 0.8, 0.4);
-  return Number.isFinite(y) ? y : (npc.y || 0.18);
+  const refY = Number.isFinite(npc.y) ? npc.y : terrainH(npc.x, npc.z);
+  return rapierGroundY(
+    npc.x,
+    npc.z,
+    refY,
+    () => computeSupportFloor(npc.x, npc.z, (refY || 1) + 0.9, 0.4),
+    npc._rapierCol || null
+  );
 }
 function npcMoveBlocked(npc, nx, nz, selfIdx) {
   if (npc.sewer) return !sewerOK(nx, nz, 0.32);
@@ -1153,6 +1274,36 @@ export function npcBlocked(nx, nz, selfIdx = -1) {
   return false;
 }
 
+// Pedestrians for the districts added by the world revamp. Each one strolls the streets of its own grid.
+export function makeRegionResidents() {
+  const L = [];
+  const shirts = [0x2563eb, 0x16a34a, 0x7c3aed, 0xdc2626, 0x0891b2, 0xf59e0b, 0xe11d48];
+  const pants = [0x1e293b, 0x0f172a, 0x57534e, 0x334155];
+  const regions = [
+    // name, ns street x-lines, z centres (mid-block), lines
+    { n: 'EASTGATE', xs: [212, 296, 380, 464], zs: [-164, -248, -332, -416, -500], say: ['"Eastgate has the best strip malls east of the freeway."', '"The desert starts just past the water tower."', '"Careful crossing Route 40 - trucks never slow down."'] },
+    { n: 'WEST LOS AURA', xs: [-338, -286], zs: [456, 520, 584, 648, 712], say: ['"Westside is quiet since the towers went up."', '"The park by the school is lovely this time of year."'] },
+    { n: 'NORTH LOS AURA', xs: [-312, -228, -144, 188, 272, 356], zs: [880, 964], say: ['"We moved up here for the hills."', '"You can see the Aura sign from my porch."'] },
+    { n: 'PORT WORKER', xs: [506, 590, 674], zs: [480, 564, 648, 732, 816], say: ['"Container yard is that way. Hard hat required."', '"Another shift, another thousand crates."'] },
+    { n: 'TOKYO NORTH', xs: [1890, 1950, 2010, 2070, 2130, 2190], zs: [836, 896, 956], say: ['"Konnichiwa! Welcome to Tokyo."', '"The konbini has everything you need."'] },
+    { n: 'TOKYO SOUTH', xs: [1890, 1950, 2010, 2070, 2130, 2190], zs: [324, 384, 444], say: ['"The trains here are never late."', '"Mt. Aurafuji looks beautiful today."'] }
+  ];
+  let idx = 0;
+  for (const R of regions) {
+    for (let i = 0; i < R.xs.length; i++) {
+      for (let j = 0; j < R.zs.length; j++) {
+        if ((i + j) % 2) continue;
+        L.push({
+          name: `${R.n} LOCAL ${++idx}`, age: idx % 6 === 0 ? 'senior' : 'adult', aggro: 'passive', role: 'patrol',
+          x: R.xs[i] + 3, z: R.zs[j], yaw: hash01(idx * 2.7 + 0.4) * 6.283,
+          shirt: shirts[idx % shirts.length], pants: pants[idx % pants.length], line: R.say[idx % R.say.length]
+        });
+      }
+    }
+  }
+  return L;
+}
+
 export function makeSunnyvaleResidents() {
   const L = [];
   const blocksX = [-96, -48, 0, 48, 96];
@@ -1183,7 +1334,7 @@ export function makeSunnyvaleResidents() {
         age: idx % 4 === 0 ? 'senior' : idx % 5 === 0 ? 'teen' : 'adult',
         aggro: 'passive',
         role: 'patrol',
-        x: bx + 6,
+        x: bx + 21,
         z: bz + 6,
         yaw: hash01(idx * 3.3 + 1.7) * 6.283,
         shirt: shirts[idx % shirts.length],
@@ -1463,24 +1614,33 @@ export function makeCop(x, z) {
   const m = buildCopMesh(netCopSeq);
   worldRoot.add(m);
   const c = { mesh: m, x, z, hp: 60, atk: 0, shoot: Math.random(), netId: 'cop' + (netCopSeq++) };
-  m.position.set(x, computeSupportFloor(x, z, 2, 0.4), z);
+  const refY = Math.max(terrainH(x, z) || 0, player.y || 0);
+  const gy = rapierGroundY(x, z, refY, () => computeSupportFloor(x, z, refY + 2.5, 0.4));
+  m.position.set(x, gy, z);
+  syncKinematicCapsule(c, 0.28, 0.58, gy + 0.86);
   AO.cops.push(c);
   return c;
 }
 export function makeCar(x, z) {
   const { group: g, lr, lb } = buildCopCarMesh(netPcarSeq);
   worldRoot.add(g);
+  const refY = Math.max(terrainH(x, z) || 0, player.y || 0);
+  const gy = rapierGroundY(x, z, refY, () => computeSupportFloor(x, z, refY + 2.5, 1.2));
+  g.position.set(x, gy + 0.02, z);
   const car = { mesh: g, x, z, yaw: 0, sp: 0, hp: 220, lr, lb, stuck: 0, netId: 'pcar' + (netPcarSeq++) };
+  syncKinematicHull(car, 0.96, 0.65, 2.15, gy + 0.72, 0);
   AO.cars.push(car);
   return car;
 }
 export function removeCop(c) {
+  removeRapierEntity(c);
   worldRoot.remove(c.mesh);
   freeGeo(c.mesh);
   const i = AO.cops.indexOf(c);
   if (i !== -1) AO.cops.splice(i, 1);
 }
 function removeCopCar(car) {
+  removeRapierEntity(car);
   worldRoot.remove(car.mesh);
   freeGeo(car.mesh);
   const i = AO.cars.indexOf(car);
@@ -1640,11 +1800,15 @@ function carjackCopCar(car) {
   v.speed = 0;
   v.velX = 0;
   v.velZ = 0;
-  const idx = vehicles.indexOf(v);
+  let idx = vehicles.indexOf(v);
+  if (idx < 0) {
+    vehicles.push(v);
+    idx = vehicles.length - 1;
+  }
   if (!hooks.mpIsGuest()) crime(0.5);
   hooks.mpWorldEvent({ t: 'cop_carjack', netId: car.netId, x: cx, z: cz, yaw: cyaw });
   pushFeed('OFFICER YANKED FROM THE CRUISER — VEHICLE COMMANDEERED', 'border-l-rose-500');
-  if (idx >= 0) enterVehicle(idx);
+  enterVehicle(idx);
   return true;
 }
 
@@ -1729,6 +1893,7 @@ export function copFrame(dt, t) {
   }
   if (pu) AO.heat = Math.max(0, AO.heat - dt * 0.25);
 
+  if (player.attackTimer <= 0) player._copHit = false;
   if (player.attackTimer > 0 && !player._copHit && (1 - player.attackTimer / player.attackDuration) >= 0.42) {
     player._copHit = true;
     const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
@@ -1773,8 +1938,18 @@ export function copFrame(dt, t) {
     const vx = dx / dd * want * dt, vz = dz / dd * want * dt;
     if (!collidesHorizontally(c.x + vx, c.z, 0.2, 1.7, 0.4)) c.x += vx;
     if (!collidesHorizontally(c.x, c.z + vz, 0.2, 1.7, 0.4)) c.z += vz;
-    const copGround = computeSupportFloor(c.x, c.z, c.mesh.position.y + 0.6, 0.4);
+    const copGround = rapierGroundY(
+      c.x,
+      c.z,
+      c.mesh.position.y,
+      () => computeSupportFloor(c.x, c.z, c.mesh.position.y + 0.9, 0.4),
+      c._rapierCol || null
+    );
     c.mesh.position.set(c.x, copGround + Math.abs(Math.sin(t * 9 + c.x)) * 0.04 * (want > 0), c.z);
+    syncKinematicCapsule(c, 0.28, 0.58, copGround + 0.86);
+    checkVehicleStrike(c.x, copGround, c.z, 0.28, c, dt, (spd, _yaw, isLocalDriver) => {
+      hurtCop(c, Math.round(spd * 6.5), isLocalDriver ? hooks.mpLocalId() : undefined);
+    });
     c.mesh.rotation.y = Math.atan2(dx, dz);
     const u = c.mesh.userData;
     const legSw = want > 0 ? Math.sin(t * 9 + c.x) * 0.62 : 0;
@@ -1843,12 +2018,21 @@ export function copFrame(dt, t) {
     } else {
       c.x = nx; c.z = nz; c.stuck = Math.max(0, c.stuck - dt);
     }
-    const gy = computeSupportFloor(c.x, c.z, 1.4, 1.2);
+    const carRefY = Number.isFinite(c.mesh.position.y) ? c.mesh.position.y : (terrainH(c.x, c.z) || 0);
+    const gy = rapierGroundY(
+      c.x,
+      c.z,
+      carRefY,
+      () => computeSupportFloor(c.x, c.z, carRefY + 1.8, 1.2),
+      c._rapierCol || null
+    );
+    const hFront = rapierGroundY(c.x + fx * 2, c.z + fz * 2, gy, () => terrainH(c.x + fx * 2, c.z + fz * 2), c._rapierCol || null);
+    const hBack = rapierGroundY(c.x - fx * 2, c.z - fz * 2, gy, () => terrainH(c.x - fx * 2, c.z - fz * 2), c._rapierCol || null);
     c.mesh.position.set(c.x, gy + 0.02, c.z);
+    c.mesh.rotation.order = 'YXZ';
     c.mesh.rotation.y = c.yaw;
-    c.mesh.rotation.x = -Math.atan2(
-      terrainH(c.x + fx * 2, c.z + fz * 2) - terrainH(c.x - fx * 2, c.z - fz * 2), 4
-    ) * (c.z < -170 ? 1 : 0);
+    c.mesh.rotation.x = -Math.atan2(hFront - hBack, 4);
+    syncKinematicHull(c, 0.96, 0.65, 2.15, gy + 0.72, c.yaw);
     const fl = Math.sin(t * 14) > 0;
     c.lr.visible = fl;
     c.lb.visible = !fl;
@@ -2026,7 +2210,8 @@ function wildlifeBlocked(x, z, radius = 0.55) {
 }
 
 function alignAnimalToTerrain(animal, dt) {
-  const h = terrainH(animal.x, animal.z);
+  const col = animal._rapierCol || null;
+  const h = rapierGroundY(animal.x, animal.z, animal.y, () => terrainH(animal.x, animal.z), col);
   if (Number.isFinite(h)) animal.y = h;
 
   const fx = Math.sin(animal.yaw), fz = Math.cos(animal.yaw);
@@ -2034,10 +2219,10 @@ function alignAnimalToTerrain(animal, dt) {
   const probe = animal.kind === 'bear' ? 0.85 : 0.72;
   const sideProbe = animal.kind === 'bear' ? 0.50 : 0.36;
 
-  const hF = terrainH(animal.x + fx * probe, animal.z + fz * probe);
-  const hB = terrainH(animal.x - fx * probe, animal.z - fz * probe);
-  const hL = terrainH(animal.x + rx * sideProbe, animal.z + rz * sideProbe);
-  const hR = terrainH(animal.x - rx * sideProbe, animal.z - rz * sideProbe);
+  const hF = rapierGroundY(animal.x + fx * probe, animal.z + fz * probe, h, () => terrainH(animal.x + fx * probe, animal.z + fz * probe), col);
+  const hB = rapierGroundY(animal.x - fx * probe, animal.z - fz * probe, h, () => terrainH(animal.x - fx * probe, animal.z - fz * probe), col);
+  const hL = rapierGroundY(animal.x + rx * sideProbe, animal.z + rz * sideProbe, h, () => terrainH(animal.x + rx * sideProbe, animal.z + rz * sideProbe), col);
+  const hR = rapierGroundY(animal.x - rx * sideProbe, animal.z - rz * sideProbe, h, () => terrainH(animal.x - rx * sideProbe, animal.z - rz * sideProbe), col);
 
   const targetPitch = Number.isFinite(hF) && Number.isFinite(hB)
     ? Math.max(-0.62, Math.min(0.62, -Math.atan2(hF - hB, probe * 2)))
@@ -2297,13 +2482,22 @@ function ensureWildlifeInit() {
 export const carcasses = [];
 
 function createCarcass(animal) {
+  removeRapierEntity(animal);
   const carcassGroup = new THREE.Group();
-  if (animal.mesh) {
-    const carcassMesh = animal.mesh.clone();
-    carcassGroup.add(carcassMesh);
-    carcassGroup.rotation.x = -Math.PI / 2;
-    carcassGroup.rotation.z = (Math.random() - 0.5) * 0.5;
+  let bodyMesh = animal.mesh;
+  if (!bodyMesh) {
+    bodyMesh = animal.kind === 'bear'
+      ? buildBearMesh({ id: animal.id, variant: animal.variant, scale: animal.scale })
+      : buildDeerMesh({ id: animal.id, variant: animal.variant, species: animal.species });
+  } else {
+    worldRoot.remove(bodyMesh);
   }
+  animal.mesh = null;
+  bodyMesh.position.set(0, 0, 0);
+  bodyMesh.rotation.set(0, 0, 0);
+  carcassGroup.add(bodyMesh);
+  carcassGroup.rotation.x = -Math.PI / 2;
+  carcassGroup.rotation.z = (Math.random() - 0.5) * 0.5;
   carcassGroup.position.set(animal.x, animal.y + 0.1, animal.z);
   worldRoot.add(carcassGroup);
 
@@ -2323,6 +2517,7 @@ function createCarcass(animal) {
 }
 
 function despawnAnimal(animal) {
+  removeRapierEntity(animal);
   if (animal.mesh) {
     worldRoot.remove(animal.mesh);
     freeGeo(animal.mesh);
@@ -2466,10 +2661,10 @@ export function updateWildlife(dt, elapsed) {
 
   for (let i = 0; i < deer.length; i++) {
     const d = deer[i];
-    const { tgt, distSq: distSqToPlayer } = nearestTo(d.x, d.z, targets);
+    const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(d.x, d.z, targets);
 
     if (!d.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
-      d.y = terrainH(d.x, d.z);
+      d.y = rapierGroundY(d.x, d.z, terrainH(d.x, d.z), () => terrainH(d.x, d.z));
       if (!Number.isFinite(d.y)) d.y = 2.0;
       d.mesh = buildDeerMesh({ id: d.id, variant: d.variant, species: d.species });
       worldRoot.add(d.mesh);
@@ -2485,11 +2680,6 @@ export function updateWildlife(dt, elapsed) {
       if (d.spawned) alignAnimalToTerrain(d, dt);
 
       if (d.deadTimer <= 0 && !d.carcass) {
-        if (d.mesh) {
-          worldRoot.remove(d.mesh);
-          freeGeo(d.mesh);
-          d.mesh = null;
-        }
         d.carcass = createCarcass(d);
         d.spawned = false;
       }
@@ -2550,7 +2740,8 @@ export function updateWildlife(dt, elapsed) {
     }
 
     const herd = d.herd;
-    if (threatDist < 22.0) {
+    const hasThreat = threatDistSq < 22.0 * 22.0;
+    if (hasThreat) {
       d.state = 'flee';
       d.stateTimer = 4.5;
       herd.spookTimer = 4.5;
@@ -2567,8 +2758,8 @@ export function updateWildlife(dt, elapsed) {
 
     if (d.state === 'flee') {
       d.stateTimer -= dt;
-      const awayX = d.x - (threatDist < 22.0 ? threatX : herd.threatX);
-      const awayZ = d.z - (threatDist < 22.0 ? threatZ : herd.threatZ);
+      const awayX = d.x - (hasThreat ? threatX : herd.threatX);
+      const awayZ = d.z - (hasThreat ? threatZ : herd.threatZ);
       let fleeYaw = Math.atan2(awayX, awayZ);
 
       const hdx = herd.homeX - d.x, hdz = herd.homeZ - d.z;
@@ -2584,7 +2775,7 @@ export function updateWildlife(dt, elapsed) {
       moveSpeed = d.variant === 'fawn' ? 6.8 : 7.5;
       steerAnimalStep(d, fleeYaw, moveSpeed, dt, DEER_ZONE.minH, DEER_ZONE.maxH + 3.0, 0.62);
 
-      if (d.stateTimer <= 0 && threatDist >= 24.0) {
+      if (d.stateTimer <= 0 && threatDistSq >= 24.0 * 24.0) {
         d.state = 'graze';
         d.stateTimer = 3.0 + Math.random() * 4.0;
         herd.anchorX = d.x;
@@ -2643,16 +2834,20 @@ export function updateWildlife(dt, elapsed) {
 
     animateQuadruped(d, moveSpeed, dt, elapsed);
     alignAnimalToTerrain(d, dt);
+    syncKinematicCapsule(d, 0.36, 0.28, d.y + 0.64);
+    checkVehicleStrike(d.x, d.y, d.z, 0.42, d, dt, (spd, impactYaw) => {
+      damageWildlife(d, Math.round(spd * 8), impactYaw);
+    });
   }
 
   updateCarcassPrompt();
 
   for (let i = 0; i < bears.length; i++) {
     const b = bears[i];
-    const { tgt, distSq: distSqToPlayer } = nearestTo(b.x, b.z, targets);
+    const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(b.x, b.z, targets);
 
     if (!b.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
-      b.y = terrainH(b.x, b.z);
+      b.y = rapierGroundY(b.x, b.z, terrainH(b.x, b.z), () => terrainH(b.x, b.z));
       if (!Number.isFinite(b.y)) b.y = 8.0;
       b.mesh = buildBearMesh({ id: b.id, variant: b.variant, scale: b.scale });
       worldRoot.add(b.mesh);
@@ -2668,11 +2863,6 @@ export function updateWildlife(dt, elapsed) {
       if (b.spawned) alignAnimalToTerrain(b, dt);
 
       if (b.deadTimer <= 0 && !b.carcass) {
-        if (b.mesh) {
-          worldRoot.remove(b.mesh);
-          freeGeo(b.mesh);
-          b.mesh = null;
-        }
         b.carcass = createCarcass(b);
         b.spawned = false;
       }
@@ -2859,7 +3049,7 @@ export function updateWildlife(dt, elapsed) {
         let bestDeer = null, bestD = 36.0;
         for (let di = 0; di < deer.length; di++) {
           const cand = deer[di];
-          if (cand.state === 'dead') continue;
+          if (!cand.spawned || cand.state === 'dead') continue;
           const dd = Math.hypot(cand.x - b.x, cand.z - b.z);
           if (dd < bestD && Math.hypot(cand.x - b.homeX, cand.z - b.homeZ) < 55) {
             bestD = dd;
@@ -2900,6 +3090,10 @@ export function updateWildlife(dt, elapsed) {
 
     animateQuadruped(b, moveSpeed, dt, elapsed);
     alignAnimalToTerrain(b, dt);
+    syncKinematicCapsule(b, 0.55, 0.35, b.y + 0.90);
+    checkVehicleStrike(b.x, b.y, b.z, 0.62, b, dt, (spd, impactYaw) => {
+      damageWildlife(b, Math.round(spd * 9), impactYaw);
+    });
   }
 }
 
@@ -3103,6 +3297,7 @@ function updatePigeons(dt, elapsed) {
   for (let i = 0; i < pigeons.length; i++) {
     const p = pigeons[i];
     const distSqToPlayer = localTgt ? (p.x - localTgt.x) * (p.x - localTgt.x) + (p.z - localTgt.z) * (p.z - localTgt.z) : Infinity;
+    const distToPlayer = Math.sqrt(distSqToPlayer);
 
     if (!p.spawned && distSqToPlayer < 140 * 140) {
       p.mesh = buildPigeonMesh();
@@ -3156,7 +3351,7 @@ function updatePigeons(dt, elapsed) {
           const rad = 5 + Math.random() * 15;
           const lx = p.circleCenterX + Math.cos(ang) * rad;
           const lz = p.circleCenterZ + Math.sin(ang) * rad;
-          const ly = terrainH(lx, lz);
+          const ly = rapierGroundY(lx, lz, terrainH(lx, lz), () => terrainH(lx, lz));
           if (Number.isFinite(ly) && ly > 0.5 && terrainSlopeGradient(lx, lz, 1.5) < 0.3) {
             p.state = 'land';
             p.landTargetX = lx;

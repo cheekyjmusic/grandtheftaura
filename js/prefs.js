@@ -1,5 +1,4 @@
 const PREFS_KEY = 'gtaAura.prefs.v1';
-const LEGACY_MOBILE_KEY = 'gtaAura.mobileControls.v1';
 const PREFS_VERSION = 1;
 
 let _prefs = null;
@@ -13,7 +12,6 @@ function _defaultPrefs() {
     sfx: true,
     renderDistance: 320,
     sensitivity: 1.0,
-    mobileControls: null,
     thirdPerson: false,
     username: 'PLAYER'
   };
@@ -45,14 +43,7 @@ export function loadPrefs() {
   if (stored) {
     _prefs = stored;
   } else {
-    // Migrate legacy mobile controls key.
-    let mobileControls = null;
-    try {
-      const raw = localStorage.getItem(LEGACY_MOBILE_KEY);
-      if (raw !== null) mobileControls = raw === '1';
-    } catch (_) {}
     _prefs = _defaultPrefs();
-    if (mobileControls !== null) _prefs.mobileControls = mobileControls;
   }
   return _prefs;
 }

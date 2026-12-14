@@ -57,7 +57,9 @@ export function updateSunPosition(targetPos) {
   const qz = Math.round(sunAnchor.z / texelStep) * texelStep;
 
   sunTarget.position.set(qx, qy, qz);
+  sunTarget.updateMatrixWorld();
   sunLight.position.set(qx, qy, qz).add(SUN_OFFSET);
+  sunLight.updateMatrixWorld();
 
   const key = `${qx}|${qy}|${qz}|${worldRoot.children.length}`;
   if (key !== lastShadowKey) {
@@ -1211,22 +1213,27 @@ export function pruneGraphicsRegistries() {
 }
 
 export function makeMat(hex, opts = {}) {
+  const fin = (v, fb) => (Number.isFinite(v) ? v : fb);
   const usePhysical = opts.clearcoat !== undefined || opts.isCarMetal;
-  const defaultRoughness = opts.roughness ?? (opts.isCarMetal ? 0.35 : (opts.metalness > 0.4 ? 0.45 : 0.72));
+  const metalness = fin(opts.metalness, opts.isCarMetal ? 0.75 : 0.06);
+  const defaultRoughness = fin(opts.roughness, opts.isCarMetal ? 0.35 : (metalness > 0.4 ? 0.45 : 0.72));
   const emissiveVal = opts.emissive ?? 0x000000;
-  const defaultEmissiveIntensity = opts.emissiveIntensity ?? (emissiveVal ? 2.5 : 0);
+  const defaultEmissiveIntensity = fin(opts.emissiveIntensity, emissiveVal ? 2.5 : 0);
 
   const params = {
     color: hex,
     flatShading: opts.flatShading ?? true,
     roughness: defaultRoughness,
-    metalness: opts.metalness ?? (opts.isCarMetal ? 0.75 : 0.06),
+    metalness,
     emissive: emissiveVal,
     emissiveIntensity: defaultEmissiveIntensity,
     transparent: opts.transparent ?? false,
-    opacity: opts.opacity ?? 1,
-    envMapIntensity: opts.envMapIntensity ?? (opts.isCarMetal ? 2.0 : (opts.metalness > 0.4 ? 1.5 : 0.85))
+    opacity: fin(opts.opacity, 1),
+    envMapIntensity: fin(opts.envMapIntensity, opts.isCarMetal ? 2.0 : (metalness > 0.4 ? 1.5 : 0.85))
   };
+
+  if (opts.side !== undefined) params.side = opts.side;
+  if (opts.depthWrite !== undefined) params.depthWrite = opts.depthWrite;
 
   if (usePhysical) {
     params.clearcoat = opts.clearcoat ?? 0.88;
@@ -1537,7 +1544,10 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
 
   if (!contextHandlersBound) {
     contextHandlersBound = true;
-    el.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); }, false);
+    el.addEventListener('webglcontextlost', (ev) => {
+      console.warn('[engine] WebGL context lost', ev);
+      ev.preventDefault();
+    }, false);
     el.addEventListener('webglcontextrestored', () => {
       lastShadowKey = '';
       invalidateShadows();
