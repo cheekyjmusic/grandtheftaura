@@ -5,11 +5,22 @@
 // world.js. This ports it: hide chassis + wheels, attach tracks/turret/barrel.
 // =============================================================================
 import * as THREE from 'three';
-import { makeMat } from '../engine.js';
+import { makeMat, worldRoot } from '../engine.js';
+import { worldPickups } from '../state.js';
+import { freeGeo, spawnWorldPickup } from '../items.js';
 import { getPlacement, makeBox } from '../worldkit.js';
 import { vehicles } from '../vehicles.js';
 
+const hideoutPickups = [];
+
 export function install({ spec = {} } = {}) {
+  const hideout = getPlacement('rr/hideout');
+  if (hideout?.row && !hideoutPickups.length) {
+    const [x, z] = hideout.row.at;
+    for (const [id, dx, dz] of [['ak47', -10, -8], ['smg', 10, -8], ['shotgun', 0, 10]]) {
+      hideoutPickups.push(spawnWorldPickup('right', id, x + dx, 0.08, z + dz));
+    }
+  }
   if (spec.tankHull === false) return;
   const rec = getPlacement('rr/tank');
   if (!rec?.object) return;
@@ -44,5 +55,13 @@ export function install({ spec = {} } = {}) {
   tank.tankModel = hull;
 }
 
-export function reset() { /* hull dies with the vehicle on rebuild */ }
+export function reset() {
+  for (const pickup of hideoutPickups) {
+    worldRoot.remove(pickup.group);
+    freeGeo(pickup.group);
+    const index = worldPickups.indexOf(pickup);
+    if (index !== -1) worldPickups.splice(index, 1);
+  }
+  hideoutPickups.length = 0;
+}
 export default { install, reset };

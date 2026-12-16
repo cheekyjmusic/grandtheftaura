@@ -57,9 +57,10 @@ import {
 } from './assets.js';
 import {
   buildBarrelMesh, buildCrateMesh, buildPickupMesh, spawnHazardBarrel,
-  spawnSmashCrate, spawnWorldPickup
+  spawnSmashCrate, spawnWorldPickup, registerStoreFixtures, resetStoreFixtures, updateStoreFixtures
 } from './items.js';
 import { buildSportsCar, buildSportsCarMesh, vehicles } from './vehicles.js';
+import { registerBuildingNPCs, resetBuildingNPCs } from './npcs.js';
 import {
   getWaterDepthAt, getWaterHeightAt, isSwimming, resetWaterSystem, swimState, updateWater
 } from './water.js';
@@ -695,6 +696,8 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   systems.atmosphere?.install?.({ spec: SYSTEMS.atmosphere });
   recomputeWorldBounds();
   updateWorldStream();
+  registerBuildingNPCs(allPlacements().values());
+  registerStoreFixtures(allPlacements().values());
 
   builtOnce = true;
   lastBootReport = {
@@ -770,6 +773,8 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
   systems.atmosphere?.install?.({ spec: SYSTEMS.atmosphere });
   recomputeWorldBounds();
   updateWorldStream();
+  registerBuildingNPCs(allPlacements().values());
+  registerStoreFixtures(allPlacements().values());
 
   builtOnce = true;
   lastBootReport = {
@@ -808,6 +813,8 @@ function pruneDetachedHighDetail() {
 }
 
 function clearBuiltWorld() {
+  resetBuildingNPCs();
+  resetStoreFixtures();
   disposeTowerInteriors();
   resetWorldStream();
 
@@ -828,7 +835,7 @@ function clearBuiltWorld() {
   resetWaterSystem();
   lastWaterFrame = -Infinity;
 
-  resetWorldState();          
+  resetWorldState();
   resetPhysics();
   resetKitSession();          
   clearKeepouts();
@@ -1273,6 +1280,7 @@ function updateWaterOnce(dt, elapsed) {
 /** ONE call per frame. Replaces the four separate update entry points. */
 export function updateWorldFrame(dt, elapsed) {
   updateWorldStream();
+  updateStoreFixtures(dt);
   updateLampposts(dt, elapsed);
   updateWorldSystems(dt, elapsed);
   updateEdgeBarrier();

@@ -732,7 +732,7 @@ const L_PLACEMENTS = [
   { id: 'wb/pad_600', prefab: 'slab', at: [-195, 600], w: 60, d: 44, y: 0.26, h: 0.10, surface: 'sidewalk', repeat: [8, 8] },
   { id: 'wb/pad_660', prefab: 'slab', at: [-195, 660], w: 60, d: 44, y: 0.26, h: 0.10, surface: 'sidewalk', repeat: [8, 8] },
 
-  { id: 'la/armory', prefab: 'shop_armory', at: [104, 494], w: 20, d: 22, h: 5.2, baseY: 0.24 },
+  { id: 'la/armory', prefab: 'shop_armory', at: [104, 494], w: 24, d: 22, h: 5.2, baseY: 0.24 },
   { id: 'la/armory_dumpster', prefab: 'prop_dumpster', at: [99, 478], hammer: true },
   { id: 'la/armory_pallet', prefab: 'prop_pallet', at: [109.5, 478.5], y: 0.24, crate: true },
   { id: 'la/armory_lamp', prefab: 'prop_walllamp', at: [104, 482.6], y: 3.6,
@@ -834,14 +834,18 @@ const L_SYSTEMS = {
   },
 
   armory: {
-    at: [104, 494], w: 20, d: 22, h: 5.2, baseY: 0.24,
+    at: [104, 494], w: 24, d: 22, h: 5.2, baseY: 0.24,
     dumpster: { at: [99, 478] },
     ammo: { at: [97.2, 485.6], price: 60 },
     stock: [
-      { id: 'hotdog_shooter', label: 'HOTDOG SHOOTER', price: 450, at: [99.5, 489.0] },
-      { id: 'crowbar', label: 'STEEL CROWBAR', price: 220, at: [108.5, 489.0] },
-      { id: 'pipe', label: 'TACTICAL PIPE', price: 180, at: [99.5, 498.0] },
-      { id: 'bat', label: 'WOODEN BAT', price: 120, at: [108.5, 498.0] }
+      { id: 'hotdog_shooter', label: 'HOTDOG SHOOTER', price: 450, at: [95.5, 489.0] },
+      { id: 'pistol', label: 'SERVICE PISTOL', price: 350, at: [101.5, 489.0] },
+      { id: 'crowbar', label: 'STEEL CROWBAR', price: 220, at: [107.5, 489.0] },
+      { id: 'smg', label: 'COMPACT SMG', price: 800, at: [113.5, 489.0] },
+      { id: 'shotgun', label: 'PUMP SHOTGUN', price: 650, at: [95.5, 498.0] },
+      { id: 'ak47', label: 'AK-47', price: 950, at: [101.5, 498.0] },
+      { id: 'pipe', label: 'TACTICAL PIPE', price: 180, at: [107.5, 498.0] },
+      { id: 'bat', label: 'WOODEN BAT', price: 120, at: [113.5, 498.0] }
     ],
     alarmSeconds: 45
   },

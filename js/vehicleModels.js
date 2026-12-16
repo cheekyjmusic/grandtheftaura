@@ -772,20 +772,33 @@ function createWheelAssembly({
 // ===========================================================================
 // Shared material recipes (same makeMat options the engine already understands)
 // ===========================================================================
+const _sharedMatCache = new Map();
+function sharedMat(key, factory) {
+  let m = _sharedMatCache.get(key);
+  if (!m) {
+    m = factory();
+    _sharedMatCache.set(key, m);
+  }
+  return m;
+}
+
 function makePaintMat(hex, {
   repeatX = 6, repeatY = 6, metalness = 0.62, roughness = 0.62,
   clearcoat = 0.95, clearcoatRoughness = 0.5, envMapIntensity = 1.5, bump = 0.008
 } = {}) {
-  const m = makeMat(hex, {
-    isCarMetal: true, texType: 'metallicflake', repeatX, repeatY,
-    metalness, roughness, clearcoat, clearcoatRoughness, envMapIntensity, flatShading: false
+  const key = 'paint_' + hex + '_' + repeatX + '_' + repeatY + '_' + metalness + '_' + roughness + '_' + clearcoat + '_' + bump;
+  return sharedMat(key, () => {
+    const m = makeMat(hex, {
+      isCarMetal: true, texType: 'metallicflake', repeatX, repeatY,
+      metalness, roughness, clearcoat, clearcoatRoughness, envMapIntensity, flatShading: false
+    });
+    m.roughnessMap = carBaseRough.tex;
+    m.clearcoatRoughnessMap = carClearcoatRough.tex;
+    m.bumpMap = carScratchBumpTex;
+    m.bumpScale = bump;
+    m.needsUpdate = true;
+    return m;
   });
-  m.roughnessMap = carBaseRough.tex;
-  m.clearcoatRoughnessMap = carClearcoatRough.tex;
-  m.bumpMap = carScratchBumpTex;
-  m.bumpScale = bump;
-  m.needsUpdate = true;
-  return m;
 }
 
 function makeGlassMat() {
@@ -1027,6 +1040,9 @@ function createSteeringAssembly({
   return pivot;
 }
 
+const _exhaustFlameMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.92 });
+const _exhaustFlameCoreMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95 });
+
 function createExhaustAssembly({
   chromeMat,
   darkMat,
@@ -1035,15 +1051,16 @@ function createExhaustAssembly({
   flameScale = 1.0,
   vertical = false
 }) {
+  const rKey = radius.toFixed(3) + '_' + length.toFixed(3);
   const tipGroup = new THREE.Group();
   const outer = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius, radius * 1.04, length, 14, 1, true),
+    cachedGeo('ex_outer_' + rKey, () => new THREE.CylinderGeometry(radius, radius * 1.04, length, 14, 1, true)),
     chromeMat
   );
   if (!vertical) outer.rotation.x = Math.PI / 2;
 
   const lip = new THREE.Mesh(
-    new THREE.TorusGeometry(radius * 0.96, radius * 0.08, 8, 14),
+    cachedGeo('ex_lip_' + rKey, () => new THREE.TorusGeometry(radius * 0.96, radius * 0.08, 8, 14)),
     chromeMat
   );
   if (vertical) {
@@ -1054,7 +1071,7 @@ function createExhaustAssembly({
   }
 
   const bore = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.88, radius * 0.88, length * 0.92, 12),
+    cachedGeo('ex_bore_' + rKey, () => new THREE.CylinderGeometry(radius * 0.88, radius * 0.88, length * 0.92, 12)),
     darkMat
   );
   if (vertical) {
@@ -1065,11 +1082,16 @@ function createExhaustAssembly({
   }
   tipGroup.add(outer, lip, bore);
 
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.92 });
-  const flameCoreMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.95 });
+  const fKey = radius.toFixed(3) + '_' + flameScale.toFixed(2);
   const flame = new THREE.Group();
-  const fOuter = new THREE.Mesh(new THREE.ConeGeometry(radius * 1.9, 0.92 * flameScale, 10), flameMat);
-  const fInner = new THREE.Mesh(new THREE.ConeGeometry(radius * 0.95, 0.50 * flameScale, 10), flameCoreMat);
+  const fOuter = new THREE.Mesh(
+    cachedGeo('ex_fouter_' + fKey, () => new THREE.ConeGeometry(radius * 1.9, 0.92 * flameScale, 10)),
+    _exhaustFlameMat
+  );
+  const fInner = new THREE.Mesh(
+    cachedGeo('ex_finner_' + fKey, () => new THREE.ConeGeometry(radius * 0.95, 0.50 * flameScale, 10)),
+    _exhaustFlameCoreMat
+  );
   if (vertical) {
     fOuter.position.y = 0.44 * flameScale;
     fInner.position.y = 0.25 * flameScale;
@@ -1557,24 +1579,28 @@ export function buildSportsCarMesh({
   // materials ----------------------------------------------------------------------------------
   const bodyMat = makePaintMat(bodyHex, { metalness: isSupercar ? 0.70 : 0.62, clearcoat: isSupercar ? 1.0 : 0.95 });
   const accentMat = makePaintMat(accentHex, { metalness: 0.55, bump: 0.006 });
-  const chromeMat = makeMat(0xf8fafc, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.34, envMapIntensity: 1.7, flatShading: false });
-  chromeMat.roughnessMap = carBaseRough.tex;
-  chromeMat.bumpMap = carScratchBumpTex;
-  chromeMat.bumpScale = 0.006;
-  chromeMat.needsUpdate = true;
-  const carbonMat = makeMat(0x0b1220, { roughness: 0.38, metalness: 0.38, clearcoat: 0.5, flatShading: false });
-  const darkTrimMat = makeMat(0x0f1520, { roughness: 0.72, metalness: 0.2, flatShading: false });
-  const wheelWellMat = makeMat(0x06090f, { roughness: 0.95, metalness: 0.05, side: THREE.DoubleSide, flatShading: false });
-  const leatherMat = makeMat(0x1e293b, { roughness: 0.68, metalness: 0.08, flatShading: false });
-  const rotorMat = makeMat(0x94a3b8, { metalness: 0.88, roughness: 0.35, flatShading: false });
-  const tireMat = makeMat(0x0f141c, { roughness: 0.88, flatShading: false });
-  const caliperMat = makeMat(isSupercar ? 0xef4444 : accentHex, { metalness: 0.55, roughness: 0.32 });
+  const chromeMat = sharedMat('veh_chrome_car', () => {
+    const m = makeMat(0xf8fafc, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.34, envMapIntensity: 1.7, flatShading: false });
+    m.roughnessMap = carBaseRough.tex;
+    m.bumpMap = carScratchBumpTex;
+    m.bumpScale = 0.006;
+    m.needsUpdate = true;
+    return m;
+  });
+  const carbonMat = sharedMat('veh_carbon', () => makeMat(0x0b1220, { roughness: 0.38, metalness: 0.38, clearcoat: 0.5, flatShading: false }));
+  const darkTrimMat = sharedMat('veh_dark_trim', () => makeMat(0x0f1520, { roughness: 0.72, metalness: 0.2, flatShading: false }));
+  const wheelWellMat = sharedMat('veh_wheel_well', () => makeMat(0x06090f, { roughness: 0.95, metalness: 0.05, side: THREE.DoubleSide, flatShading: false }));
+  const leatherMat = sharedMat('veh_leather', () => makeMat(0x1e293b, { roughness: 0.68, metalness: 0.08, flatShading: false }));
+  const rotorMat = sharedMat('veh_rotor', () => makeMat(0x94a3b8, { metalness: 0.88, roughness: 0.35, flatShading: false }));
+  const tireMat = sharedMat('veh_tire', () => makeMat(0x0f141c, { roughness: 0.88, flatShading: false }));
+  const calHex = isSupercar ? 0xef4444 : accentHex;
+  const caliperMat = sharedMat('veh_caliper_' + calHex, () => makeMat(calHex, { metalness: 0.55, roughness: 0.32 }));
   const glassMat = makeGlassMat();
-  const mirrorGlassMat = makeMat(0xe2e8f0, { metalness: 0.96, roughness: 0.08, envMapIntensity: 1.8, flatShading: false });
-  const tlMat = makeMat(0xef4444, { emissive: 0xdc2626, emissiveIntensity: 0.95 });
-  const glowMat = makeMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.85 });
-  const hlDrlMat = makeMat(0xfef9c3, { emissive: 0xfef08a, emissiveIntensity: 1.15 });
-  const hlLensMat = makeMat(0xe0f2fe, { emissive: 0xbae6fd, emissiveIntensity: 1.4 });
+  const mirrorGlassMat = sharedMat('veh_mirror_glass', () => makeMat(0xe2e8f0, { metalness: 0.96, roughness: 0.08, envMapIntensity: 1.8, flatShading: false }));
+  const tlMat = sharedMat('veh_tl', () => makeMat(0xef4444, { emissive: 0xdc2626, emissiveIntensity: 0.95 }));
+  const glowMat = sharedMat('veh_glow', () => makeMat(0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.85 }));
+  const hlDrlMat = sharedMat('veh_hl_drl', () => makeMat(0xfef9c3, { emissive: 0xfef08a, emissiveIntensity: 1.15 }));
+  const hlLensMat = sharedMat('veh_hl_lens', () => makeMat(0xe0f2fe, { emissive: 0xbae6fd, emissiveIntensity: 1.4 }));
 
   // shell ------------------------------------------------------------------------------------------
   const shell = new THREE.Mesh(S.shell, [bodyMat, leatherMat, glassMat, darkTrimMat, accentMat]);
@@ -2112,10 +2138,10 @@ export function buildBusMesh({
   busExL.flame.position.set(-0.70, 0.46, -halfLen - 0.24);
 
   const busExR = createExhaustAssembly({ chromeMat, darkMat, radius: 0.075, length: 0.26, flameScale: 0.72 });
-  busExR.tipGroup.visible = false;
+  busExR.tipGroup.position.set(0.70, 0.46, -halfLen - 0.14);
   busExR.flame.position.set(0.70, 0.46, -halfLen - 0.24);
 
-  chassis.add(bumperF, bumperR, busExL.tipGroup, busExL.flame, busExR.flame);
+  chassis.add(bumperF, bumperR, busExL.tipGroup, busExR.tipGroup, busExL.flame, busExR.flame);
 
   const wheelPivots = [];
   const wheelSpinners = [];
@@ -3523,8 +3549,8 @@ export function buildVehicleLodProxy({
   const g = new THREE.Group();
   g.userData.studioName = 'Vehicle LOD proxy';
 
-  const bodyMat = makeMat(bodyHex, { roughness: 0.72, metalness: 0.2, flatShading: true });
-  const cabMat = makeMat(accentHex, { roughness: 0.5, metalness: 0.3, flatShading: true });
+  const bodyMat = sharedMat('lod_body_' + bodyHex, () => makeMat(bodyHex, { roughness: 0.72, metalness: 0.2, flatShading: true }));
+  const cabMat = sharedMat('lod_cab_' + accentHex, () => makeMat(accentHex, { roughness: 0.5, metalness: 0.3, flatShading: true }));
 
   let bodyW, bodyH, bodyL, bodyY, cabW, cabH, cabL, cabY, cabZ;
   if (isBus) {

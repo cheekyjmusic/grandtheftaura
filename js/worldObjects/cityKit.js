@@ -33,24 +33,148 @@ defineGeo('prism', () => {
 // Four-sided pyramid (hip roofs, thatch, huts)
 defineGeo('pyr', () => new THREE.ConeGeometry(0.7071, 1, 4).rotateY(Math.PI / 4));
 
-const GLASS = { hex: 0x24425e, metalness: 0.55, roughness: 0.18 };
-const GLASS_LIT = { hex: 0x9ed0f0, metalness: 0.4, roughness: 0.2, emissive: 0x2b5f86, emissiveIntensity: 0.35 };
+const GLASS = { hex: 0x9ed0f0, metalness: 0.08, roughness: 0.12, transparent: true, opacity: 0.24, depthWrite: false };
+const GLASS_LIT = { hex: 0xc6e8fa, metalness: 0.04, roughness: 0.12, transparent: true, opacity: 0.28, emissive: 0x2b5f86, emissiveIntensity: 0.25, depthWrite: false };
 const num = (v, d) => (Number.isFinite(+v) && v !== null && v !== undefined ? +v : d);
 const box = (m, p, s, extra = {}) => ({ g: 'box', m, p, s, ...extra });
+
+function addBuildingShell(parts, solids, o) {
+  const { w, d, h } = o;
+  const wall = o.wall ?? 0xd6d3d1;
+  const faceWindows = o.windows || {};
+  const doors = o.doors || [{ face: 'f', x: o.doorX ?? 0, w: o.doorW ?? 1.8, h: o.doorH ?? 2.4 }];
+  const faceDefs = [
+    ['f', w, d / 2, true], ['b', w, -d / 2, true],
+    ['l', d, -w / 2, false], ['r', d, w / 2, false]
+  ];
+  parts.push(box(o.floor ?? 0xd6d3d1, [0, 0.035, 0], [w - 0.3, 0.07, d - 0.3], { recv: true }));
+  solids.push({ b: [-w / 2 + 0.15, w / 2 - 0.15, -0.08, 0.08, -d / 2 + 0.15, d / 2 - 0.15], tag: 'building_floor', climb: true });
+
+  for (const [face, length, edge, alongX] of faceDefs) {
+    const faceDoors = doors.filter((v) => v.face === face);
+    const windows = faceWindows[face] || [];
+    const openings = [
+      ...windows.map((v) => ({ ...v, kind: 'window' })),
+      ...faceDoors.map((v) => ({ ...v, y: (v.h ?? 2.4) / 2, kind: 'door' }))
+    ];
+    const xs = [-length / 2, length / 2];
+    const ys = [0, h];
+    for (const opening of openings) {
+      const halfW = opening.w / 2, halfH = opening.h / 2;
+      xs.push(Math.max(-length / 2, opening.x - halfW), Math.min(length / 2, opening.x + halfW));
+      ys.push(Math.max(0, opening.y - halfH), Math.min(h, opening.y + halfH));
+    }
+    xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+    const unique = (values) => values.filter((v, i) => i === 0 || Math.abs(v - values[i - 1]) > 0.001);
+    const xCuts = unique(xs), yCuts = unique(ys);
+    const z = alongX ? edge : 0, x = alongX ? 0 : edge;
+    const wallDepth = 0.24;
+    for (let xi = 0; xi < xCuts.length - 1; xi++) for (let yi = 0; yi < yCuts.length - 1; yi++) {
+      const x0 = xCuts[xi], x1 = xCuts[xi + 1], y0 = yCuts[yi], y1 = yCuts[yi + 1];
+      if (x1 - x0 < 0.01 || y1 - y0 < 0.01) continue;
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      const cut = openings.some((v) => Math.abs(cx - v.x) < v.w / 2 - 0.001 && Math.abs(cy - v.y) < v.h / 2 - 0.001);
+      if (cut) continue;
+      const center = alongX ? [cx, cy, z] : [x, cy, cx];
+      const size = alongX ? [x1 - x0, y1 - y0, wallDepth] : [wallDepth, y1 - y0, x1 - x0];
+      parts.push(box(wall, center, size, { cast: true, recv: true }));
+      solids.push({ b: [center[0] - size[0] / 2, center[0] + size[0] / 2, y0, y1, center[2] - size[2] / 2, center[2] + size[2] / 2], tag: 'building_wall', climb: false });
+    }
+
+    for (const opening of openings) {
+      const halfW = opening.w / 2, halfH = opening.h / 2;
+      const depthSign = (face === 'f' || face === 'r') ? 1 : -1;
+      const facePos = (alongX ? z : x) + depthSign * (wallDepth / 2 + 0.035);
+      if (opening.kind === 'window') {
+        const panePos = alongX ? [opening.x, opening.y, facePos] : [facePos, opening.y, opening.x];
+        const paneSize = alongX ? [opening.w - 0.08, opening.h - 0.08, 0.05] : [0.05, opening.h - 0.08, opening.w - 0.08];
+        parts.push(box(o.glass ?? GLASS, panePos, paneSize));
+        solids.push({ b: [panePos[0] - paneSize[0] / 2, panePos[0] + paneSize[0] / 2, opening.y - halfH, opening.y + halfH, panePos[2] - paneSize[2] / 2, panePos[2] + paneSize[2] / 2], tag: 'window_glass', climb: false });
+        const frame = o.frame ?? 0x475569;
+        for (const side of [-1, 1]) {
+          const px = alongX ? opening.x + side * (halfW - 0.035) : facePos;
+          const pz = alongX ? facePos : opening.x + side * (halfW - 0.035);
+          parts.push(box(frame, [px, opening.y, pz], alongX ? [0.07, opening.h, 0.08] : [0.08, opening.h, 0.07]));
+        }
+        parts.push(box(frame, alongX ? [opening.x, opening.y - halfH + 0.035, facePos] : [facePos, opening.y - halfH + 0.035, opening.x], alongX ? [opening.w, 0.07, 0.08] : [0.08, 0.07, opening.w]));
+        parts.push(box(frame, alongX ? [opening.x, opening.y + halfH - 0.035, facePos] : [facePos, opening.y + halfH - 0.035, opening.x], alongX ? [opening.w, 0.07, 0.08] : [0.08, 0.07, opening.w]));
+      } else {
+        const trim = o.frame ?? 0x475569;
+        for (const side of [-1, 1]) {
+          const px = alongX ? opening.x + side * (halfW + 0.06) : facePos;
+          const pz = alongX ? facePos : opening.x + side * (halfW + 0.06);
+          parts.push(box(trim, [px, opening.h / 2, pz], alongX ? [0.12, opening.h, 0.16] : [0.16, opening.h, 0.12]));
+        }
+        parts.push(box(trim, alongX ? [opening.x, opening.h + 0.06, facePos] : [facePos, opening.h + 0.06, opening.x], alongX ? [opening.w + 0.24, 0.12, 0.16] : [0.16, 0.12, opening.w + 0.24]));
+      }
+    }
+  }
+}
+
+function addDesk(parts, x, y, z, width = 1.6, depth = 0.76) {
+  const topY = y + 0.78;
+  parts.push(box(0x5b3826, [x, topY, z], [width, 0.1, depth], { cast: true }));
+  parts.push(box(0x8a5a37, [x, topY + 0.06, z], [width - 0.08, 0.025, depth - 0.08]));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    parts.push(box(0x34251e, [x + sx * (width / 2 - 0.09), y + 0.38, z + sz * (depth / 2 - 0.08)], [0.09, 0.76, 0.09]));
+  }
+  parts.push(box(0x70462f, [x, y + 0.53, z - depth * 0.27], [width * 0.56, 0.22, depth * 0.36]));
+  parts.push(box(0x303b4a, [x, topY + 0.18, z - depth * 0.12], [0.46, 0.27, 0.08], { r: [-0.12, 0, 0] }));
+  parts.push(box(0x1e293b, [x, topY + 0.04, z + depth * 0.2], [0.48, 0.025, 0.18]));
+}
+
+function addChair(parts, x, y, z, color = 0x2563eb) {
+  parts.push(box(0x334155, [x, y + 0.52, z], [0.62, 0.12, 0.62], { cast: true }));
+  parts.push(box(color, [x, y + 0.59, z], [0.56, 0.08, 0.56]));
+  parts.push(box(0x334155, [x, y + 0.94, z - 0.24], [0.62, 0.72, 0.12], { cast: true }));
+  parts.push(box(color, [x, y + 0.96, z - 0.17], [0.54, 0.58, 0.035]));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    parts.push(box(0x475569, [x + sx * 0.23, y + 0.26, z + sz * 0.23], [0.055, 0.52, 0.055]));
+  }
+}
+
+function addCashRegister(parts, x, y, z, scale = 1) {
+  parts.push(box(0x1f2937, [x, y + 0.10 * scale, z], [0.56 * scale, 0.18 * scale, 0.44 * scale], { cast: true }));
+  parts.push(box(0x0f172a, [x, y + 0.24 * scale, z - 0.07 * scale], [0.42 * scale, 0.12 * scale, 0.30 * scale]));
+  parts.push(box({ hex: 0x38bdf8, emissive: 0x0c4a6e, emissiveIntensity: 0.25, roughness: 0.25 }, [x, y + 0.44 * scale, z - 0.06 * scale], [0.38 * scale, 0.30 * scale, 0.07 * scale], { r: [-0.18, 0, 0] }));
+  parts.push(box(0x020617, [x, y + 0.43 * scale, z + 0.17 * scale], [0.22 * scale, 0.03 * scale, 0.16 * scale]));
+  parts.push(box(0x94a3b8, [x + 0.31 * scale, y + 0.20 * scale, z + 0.03 * scale], [0.13 * scale, 0.07 * scale, 0.22 * scale]));
+}
+
+function addSink(parts, x, y, z, scale = 1) {
+  parts.push(box(0x475569, [x, y + 0.43 * scale, z], [0.78 * scale, 0.82 * scale, 0.62 * scale], { cast: true }));
+  parts.push(box(0xf8fafc, [x, y + 0.87 * scale, z], [0.92 * scale, 0.12 * scale, 0.72 * scale]));
+  parts.push(box(0xdbeafe, [x, y + 0.94 * scale, z], [0.55 * scale, 0.025 * scale, 0.40 * scale]));
+  parts.push({ g: 'cyl', m: 0xcbd5e1, p: [x, y + 1.05 * scale, z - 0.2 * scale], s: [0.055 * scale, 0.24 * scale, 0.055 * scale] });
+  parts.push(box(0xcbd5e1, [x, y + 1.15 * scale, z - 0.12 * scale], [0.20 * scale, 0.045 * scale, 0.055 * scale]));
+  parts.push(box(0x334155, [x, y + 0.32 * scale, z + 0.32 * scale], [0.16 * scale, 0.10 * scale, 0.035 * scale]));
+}
+
+function addToilet(parts, x, y, z, scale = 1) {
+  parts.push(box(0xf8fafc, [x, y + 0.40 * scale, z - 0.15 * scale], [0.52 * scale, 0.64 * scale, 0.52 * scale], { cast: true }));
+  parts.push({ g: 'cyl', m: 0xf8fafc, p: [x, y + 0.38 * scale, z + 0.16 * scale], s: [0.36 * scale, 0.22 * scale, 0.48 * scale] });
+  parts.push({ g: 'cyl', m: 0xe2e8f0, p: [x, y + 0.51 * scale, z + 0.16 * scale], s: [0.40 * scale, 0.07 * scale, 0.50 * scale] });
+  parts.push(box(0xf8fafc, [x, y + 0.84 * scale, z - 0.38 * scale], [0.48 * scale, 0.72 * scale, 0.16 * scale], { cast: true }));
+  parts.push(box(0xcbd5e1, [x, y + 0.86 * scale, z - 0.285 * scale], [0.28 * scale, 0.32 * scale, 0.035 * scale]));
+  parts.push(box(0x94a3b8, [x + 0.26 * scale, y + 0.92 * scale, z - 0.35 * scale], [0.035 * scale, 0.08 * scale, 0.035 * scale]));
+}
+
+function addProduceBin(parts, x, y, z, colors, count = 12) {
+  parts.push(box(0x6b422d, [x, y + 0.28, z], [2.4, 0.56, 1.7], { cast: true }));
+  parts.push(box(0x9a6b45, [x, y + 0.58, z], [2.35, 0.08, 1.65]));
+  for (let i = 0; i < count; i++) {
+    const px = x - 0.86 + (i % 6) * 0.34;
+    const pz = z - 0.47 + Math.floor(i / 6) * 0.68;
+    parts.push({ g: 'sphere', m: colors[i % colors.length], p: [px, y + 0.78 + (i % 3) * 0.03, pz], s: [0.20, 0.18, 0.20], cast: true });
+  }
+}
 
 // ----------------------------------------------------------------------------- HOUSES
 const HOUSE_WALLS = HOUSE_PALETTE.walls;
 const HOUSE_ROOFS = HOUSE_PALETTE.roofs;
 
-function windowsOnFace(parts, mat, face, nx, rows, w, h, y0, pitchY, pitchX, depth) {
-  // face: 'f' (+z) | 'b' (-z) | 'l' (-x) | 'r' (+x)
-  for (let r = 0; r < rows; r++) for (let i = 0; i < nx; i++) {
-    const t = (i - (nx - 1) / 2) * pitchX, y = y0 + r * pitchY;
-    if (face === 'f') parts.push(box(mat, [t, y, depth + 0.03], [w, h, 0.07]));
-    else if (face === 'b') parts.push(box(mat, [t, y, -depth - 0.03], [w, h, 0.07]));
-    else if (face === 'l') parts.push(box(mat, [-depth - 0.03, y, t], [0.07, h, w]));
-    else parts.push(box(mat, [depth + 0.03, y, t], [0.07, h, w]));
-  }
+function addWindowRow(count, length, y, width = 1.25, height = 1.3, spacing = 3.2) {
+  return Array.from({ length: count }, (_, i) => ({ x: (i - (count - 1) / 2) * spacing, y, w: Math.min(width, length / count - 0.25), h: height }));
 }
 
 const bld_house = {
@@ -58,35 +182,43 @@ const bld_house = {
   footprint: (r) => [num(r.w, 10), num(r.d, 9)],
   build(ctx) {
     const w = num(ctx.w, 10), d = num(ctx.d, 9), fl = num(ctx.floors, 1), H = fl * 3.0;
-    const wall = ctx.wall ?? HOUSE_WALLS[0], roof = ctx.roof ?? HOUSE_ROOFS[0];
-    const v = ctx.variant || 'gable';
-    const parts = [], solids = [];
-    parts.push(box({ hex: wall, texType: 'siding', repeatX: 3, repeatY: 2, roughness: 0.9 }, [0, H / 2, 0], [w, H, d], { cast: true }));
-    parts.push(box(0x8a8478, [0, 0.12, 0], [w + 0.3, 0.24, d + 0.3]));               // foundation lip
+    const wall = { hex: ctx.wall ?? HOUSE_WALLS[0], texType: 'siding', repeatX: 3, repeatY: 2, roughness: 0.9 };
+    const roof = ctx.roof ?? HOUSE_ROOFS[0], v = ctx.variant || 'gable';
+    const parts = [], solids = [], frontCount = Math.max(2, Math.round(w / 3.6));
+    const front = [], back = [], sides = [];
+    for (let floor = 0; floor < fl; floor++) {
+      const wy = 1.7 + floor * 3;
+      front.push(...addWindowRow(frontCount, w, wy, 1.1, 1.2, 3.0).filter((v) => Math.abs(v.x - w * 0.18) > 1.15));
+      back.push(...addWindowRow(frontCount, w, wy, 1.1, 1.2, 3.0));
+      sides.push(...addWindowRow(2, d, wy, 1.0, 1.2, 3.2));
+    }
+    addBuildingShell(parts, solids, {
+      w, d, h: H, wall, floor: { hex: 0xd6d3d1, texType: 'concrete', roughness: 0.85 }, frame: 0x6b7280,
+      doorX: w * 0.18, doors: [{ face: 'f', x: w * 0.18, w: 1.3, h: 2.3 }],
+      windows: { f: front, b: back, l: sides, r: sides }
+    });
+    parts.push(box(0x8a8478, [0, 0.12, 0], [w + 0.3, 0.24, d + 0.3]));
     if (v === 'flat') {
       parts.push(box(roof, [0, H + 0.18, 0], [w + 0.5, 0.36, d + 0.5], { cast: true }));
       parts.push(box(0x2a2f36, [w * 0.18, H + 0.6, -d * 0.1], [1.4, 0.5, 1.4]));
     } else if (v === 'hip') {
-      parts.push({ g: 'pyr', m: roof, p: [0, H + 1.2, 0], s: [(w + 0.9) * 1.0, 2.4, (d + 0.9) * 1.0], cast: true });
+      parts.push({ g: 'pyr', m: roof, p: [0, H + 1.2, 0], s: [w + 0.9, 2.4, d + 0.9], cast: true });
     } else {
-      // gable: ridge along z when the house is wider than deep, so the long slope faces the street
       parts.push({ g: 'prism', m: roof, p: [0, H + 1.25, 0], s: [w + 0.8, 2.5, d + 0.8], cast: true });
     }
-    // door + porch
-    parts.push(box(0x4a2f1f, [w * 0.18, 1.05, d / 2 + 0.05], [1.0, 2.1, 0.12]));
     parts.push(box(0xd8d2c4, [w * 0.18, 0.1, d / 2 + 0.9], [2.4, 0.2, 1.7]));
     if (v !== 'flat') parts.push(box(roof, [w * 0.18, 2.75, d / 2 + 0.9], [2.6, 0.18, 1.9]));
-    // windows (front pair + back + sides)
-    const nxF = Math.max(2, Math.round(w / 3.6));
-    for (let r = 0; r < fl; r++) {
-      windowsOnFace(parts, GLASS, 'f', nxF, 1, 1.1, 1.2, 1.7 + r * 3, 0, 3.0, d / 2);
-      windowsOnFace(parts, GLASS, 'b', nxF, 1, 1.1, 1.2, 1.7 + r * 3, 0, 3.0, d / 2);
-      windowsOnFace(parts, GLASS, 'l', 2, 1, 1.0, 1.2, 1.7 + r * 3, 0, 3.2, w / 2);
-      windowsOnFace(parts, GLASS, 'r', 2, 1, 1.0, 1.2, 1.7 + r * 3, 0, 3.2, w / 2);
-    }
+    parts.push(box(0x334155, [-w * 0.14, 0.42, 0.35], [2.6, 0.72, 1.0], { cast: true }));
+    parts.push(box(0x64748b, [-w * 0.14, 0.82, 0.35], [2.6, 0.12, 1.0]));
+    parts.push(box(0x8b5e3c, [-w * 0.14, 0.3, -d * 0.18], [1.2, 0.6, 0.9], { cast: true }));
+    parts.push(box(0x78350f, [-w * 0.14, 0.63, -d * 0.18], [1.25, 0.06, 0.94]));
+    addChair(parts, -w * 0.14, 0.04, -d * 0.18, 0x475569);
+    addSink(parts, w * 0.31, 0.06, -d * 0.28, 0.74);
+    addToilet(parts, w * 0.31, 0.06, -d * 0.03, 0.72);
+    addDesk(parts, -w * 0.30, 0.04, -d * 0.20, 1.55, 0.78);
+    addChair(parts, -w * 0.30, 0.04, -d * 0.20 + 0.95, 0x2563eb);
     if (ctx.garage) parts.push(box(0xcfcac0, [-w * 0.25, 1.2, d / 2 + 0.06], [w * 0.4, 2.4, 0.1]));
-    if (v === 'gable' && w > 8) parts.push(box(0x6d3b2b, [-w * 0.28, H + 2.2, 0], [0.8, 1.8, 0.8]));  // chimney
-    solids.push({ b: [-w / 2, w / 2, 0, H + 1.2, -d / 2, d / 2], tag: 'house', climb: false });
+    if (v === 'gable' && w > 8) parts.push(box(0x6d3b2b, [-w * 0.28, H + 2.2, 0], [0.8, 1.8, 0.8]));
     return { parts, solids };
   }
 };
@@ -104,64 +236,147 @@ const bld_block = {
   footprint: (r) => [num(r.w, 24), num(r.d, 24)],
   build(ctx) {
     const w = num(ctx.w, 24), d = num(ctx.d, 24), fl = Math.max(2, Math.round(num(ctx.floors, 5)));
-    const st = STYLE[ctx.style] || STYLE.brick;
-    const wall = ctx.wall ?? st.wall;
-    const gH = ctx.ground === 'lobby' ? 4.2 : 4.4, fH = 3.3;           // ground floor + upper floor heights
-    const H = gH + (fl - 1) * fH;
-    const parts = [], solids = [];
-    const glass = ctx.style === 'glass' ? GLASS_LIT : GLASS;
-    parts.push(box({ hex: wall, ...st.tex }, [0, H / 2, 0], [w, H, d], { cast: true }));
-    parts.push(box(st.trim, [0, H + 0.4, 0], [w + 0.5, 0.8, d + 0.5]));               // parapet cap
-    parts.push(box(st.trim, [0, gH, 0], [w + 0.25, 0.35, d + 0.25]));                  // storefront cornice
-    // upper-floor windows
+    const st = STYLE[ctx.style] || STYLE.brick, wall = ctx.wall ?? st.wall;
+    const gH = ctx.ground === 'lobby' ? 4.2 : 4.4, fH = 3.3, H = gH + (fl - 1) * fH;
+    const parts = [], solids = [], glass = ctx.style === 'glass' ? GLASS_LIT : GLASS;
     const bay = ctx.style === 'glass' ? 2.2 : 3.4;
     const nx = Math.max(2, Math.floor((w - 2) / bay)), nz = Math.max(2, Math.floor((d - 2) / bay));
     const ww = ctx.style === 'glass' ? bay - 0.3 : 1.5, wh = ctx.style === 'glass' ? 2.3 : 1.7;
-    for (let r = 1; r < fl; r++) {
-      const y = gH + (r - 1) * fH + fH / 2 + 0.1;
-      windowsOnFace(parts, glass, 'f', nx, 1, ww, wh, y, 0, bay, d / 2);
-      windowsOnFace(parts, glass, 'b', nx, 1, ww, wh, y, 0, bay, d / 2);
-      windowsOnFace(parts, glass, 'l', nz, 1, ww, wh, y, 0, bay, w / 2);
-      windowsOnFace(parts, glass, 'r', nz, 1, ww, wh, y, 0, bay, w / 2);
+    const front = [], back = [], side = [];
+    for (let i = 0; i < nx; i++) {
+      const x = (i - (nx - 1) / 2) * bay;
+      if (Math.abs(x) > 2.2) front.push({ x, y: 1.9, w: Math.min(ww, bay - 0.25), h: 2.8 });
     }
-    // ground floor: shopfront glass band (+ awning) on the +z face, plain doors elsewhere
-    const ng = Math.max(2, Math.floor((w - 2) / 5));
-    for (let i = 0; i < ng; i++) {
-      const x = (i - (ng - 1) / 2) * ((w - 2) / ng);
-      parts.push(box({ hex: 0x1d3a52, metalness: 0.4, roughness: 0.15 }, [x, 1.9, d / 2 + 0.04], [(w - 2) / ng - 0.8, 2.8, 0.08]));
-      if (ctx.awning !== false && ctx.ground !== 'lobby') parts.push(box(ctx.awning ?? 0xb91c1c, [x, 3.5, d / 2 + 0.7], [(w - 2) / ng - 0.5, 0.18, 1.4]));
+    for (let floor = 1; floor < fl; floor++) {
+      const y = gH + (floor - 1) * fH + fH / 2 + 0.1;
+      front.push(...addWindowRow(nx, w, y, ww, wh, bay));
+      back.push(...addWindowRow(nx, w, y, ww, wh, bay));
+      side.push(...addWindowRow(nz, d, y, ww, wh, bay));
     }
-    parts.push(box(0x2b2f36, [0, 1.6, -d / 2 - 0.04], [Math.min(6, w * 0.4), 3.2, 0.08]));
-    // roof kit
+    addBuildingShell(parts, solids, {
+      w, d, h: H, wall: { hex: wall, ...st.tex }, floor: ctx.ground === 'lobby' ? 0xbfc4c9 : 0xcbd5e1,
+      glass, frame: st.trim, doors: [{ face: 'f', x: 0, w: 2.2, h: 2.8 }],
+      windows: { f: front, b: back, l: side, r: side }
+    });
+    parts.push(box(st.trim, [0, H + 0.4, 0], [w + 0.5, 0.8, d + 0.5]));
+    parts.push(box(st.trim, [0, gH, 0], [w + 0.25, 0.35, d + 0.25]));
+    const groundRetail = ctx.ground !== 'lobby';
+    if (groundRetail) {
+      const count = Math.max(2, Math.floor((w - 2) / 5));
+      for (let i = 0; i < count; i++) {
+        const x = (i - (count - 1) / 2) * ((w - 2) / count);
+        if (ctx.awning !== false) parts.push(box(ctx.awning ?? 0xb91c1c, [x, 3.5, d / 2 + 0.7], [(w - 2) / count - 0.5, 0.18, 1.4]));
+      }
+      for (let i = -1; i <= 1; i++) {
+        const x = i * Math.min(5, w / 5);
+        parts.push(box(0x475569, [x, 0.65, -d * 0.08], [3.2, 1.3, 0.9], { cast: true }));
+        parts.push(box(0x64748b, [x, 1.34, -d * 0.08], [3.35, 0.08, 1.0]));
+        solids.push({ b: [x - 1.6, x + 1.6, 0, 1.35, -d * 0.08 - 0.45, -d * 0.08 + 0.45], tag: 'retail_shelf', climb: true });
+      }
+      parts.push(box(0x78350f, [w * 0.28, 0.55, d / 2 - 2.2], [3.5, 1.1, 0.9], { cast: true }));
+    } else {
+      parts.push(box(0x475569, [0, 0.62, -d * 0.12], [4.2, 1.1, 1.0], { cast: true }));
+      parts.push(box(0x334155, [-w * 0.28, 0.45, d * 0.08], [2.2, 0.9, 1.0], { cast: true }));
+      parts.push(box(0x334155, [w * 0.28, 0.45, d * 0.08], [2.2, 0.9, 1.0], { cast: true }));
+    }
     parts.push(box(0x6b7078, [w * 0.2, H + 1.4, d * 0.15], [2.6, 1.2, 2.2]));
     if (w * d > 500) parts.push(box(0x6b7078, [-w * 0.22, H + 1.3, -d * 0.2], [3.2, 1.0, 2.6]));
     if (fl >= 6) {
       parts.push({ g: 'cyl', m: 0x7a5a3a, p: [w * 0.3, H + 3.2, -d * 0.25], s: [2.6, 3.4, 2.6] });
       parts.push({ g: 'cone', m: 0x5e4630, p: [w * 0.3, H + 5.5, -d * 0.25], s: [2.9, 1.3, 2.9] });
     }
-    solids.push({ b: [-w / 2, w / 2, 0, H + 0.8, -d / 2, d / 2], tag: 'building', climb: false });
     return { parts, solids };
   }
 };
 
 // ----------------------------------------------------------------------------- WAREHOUSE / INDUSTRIAL
 const bld_warehouse = {
-  kind: 'building', validate: false, params: ['at', 'w', 'd', 'h', 'wall', 'doors', 'ry', 'y'],
+  kind: 'building', validate: false, params: ['at', 'w', 'd', 'h', 'wall', 'doors', 'ry', 'y', 'store'],
   footprint: (r) => [num(r.w, 36), num(r.d, 24)],
   build(ctx) {
-    const w = num(ctx.w, 36), d = num(ctx.d, 24), h = num(ctx.h, 8.5);
-    const wall = ctx.wall ?? 0x9aa3ad;
-    const parts = [], solids = [];
-    parts.push(box({ hex: wall, texType: 'concrete', repeatX: 8, repeatY: 2, roughness: 0.9 }, [0, h / 2, 0], [w, h, d], { cast: true }));
+    const w = num(ctx.w, 36), d = num(ctx.d, 24), h = num(ctx.h, 8.5), store = !!ctx.store;
+    const parts = [], solids = [], wall = { hex: ctx.wall ?? 0x9aa3ad, texType: 'concrete', repeatX: 8, repeatY: 2, roughness: 0.9 };
+    const loadingCount = store ? 1 : Math.max(1, Math.floor(num(ctx.doors, Math.floor(w / 9))));
+    const doors = store
+      ? [{ face: 'f', x: 0, w: 2.8, h: 2.8 }]
+      : Array.from({ length: loadingCount }, (_, i) => ({ face: 'f', x: (i - (loadingCount - 1) / 2) * (w / loadingCount), w: Math.min(4.2, w / loadingCount - 0.5), h: 4.4 }));
+    const windows = store
+      ? { f: [{ x: -w * 0.35, y: 2.1, w: 5.6, h: 2.8 }, { x: w * 0.35, y: 2.1, w: 5.6, h: 2.8 }], l: [{ x: 0, y: 2.1, w: 3.4, h: 2.6 }], r: [{ x: 0, y: 2.1, w: 3.4, h: 2.6 }] }
+      : { b: addWindowRow(Math.max(2, Math.floor(w / 8)), w, h - 1.4, 2.2, 0.9, 6) };
+    addBuildingShell(parts, solids, { w, d, h, wall, floor: store ? 0xd6d3d1 : 0x9ca3af, doors, windows, frame: store ? 0x475569 : 0x334155 });
     parts.push({ g: 'prism', m: 0x6c7580, p: [0, h + 0.9, 0], s: [d + 0.6, 1.8, w + 0.6], ry: Math.PI / 2, cast: true });
-    const n = Math.max(1, Math.floor(num(ctx.doors, Math.floor(w / 9))));
-    for (let i = 0; i < n; i++) {
-      const x = (i - (n - 1) / 2) * (w / n);
-      parts.push(box(0xd9a21b, [x, 2.2, d / 2 + 0.05], [4.2, 4.4, 0.12]));
-      parts.push(box(0x3a3f47, [x, 4.7, d / 2 + 0.07], [4.6, 0.4, 0.14]));
+    if (store) {
+      const colors = [0x22c55e, 0xf97316, 0xef4444, 0xfacc15, 0xa3e635];
+      for (let i = 0; i < 4; i++) {
+        const x = (i - 1.5) * 8.4;
+        parts.push(box(0x334155, [x, 1.05, -0.2], [1.35, 2.1, d - 4.0], { cast: true }));
+        for (const side of [-1, 1]) {
+          const sx = x + side * 0.73;
+          for (let level = 0; level < 4; level++) {
+            const y = 0.48 + level * 0.43;
+            parts.push(box(0x9ca3af, [sx, y, -0.2], [0.12, 0.045, d - 4.2]));
+            parts.push(box(0x64748b, [sx, y + 0.025, -0.2], [0.08, 0.08, d - 4.25]));
+            for (let item = 0; item < 6; item++) {
+              const iz = -d / 2 + 2.5 + item * ((d - 5) / 5);
+              const color = colors[(i * 3 + level + item) % colors.length];
+              const cereal = (i + level + item) % 2 === 0;
+              parts.push(box(color, [sx, y + 0.20, iz], cereal ? [0.27, 0.34, 0.18] : [0.21, 0.27, 0.21], { cast: true }));
+              if (cereal) parts.push(box(0xf8fafc, [sx + side * 0.139, y + 0.20, iz], [0.018, 0.08, 0.12]));
+            }
+          }
+        }
+        for (const end of [-1, 1]) for (const side of [-1, 1]) {
+          parts.push(box(0x64748b, [x + side * 0.62, 1.08, -0.2 + end * (d - 4.0) / 2], [0.07, 2.12, 0.08]));
+        }
+        parts.push(box(0xf8fafc, [x, 2.16, -0.2], [1.6, 0.20, 0.9]));
+        solids.push({ b: [x - 0.7, x + 0.7, 0, 2.2, -d / 2 + 2, d / 2 - 2], tag: 'supermarket_aisle', climb: true });
+      }
+      for (let i = 0; i < 3; i++) {
+        const x = w * 0.29 + i * 2.2, z = d / 2 - 3.0 - i * 1.2;
+        parts.push(box(0x78350f, [x, 0.52, z], [2.8, 1.04, 1.0], { cast: true }));
+        parts.push(box(0x5b3826, [x, 1.08, z], [2.88, 0.08, 1.05]));
+        addCashRegister(parts, x, 1.12, z - 0.05, 0.68);
+        parts.push(box(0x1e293b, [x + 0.78, 1.28, z - 0.2], [0.34, 0.12, 0.30]));
+        parts.push(box(0x22c55e, [x - 0.7, 1.14, z - 0.15], [0.4, 0.16, 0.28]));
+        solids.push({ b: [x - 1.4, x + 1.4, 0, 1.1, z - 0.5, z + 0.5], tag: 'checkout_counter', climb: true });
+      }
+      addProduceBin(parts, -w * 0.36, 0.06, d / 2 - 3.0, [0xef4444, 0xdc2626, 0x16a34a, 0xfacc15], 18);
+      parts.push(box(0xf8fafc, [-w * 0.36, 1.12, d / 2 - 1.65], [3.2, 0.24, 0.18]));
+      for (let i = 0; i < 4; i++) {
+        const x = -w * 0.36 - 1.1 + (i % 2) * 1.45;
+        const z = d / 2 - 3.5 + Math.floor(i / 2) * 1.0;
+        parts.push({ g: 'sphere', m: [0xef4444, 0xdc2626, 0x22c55e, 0xfacc15][i], p: [x, 1.03, z], s: [0.22, 0.20, 0.22], cast: true });
+      }
+      const fridgeW = Math.min(20, w * 0.45), fridgeZ = -d / 2 + 1.2;
+      parts.push(box(0x0f172a, [0, 1.3, fridgeZ + 0.50], [fridgeW - 0.35, 2.5, 0.08]));
+      parts.push(box(0x94a3b8, [-fridgeW / 2, 1.3, fridgeZ], [0.18, 2.6, 1.2]));
+      parts.push(box(0x94a3b8, [fridgeW / 2, 1.3, fridgeZ], [0.18, 2.6, 1.2]));
+      parts.push(box(0xe2e8f0, [0, 2.54, fridgeZ], [fridgeW, 0.12, 1.2]));
+      parts.push(box(0xe2e8f0, [0, 0.06, fridgeZ], [fridgeW, 0.12, 1.2]));
+      for (let shelf = 0; shelf < 3; shelf++) {
+        const sy = 0.55 + shelf * 0.72;
+        parts.push(box(0x94a3b8, [0, sy, fridgeZ - 0.25], [fridgeW - 0.35, 0.06, 0.68]));
+      }
+      for (let i = 0; i < 5; i++) {
+        const x = -fridgeW / 2 + (i + 0.5) * (fridgeW / 5);
+        parts.push(box(0xe2e8f0, [x, 2.3, -d / 2 + 0.42], [fridgeW / 5 - 0.15, 0.08, 0.12]));
+        parts.push(box(0x38bdf8, [x, 2.58, -d / 2 + 0.42], [fridgeW / 5 - 0.05, 0.30, 0.12]));
+      }
+      for (let i = 0; i < 6; i++) {
+        const lx = -w * 0.37 + i * 2.6;
+        parts.push(box({ hex: 0xfff7ed, emissive: 0xfef3c7, emissiveIntensity: 0.24 }, [lx, 5.2, 0], [1.8, 0.12, 0.52]));
+        parts.push(box(0xffffff, [lx, 5.12, 0], [1.45, 0.04, 0.28]));
+      }
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const x = (i - 1) * 6;
+        parts.push(box(0x475569, [x, 1.1, -d * 0.15], [3.0, 2.2, 1.2], { cast: true }));
+        parts.push(box(0x9ca3af, [x, 2.23, -d * 0.15], [3.12, 0.08, 1.3]));
+        solids.push({ b: [x - 1.5, x + 1.5, 0, 2.2, -d * 0.15 - 0.6, -d * 0.15 + 0.6], tag: 'warehouse_rack', climb: true });
+      }
+      addDesk(parts, -w * 0.30, 0.04, d * 0.28, 1.6, 0.78);
+      addChair(parts, -w * 0.30, 0.04, d * 0.28 + 0.95, 0x475569);
     }
-    for (let i = 0; i < Math.floor(w / 6); i++) parts.push(box(0x2f3944, [(i - (Math.floor(w / 6) - 1) / 2) * 6, h - 1.6, -d / 2 - 0.05], [2.2, 0.9, 0.08]));
-    solids.push({ b: [-w / 2, w / 2, 0, h + 1.8, -d / 2, d / 2], tag: 'building', climb: false });
     return { parts, solids };
   }
 };
@@ -172,18 +387,26 @@ const bld_strip = {
   footprint: (r) => [num(r.w, 40), num(r.d, 14)],
   build(ctx) {
     const w = num(ctx.w, 40), d = num(ctx.d, 14), h = 5.2;
-    const parts = [], solids = [];
-    parts.push(box({ hex: ctx.wall ?? 0xd8cdb8, roughness: 0.9 }, [0, h / 2, 0], [w, h, d], { cast: true }));
-    parts.push(box(0x4b5563, [0, h + 0.25, 0], [w + 0.4, 0.5, d + 0.4]));
-    const n = Math.max(2, Math.floor(w / 8));
+    const parts = [], solids = [], n = Math.max(2, Math.floor(w / 8));
     const cols = [0xb91c1c, 0x1d4ed8, 0x15803d, 0xb45309, 0x7e22ce, 0x0e7490];
+    const doors = [], windows = { f: [] };
+    for (let i = 0; i < n; i++) {
+      const x = (i - (n - 1) / 2) * (w / n), offset = (i % 2 ? -1 : 1) * (w / n) * 0.25;
+      doors.push({ face: 'f', x: x + offset, w: 1.4, h: 2.35 });
+      windows.f.push({ x: x - offset, y: 1.75, w: Math.min(3.2, (w / n) * 0.42), h: 2.5 });
+    }
+    addBuildingShell(parts, solids, { w, d, h, wall: { hex: ctx.wall ?? 0xd8cdb8, roughness: 0.9 }, floor: 0xd6d3d1, doors, windows, frame: 0x475569 });
+    parts.push(box(0x4b5563, [0, h + 0.25, 0], [w + 0.4, 0.5, d + 0.4]));
     for (let i = 0; i < n; i++) {
       const x = (i - (n - 1) / 2) * (w / n);
-      parts.push(box({ hex: 0x1d3a52, metalness: 0.4, roughness: 0.15 }, [x, 1.8, d / 2 + 0.04], [w / n - 1.6, 2.7, 0.08]));
       parts.push(box(ctx.awning ?? cols[i % cols.length], [x, 3.55, d / 2 + 0.9], [w / n - 0.8, 0.18, 1.8]));
       parts.push(box(0xf1f5f9, [x, 4.5, d / 2 + 0.06], [w / n - 2.2, 0.8, 0.1]));
+      parts.push(box(0x78350f, [x, 0.58, -d * 0.05], [2.4, 1.16, 0.9], { cast: true }));
+      parts.push(box(0x9a6b45, [x, 1.2, -d * 0.05], [2.5, 0.08, 1.0]));
+      addCashRegister(parts, x - 0.4, 1.25, -d * 0.05, 0.72);
+      solids.push({ b: [x - 1.2, x + 1.2, 0, 1.2, -d * 0.05 - 0.45, -d * 0.05 + 0.45], tag: 'shop_counter', climb: true });
+      parts.push(box(cols[i % cols.length], [x - 1.2, 1.0, -d / 2 + 1.3], [1.1, 1.8, 0.6], { cast: true }));
     }
-    solids.push({ b: [-w / 2, w / 2, 0, h + 0.5, -d / 2, d / 2], tag: 'building', climb: false });
     return { parts, solids };
   }
 };
@@ -210,15 +433,21 @@ const bld_adobe = {
   footprint: (r) => [num(r.w, 9), num(r.d, 8)],
   build(ctx) {
     const w = num(ctx.w, 9), d = num(ctx.d, 8), H = 3.4 * num(ctx.floors, 1);
-    const wall = ctx.wall ?? 0xd5a874;
-    const parts = [
-      box({ hex: wall, roughness: 1 }, [0, H / 2, 0], [w, H, d], { cast: true }),
-      box(wall, [0, H + 0.35, 0], [w + 0.4, 0.7, d + 0.4]),
-      box(0x5b3b24, [w * 0.2, 1.1, d / 2 + 0.05], [1.0, 2.2, 0.12]),
-      box(0x2f6f73, [-w * 0.25, 1.7, d / 2 + 0.05], [1.3, 1.2, 0.1])
-    ];
+    const wall = ctx.wall ?? 0xd5a874, parts = [], solids = [];
+    addBuildingShell(parts, solids, {
+      w, d, h: H, wall: { hex: wall, roughness: 1 }, floor: 0xc8a578, frame: 0x5b3b24,
+      doors: [{ face: 'f', x: w * 0.2, w: 1.0, h: 2.2 }],
+      windows: { f: [{ x: -w * 0.25, y: 1.7, w: 1.3, h: 1.2 }], b: [{ x: 0, y: 1.7, w: 1.4, h: 1.2 }] }
+    });
+    parts.push(box(wall, [0, H + 0.35, 0], [w + 0.4, 0.7, d + 0.4]));
+    parts.push(box(0x5b3b24, [0, 0.48, 0], [2.0, 0.9, 0.8], { cast: true }));
+    parts.push(box(0x78350f, [w * 0.2, 0.34, -d * 0.18], [1.1, 0.68, 0.8], { cast: true }));
+    addDesk(parts, -w * 0.28, 0.04, -d * 0.20, 1.45, 0.72);
+    addChair(parts, -w * 0.28, 0.04, -d * 0.20 + 0.88, 0x7c5a3a);
+    addSink(parts, w * 0.29, 0.05, -d * 0.27, 0.68);
+    addToilet(parts, w * 0.29, 0.05, -d * 0.01, 0.66);
     for (let i = 0; i < 4; i++) parts.push({ g: 'cyl', m: 0x5b3b24, p: [-w / 2 - 0.4, H - 0.4, (i - 1.5) * (d / 4)], s: [0.28, 0.9, 0.28], r: [0, 0, Math.PI / 2] });
-    return { parts, solids: [{ b: [-w / 2, w / 2, 0, H + 0.7, -d / 2, d / 2], tag: 'building', climb: false }] };
+    return { parts, solids };
   }
 };
 const prop_pumpjack = {
@@ -286,14 +515,17 @@ const bld_stilt_hut = {
   footprint: (r) => [num(r.w, 6), num(r.d, 6)],
   build(ctx) {
     const w = num(ctx.w, 6), d = num(ctx.d, 6), lift = 1.8, H = 2.5;
-    const parts = [];
+    const parts = [], solids = [];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push({ g: 'cyl', m: 0x5b3b24, p: [sx * (w / 2 - 0.3), lift / 2, sz * (d / 2 - 0.3)], s: [0.38, lift, 0.38] });
     parts.push(box(0x7c5a3a, [0, lift + 0.08, 0], [w + 0.6, 0.16, d + 0.6]));
-    parts.push(box({ hex: 0xa07848, texType: 'wood', repeatX: 2, repeatY: 1 }, [0, lift + H / 2, 0], [w, H, d], { cast: true }));
-    parts.push({ g: 'pyr', m: ctx.thatch ?? 0xb08d4f, p: [0, lift + H + 1.2, 0], s: [w * 1.5, 2.4, d * 1.5], cast: true });
-    parts.push(box(0x3a2a1a, [0, lift + 1.1, d / 2 + 0.05], [1.0, 2.0, 0.1]));
+    addBuildingShell(parts, solids, {
+      w, d, h: H, wall: { hex: 0xa07848, texType: 'wood', repeatX: 2, repeatY: 1 }, floor: 0x8b7355, frame: 0x5b3b24,
+      doors: [{ face: 'f', x: 0, w: 1.0, h: 2.0 }],
+      windows: { f: [{ x: -1.5, y: 1.55, w: 1.0, h: 1.0 }, { x: 1.5, y: 1.55, w: 1.0, h: 1.0 }], l: [{ x: 0, y: 1.55, w: 1.4, h: 1.0 }], r: [{ x: 0, y: 1.55, w: 1.4, h: 1.0 }] }
+    });
+    parts.push({ g: 'pyr', m: ctx.thatch ?? 0xb08d4f, p: [0, H + 1.2, 0], s: [w * 1.5, 2.4, d * 1.5], cast: true });
     parts.push(box(0x7c5a3a, [0, 0.9, d / 2 + 1.1], [1.2, 0.12, 2.2], { r: [-0.45, 0, 0] }));
-    return { parts, solids: [{ b: [-w / 2 - 0.3, w / 2 + 0.3, 0, lift + H + 2, -d / 2 - 0.3, d / 2 + 0.3], tag: 'building', climb: false }] };
+    return { parts, solids };
   }
 };
 // Terraced rice paddy: shallow water tile with raised dikes (Japan)

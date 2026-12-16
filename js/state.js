@@ -64,6 +64,9 @@ export const hooks = {
   mpMeleeRat: noop,
   mpJetLocked: () => false,
   mpJetDigest: () => null,
+  mpJetRemoteState: () => null,
+  mpJetPassengerState: () => null,
+  mpJetLeavePassenger: noop,
   mpJetApplyRemote: noop,
   mpSpawnBomb: noop,
   mpFestivalLead: () => 70,
@@ -101,6 +104,7 @@ export const gameState = {
   cash: 150,
   hotdogAmmo: MAX_HOTDOG_AMMO,
   grenadeAmmo: 0,
+  weaponAmmo: {},
   rightWeapons: ['fists', 'bat'],
   activeRightWeapon: 'fists',
   leftHotbar: [

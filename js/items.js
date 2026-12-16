@@ -5,6 +5,7 @@ import {
   uprightFootprint, worldBoxes, worldPickups
 } from './state.js';
 import { camera, makeMat, scene, worldRoot } from './engine.js';
+import { removeSolidBox } from './worldkit.js';
 import { sfx } from './audio.js';
 
 export const RIGHT_WEAPONS = {
@@ -69,6 +70,24 @@ export const RIGHT_WEAPONS = {
     desc: '7.62×39 assault rifle. 600 RPM full-auto, 30-round curved magazine. Right-click to shoulder-aim, [R] to reload. Recoil climbs — fire in bursts.',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M2 8h19v2.3h-2.5l-.6 1.6h-2.2l-.6-1.6h-3.2l-.5 3.5c-.1.9-.9 1.6-1.8 1.6H8.1l.5-3.3H6.3L4.8 15H2.5l1.2-3.1H2V8zm3.4 4.1-.5 1.6h1.6l.3-1.6H5.4zM16 5.6h4.4v1.7H16V5.6z"/></svg>`
   },
+  pistol: {
+    id: 'pistol', name: 'Service Pistol', damage: 26, cooldown: 0.28, reach: 90, isRanged: true,
+    magazineSize: 12, reserveSize: 72,
+    desc: 'Compact semi-automatic sidearm.',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M2 8h18v5h-7l-2 7H7l1-7H2z"/></svg>`
+  },
+  smg: {
+    id: 'smg', name: 'Compact SMG', damage: 17, cooldown: 0.075, reach: 100, isRanged: true,
+    magazineSize: 30, reserveSize: 180,
+    desc: 'Lightweight automatic submachine gun.',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M2 8h20v4h-5l-1 2h-4l-1 5H8l1-5H5l-1 3H2z"/></svg>`
+  },
+  shotgun: {
+    id: 'shotgun', name: 'Pump Shotgun', damage: 62, cooldown: 0.72, reach: 42, isRanged: true,
+    magazineSize: 6, reserveSize: 36,
+    desc: 'Hard-hitting close-range pump shotgun.',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M1 8h22v2H1zm2 3h12v2H3zm6 2h3v7H9z"/></svg>`
+  },
   hotdog_shooter: {
     id: 'hotdog_shooter',
     name: 'Hotdog Shooter',
@@ -105,6 +124,22 @@ export const LEFT_ITEMS = {
     desc: 'Double patty burger. Press [U] to restore health and stamina.',
     color: '#f59e0b',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M4 10a8 6 0 0 1 16 0H4zm-1 2h18v2H3v-2zm1 4h16v1a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-1z"/></svg>`
+  },
+  apple: {
+    id: 'apple',
+    name: 'Fresh Apple',
+    stat: '+12 HP & +8 STAM',
+    desc: 'Crisp produce from the grocery. Press [U] to eat it.',
+    color: '#ef4444',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 7c-2.2-2.1-6-1.6-7.5.8-2.8 4.6 1.1 12.2 4.7 12.2 1.2 0 1.7-.7 2.8-.7s1.6.7 2.8.7c3.6 0 7.5-7.6 4.7-12.2C18 5.4 14.2 4.9 12 7zm.4-1.1c.2-2 1.5-3.1 3.8-3.6-.4 2.1-1.6 3.3-3.8 3.6z"/></svg>`
+  },
+  cereal: {
+    id: 'cereal',
+    name: 'Cereal Box',
+    stat: '+24 HP & +14 STAM',
+    desc: 'A box of crunchy breakfast cereal. Press [U] to eat it.',
+    color: '#facc15',
+    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M5 3h14v18H5zM8 6h8v2H8zm1 5 3-2 3 2-1 4H9z"/></svg>`
   },
   flashlight: {
     id: 'flashlight',
@@ -409,12 +444,46 @@ export function buildAK47Model() {
   return g;
 }
 
+function buildFirearmModel(id) {
+  const g = new THREE.Group();
+  const steel = weaponMat(`${id}Steel`, 0x64748b, { metalness: 0.84, roughness: 0.34 });
+  const dark = weaponMat(`${id}Dark`, 0x1e293b, { metalness: 0.55, roughness: 0.58 });
+  const grip = weaponMat(`${id}Grip`, 0x292524, { roughness: 0.88 });
+  const brass = weaponMat(`${id}Accent`, 0x9a6a32, { metalness: 0.7, roughness: 0.42 });
+  if (id === 'pistol') {
+    part(g, boxGeo(0.13, 0.13, 0.34), steel, 0, 0.04, -0.07);
+    part(g, cylGeo(0.025, 0.025, 0.30, 8), dark, 0, 0.08, -0.37, Math.PI / 2);
+    part(g, boxGeo(0.10, 0.20, 0.12), grip, 0, -0.11, 0.02, -0.18);
+    part(g, boxGeo(0.08, 0.06, 0.12), dark, 0, -0.06, -0.18);
+    part(g, boxGeo(0.035, 0.08, 0.025), brass, 0.055, 0.12, -0.06);
+  } else if (id === 'smg') {
+    part(g, boxGeo(0.16, 0.14, 0.42), dark, 0, 0.04, -0.02);
+    part(g, cylGeo(0.026, 0.026, 0.42, 8), steel, 0, 0.07, -0.42, Math.PI / 2);
+    part(g, boxGeo(0.09, 0.22, 0.12), grip, 0, -0.13, 0.08, -0.16);
+    part(g, boxGeo(0.11, 0.22, 0.13), steel, 0, -0.16, -0.10);
+    part(g, boxGeo(0.24, 0.04, 0.16), dark, 0, 0.13, 0.17);
+    part(g, boxGeo(0.10, 0.035, 0.20), brass, 0, -0.10, -0.05);
+  } else if (id === 'shotgun') {
+    part(g, boxGeo(0.15, 0.14, 0.34), dark, 0, 0.04, 0.03);
+    part(g, cylGeo(0.034, 0.034, 0.82, 10), steel, 0, 0.08, -0.47, Math.PI / 2);
+    part(g, cylGeo(0.048, 0.048, 0.56, 10), brass, 0, -0.01, -0.39, Math.PI / 2);
+    part(g, boxGeo(0.12, 0.13, 0.43), grip, 0, 0.03, 0.42);
+    part(g, boxGeo(0.10, 0.25, 0.13), grip, 0, -0.13, 0.02, -0.16);
+  }
+  return g;
+}
+
 export function buildPickupMesh(type, id) {
   const g = new THREE.Group();
   let color = 0xf59e0b;
   let mesh;
   if (type === 'right') {
-    if (id === 'bat') {
+    if (id === 'pistol' || id === 'smg' || id === 'shotgun') {
+      mesh = buildFirearmModel(id);
+      mesh.scale.setScalar(1.25);
+      mesh.rotation.set(0.22, 0.62, 0.3);
+      color = id === 'shotgun' ? 0x94a3b8 : 0xf59e0b;
+    } else if (id === 'bat') {
       mesh = new THREE.Mesh(cylGeo(0.055, 0.032, 0.9, 8), weaponMat('pkBat', 0xd97706, { texType: 'wood' }));
       mesh.rotation.z = 0.5;
       color = 0xd97706;
@@ -457,6 +526,22 @@ export function buildPickupMesh(type, id) {
       mesh = hdGun;
       color = 0xfacc15;
     }
+  } else if (id === 'apple') {
+    const apple = new THREE.Group();
+    const red = weaponMat('storeApple', 0xdc2626, { roughness: 0.42 });
+    const leaf = weaponMat('storeAppleLeaf', 0x16a34a, { roughness: 0.7 });
+    part(apple, sharedGeo('storeAppleGeo', () => new THREE.SphereGeometry(0.19, 12, 10)), red, 0, 0.12, 0);
+    part(apple, cylGeo(0.018, 0.024, 0.10, 6), weaponMat('storeAppleStem', 0x78350f), 0, 0.31, 0);
+    part(apple, sharedGeo('storeAppleLeafGeo', () => new THREE.SphereGeometry(0.065, 8, 6)), leaf, 0.055, 0.29, 0, 0, 0, -0.35);
+    mesh = apple;
+    color = 0xdc2626;
+  } else if (id === 'cereal') {
+    const cereal = new THREE.Group();
+    color = 0xfacc15;
+    part(cereal, boxGeo(0.34, 0.46, 0.14), weaponMat('storeCereal', 0xfacc15, { roughness: 0.72 }), 0, 0.23, 0);
+    part(cereal, boxGeo(0.22, 0.16, 0.012), weaponMat('storeCerealArt', 0xef4444), 0, 0.22, 0.078, 0, 0, 0, false);
+    part(cereal, boxGeo(0.24, 0.035, 0.014), weaponMat('storeCerealBand', 0x1d4ed8), 0, 0.38, 0.078, 0, 0, 0, false);
+    mesh = cereal;
   } else {
     const itemDef = LEFT_ITEMS[id] || LEFT_ITEMS.cash;
     color = new THREE.Color(itemDef.color).getHex();
@@ -474,6 +559,194 @@ export function buildPickupMesh(type, id) {
   g.add(mesh, ring);
   g.userData.pickupColor = color;
   return g;
+}
+
+const storeStock = [];
+const storeFridges = [];
+const STORE_PRODUCTS = ['apple', 'cereal', 'apple', 'cereal', 'apple', 'cereal', 'apple', 'cereal', 'apple', 'cereal', 'apple', 'cereal'];
+const FRIDGE_PRODUCTS = ['soda', 'burger', 'soda', 'burger', 'soda'];
+
+function fridgeDoorMaterials() {
+  return {
+    frame: weaponMat('storeFridgeFrame', 0xe2e8f0, { metalness: 0.76, roughness: 0.3 }),
+    glass: weaponMat('storeFridgeGlass', 0x93d9f5, { transparent: true, opacity: 0.24, roughness: 0.12, metalness: 0.12, depthWrite: false }),
+    handle: weaponMat('storeFridgeHandle', 0x64748b, { metalness: 0.9, roughness: 0.22 })
+  };
+}
+
+function buildStoreProduct(id) {
+  if (id === 'apple' || id === 'cereal') {
+    const pickup = buildPickupMesh('left', id);
+    const ring = pickup.children.find((child) => child.geometry?.type === 'RingGeometry');
+    if (ring) ring.visible = false;
+    pickup.rotation.set(0, 0, 0);
+    return pickup;
+  }
+  const group = new THREE.Group();
+  if (id === 'soda') {
+    part(group, cylGeo(0.105, 0.105, 0.36, 12), weaponMat('storeSodaCan', 0x38bdf8, { metalness: 0.45, roughness: 0.3 }), 0, 0.19, 0);
+    part(group, cylGeo(0.11, 0.11, 0.035, 12), weaponMat('storeSodaTop', 0xcbd5e1, { metalness: 0.9, roughness: 0.2 }), 0, 0.39, 0);
+  } else {
+    part(group, cylGeo(0.18, 0.18, 0.18, 12), weaponMat('storeBurgerBun', 0xd97706, { roughness: 0.72 }), 0, 0.14, 0);
+    part(group, cylGeo(0.17, 0.17, 0.045, 12), weaponMat('storeBurgerPatty', 0x78350f, { roughness: 0.88 }), 0, 0.20, 0);
+    part(group, cylGeo(0.18, 0.18, 0.035, 12), weaponMat('storeBurgerTop', 0xfbbf24, { roughness: 0.68 }), 0, 0.25, 0);
+  }
+  return group;
+}
+
+function storeLocalToWorld(xf, x, y, z) {
+  const c = Math.cos(xf.ry || 0), s = Math.sin(xf.ry || 0), scale = xf.s || 1;
+  return { x: xf.x + (c * x + s * z) * scale, y: xf.y + y * scale, z: xf.z + (-s * x + c * z) * scale };
+}
+
+function addStoreStock(id, position, fridge = null, scale = 1) {
+  const group = buildStoreProduct(id);
+  group.position.set(position.x, position.y, position.z);
+  group.scale.setScalar(scale);
+  group.userData.studioName = id === 'apple' ? 'Fresh apple' : id === 'cereal' ? 'Cereal box' : id === 'soda' ? 'Cold soda' : 'Chilled burger';
+  group.userData.storeStock = true;
+  worldRoot.add(group);
+  const stock = { id, ...position, group, fridge, taken: false };
+  storeStock.push(stock);
+  if (fridge) fridge.stock.push(stock);
+}
+
+function createFridgeDoors(xf, width, depth) {
+  const materials = fridgeDoorMaterials();
+  const count = 5, doorWidth = (width - 0.35) / count;
+  const frontZ = -depth / 2 + 0.47;
+  const center = storeLocalToWorld(xf, 0, 0, frontZ);
+  const fridge = { x: center.x, y: xf.y, z: center.z, open: false, angle: 0, stock: [], doors: [] };
+  for (let i = 0; i < count; i++) {
+    const centerX = -width / 2 + (i + 0.5) * doorWidth, hingeX = centerX - doorWidth / 2;
+    const point = storeLocalToWorld(xf, hingeX, 0, frontZ);
+    const hinge = new THREE.Group();
+    hinge.position.set(point.x, xf.y, point.z);
+    hinge.rotation.y = xf.ry || 0;
+    hinge.scale.setScalar(xf.s || 1);
+    hinge.userData.baseYaw = xf.ry || 0;
+    hinge.userData.studioName = 'Interactive refrigerator door';
+    const leaf = new THREE.Group();
+    leaf.position.x = doorWidth / 2;
+    hinge.add(leaf);
+    const pane = new THREE.Mesh(boxGeo(doorWidth - 0.12, 1.88, 0.055), materials.glass);
+    pane.position.y = 1.38;
+    pane.castShadow = false;
+    leaf.add(pane);
+    for (const edge of [-1, 1]) {
+      const frame = new THREE.Mesh(boxGeo(0.075, 1.96, 0.085), materials.frame);
+      frame.position.set(edge * (doorWidth / 2 - 0.035), 1.38, 0);
+      frame.castShadow = true;
+      leaf.add(frame);
+    }
+    for (const edge of [-1, 1]) {
+      const frame = new THREE.Mesh(boxGeo(doorWidth, 0.07, 0.085), materials.frame);
+      frame.position.set(0, 1.38 + edge * 0.945, 0);
+      leaf.add(frame);
+    }
+    const handle = new THREE.Mesh(boxGeo(0.045, 0.38, 0.10), materials.handle);
+    handle.position.set(doorWidth * 0.36, 1.37, 0.07);
+    leaf.add(handle);
+    worldRoot.add(hinge);
+    fridge.doors.push({ hinge, sign: -1 });
+  }
+  const doorStockIds = FRIDGE_PRODUCTS;
+  for (let i = 0; i < doorStockIds.length; i++) {
+    const x = -width / 2 + (i + 0.5) * doorWidth;
+    const point = storeLocalToWorld(xf, x, 0.48 + (i % 2) * 0.78, frontZ + 0.36);
+    addStoreStock(doorStockIds[i], point, fridge, xf.s || 1);
+  }
+  storeFridges.push(fridge);
+  return fridge;
+}
+
+export function registerStoreFixtures(placements) {
+  resetStoreFixtures();
+  for (const placement of placements) {
+    const row = placement.row;
+    if (!row || row.prefab !== 'bld_warehouse' || !row.store || !placement.xf) continue;
+    const { xf } = placement;
+    const width = Number(row.w) || 36, depth = Number(row.d) || 24;
+    const fridge = createFridgeDoors(xf, Math.min(20, width * 0.45), depth);
+    for (let aisle = 0; aisle < 4; aisle++) {
+      const x = (aisle - 1.5) * 8.4;
+      for (let slot = 0; slot < 3; slot++) {
+        const side = slot % 2 === 0 ? -1 : 1;
+        const z = -depth / 2 + 2.5 + slot * 2 * ((depth - 5) / 5);
+        const point = storeLocalToWorld(xf, x + side * 0.73, 0.68 + slot * 0.43, z);
+        addStoreStock(STORE_PRODUCTS[aisle * 3 + slot], point, null, xf.s || 1);
+      }
+    }
+  }
+}
+
+export function tryCollectStoreStock() {
+  if (gameState.inCar || meteorDrop.active || hooks.mpIsGuest()) return false;
+  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  let target = null, nearest = Infinity;
+  for (const stock of storeStock) {
+    if (stock.taken || (stock.fridge && !stock.fridge.open)) continue;
+    const dx = stock.x - player.x, dz = stock.z - player.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance > 2.45 || Math.abs(stock.y - player.y) > 1.75) continue;
+    const dot = distance > 0.01 ? (dx * fx + dz * fz) / distance : 1;
+    if (dot < 0.24 || distance >= nearest) continue;
+    nearest = distance;
+    target = stock;
+  }
+  if (!target) return false;
+  if (!addLeftItemToBag(target.id, 1)) {
+    pushFeed('INVENTORY FULL — MAKE ROOM FIRST', 'border-l-rose-400');
+    return true;
+  }
+  target.taken = true;
+  worldRoot.remove(target.group);
+  freeGeo(target.group);
+  sfx.pickup();
+  hooks.syncEquippedMeshes();
+  hooks.updateHUD();
+  pushFeed(`COLLECTED ${LEFT_ITEMS[target.id].name.toUpperCase()}`, 'border-l-sky-400');
+  return true;
+}
+
+export function tryToggleNearbyFridge() {
+  if (gameState.inCar || meteorDrop.active || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return false;
+  let target = null, nearest = 3.4;
+  for (const fridge of storeFridges) {
+    const distance = Math.hypot(player.x - fridge.x, player.z - fridge.z);
+    if (distance < nearest && Math.abs(player.y - fridge.y) < 2.0) {
+      target = fridge;
+      nearest = distance;
+    }
+  }
+  if (!target) return false;
+  target.open = !target.open;
+  sfx.uiClick();
+  pushFeed(target.open ? 'REFRIGERATOR DOORS OPENED' : 'REFRIGERATOR DOORS CLOSED', 'border-l-cyan-400');
+  return true;
+}
+
+export function updateStoreFixtures(dt) {
+  for (const fridge of storeFridges) {
+    const wanted = fridge.open ? 1.12 : 0;
+    fridge.angle += (wanted - fridge.angle) * Math.min(1, dt * 7);
+    for (const door of fridge.doors) door.hinge.rotation.y = (door.hinge.userData.baseYaw || 0) + fridge.angle * door.sign;
+  }
+}
+
+export function resetStoreFixtures() {
+  for (const stock of storeStock) {
+    worldRoot.remove(stock.group);
+    freeGeo(stock.group);
+  }
+  for (const fridge of storeFridges) {
+    for (const door of fridge.doors) {
+      worldRoot.remove(door.hinge);
+      freeGeo(door.hinge);
+    }
+  }
+  storeStock.length = 0;
+  storeFridges.length = 0;
 }
 
 let netSeq = 0;
@@ -614,12 +887,13 @@ function makeGrenadeMesh() {
   return g;
 }
 
-export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener', fuse) {
+export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener', fuse, weaponId = 'ak47', damage = RIGHT_WEAPONS.ak47.damage, duration = 1.8) {
   const mesh = kind === 'bullet' ? makeTracerMesh() : kind === 'grenade' ? makeGrenadeMesh() : makeWienerMesh();
   mesh.position.set(x, y, z);
   worldRoot.add(mesh);
-  const life = kind === 'bullet' ? 1.8 : kind === 'grenade' ? Math.min(6, Math.max(0.5, Number(fuse) || 4)) : 3.2;
-  projectileWieners.push({ mesh, x, y, z, vx, vy, vz, life, by, kind, net: true });
+  const life = kind === 'bullet' ? Math.min(1.8, Math.max(0.1, Number(duration) || 1.8))
+    : kind === 'grenade' ? Math.min(6, Math.max(0.5, Number(fuse) || 4)) : 3.2;
+  projectileWieners.push({ mesh, x, y, z, vx, vy, vz, life, by, kind, weaponId, damage, net: true });
 }
 
 export function buildRightWeaponMesh(id) {
@@ -647,6 +921,9 @@ export function buildRightWeaponMesh(id) {
     rifle.position.set(0.006, 0.072, -0.052);
     g.add(rifle);
     g.rotation.x = 0.015;
+  } else if (id === 'pistol' || id === 'smg' || id === 'shotgun') {
+    g.add(buildFirearmModel(id));
+    g.rotation.x = id === 'shotgun' ? 0.02 : -0.04;
   } else if (id === 'hotdog_shooter') {
     const bunMat = weaponMat('hdBun', 0xd97706, { roughness: 0.58 });
     const redMat = weaponMat('hdRed', 0xdc2626, { metalness: 0.72, roughness: 0.26 });
@@ -725,6 +1002,25 @@ function ensureAK47State() {
   if (!Number.isFinite(gameState.ak47Reserve)) gameState.ak47Reserve = AK47_START_RESERVE;
   gameState.ak47Ammo = Math.max(0, Math.min(AK47_MAG_SIZE, Math.floor(gameState.ak47Ammo)));
   gameState.ak47Reserve = Math.max(0, Math.floor(gameState.ak47Reserve));
+}
+
+const genericGuns = {
+  pistol: { cooldown: 0, reload: 0, dryWarned: false, emptyWarned: false },
+  smg: { cooldown: 0, reload: 0, dryWarned: false, emptyWarned: false },
+  shotgun: { cooldown: 0, reload: 0, dryWarned: false, emptyWarned: false }
+};
+
+function ensureFirearmAmmo(id) {
+  const weapon = RIGHT_WEAPONS[id];
+  if (!weapon?.magazineSize) return null;
+  if (!gameState.weaponAmmo || typeof gameState.weaponAmmo !== 'object') gameState.weaponAmmo = {};
+  let ammo = gameState.weaponAmmo[id];
+  if (!ammo || typeof ammo !== 'object') {
+    ammo = gameState.weaponAmmo[id] = { magazine: weapon.magazineSize, reserve: weapon.reserveSize };
+  }
+  ammo.magazine = Math.max(0, Math.min(weapon.magazineSize, Math.floor(Number(ammo.magazine) || 0)));
+  ammo.reserve = Math.max(0, Math.floor(Number(ammo.reserve) || 0));
+  return ammo;
 }
 
 export function addAK47Ammo(rounds = 60) {
@@ -896,6 +1192,27 @@ function updateAkHud() {
 }
 
 let akKeyBound = false;
+function startGenericReload(id) {
+  const weapon = RIGHT_WEAPONS[id];
+  const ammo = ensureFirearmAmmo(id);
+  const state = genericGuns[id];
+  if (!weapon || !ammo || !state || state.reload > 0 || ammo.magazine >= weapon.magazineSize) return false;
+  if (ammo.reserve <= 0) {
+    if (!state.dryWarned) {
+      state.dryWarned = true;
+      sfx.uiClick();
+      pushFeed(`${weapon.name.toUpperCase()} RESERVE EMPTY`, 'border-l-rose-500');
+    }
+    return false;
+  }
+  state.reload = id === 'shotgun' ? 1.9 : 1.45;
+  state.dryWarned = false;
+  state.emptyWarned = false;
+  sfx.shift();
+  pushFeed(`RELOADING ${weapon.name.toUpperCase()}…`, 'border-l-amber-400');
+  return true;
+}
+
 function bindAK47Keys() {
   if (akKeyBound) return;
   akKeyBound = true;
@@ -904,14 +1221,48 @@ function bindAK47Keys() {
     const tag = e.target && e.target.tagName;
     if (tag && /INPUT|TEXTAREA|SELECT/.test(tag)) return;
     if (gameState.screen !== 'playing' || gameState.inCar) return;
-    if (gameState.activeRightWeapon !== 'ak47') return;
     if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
-    if (startAK47Reload()) e.preventDefault();
+    const id = gameState.activeRightWeapon;
+    if (id === 'ak47' && startAK47Reload()) e.preventDefault();
+    else if (genericGuns[id] && startGenericReload(id)) e.preventDefault();
   });
 }
 
 const _akDir = new THREE.Vector3();
 const _akMuzzle = new THREE.Vector3();
+
+function fireGenericRound(weapon) {
+  const ammo = ensureFirearmAmmo(weapon.id);
+  const state = genericGuns[weapon.id];
+  if (!ammo || !state || ammo.magazine <= 0) return false;
+  ammo.magazine--;
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+  const spread = weapon.id === 'shotgun' ? 0.038 : weapon.id === 'smg' ? 0.012 : 0.004;
+  dir.x += (Math.random() - 0.5) * spread;
+  dir.y += (Math.random() - 0.5) * spread;
+  dir.z += (Math.random() - 0.5) * spread;
+  dir.normalize();
+  const muzzle = new THREE.Vector3();
+  if (gameState.thirdPerson || gameState.isAiming) muzzle.set(player.x, player.y + 1.44, player.z).addScaledVector(dir, 0.9);
+  else {
+    hooks.getRightMountWorldPosition(muzzle);
+    muzzle.addScaledVector(dir, 0.62);
+  }
+  const mesh = makeTracerMesh();
+  mesh.position.copy(muzzle);
+  worldRoot.add(mesh);
+  const speed = weapon.id === 'shotgun' ? 145 : weapon.id === 'pistol' ? 175 : 190;
+  const vx = dir.x * speed, vy = dir.y * speed, vz = dir.z * speed;
+  projectileWieners.push({
+    mesh, kind: 'bullet', weaponId: weapon.id, damage: weapon.damage,
+    x: muzzle.x, y: muzzle.y, z: muzzle.z, vx, vy, vz, life: weapon.reach / speed,
+    by: hooks.mpLocalId()
+  });
+  hooks.mpWorldEvent({ t: 'wiener', kind: 'bullet', weaponId: weapon.id, damage: weapon.damage, life: weapon.reach / speed, x: muzzle.x, y: muzzle.y, z: muzzle.z, vx, vy, vz });
+  sfx.tone(weapon.id === 'shotgun' ? 125 : 190, 65, weapon.id === 'shotgun' ? 0.16 : 0.08, 'square', 0.045);
+  hooks.updateHUD();
+  return true;
+}
 
 function fireAK47Round() {
   ensureAK47State();
@@ -939,7 +1290,7 @@ function fireAK47Round() {
   mesh.position.copy(_akMuzzle);
   worldRoot.add(mesh);
   projectileWieners.push({
-    mesh, kind: 'bullet',
+    mesh, kind: 'bullet', weaponId: 'ak47', damage: RIGHT_WEAPONS.ak47.damage,
     x: _akMuzzle.x, y: _akMuzzle.y, z: _akMuzzle.z,
     vx: _akDir.x * AK47_MUZZLE_SPEED,
     vy: _akDir.y * AK47_MUZZLE_SPEED,
@@ -970,7 +1321,7 @@ function fireAK47Round() {
   sfx.tone(1500 + Math.random() * 260, 130, 0.07, 'sawtooth', 0.05);
 
   hooks.mpWorldEvent({
-    t: 'wiener', kind: 'bullet',
+    t: 'wiener', kind: 'bullet', weaponId: 'ak47', damage: RIGHT_WEAPONS.ak47.damage,
     x: _akMuzzle.x, y: _akMuzzle.y, z: _akMuzzle.z,
     vx: _akDir.x * AK47_MUZZLE_SPEED, vy: _akDir.y * AK47_MUZZLE_SPEED, vz: _akDir.z * AK47_MUZZLE_SPEED
   });
@@ -1098,13 +1449,12 @@ let arsenalAnnounced = false;
 function ensureArsenal() {
   if (gameState.screen !== 'playing') return;
   let added = false;
-  for (const id of ['machete', 'ak47']) {
+  for (const id of ['machete']) {
     if (!gameState.rightWeapons.includes(id)) { gameState.rightWeapons.push(id); added = true; }
   }
-  ensureAK47State();
   if (added && !arsenalAnnounced) {
     arsenalAnnounced = true;
-    pushFeed('FIELD CACHE — AK-47 & MACHETE ADDED TO YOUR ARSENAL', 'border-l-amber-400');
+    pushFeed('FIELD CACHE — MACHETE ADDED TO YOUR ARSENAL', 'border-l-amber-400');
     if (hooks.updateHUD) hooks.updateHUD();
   }
 }
@@ -1190,6 +1540,33 @@ function stepWeaponSystems(dt) {
     ak.fov = 72;
   }
 
+  for (const [id, state] of Object.entries(genericGuns)) {
+    const weapon = RIGHT_WEAPONS[id];
+    const ammo = ensureFirearmAmmo(id);
+    state.cooldown = Math.max(0, state.cooldown - dt);
+    if (state.reload > 0) {
+      state.reload = Math.max(0, state.reload - dt);
+      if (state.reload === 0 && ammo) {
+        const amount = Math.min(weapon.magazineSize - ammo.magazine, ammo.reserve);
+        ammo.magazine += amount;
+        ammo.reserve -= amount;
+        state.dryWarned = false;
+        state.emptyWarned = false;
+        sfx.shift();
+        hooks.updateHUD();
+      }
+    } else if (id === w.id && !blocked && inputState.isPrimaryFireHeld && state.cooldown <= 0) {
+      if (ammo.magazine <= 0) {
+        if (!startGenericReload(id) && ammo.reserve > 0 && !state.emptyWarned) {
+          state.emptyWarned = true;
+          pushFeed(`${weapon.name.toUpperCase()} EMPTY — [R] RELOAD`, 'border-l-rose-500');
+        }
+      } else if (fireGenericRound(weapon)) {
+        state.cooldown = weapon.cooldown;
+      }
+    }
+  }
+
   if (muzzleTimer > 0) {
     muzzleTimer -= dt;
     if (muzzleLight) muzzleLight.intensity *= Math.max(0, 1 - dt * 22);
@@ -1269,16 +1646,67 @@ export function throwGrenade(cookTime = 0) {
   hooks.updateHUD();
 }
 
+function segmentBoxFraction(x0, y0, z0, x1, y1, z1, box) {
+  let enter = 0, exit = 1;
+  for (const [start, end, min, max] of [[x0, x1, box.minX, box.maxX], [y0, y1, box.minY, box.maxY], [z0, z1, box.minZ, box.maxZ]]) {
+    const delta = end - start;
+    if (Math.abs(delta) < 1e-8) {
+      if (start < min || start > max) return null;
+      continue;
+    }
+    let a = (min - start) / delta, b = (max - start) / delta;
+    if (a > b) [a, b] = [b, a];
+    enter = Math.max(enter, a);
+    exit = Math.min(exit, b);
+    if (enter > exit) return null;
+  }
+  return enter >= 0 && enter <= 1 ? enter : null;
+}
+
+const _glassInstanceMatrix = new THREE.Matrix4();
+const _glassWorldMatrix = new THREE.Matrix4();
+const _glassPosition = new THREE.Vector3();
+const _glassQuaternion = new THREE.Quaternion();
+const _glassScale = new THREE.Vector3();
+const _glassWorldPosition = new THREE.Vector3();
+function hideGlassPaneAt(box) {
+  const cx = (box.minX + box.maxX) * 0.5;
+  const cy = (box.minY + box.maxY) * 0.5;
+  const cz = (box.minZ + box.maxZ) * 0.5;
+  worldRoot.updateMatrixWorld(true);
+  let hidden = false;
+  worldRoot.traverse((object) => {
+    if (hidden || !object.isInstancedMesh) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    if (!materials.some((material) => material?.transparent && material.opacity < 0.9)) return;
+    for (let i = 0; i < object.count; i++) {
+      object.getMatrixAt(i, _glassInstanceMatrix);
+      _glassWorldMatrix.multiplyMatrices(object.matrixWorld, _glassInstanceMatrix);
+      _glassWorldPosition.setFromMatrixPosition(_glassWorldMatrix);
+      if (Math.abs(_glassWorldPosition.x - cx) > 0.16 || Math.abs(_glassWorldPosition.y - cy) > 0.16 || Math.abs(_glassWorldPosition.z - cz) > 0.16) continue;
+      _glassInstanceMatrix.decompose(_glassPosition, _glassQuaternion, _glassScale);
+      _glassInstanceMatrix.compose(_glassPosition, _glassQuaternion, new THREE.Vector3(0, 0, 0));
+      object.setMatrixAt(i, _glassInstanceMatrix);
+      object.instanceMatrix.needsUpdate = true;
+      hidden = true;
+      break;
+    }
+  });
+}
+
 export function updateProjectileWieners(dt) {
   stepWeaponSystems(dt);
   updateParticlePool(dt);
 
-  const authority = !hooks.mpIsGuest();          
+  const authority = !hooks.mpIsGuest();
   const akDamage = RIGHT_WEAPONS.ak47.damage;
 
   for (let i = projectileWieners.length - 1; i >= 0; i--) {
     const w = projectileWieners[i];
+    const x0 = w.x, y0 = w.y, z0 = w.z;
     const bullet = w.kind === 'bullet';
+    const damage = Number.isFinite(w.damage) ? w.damage : akDamage;
+    const weaponName = RIGHT_WEAPONS[w.weaponId]?.name || 'AK-47';
     const gravity = bullet ? 9.2 : 15.8;
     w.life -= dt;
     w.vy -= gravity * dt;
@@ -1299,9 +1727,9 @@ export function updateProjectileWieners(dt) {
       if (w.y < npcY || w.y > npcY + 1.95) continue;
       if (authority) {
         const wasAwake = !npc.asleep;
-        hooks.damageNpc(npc, bullet ? akDamage : 48, Math.atan2(w.vx, w.vz));
+        hooks.damageNpc(npc, bullet ? damage : 48, Math.atan2(w.vx, w.vz));
         if (bullet) {
-          if (wasAwake && npc.asleep) pushFeed(`${npc.name} DOWN — AK-47`, 'border-l-amber-400');
+          if (wasAwake && npc.asleep) pushFeed(`${npc.name} DOWN — ${weaponName.toUpperCase()}`, 'border-l-amber-400');
         } else if (!npc.asleep) {
           pushFeed(`WIENER HIT ${npc.name}!`, 'border-l-amber-400');
         }
@@ -1326,7 +1754,7 @@ export function updateProjectileWieners(dt) {
         if (w.y < cr.y || w.y > cr.y + 1.15) continue;
         if (authority) {
           if (bullet) {
-            cr.hp -= akDamage;
+            cr.hp -= damage;
             spawnParticles(w.x, w.y, w.z, 0xd97706, 5, 4.5);
             sfx.tone(520, 200, 0.04, 'square', 0.025);
             if (cr.hp <= 0) {
@@ -1349,7 +1777,6 @@ export function updateProjectileWieners(dt) {
             pushFeed('CRATE SMASHED BY WIENER!', 'border-l-amber-400');
           }
         } else {
-          hooks.mpWorldEvent({ t: 'crate_hit', netId: cr.netId, a: bullet ? akDamage : 999 });
           spawnParticles(w.x, w.y, w.z, 0xd97706, 6, 4.5);
         }
         impacted = true;
@@ -1365,14 +1792,13 @@ export function updateProjectileWieners(dt) {
         if (w.y < br.y || w.y > br.y + 1.25) continue;
         if (authority) {
           if (bullet) {
-            br.hp -= akDamage;
+            br.hp -= damage;
             spawnParticles(w.x, w.y, w.z, 0xfbbf24, 5, 5.0);
             if (br.hp <= 0) detonateBarrel(br);
           } else {
             detonateBarrel(br);
           }
         } else {
-          hooks.mpWorldEvent({ t: 'barrel_hit', netId: br.netId, a: bullet ? akDamage : 999 });
           spawnParticles(w.x, w.y, w.z, 0xf97316, 8, 5);
         }
         impacted = true;
@@ -1401,7 +1827,7 @@ export function updateProjectileWieners(dt) {
         const dx = w.x - t.x, dz = w.z - t.z;
         if (dx * dx + dz * dz >= 0.5625) continue;
         if (w.y < t.y || w.y > t.y + 1.95) continue;
-        hooks.mpHitPlayer(t.id, bullet ? akDamage : 48, bullet ? 'AK-47 FIRE' : 'WIENER STRIKE');
+        hooks.mpHitPlayer(t.id, bullet ? damage : 48, bullet ? `${weaponName.toUpperCase()} FIRE` : 'WIENER STRIKE');
         if (bullet) spawnParticles(w.x, w.y, w.z, 0xb91c1c, 6, 5.0);
         else { sfx.wienerSplat(); spawnParticles(w.x, w.y, w.z, 0xb91c1c, 8, 5.5); }
         impacted = true;
@@ -1422,11 +1848,28 @@ export function updateProjectileWieners(dt) {
           spawnParticles(w.x, 0.24, w.z, 0xfacc15, 4, 3.5);
         }
       } else {
+        let nearestBox = null, nearestT = Infinity;
         for (let k = 0; k < worldBoxes.length; k++) {
           const wb = worldBoxes[k];
-          if (w.x < wb.minX || w.x > wb.maxX || w.z < wb.minZ || w.z > wb.maxZ || w.y < wb.minY || w.y > wb.maxY) continue;
+          if (wb.dead) continue;
+          const t = segmentBoxFraction(x0, y0, z0, w.x, w.y, w.z, wb);
+          if (t !== null && t < nearestT) { nearestT = t; nearestBox = wb; }
+        }
+        if (bullet && hooks.hitVehicleWithProjectile?.(x0, y0, z0, w.x, w.y, w.z, damage, nearestT)) {
           impacted = true;
-          if (bullet) {
+        } else if (nearestBox) {
+          w.x = x0 + (w.x - x0) * nearestT;
+          w.y = y0 + (w.y - y0) * nearestT;
+          w.z = z0 + (w.z - z0) * nearestT;
+          w.mesh.position.set(w.x, w.y, w.z);
+          impacted = true;
+          if (bullet && nearestBox.tag === 'window_glass') {
+            hideGlassPaneAt(nearestBox);
+            removeSolidBox(nearestBox);
+            spawnParticles(w.x, w.y, w.z, 0xbfe6ff, 14, 6.0);
+            spawnParticles(w.x, w.y, w.z, 0xffffff, 8, 4.0);
+            sfx.smash();
+          } else if (bullet) {
             spawnParticles(w.x, w.y, w.z, 0xfbbf24, 5, 5.5);
             spawnParticles(w.x, w.y, w.z, 0x9ca3af, 3, 2.4);
             sfx.tone(900, 260, 0.035, 'square', 0.022);
@@ -1435,7 +1878,6 @@ export function updateProjectileWieners(dt) {
             spawnParticles(w.x, w.y, w.z, 0xb91c1c, 6, 4.2);
             spawnParticles(w.x, w.y, w.z, 0xfacc15, 4, 3.5);
           }
-          break;
         }
       }
     }
@@ -1492,6 +1934,18 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
     sfx.heal();
     flashEdge('rgba(245, 158, 11, 0.32)');
     pushFeed('ATE STREET BURGER (+20 HP / +20 STAM)', 'border-l-amber-400');
+  } else if (item.id === 'apple') {
+    gameState.hp = Math.min(gameState.maxHp, gameState.hp + 12);
+    gameState.stamina = Math.min(100, gameState.stamina + 8);
+    sfx.heal();
+    flashEdge('rgba(239, 68, 68, 0.28)');
+    pushFeed('ATE FRESH APPLE (+12 HP / +8 STAM)', 'border-l-red-400');
+  } else if (item.id === 'cereal') {
+    gameState.hp = Math.min(gameState.maxHp, gameState.hp + 24);
+    gameState.stamina = Math.min(100, gameState.stamina + 14);
+    sfx.heal();
+    flashEdge('rgba(250, 204, 21, 0.30)');
+    pushFeed('ATE CEREAL (+24 HP / +14 STAM)', 'border-l-amber-400');
   } else if (item.id === 'cash') {
     gameState.cash += 100;
     sfx.pickup();

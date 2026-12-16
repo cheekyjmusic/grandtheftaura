@@ -123,7 +123,7 @@ const A = {
     o.lot(x, z, w + 0.6, d + 0.6, SIDEWALK, top);
     const sd = d * 0.3, pd = d - sd - 4;
     o.lot(x, z + d / 2 - pd / 2 - 0.5, w - 1, pd, CONCRETE, top + 0.03, { lines: true });
-    o.bld('bld_warehouse', x, z - d / 2 + sd / 2 + 1.2, top + 0.03, { w: r1(w - 4), d: r1(sd), h: 9, wall: pick(rng, [0xcbd5e1, 0xe5e7eb, 0xc7d2dd]), doors: 2, ry: 0 });
+    o.bld('bld_warehouse', x, z - d / 2 + sd / 2 + 1.2, top + 0.03, { w: r1(w - 4), d: r1(sd), h: 9, wall: pick(rng, [0xcbd5e1, 0xe5e7eb, 0xc7d2dd]), doors: 2, store: true, ry: 0 });
     for (let i = 0; i < 6; i++) o.tree(x - w / 2 + 4 + i * (w - 8) / 5, z + d / 2 - 1.2, top + 0.03, 'oak');
   },
   park(c) {

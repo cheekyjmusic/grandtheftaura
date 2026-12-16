@@ -21,12 +21,14 @@ const TRAFFIC_PROBE_HEIGHT = 1.5;
 const TRAFFIC_PROBE_RADIUS = 0.9;
 const TRAFFIC_LATERAL_CLEAR = 1.7;
 
-const TRAFFIC_CURVE_LOOKAHEAD = 12.0;
-const TRAFFIC_OBSTACLE_PROBE = 5.5;
-const TRAFFIC_OBSTACLE_INTERVAL = 0.10;
+const TRAFFIC_CURVE_LOOKAHEAD = 14.0;
+const TRAFFIC_OBSTACLE_PROBE = 11.0;
+const TRAFFIC_OBSTACLE_INTERVAL = 0.08;
 const TRAFFIC_STUCK_SPEED = 0.5;
-const TRAFFIC_STUCK_TIME = 2.5;
-const TRAFFIC_REVERSE_TIME = 0.9;
+const TRAFFIC_STUCK_TIME = 2.2;
+const TRAFFIC_REVERSE_TIME = 1.05;
+const TRAFFIC_LANE_OFFSET = 2.6;
+const TRAFFIC_PASS_OFFSET = -3.4;
 
 let _trafficGlass = null;
 function trafficGlassMaterial() {
@@ -56,6 +58,33 @@ function playTrafficHorn(v) {
   sfx.tone(pitch, pitch * 0.96, 0.22, 'sawtooth', vol);
 }
 
+function offsetLoop(points, offset) {
+  const n = points.length;
+  if (n < 3 || !offset) return points.map((p) => [p[0], p[1]]);
+  const normals = [];
+  for (let i = 0; i < n; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const len = Math.hypot(dx, dz) || 1;
+    // Right-hand lane normal (-fz, fx)
+    normals.push([-dz / len, dx / len]);
+  }
+  const out = [];
+  const maxMiter = Math.abs(offset) * 2.5;
+  for (let i = 0; i < n; i++) {
+    const nPrev = normals[(i - 1 + n) % n];
+    const nCurr = normals[i];
+    const mx = nPrev[0] + nCurr[0];
+    const mz = nPrev[1] + nCurr[1];
+    const denom = Math.max(0.35, 1 + (nPrev[0] * nCurr[0] + nPrev[1] * nCurr[1]));
+    const scale = Math.max(-maxMiter, Math.min(maxMiter, offset / denom));
+    out.push([points[i][0] + mx * scale, points[i][1] + mz * scale]);
+  }
+  return out;
+}
+
 function createRoute(points) {
   const lengths = points.map((point, index) => {
     const next = points[(index + 1) % points.length];
@@ -65,8 +94,16 @@ function createRoute(points) {
   return { points, lengths, totalLength };
 }
 
-const cityRoute = createRoute([[-120, -168], [120, -168], [120, 72], [-120, 72]]);
-const southRoute = createRoute([[-120, -528], [120, -528], [120, -192], [-120, -192]]);
+function createTwoWayRoutes(points, laneOffset = TRAFFIC_LANE_OFFSET) {
+  const fwd = createRoute(offsetLoop(points, laneOffset));
+  const rev = createRoute(offsetLoop(points.slice().reverse(), laneOffset));
+  fwd.pairedRoute = rev;
+  rev.pairedRoute = fwd;
+  return [fwd, rev];
+}
+
+const [cityRoute, cityRouteRev] = createTwoWayRoutes([[-120, -168], [120, -168], [120, 72], [-120, 72]]);
+const [southRoute, southRouteRev] = createTwoWayRoutes([[-120, -528], [120, -528], [120, -192], [-120, -192]]);
 
 function routePoint(route, distance) {
   const { points, lengths, totalLength } = route;
@@ -246,6 +283,12 @@ function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorInd
   vehicle._hornCooldown = 0;
   vehicle._stuckTimer = 0;
   vehicle._reverseTimer = 0;
+  vehicle._reverseSteer = 0;
+  vehicle._laneShift = 0;
+  vehicle._laneShiftTarget = 0;
+  vehicle._passHoldTimer = 0;
+  vehicle._leadSpeed = speed;
+  vehicle._leadDist = Infinity;
 
   const skins = [0xf1c27d, 0xb77955, 0xd99b72, 0x8d5524, 0xe0ac69];
   const driverMesh = buildNpcMeshRaw(0x334155, 0x0f172a, null, {
@@ -258,25 +301,28 @@ function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorInd
 }
 
 const EXTRA_ROUTES = [
-  { name: 'EASTGATE',    n: 6, speed: 6.4, pts: [[212, -122], [464, -122], [464, -542], [212, -542]] },
-  { name: 'WEST LOS AURA', n: 4, speed: 6.2, pts: [[-338, 424], [-234, 424], [-234, 744], [-338, 744]] },
-  { name: 'PORT',        n: 5, speed: 6.6, pts: [[506, 438], [758, 438], [758, 858], [506, 858]] },
-  { name: 'NORTH LA W',  n: 3, speed: 6.0, pts: [[-312, 838], [-60, 838], [-60, 1006], [-312, 1006]] },
-  { name: 'NORTH LA E',  n: 3, speed: 6.0, pts: [[188, 838], [440, 838], [440, 1006], [188, 1006]] },
-  { name: 'ROUTE 40',    n: 6, speed: 11.5, pts: [[360, 43], [430, 45], [520, 53], [610, 61], [700, 81], [760, 93], [830, 79], [900, 53], [900, 47], [830, 73], [760, 87], [700, 75], [610, 55], [520, 47], [430, 39], [360, 37]] },
-  { name: 'DUSTBOWL',    n: 3, speed: 9.5, pts: [[444, -100], [520, -112], [590, -164], [630, -224], [645, -290], [690, -350], [720, -430], [706, -520], [712, -520], [726, -430], [696, -350], [651, -290], [636, -230], [596, -170], [526, -122], [444, -92]] },
-  { name: 'TOKYO N',     n: 5, speed: 6.4, pts: [[1890, 806], [2220, 806], [2220, 1010], [1890, 1010]] },
-  { name: 'TOKYO S',     n: 4, speed: 6.4, pts: [[1890, 294], [2220, 294], [2220, 474], [1890, 474]] },
-  { name: 'TOKYO CORE',  n: 6, speed: 6.0, pts: [[1890, 490], [2190, 490], [2190, 790], [1890, 790]] }
+  { name: 'EASTGATE',      n: 6, speed: 6.4, twoWay: true,  pts: [[212, -122], [464, -122], [464, -542], [212, -542]] },
+  { name: 'WEST LOS AURA', n: 4, speed: 6.2, twoWay: true,  pts: [[-338, 424], [-234, 424], [-234, 744], [-338, 744]] },
+  { name: 'PORT',          n: 5, speed: 6.6, twoWay: true,  pts: [[506, 438], [758, 438], [758, 858], [506, 858]] },
+  { name: 'NORTH LA W',    n: 4, speed: 6.0, twoWay: true,  pts: [[-312, 838], [-60, 838], [-60, 1006], [-312, 1006]] },
+  { name: 'NORTH LA E',    n: 4, speed: 6.0, twoWay: true,  pts: [[188, 838], [440, 838], [440, 1006], [188, 1006]] },
+  { name: 'ROUTE 40',      n: 6, speed: 11.5, twoWay: false, pts: [[360, 43], [430, 45], [520, 53], [610, 61], [700, 81], [760, 93], [830, 79], [900, 53], [900, 47], [830, 73], [760, 87], [700, 75], [610, 55], [520, 47], [430, 39], [360, 37]] },
+  { name: 'DUSTBOWL',      n: 3, speed: 9.5, twoWay: false, pts: [[444, -100], [520, -112], [590, -164], [630, -224], [645, -290], [690, -350], [720, -430], [706, -520], [712, -520], [726, -430], [696, -350], [651, -290], [636, -230], [596, -170], [526, -122], [444, -92]] },
+  { name: 'TOKYO N',       n: 6, speed: 6.4, twoWay: true,  pts: [[1890, 806], [2220, 806], [2220, 1010], [1890, 1010]] },
+  { name: 'TOKYO S',       n: 4, speed: 6.4, twoWay: true,  pts: [[1890, 294], [2220, 294], [2220, 474], [1890, 474]] },
+  { name: 'TOKYO CORE',    n: 6, speed: 6.0, twoWay: true,  pts: [[1890, 490], [2190, 490], [2190, 790], [1890, 790]] }
 ];
 
 function buildExtraRegionTraffic() {
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8], [0xb91c1c, 0xf8fafc], [0xf59e0b, 0x111827]];
   let id = 900, k = 0;
   for (const R of EXTRA_ROUTES) {
-    const route = createRoute(R.pts);
+    const routes = R.twoWay ? createTwoWayRoutes(R.pts) : [createRoute(R.pts)];
     for (let i = 0; i < R.n; i++) {
-      const progress = 30 + (route.totalLength / R.n) * i;
+      const route = routes[i % routes.length];
+      const laneSlot = Math.floor(i / routes.length);
+      const laneCount = Math.ceil(R.n / routes.length);
+      const progress = 30 + (route.totalLength / Math.max(1, laneCount)) * laneSlot;
       const point = routePoint(route, progress);
       const c = paint[(k + i) % paint.length];
       const vehicle = buildSportsCar({ name: `${R.name} TRAFFIC ${i + 1}`, bodyHex: c[0], accentHex: c[1], x: point.x, z: point.z, yaw: point.yaw, isCoupe: (k + i) % 2 === 0 });
@@ -295,26 +341,30 @@ export function buildCityTraffic() {
 
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8]];
   [24, 96, 168, 240, 312, 384, 456, 528, 600, 672, 744, 816].forEach((progress, index) => {
-    const point = routePoint(cityRoute, progress);
+    const laneRoute = index % 2 === 0 ? cityRoute : cityRouteRev;
+    const laneProg = (progress * 1.15) % laneRoute.totalLength;
+    const point = routePoint(laneRoute, laneProg);
     const vehicle = buildSportsCar({
       name: `SUNNYVALE TRAFFIC ${index + 1}`,
       bodyHex: paint[index % paint.length][0], accentHex: paint[index % paint.length][1],
       x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 0
     });
-    attachTrafficDriver(vehicle, cityRoute, progress, 6.4 + (index % 3) * 0.6, 700 + index, index);
+    attachTrafficDriver(vehicle, laneRoute, laneProg, 6.4 + (index % 3) * 0.6, 700 + index, index);
     vehicle.driver.name = `SUNNYVALE DRIVER ${index + 1}`;
     trafficCars.push(vehicle);
   });
 
   [48, 160, 272, 384, 496, 608].forEach((progress, index) => {
-    const point = routePoint(southRoute, progress);
+    const laneRoute = index % 2 === 0 ? southRoute : southRouteRev;
+    const laneProg = (progress * 1.15) % laneRoute.totalLength;
+    const point = routePoint(laneRoute, laneProg);
     const vehicle = buildSportsCar({
       name: `SUNNYVALE SOUTH TRAFFIC ${index + 1}`,
       bodyHex: paint[(index + 2) % paint.length][0],
       accentHex: paint[(index + 2) % paint.length][1],
       x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 1
     });
-    attachTrafficDriver(vehicle, southRoute, progress, 6.1 + (index % 3) * 0.6, 720 + index, index + 2);
+    attachTrafficDriver(vehicle, laneRoute, laneProg, 6.1 + (index % 3) * 0.6, 720 + index, index + 2);
     vehicle.driver.name = `SOUTH DRIVER ${index + 1}`;
     trafficCars.push(vehicle);
   });
@@ -360,9 +410,9 @@ export function buildCityTraffic() {
 
   const laxArrivalsRoute = createRoute([
     [tx - 20, tz - 144],
-    [tx - 20, tz + 144],
+    [tx + 37, tz - 144],
     [tx + 37, tz + 144],
-    [tx + 37, tz - 144]
+    [tx - 20, tz + 144]
   ]);
 
   const airportFleet = [
@@ -419,16 +469,18 @@ export function buildCityTraffic() {
 
   const streamColors = [[0x0ea5e9, 0xf8fafc], [0xdc2626, 0x111827], [0x16a34a, 0xf8fafc], [0xf59e0b, 0x111827]];
 
-  const dtRoute = createRoute([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
-  [40, 150, 260, 370, 480].forEach((progress, index) => {
-    const point = routePoint(dtRoute, progress);
+  const [dtRoute, dtRouteRev] = createTwoWayRoutes([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
+  [40, 140, 240, 340, 440, 540].forEach((progress, index) => {
+    const laneRoute = index % 2 === 0 ? dtRoute : dtRouteRev;
+    const laneProg = progress % laneRoute.totalLength;
+    const point = routePoint(laneRoute, laneProg);
     const vehicle = buildSportsCar({
       name: `DOWNTOWN TRAFFIC ${index + 1}`,
       bodyHex: streamColors[index % streamColors.length][0],
       accentHex: streamColors[index % streamColors.length][1],
       x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 0
     });
-    attachTrafficDriver(vehicle, dtRoute, progress, 6.8 + (index % 3) * 0.5, 760 + index, index);
+    attachTrafficDriver(vehicle, laneRoute, laneProg, 6.8 + (index % 3) * 0.5, 760 + index, index);
     trafficCars.push(vehicle);
   });
 
@@ -461,7 +513,7 @@ export function buildCityTraffic() {
   attachTrafficDriver(semiTruck, fwyRoute, 300, 8.6, 790, 0);
   trafficCars.push(semiTruck);
 
-  const svSemiPoint = routePoint(cityRoute, 200);
+  const svSemiPoint = routePoint(cityRouteRev, 200);
   const svSemi = buildVehicle({
     type: 'semi',
     name: 'SUNNYVALE FREIGHT 18-WHEELER',
@@ -472,10 +524,10 @@ export function buildCityTraffic() {
     yaw: svSemiPoint.yaw,
     hasSleeper: true
   });
-  attachTrafficDriver(svSemi, cityRoute, 200, 7.2, 792, 1);
+  attachTrafficDriver(svSemi, cityRouteRev, 200, 7.2, 792, 1);
   trafficCars.push(svSemi);
 
-  const svSouthSemiPoint = routePoint(southRoute, 320);
+  const svSouthSemiPoint = routePoint(southRouteRev, 320);
   const svSouthSemi = buildVehicle({
     type: 'semi',
     name: 'SUNNYVALE SOUTH FREIGHT 18-WHEELER',
@@ -486,7 +538,7 @@ export function buildCityTraffic() {
     yaw: svSouthSemiPoint.yaw,
     hasSleeper: false
   });
-  attachTrafficDriver(svSouthSemi, southRoute, 320, 6.8, 793, 2);
+  attachTrafficDriver(svSouthSemi, southRouteRev, 320, 6.8, 793, 2);
   trafficCars.push(svSouthSemi);
 
   const parkedSemi = buildVehicle({
@@ -512,13 +564,15 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8]];
 
   [24, 96, 168, 240, 312, 384, 456, 528, 600, 672, 744, 816].forEach((progress, index) => {
-    const point = routePoint(cityRoute, progress);
+    const laneRoute = index % 2 === 0 ? cityRoute : cityRouteRev;
+    const laneProg = (progress * 1.15) % laneRoute.totalLength;
+    const point = routePoint(laneRoute, laneProg);
     const vehicle = buildSportsCar({
       name: `SUNNYVALE TRAFFIC ${index + 1}`,
       bodyHex: paint[index % paint.length][0], accentHex: paint[index % paint.length][1],
       x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 0
     });
-    attachTrafficDriver(vehicle, cityRoute, progress, 6.4 + (index % 3) * 0.6, 700 + index, index);
+    attachTrafficDriver(vehicle, laneRoute, laneProg, 6.4 + (index % 3) * 0.6, 700 + index, index);
     vehicle.driver.name = `SUNNYVALE DRIVER ${index + 1}`;
     trafficCars.push(vehicle);
   });
@@ -526,14 +580,16 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   await yieldFrame();
 
   [48, 160, 272, 384, 496, 608].forEach((progress, index) => {
-    const point = routePoint(southRoute, progress);
+    const laneRoute = index % 2 === 0 ? southRoute : southRouteRev;
+    const laneProg = (progress * 1.15) % laneRoute.totalLength;
+    const point = routePoint(laneRoute, laneProg);
     const vehicle = buildSportsCar({
       name: `SUNNYVALE SOUTH TRAFFIC ${index + 1}`,
       bodyHex: paint[(index + 2) % paint.length][0],
       accentHex: paint[(index + 2) % paint.length][1],
       x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 1
     });
-    attachTrafficDriver(vehicle, southRoute, progress, 6.1 + (index % 3) * 0.6, 720 + index, index + 2);
+    attachTrafficDriver(vehicle, laneRoute, laneProg, 6.1 + (index % 3) * 0.6, 720 + index, index + 2);
     vehicle.driver.name = `SOUTH DRIVER ${index + 1}`;
     trafficCars.push(vehicle);
   });
@@ -583,9 +639,9 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
 
   const laxArrivalsRoute = createRoute([
     [tx - 20, tz - 144],
-    [tx - 20, tz + 144],
+    [tx + 37, tz - 144],
     [tx + 37, tz + 144],
-    [tx + 37, tz - 144]
+    [tx - 20, tz + 144]
   ]);
 
   const airportFleet = [
@@ -644,16 +700,18 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
 
   const streamColors = [[0x0ea5e9, 0xf8fafc], [0xdc2626, 0x111827], [0x16a34a, 0xf8fafc], [0xf59e0b, 0x111827]];
 
-  const dtRoute = createRoute([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
-  [40, 150, 260, 370, 480].forEach((progress, index) => {
-    const point = routePoint(dtRoute, progress);
+  const [dtRoute, dtRouteRev] = createTwoWayRoutes([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
+  [40, 140, 240, 340, 440, 540].forEach((progress, index) => {
+    const laneRoute = index % 2 === 0 ? dtRoute : dtRouteRev;
+    const laneProg = progress % laneRoute.totalLength;
+    const point = routePoint(laneRoute, laneProg);
     const vehicle = buildSportsCar({
       name: `DOWNTOWN TRAFFIC ${index + 1}`,
       bodyHex: streamColors[index % streamColors.length][0],
       accentHex: streamColors[index % streamColors.length][1],
       x: point.x, z: point.z, yaw: point.yaw, isCoupe: index % 2 === 0
     });
-    attachTrafficDriver(vehicle, dtRoute, progress, 6.8 + (index % 3) * 0.5, 760 + index, index);
+    attachTrafficDriver(vehicle, laneRoute, laneProg, 6.8 + (index % 3) * 0.5, 760 + index, index);
     trafficCars.push(vehicle);
   });
 
@@ -686,7 +744,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   attachTrafficDriver(semiTruck, fwyRoute, 300, 8.6, 790, 0);
   trafficCars.push(semiTruck);
 
-  const svSemiPoint = routePoint(cityRoute, 200);
+  const svSemiPoint = routePoint(cityRouteRev, 200);
   const svSemi = buildVehicle({
     type: 'semi',
     name: 'SUNNYVALE FREIGHT 18-WHEELER',
@@ -697,10 +755,10 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
     yaw: svSemiPoint.yaw,
     hasSleeper: true
   });
-  attachTrafficDriver(svSemi, cityRoute, 200, 7.2, 792, 1);
+  attachTrafficDriver(svSemi, cityRouteRev, 200, 7.2, 792, 1);
   trafficCars.push(svSemi);
 
-  const svSouthSemiPoint = routePoint(southRoute, 320);
+  const svSouthSemiPoint = routePoint(southRouteRev, 320);
   const svSouthSemi = buildVehicle({
     type: 'semi',
     name: 'SUNNYVALE SOUTH FREIGHT 18-WHEELER',
@@ -711,7 +769,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
     yaw: svSouthSemiPoint.yaw,
     hasSleeper: false
   });
-  attachTrafficDriver(svSouthSemi, southRoute, 320, 6.8, 793, 2);
+  attachTrafficDriver(svSouthSemi, southRouteRev, 320, 6.8, 793, 2);
   trafficCars.push(svSouthSemi);
 
   const parkedSemi = buildVehicle({
@@ -770,42 +828,112 @@ function ejectTrafficDriver(vehicle) {
 
 hooks.onVehicleEnter = ejectTrafficDriver;
 
-function routeCurvature(route, progress) {
-  const a = routePoint(route, progress);
-  const b = routePoint(route, progress + TRAFFIC_CURVE_LOOKAHEAD);
-  let d = b.yaw - a.yaw;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
+function wrapYawDiff(a) {
+  let d = a % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
   return d;
 }
 
 function getCornerSpeedScale(vehicle, route) {
-  const curve = Math.abs(routeCurvature(route, vehicle.trafficProgress));
-  return Math.max(0.38, 1 - curve * 0.72);
+  const spd = Math.max(4.0, Math.abs(vehicle.speed || vehicle.trafficSpeed || 6));
+  const nearAhead = Math.min(8.0, spd * 0.75);
+  const midAhead = Math.min(16.0, spd * 1.45);
+  const p0 = routePoint(route, vehicle.trafficProgress);
+  const p1 = routePoint(route, vehicle.trafficProgress + nearAhead);
+  const p2 = routePoint(route, vehicle.trafficProgress + midAhead);
+  const c1 = Math.abs(wrapYawDiff(p1.yaw - p0.yaw));
+  const c2 = Math.abs(wrapYawDiff(p2.yaw - p1.yaw)) * 0.72;
+  const maxCurve = Math.max(c1, c2);
+  return Math.max(0.36, 1 - maxCurve * 0.70);
+}
+
+function isStaticBoxBlocked(px, pz, baseY, r) {
+  const boxes = querySolidBoxes(px - r, px + r, pz - r, pz + r);
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    let surfaceY = b.maxY;
+    if (b.ramp && b.heightAt) surfaceY = b.heightAt(px, pz);
+    if (surfaceY <= baseY + 0.65) continue;
+    if (b.minX < px + r && b.maxX > px - r && b.minZ < pz + r && b.maxZ > pz - r &&
+        b.minY < baseY + TRAFFIC_PROBE_HEIGHT && b.maxY > baseY) return true;
+  }
+  return false;
+}
+
+function senseSideClear(vehicle, sideOffset) {
+  const fx = Math.sin(vehicle.yaw), fz = Math.cos(vehicle.yaw);
+  const rx = -fz, rz = fx;
+  const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.45;
+  const dim = getVehicleDimensions(vehicle);
+
+  for (let d = -2.0; d <= dim.frontOffset + 12.0; d += 3.5) {
+    const px = vehicle.x + fx * d + rx * sideOffset;
+    const pz = vehicle.z + fz * d + rz * sideOffset;
+    if (isStaticBoxBlocked(px, pz, baseY, TRAFFIC_PROBE_RADIUS)) return false;
+  }
+
+  for (let i = 0; i < vehicles.length; i++) {
+    const other = vehicles[i];
+    if (!other || other === vehicle) continue;
+    if (Math.abs((other.y || 0) - (vehicle.y || 0)) > 2.5) continue;
+    const dx = other.x - vehicle.x, dz = other.z - vehicle.z;
+    const ahead = dx * fx + dz * fz;
+    const lat = dx * rx + dz * rz;
+    const otherDim = getVehicleDimensions(other);
+    if (Math.abs(lat - sideOffset) < dim.hx + otherDim.hx + 0.65) {
+      if (ahead > -(dim.hz + otherDim.hz + 2.5) && ahead < dim.frontOffset + otherDim.frontOffset + 15.0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function senseRearClear(vehicle) {
+  const fx = Math.sin(vehicle.yaw), fz = Math.cos(vehicle.yaw);
+  const rx = -fz, rz = fx;
+  const dim = getVehicleDimensions(vehicle);
+  const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.45;
+  if (isStaticBoxBlocked(vehicle.x - fx * (dim.hz + 2.2), vehicle.z - fz * (dim.hz + 2.2), baseY, TRAFFIC_PROBE_RADIUS)) {
+    return false;
+  }
+  for (let i = 0; i < vehicles.length; i++) {
+    const other = vehicles[i];
+    if (!other || other === vehicle) continue;
+    if (Math.abs((other.y || 0) - (vehicle.y || 0)) > 2.5) continue;
+    const dx = other.x - vehicle.x, dz = other.z - vehicle.z;
+    const behind = -(dx * fx + dz * fz);
+    const lat = Math.abs(dx * rx + dz * rz);
+    if (behind > 0 && behind < dim.hz + getVehicleDimensions(other).frontOffset + 3.2 && lat < dim.hx + 1.0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function senseTrafficAhead(vehicle, bucket) {
   const fx = Math.sin(vehicle.yaw), fz = Math.cos(vehicle.yaw);
+  const rx = -fz, rz = fx;
   const dim = getVehicleDimensions(vehicle);
   const frontOffset = dim.frontOffset;
   const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.45;
-  const r = TRAFFIC_PROBE_RADIUS;
-  const speedMargin = Math.min(4.0, (vehicle.speed || 0) * 0.35);
-  const maxProbe = frontOffset + TRAFFIC_OBSTACLE_PROBE + speedMargin;
+  const spd = Math.max(0, vehicle.speed || 0);
+  const lookDist = frontOffset + TRAFFIC_OBSTACLE_PROBE + spd * 1.15;
 
-  // 1. Static world geometry ahead of the front bumper
-  for (let d = frontOffset + 0.8; d <= frontOffset + TRAFFIC_OBSTACLE_PROBE; d += 1.6) {
+  let best = { blocked: false, reason: null, dist: Infinity, leadSpeed: Infinity, oncoming: false };
+  const consider = (dist, leadSpeed, reason, oncoming = false) => {
+    if (dist < best.dist) {
+      best = { blocked: true, reason, dist, leadSpeed, oncoming };
+    }
+  };
+
+  // 1. Static world geometry ahead
+  for (let d = frontOffset + 0.8; d <= frontOffset + 7.5; d += 1.6) {
     const px = vehicle.x + fx * d, pz = vehicle.z + fz * d;
-    const boxes = querySolidBoxes(px - r, px + r, pz - r, pz + r);
-    for (let i = 0; i < boxes.length; i++) {
-      const b = boxes[i];
-      let surfaceY = b.maxY;
-      if (b.ramp && b.heightAt) surfaceY = b.heightAt(px, pz);
-      if (surfaceY <= baseY + 0.65) continue;
-      if (b.minX < px + r && b.maxX > px - r && b.minZ < pz + r && b.maxZ > pz - r &&
-          b.minY < baseY + TRAFFIC_PROBE_HEIGHT && b.maxY > baseY) {
-        return { blocked: true, reason: 'world' };
-      }
+    if (isStaticBoxBlocked(px, pz, baseY, TRAFFIC_PROBE_RADIUS)) {
+      consider(d - frontOffset, 0, 'world', false);
+      break;
     }
   }
 
@@ -814,46 +942,71 @@ function senseTrafficAhead(vehicle, bucket) {
   if (!activePlayerCar) {
     const pdx = player.x - vehicle.x, pdz = player.z - vehicle.z;
     const ahead = pdx * fx + pdz * fz;
-    if (ahead > frontOffset * 0.6 && ahead < maxProbe + 1.2 && Math.abs(player.y - (vehicle.y || 0)) < 2.5) {
-      const lateral = Math.abs(pdx * fz - pdz * fx);
-      if (lateral < dim.hx + 0.9) return { blocked: true, reason: 'player' };
+    if (ahead > frontOffset * 0.6 && ahead < lookDist + 2.0 && Math.abs(player.y - (vehicle.y || 0)) < 2.5) {
+      const lateral = Math.abs(pdx * rx + pdz * rz);
+      if (lateral < dim.hx + 1.0) consider(Math.max(0, ahead - frontOffset), 0, 'player', false);
     }
   }
 
-  // 3. Same-route traffic ahead (bumper-to-bumper)
+  // 3. Same-route traffic ahead (smooth speed matching)
   if (bucket) {
     for (let i = 0; i < bucket.length; i++) {
       const other = bucket[i];
       if (other === vehicle || !other.isTraffic) continue;
       const dx = other.x - vehicle.x, dz = other.z - vehicle.z;
       const ahead = dx * fx + dz * fz;
-      if (ahead <= 0.5) continue;
+      if (ahead <= 0.5 || ahead > lookDist + 6.0) continue;
       const otherRear = getVehicleDimensions(other).hz;
       const clearDist = ahead - frontOffset - otherRear;
-      if (clearDist < 3.6 + speedMargin && Math.abs(dx * fz - dz * fx) < TRAFFIC_LATERAL_CLEAR) {
-        return { blocked: true, reason: 'traffic' };
+      if (clearDist < lookDist && Math.abs(dx * rx + dz * rz) < TRAFFIC_LATERAL_CLEAR) {
+        consider(Math.max(0, clearDist), Math.max(0, other.speed || 0), 'traffic', false);
       }
     }
   }
 
-  // 4. All other world vehicles (player cars, parked cars, cross-traffic)
+  // 4. All other world vehicles (player car, parked vehicles, oncoming & cross-traffic intersections)
   for (let i = 0; i < vehicles.length; i++) {
     const other = vehicles[i];
     if (!other || other === vehicle) continue;
     if (other.isTraffic && other.trafficRoute === vehicle.trafficRoute) continue;
+    if (Math.abs((other.y || 0) - (vehicle.y || 0)) > 2.5) continue;
+
     const dx = other.x - vehicle.x, dz = other.z - vehicle.z;
     const ahead = dx * fx + dz * fz;
-    if (ahead <= 0.5 || ahead > maxProbe + 3.5) continue;
-    if (Math.abs((other.y || 0) - (vehicle.y || 0)) > 2.5) continue;
-    const lateral = Math.abs(dx * fz - dz * fx);
-    const otherHalf = getVehicleDimensions(other).hx;
-    if (lateral < dim.hx + otherHalf + 0.35) {
-      if (other.isTraffic) {
-        const ofx = Math.sin(other.yaw), ofz = Math.cos(other.yaw);
-        const crossDist = Math.abs((vehicle.x - other.x) * ofx + (vehicle.z - other.z) * ofz);
-        if (crossDist > 7.5 || (other.speed || 0) < 0.4) continue;
+    const lat = dx * rx + dz * rz;
+    const otherDim = getVehicleDimensions(other);
+    const otherSpd = Math.hypot(other.velX || 0, other.velZ || 0) || Math.abs(other.speed || 0);
+    const ofx = Math.sin(other.yaw), ofz = Math.cos(other.yaw);
+    const headingDot = fx * ofx + fz * ofz;
+    const reason = other === activePlayerCar ? 'player' : 'vehicle';
+
+    // 4a. Direct lane corridor (in-lane obstacles & oncoming wrong-way drivers)
+    if (ahead > 0.4 && ahead < lookDist + 6.0 && Math.abs(lat) < dim.hx + otherDim.hx + 0.35) {
+      const clearDist = Math.max(0, ahead - frontOffset - otherDim.hz);
+      const isOncoming = headingDot < -0.55 && otherSpd > 1.5;
+      consider(clearDist, isOncoming ? 0 : (headingDot > 0.5 ? otherSpd : 0), reason, isOncoming);
+      continue;
+    }
+
+    // 4b. Intersection cross-traffic conflict prediction
+    if (Math.abs(headingDot) < 0.45 && otherSpd > 1.2 && ahead > -2.0 && ahead < 22.0 && Math.abs(lat) < 22.0) {
+      const denom = fx * ofz - fz * ofx;
+      if (Math.abs(denom) > 0.25) {
+        const tSelf = (dx * ofz - dz * ofx) / denom;
+        const tOther = (dx * fz - dz * fx) / denom;
+        if (tSelf > 1.5 && tSelf < 20.0 && tOther > -3.0 && tOther < 20.0) {
+          const etaSelf = tSelf / Math.max(2.5, spd);
+          const etaOther = Math.max(0, tOther) / Math.max(2.5, otherSpd);
+          if (Math.abs(etaSelf - etaOther) < 1.35) {
+            // Yield if other is already closer to the box or approaching from our right (lat > 0)
+            const otherCloser = tOther < tSelf - 1.2;
+            const onOurRight = lat > 0 && Math.abs(tOther - tSelf) <= 1.2;
+            if (otherCloser || onOurRight) {
+              consider(Math.max(0, tSelf - frontOffset - 2.6), 0, 'intersection', false);
+            }
+          }
+        }
       }
-      return { blocked: true, reason: other === activePlayerCar ? 'player' : 'vehicle' };
     }
   }
 
@@ -864,8 +1017,8 @@ function senseTrafficAhead(vehicle, bucket) {
       if (!copCar || copCar.hp <= 0) continue;
       const dx = copCar.x - vehicle.x, dz = copCar.z - vehicle.z;
       const ahead = dx * fx + dz * fz;
-      if (ahead > 0.5 && ahead < maxProbe + 2.2 && Math.abs(dx * fz - dz * fx) < dim.hx + 1.1) {
-        return { blocked: true, reason: 'vehicle' };
+      if (ahead > 0.5 && ahead < lookDist + 2.5 && Math.abs(dx * rx + dz * rz) < dim.hx + 1.1) {
+        consider(Math.max(0, ahead - frontOffset - 2.2), 0, 'vehicle', false);
       }
     }
   }
@@ -876,38 +1029,43 @@ function senseTrafficAhead(vehicle, bucket) {
     if (!n || n.spawned === false || n.asleep) continue;
     const dx = n.x - vehicle.x, dz = n.z - vehicle.z;
     const ahead = dx * fx + dz * fz;
-    if (ahead > frontOffset * 0.5 && ahead < maxProbe && Math.abs((n.y || 0) - (vehicle.y || 0)) < 2.2) {
-      if (Math.abs(dx * fz - dz * fx) < dim.hx + 0.65) {
-        return { blocked: true, reason: 'npc' };
+    if (ahead > frontOffset * 0.5 && ahead < lookDist && Math.abs((n.y || 0) - (vehicle.y || 0)) < 2.2) {
+      if (Math.abs(dx * rx + dz * rz) < dim.hx + 0.75) {
+        consider(Math.max(0, ahead - frontOffset - 0.8), 0, 'npc', false);
       }
     }
   }
 
-  return { blocked: false, reason: null };
+  return best;
+}
+
+function syncProgressToPosition(vehicle, route) {
+  const cur = vehicle.trafficProgress || 0;
+  let best = cur;
+  let bestD2 = Infinity;
+  for (let offset = -18; offset <= 24; offset += 2) {
+    const cand = ((cur + offset) % route.totalLength + route.totalLength) % route.totalLength;
+    const p = routePoint(route, cand);
+    const d2 = (p.x - vehicle.x) ** 2 + (p.z - vehicle.z) ** 2;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      best = cand;
+    }
+  }
+  vehicle.trafficProgress = best;
 }
 
 function resolveTrafficSlide(vehicle, nx, nz) {
   const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.45;
   const r = TRAFFIC_PROBE_RADIUS;
-  const blockedAt = (px, pz) => {
-    const boxes = querySolidBoxes(px - r, px + r, pz - r, pz + r);
-    for (let i = 0; i < boxes.length; i++) {
-      const b = boxes[i];
-      let surfaceY = b.maxY;
-      if (b.ramp && b.heightAt) surfaceY = b.heightAt(px, pz);
-      if (surfaceY <= baseY + 0.65) continue;
-      if (b.minX < px + r && b.maxX > px - r && b.minZ < pz + r && b.maxZ > pz - r &&
-          b.minY < baseY + TRAFFIC_PROBE_HEIGHT && b.maxY > baseY) return true;
-    }
-    return false;
-  };
-  if (!blockedAt(nx, nz)) { vehicle.x = nx; vehicle.z = nz; return; }
-  if (!blockedAt(nx, vehicle.z)) { vehicle.x = nx; return; }
-  if (!blockedAt(vehicle.x, nz)) { vehicle.z = nz; return; }
+  if (!isStaticBoxBlocked(nx, nz, baseY, r)) { vehicle.x = nx; vehicle.z = nz; return; }
+  if (!isStaticBoxBlocked(nx, vehicle.z, baseY, r)) { vehicle.x = nx; return; }
+  if (!isStaticBoxBlocked(vehicle.x, nz, baseY, r)) { vehicle.z = nz; return; }
 }
 
 export function updateCityTraffic(dt) {
-  const guest = hooks.mpIsGuest();
+  const guest = hooks.mpIsGuest ? hooks.mpIsGuest() : false;
+  const mpActive = hooks.mpActive ? hooks.mpActive() : false;
 
   let routeBuckets = null;
   if (!guest) {
@@ -932,9 +1090,11 @@ export function updateCityTraffic(dt) {
     }
 
     if (!vehicle.isTraffic || (gameState.inCar && vehicles[gameState.activeCarIndex] === vehicle)) continue;
-    const idx = vehicles.indexOf(vehicle);
-    const owner = hooks.mpCarOwner(idx);
-    if (owner && owner !== hooks.mpLocalId()) continue;
+    if (mpActive && hooks.mpCarOwner) {
+      const idx = vehicles.indexOf(vehicle);
+      const owner = hooks.mpCarOwner(idx);
+      if (owner && owner !== hooks.mpLocalId()) continue;
+    }
 
     const route = vehicle.trafficRoute || cityRoute;
 
@@ -943,73 +1103,143 @@ export function updateCityTraffic(dt) {
     vehicle._lodAcc = (vehicle._lodAcc || 0) + dt;
     if (ldx * ldx + ldz * ldz > TRAFFIC_LOD_DIST_SQ && vehicle._lodAcc < TRAFFIC_LOD_INTERVAL) {
       vehicle.trafficProgress = (vehicle.trafficProgress + vehicle.trafficSpeed * dt) % route.totalLength;
+      const pLod = routePoint(route, vehicle.trafficProgress);
+      vehicle.x = pLod.x;
+      vehicle.z = pLod.z;
+      vehicle.yaw = pLod.yaw;
       continue;
     }
     vehicle._lodAcc = 0;
 
     const bucket = routeBuckets ? routeBuckets.get(route) : null;
 
-    // Staggered bumper-aware forward sensor
+    // Staggered forward & intersection sensor
     vehicle._probeTimer = (vehicle._probeTimer || 0) - dt;
     if (vehicle._probeTimer <= 0) {
       vehicle._probeTimer = TRAFFIC_OBSTACLE_INTERVAL;
       const res = senseTrafficAhead(vehicle, bucket);
       vehicle._blocked = res.blocked;
       vehicle._blockReason = res.reason;
+      vehicle._leadDist = res.dist;
+      vehicle._leadSpeed = res.leadSpeed;
+      vehicle._oncoming = res.oncoming;
     }
     const blocked = !!vehicle._blocked;
+    const leadDist = Number.isFinite(vehicle._leadDist) ? vehicle._leadDist : Infinity;
+    const leadSpeed = Number.isFinite(vehicle._leadSpeed) ? vehicle._leadSpeed : Infinity;
 
-    // Horn honk when player blocks the lane
+    // Horn honk when player or stopped vehicle blocks the lane
     vehicle._hornCooldown = Math.max(0, (vehicle._hornCooldown || 0) - dt);
-    if (blocked && vehicle._blockReason === 'player') {
+    if (blocked && (vehicle._blockReason === 'player' || vehicle._oncoming)) {
       vehicle._blockTimer = (vehicle._blockTimer || 0) + dt;
-      if (vehicle._blockTimer > 0.75 && vehicle._hornCooldown <= 0) {
+      if (vehicle._blockTimer > 0.65 && vehicle._hornCooldown <= 0) {
         playTrafficHorn(vehicle);
-        vehicle._hornCooldown = 5.5;
+        vehicle._hornCooldown = 5.0;
       }
     } else {
       vehicle._blockTimer = 0;
     }
 
-    // Stuck recovery: reverse briefly without teleporting forward into obstacles
-    if (blocked && (vehicle.speed || 0) < TRAFFIC_STUCK_SPEED) {
+    // Smart lane shift: pull right for oncoming wrong-way traffic, or pass left around stationary obstacles
+    if (vehicle._oncoming && leadDist < 18.0) {
+      vehicle._laneShiftTarget = 1.65;
+      vehicle._passHoldTimer = 0.8;
+    } else if (
+      blocked &&
+      leadSpeed < 0.6 &&
+      leadDist < 13.0 &&
+      (vehicle._blockReason === 'vehicle' || vehicle._blockReason === 'world' || vehicle._blockReason === 'player')
+    ) {
       vehicle._stuckTimer = (vehicle._stuckTimer || 0) + dt;
-    } else {
+      if (vehicle._stuckTimer > 0.75 && vehicle._laneShiftTarget === 0 && senseSideClear(vehicle, TRAFFIC_PASS_OFFSET)) {
+        vehicle._laneShiftTarget = TRAFFIC_PASS_OFFSET;
+        vehicle._passHoldTimer = 2.4;
+        vehicle._stuckTimer = 0;
+      }
+    } else if (!blocked) {
       vehicle._stuckTimer = 0;
     }
 
+    if (vehicle._passHoldTimer > 0) {
+      vehicle._passHoldTimer -= dt;
+      if (vehicle._passHoldTimer <= 0 && !blocked) {
+        vehicle._laneShiftTarget = 0;
+      }
+    }
+
+    const shiftRate = vehicle._laneShiftTarget !== 0 ? 3.2 : 2.2;
+    const shiftDiff = vehicle._laneShiftTarget - (vehicle._laneShift || 0);
+    vehicle._laneShift = (vehicle._laneShift || 0) + Math.max(-shiftRate * dt, Math.min(shiftRate * dt, shiftDiff));
+
+    // Smooth IDM cruise + headway speed controller
     const cornerScale = getCornerSpeedScale(vehicle, route);
-    let targetSpeed = blocked ? 0 : vehicle.trafficSpeed * cornerScale;
+    const cruiseSpeed = vehicle.trafficSpeed * cornerScale;
+    let targetSpeed = cruiseSpeed;
+
+    if (blocked) {
+      const curSpd = Math.max(0, vehicle.speed || 0);
+      const minGap = vehicle._blockReason === 'intersection' ? 2.2 : 3.2;
+      const desiredHeadway = minGap + curSpd * 1.15;
+      if (leadDist <= minGap) {
+        targetSpeed = 0;
+      } else if (leadDist < desiredHeadway) {
+        const ratio = Math.max(0, (leadDist - minGap) / Math.max(0.5, desiredHeadway - minGap));
+        const matchSpd = Math.min(cruiseSpeed, leadSpeed);
+        targetSpeed = matchSpd + (cruiseSpeed - matchSpd) * (ratio * ratio);
+        if (leadSpeed < 0.5) targetSpeed = Math.min(targetSpeed, cruiseSpeed * ratio);
+      }
+    }
+
+    // Reverse recovery only if boxed in and unable to pass laterally
+    if (blocked && (vehicle.speed || 0) < TRAFFIC_STUCK_SPEED && vehicle._laneShiftTarget === 0) {
+      vehicle._stuckTimer = (vehicle._stuckTimer || 0) + dt * 0.5;
+    }
 
     if (vehicle._reverseTimer > 0) {
       vehicle._reverseTimer -= dt;
-      targetSpeed = -vehicle.trafficSpeed * 0.45;
+      targetSpeed = senseRearClear(vehicle) ? -vehicle.trafficSpeed * 0.42 : 0;
     } else if (vehicle._stuckTimer > TRAFFIC_STUCK_TIME) {
-      vehicle._reverseTimer = TRAFFIC_REVERSE_TIME;
+      if (senseRearClear(vehicle)) {
+        vehicle._reverseTimer = TRAFFIC_REVERSE_TIME;
+        vehicle._reverseSteer = senseSideClear(vehicle, TRAFFIC_PASS_OFFSET) ? -0.35 : 0.35;
+        targetSpeed = -vehicle.trafficSpeed * 0.42;
+      }
       vehicle._stuckTimer = 0;
-      targetSpeed = -vehicle.trafficSpeed * 0.45;
     }
 
     // Smooth acceleration & braking
     const curSpeed = vehicle.speed || 0;
-    const accelRate = targetSpeed < curSpeed ? 24.0 : 8.5;
+    const accelRate = targetSpeed < curSpeed ? 18.0 : 7.5;
     const deltaV = targetSpeed - curSpeed;
     const maxStep = accelRate * dt;
     vehicle.speed = Math.abs(deltaV) <= maxStep ? targetSpeed : curSpeed + Math.sign(deltaV) * maxStep;
 
-    vehicle.trafficProgress = ((vehicle.trafficProgress + vehicle.speed * dt) % route.totalLength + route.totalLength) % route.totalLength;
+    // Pure-pursuit lane steering + natural heading integration (eliminates rail-snapping & corner cutting)
+    syncProgressToPosition(vehicle, route);
+    const lookAheadDist = Math.min(13.5, Math.max(5.5, Math.abs(vehicle.speed) * 0.75 + 4.0));
+    const steerPt = routePoint(route, vehicle.trafficProgress + lookAheadDist);
+    const sRightX = -Math.cos(steerPt.yaw);
+    const sRightZ = Math.sin(steerPt.yaw);
+    const goalX = steerPt.x + sRightX * (vehicle._laneShift || 0);
+    const goalZ = steerPt.z + sRightZ * (vehicle._laneShift || 0);
 
-    // Look-ahead target prevents 90-degree corner cutting
-    const lookAheadDist = Math.min(13.0, Math.max(4.5, Math.abs(vehicle.speed) * 0.6));
-    const point = routePoint(route, vehicle.trafficProgress);
-    const steerTarget = routePoint(route, vehicle.trafficProgress + lookAheadDist);
-    resolveTrafficSlide(vehicle, point.x, point.z);
+    let yawDiff = 0;
+    if (vehicle.speed >= -0.05) {
+      const desiredYaw = Math.atan2(goalX - vehicle.x, goalZ - vehicle.z);
+      yawDiff = wrapYawDiff(desiredYaw - vehicle.yaw);
+      const maxYawRate = (vehicle.isSemiTruck || vehicle.isBus) ? 1.85 : 2.55;
+      const steerFactor = Math.min(1, Math.max(0.28, Math.abs(vehicle.speed) / 4.2));
+      const yawStep = Math.max(-maxYawRate * dt, Math.min(maxYawRate * dt, yawDiff * Math.min(1, dt * 6.5) * steerFactor));
+      vehicle.yaw = wrapYawDiff(vehicle.yaw + yawStep);
+    } else {
+      yawDiff = vehicle._reverseSteer || 0;
+      vehicle.yaw = wrapYawDiff(vehicle.yaw + yawDiff * Math.abs(vehicle.speed) * 0.35 * dt);
+    }
 
-    let yawDiff = steerTarget.yaw - vehicle.yaw;
-    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
-    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-    const steerAlpha = Math.min(1, dt * (4.5 + Math.abs(vehicle.speed) * 0.35));
-    vehicle.yaw += yawDiff * steerAlpha;
+    const nx = vehicle.x + Math.sin(vehicle.yaw) * vehicle.speed * dt;
+    const nz = vehicle.z + Math.cos(vehicle.yaw) * vehicle.speed * dt;
+    resolveTrafficSlide(vehicle, nx, nz);
+    vehicle.trafficProgress = ((vehicle.trafficProgress + Math.max(0, vehicle.speed) * dt) % route.totalLength + route.totalLength) % route.totalLength;
 
     vehicle.velX = Math.sin(vehicle.yaw) * vehicle.speed;
     vehicle.velZ = Math.cos(vehicle.yaw) * vehicle.speed;
@@ -1020,9 +1250,11 @@ export function updateCityTraffic(dt) {
 
     const wheelR = getVehicleDimensions(vehicle).wheelR;
     vehicle.wheelSpinners.forEach((wheel) => { wheel.rotation.x += (vehicle.speed * dt) / wheelR; });
-    if (Array.isArray(vehicle.wheelSteerers)) {
-      const visualSteer = Math.max(-0.42, Math.min(0.42, yawDiff * 1.4));
-      vehicle.wheelSteerers.forEach((pivot) => { pivot.rotation.y = visualSteer; });
+    const visualSteer = Math.max(-0.44, Math.min(0.44, yawDiff * 1.35));
+    vehicle.steerAngle = visualSteer;
+    if (Array.isArray(vehicle.wheelPivots)) {
+      if (vehicle.wheelPivots[0]) vehicle.wheelPivots[0].rotation.y = visualSteer;
+      if (vehicle.wheelPivots[1]) vehicle.wheelPivots[1].rotation.y = visualSteer;
     }
 
     const driver = vehicle.driver;
@@ -1099,6 +1331,8 @@ export function adoptTrafficProgress() {
       if (dist < bd) { bd = dist; best = d; }
     }
     vehicle.trafficProgress = best;
+    vehicle._laneShift = 0;
+    vehicle._laneShiftTarget = 0;
   }
 }
 

@@ -196,6 +196,14 @@ export function buildSuburbanHouseBase(o) {
   const batcher = makeBoxBatcher();
   const B = (p, bw, bh, bd, lx, ly, lz, m, opt = {}) =>
     Array.isArray(m) ? makeBox(p, bw, bh, bd, lx, ly, lz, m, opt) : batcher.add(p, bw, bh, bd, lx, ly, lz, m, opt);
+  const boxes = [];
+  const solidWall = (lx, ly, lz, bw, bh, bd, tag) => {
+    const c = Math.cos(rotY), s = Math.sin(rotY);
+    const wx = x + c * lx + s * lz, wz = z - s * lx + c * lz;
+    const hx = Math.abs(c) * bw / 2 + Math.abs(s) * bd / 2;
+    const hz = Math.abs(s) * bw / 2 + Math.abs(c) * bd / 2;
+    boxes.push(addSolidBox(wx - hx, wx + hx, y + ly - bh / 2, y + ly + bh / 2, wz - hz, wz + hz, tag, false));
+  };
 
   // Raised foundation + back wall
   B(g, w - 0.2, 0.14, d - 0.2, 0, 0.07, 0, M(0xd6d3d1, { texType: 'concrete', repeatX: 6, repeatY: 6 }));
@@ -215,8 +223,11 @@ export function buildSuburbanHouseBase(o) {
     B(fw, w * 0.34, 0.1, 0.16, 0, h * 0.72 + 0.72, t / 2 + 0.02, trim);
     front.add(fw);
   }
-  B(front, w * 0.2, h, t, 0, h / 2, 0, wm);
-  B(front, 1.3, 2.4, 0.14, 0, 1.2, 0.1, wood);
+  const doorW = 1.3, doorH = 2.4, sideW = (w * 0.2 - doorW) / 2;
+  B(front, sideW, h, t, -(doorW / 2 + sideW / 2), h / 2, 0, wm);
+  B(front, sideW, h, t, doorW / 2 + sideW / 2, h / 2, 0, wm);
+  B(front, doorW, h - doorH, t, 0, doorH + (h - doorH) / 2, 0, wm);
+  B(front, 0.08, doorH, 0.12, doorW / 2 + 0.04, doorH / 2, 0.1, wood);
   B(front, 1.4, 0.08, 0.5, 0, 0, 0, trim);
   g.add(front);
 
@@ -249,6 +260,13 @@ export function buildSuburbanHouseBase(o) {
   B(g, gw * 0.8, gh * 0.78, 0.12, gx, gh * 0.39, gz + gd / 2 - 0.06,
     M(0xe7e5e4, { texType: 'siding', repeatX: 3, repeatY: 1 }));
 
+  // Furnished first-floor rooms, visible through the glazed facade.
+  B(g, 3.2, 0.72, 1.0, -w * 0.22, 0.42, 0.2, M(0x475569, { texType: 'fabric', roughness: 0.95 }));
+  B(g, 1.6, 0.48, 1.0, -w * 0.22, 0.28, 1.8, wood);
+  B(g, 2.0, 0.82, 1.3, w * 0.25, 0.45, -d * 0.22, M(0xf8fafc, { texType: 'fabric', roughness: 0.95 }));
+  B(g, 2.4, 1.0, 0.85, w * 0.28, 0.5, -d * 0.42, M(0xe2e8f0, { texType: 'siding' }));
+  B(g, 2.5, 0.1, 0.9, w * 0.28, 1.02, -d * 0.42, M(0x334155, { texType: 'granite' }));
+
   // Cantilevered balcony with glass balustrade
   B(g, w * 0.42, 0.18, 1.8, w * 0.16, h * 0.52 + 0.2, d / 2 + 0.7, trim, { cast: true });
   B(g, w * 0.42, 0.9, 0.06, w * 0.16, h * 0.52 + 0.75, d / 2 + 1.55, glass);
@@ -279,9 +297,13 @@ export function buildSuburbanHouseBase(o) {
   batcher.flush();
   registerBuildingLod(x, z, g, 32, 44, proxy);
 
+  solidWall(0, h / 2, -d / 2 + t / 2, w, h, t, 'house_back_wall');
+  solidWall(-(w + doorW) / 4, h / 2, d / 2 - t / 2, (w - doorW) / 2, h, t, 'house_front_wall');
+  solidWall((w + doorW) / 4, h / 2, d / 2 - t / 2, (w - doorW) / 2, h, t, 'house_front_wall');
+  solidWall(0, doorH + (h - doorH) / 2, d / 2 - t / 2, doorW, h - doorH, t, 'house_door_header');
+  for (const side of [-1, 1]) solidWall(side * (w / 2 - t / 2), h / 2, 0, t, h, d, 'house_side_wall');
   const c = Math.abs(Math.cos(rotY)), s = Math.abs(Math.sin(rotY));
   const ww = w * c + d * s, wd = w * s + d * c;
-  const boxes = [addSolidBox(x - ww / 2, x + ww / 2, y, y + h + roofH, z - wd / 2, z + wd / 2, 'house_wall', false)];
   const ax = x + Math.sin(rotY) * (d / 2 + 0.9), az = z + Math.cos(rotY) * (d / 2 + 0.9);
   const aw = (w * 0.42) * c + 1.8 * s, ad = (w * 0.42) * s + 1.8 * c;
   boxes.push(addSolidBox(ax - aw / 2, ax + aw / 2, y + h * 0.52, y + h * 0.52 + 0.2, az - ad / 2, az + ad / 2, 'balcony', true));
@@ -1155,6 +1177,31 @@ export function buildHideout(row) {
   box(cx - 24, 4, cz, 0.3, 0.3, 20, lightMat, false, false);
   box(cx, 4, cz - 24, 0.3, 0.3, 16, lightMat, false, false);
   box(cx, 7.85, cz, 18, 0.12, 0.45, lightMat, false, false);
+
+  const bunkerMat = M(0x252a2e, { roughness: 0.9, metalness: 0.18 });
+  const bunkerTrim = M(0x475569, { roughness: 0.58, metalness: 0.62 });
+  const bunkerGlow = M(0xfbbf24, { emissive: 0xf59e0b, emissiveIntensity: 1.4, roughness: 0.3 });
+  const bunkerX = cx + 14, bunkerZ = cz, bunkerW = 18, bunkerD = 22;
+  const bunkerBox = (x, y, z, w, h, d, mat, solid = false) => {
+    batcher.add(g, w, h, d, x, y, z, mat, { cast: true, recv: true });
+    if (solid) boxes.push(addSolidBox(x - w / 2, x + w / 2, y - h / 2, y + h / 2,
+      z - d / 2, z + d / 2, 'bunker_wall', false));
+  };
+  bunkerBox(bunkerX, baseY + 0.12, bunkerZ, bunkerW, 0.24, bunkerD, bunkerMat, true);
+  bunkerBox(bunkerX + bunkerW / 2 - 0.35, baseY + 1.75, bunkerZ, 0.7, 3.5, bunkerD, bunkerMat, true);
+  bunkerBox(bunkerX, baseY + 1.75, bunkerZ - bunkerD / 2 + 0.35, bunkerW, 3.5, 0.7, bunkerMat, true);
+  bunkerBox(bunkerX, baseY + 1.75, bunkerZ + bunkerD / 2 - 0.35, bunkerW, 3.5, 0.7, bunkerMat, true);
+  bunkerBox(bunkerX - bunkerW / 2 + 0.35, baseY + 2.8, bunkerZ - 6.65, 0.7, 1.4, 8.7, bunkerMat, true);
+  bunkerBox(bunkerX - bunkerW / 2 + 0.35, baseY + 2.8, bunkerZ + 6.65, 0.7, 1.4, 8.7, bunkerMat, true);
+  bunkerBox(bunkerX, baseY + 3.55, bunkerZ, bunkerW, 0.5, bunkerD, bunkerMat, true);
+  bunkerBox(bunkerX - 1.4, baseY + 0.72, bunkerZ - 7.4, 2.3, 0.9, 0.9, bunkerTrim);
+  bunkerBox(bunkerX - 1.4, baseY + 1.7, bunkerZ - 7.4, 2.3, 0.08, 1.0, bunkerTrim);
+  bunkerBox(bunkerX + 2.1, baseY + 0.72, bunkerZ + 7.4, 2.3, 0.9, 0.9, bunkerTrim);
+  bunkerBox(bunkerX + 2.1, baseY + 1.7, bunkerZ + 7.4, 2.3, 0.08, 1.0, bunkerTrim);
+  bunkerBox(bunkerX - 2.8, baseY + 2.85, bunkerZ - 10.1, 0.16, 0.16, 12, bunkerGlow);
+  bunkerBox(bunkerX + 2.8, baseY + 2.85, bunkerZ - 10.1, 0.16, 0.16, 12, bunkerGlow);
+  neon(g, 'SCORPION SUBLEVEL BUNKER', bunkerX, baseY + 2.45, bunkerZ - bunkerD / 2 + 0.72,
+    '#111827', '#fbbf24', 6.4, 0.55);
   batcher.flush();
 
   const sg = new THREE.Group();

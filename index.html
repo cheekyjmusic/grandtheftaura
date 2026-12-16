@@ -661,15 +661,15 @@
                     </div>
                 </div>
                 <div id="mp-join-step" class="hidden glass-panel-glossy flex flex-col gap-3 p-4">
-                    <label for="mp-join-code-input" class="text-[10px] font-tactical uppercase text-slate-400">ROOM CODE</label>
-                    <input id="mp-join-code-input" type="text" maxlength="4" placeholder="CODE" class="menu-btn px-3 py-2 text-center font-display text-xl uppercase tracking-[0.35em] text-white outline-none" autocomplete="off" />
+                    <label for="mp-host-username-input" class="text-[10px] font-tactical uppercase text-slate-400">HOST USERNAME</label>
+                    <input id="mp-host-username-input" type="text" maxlength="16" placeholder="ENTER HOST USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
                     <button id="btn-mp-connect" class="menu-btn-primary py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">CONNECT</button>
                     <button id="btn-mp-back-to-hostjoin" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white cursor-pointer">BACK</button>
                 </div>
                 <div id="mp-lobby-connected" class="hidden glass-panel-glossy flex flex-col gap-3 flex-1 p-4">
                     <div class="flex items-center justify-between border-b border-white/15 pb-2">
-                        <div class="text-[10px] font-tactical uppercase text-slate-400">ROOM</div>
-                        <div id="mp-lobby-room-code" class="font-display text-lg tracking-[0.35em] text-sky-200">----</div>
+                        <div class="text-[10px] font-tactical uppercase text-slate-400">HOST</div>
+                        <div id="mp-lobby-host-name" class="font-display text-lg tracking-[0.2em] text-sky-200">----</div>
                     </div>
                     <div class="text-[10px] font-tactical uppercase text-slate-400">CONNECTED PLAYERS</div>
                     <div id="mp-lobby-players" class="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1 scrollbar-hide"></div>
@@ -871,10 +871,10 @@
                         <span class="font-tactical text-xs font-bold uppercase text-amber-400">RIGHT HAND &bull; COMBAT [LMB]</span>
                         <span class="text-[10px] font-tactical text-slate-400">CYCLE [Q]</span>
                     </div>
-                    <div id="inv-right-list" class="glass-panel-glossy flex flex-col gap-2 flex-1 overflow-y-auto overflow-x-hidden pr-1 scrollbar-hide p-3"></div>
-                    <div class="glass-panel-glossy mt-4 pt-3 border-t border-white/10 text-[11px] text-slate-400 p-4">
-                        Grab the rapid-fire Ballistic Hotdog Shooter inside Aura Hotdogs and refill sausages at the hotdog vat or Plaza Hotdog Cart!
+                    <div id="inv-right-preview" class="glass-panel-glossy mb-3 flex-shrink-0" style="height:146px;overflow:hidden;display:flex;align-items:center;justify-content:center;">
+                        <div id="inv-right-preview-name" class="sr-only"></div>
                     </div>
+                    <div id="inv-right-list" class="glass-panel-glossy flex flex-col gap-2 flex-1 overflow-y-auto overflow-x-hidden pr-1 scrollbar-hide p-3"></div>
                 </div>
             </div>
         </div>
@@ -906,7 +906,7 @@
         </div>
     </div>
 
-    <div id="multiplayer-hud" class="fixed top-4 left-1/2 -translate-x-1/2 z-[28] hidden px-3 py-1.5 glass-panel-glossy text-[10px] font-tactical font-bold uppercase text-slate-200 pointer-events-none"><span class="text-amber-400">ROOM</span> <span id="mp-room-label">----</span> &bull; <span id="mp-player-count">1 PLAYER</span></div>
+    <div id="multiplayer-hud" class="fixed top-4 left-1/2 -translate-x-1/2 z-[28] hidden px-3 py-1.5 glass-panel-glossy text-[10px] font-tactical font-bold uppercase text-slate-200 pointer-events-none"><span class="text-amber-400">HOST</span> <span id="mp-room-label">----</span> &bull; <span id="mp-player-count">1 PLAYER</span></div>
 
     <script type="module" src="js/main.js"></script>
     <script>

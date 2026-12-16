@@ -5,7 +5,7 @@ import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, cli
 import { AT, SUN_OFFSET, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, renderer, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
-import { LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, updateProjectileWieners } from './items.js';
+import { LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, tryCollectStoreStock, updateProjectileWieners } from './items.js';
 import { GEAR_CAPS_MPH, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame } from './vehicles.js';
 import { forceChunkUpdateAt } from './physics.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateLampposts, updateSkyscraperInteriors } from './world.js';
@@ -660,12 +660,13 @@ export function getNearestElevatorPad() {
 export function triggerRightHandAttack() {
   if (gameState.inCar || player.attackTimer > 0 || meteorDrop.active || legBreak.active) return;
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
+  if (!w.isRanged && tryCollectStoreStock()) return;
   player.attackDuration = w.cooldown;
   player.attackTimer = w.cooldown;
   player.hitApplied = false;
   player._copHit = false;
-  if (w.isRanged && w.id === 'hotdog_shooter') {
-    fireBallisticWiener();
+  if (w.isRanged) {
+    if (w.id === 'hotdog_shooter') fireBallisticWiener();
     player.hitApplied = true;
   } else {
     if (w.id === 'fists') {
@@ -1507,8 +1508,9 @@ export function stepSimulation(dt, elapsed) {
   if (player.leftUseTimer > 0) {
     player.leftUseTimer = Math.max(0, player.leftUseTimer - dt);
   }
-  const targetFov = (!gameState.inCar && gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter')
-    ? 34
+  const aimingWeapon = RIGHT_WEAPONS[gameState.activeRightWeapon];
+  const targetFov = (!gameState.inCar && gameState.isAiming && aimingWeapon?.isRanged)
+    ? (gameState.activeRightWeapon === 'hotdog_shooter' ? 34 : gameState.activeRightWeapon === 'ak47' ? 46 : 52)
     : (gameState.inCar ? 76 : 72);
   if (Math.abs(camera.fov - targetFov) > 0.15) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
@@ -1803,7 +1805,7 @@ export function stepSimulation(dt, elapsed) {
     if (player.attackTimer > 0) {
       const t = 1 - player.attackTimer / player.attackDuration;
       const curve = Math.sin(t * Math.PI);
-      if (gameState.activeRightWeapon === 'hotdog_shooter') {
+      if (RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
         recoilZ = curve * 0.11;
         swingPitch = curve * 0.10;
       } else if (gameState.activeRightWeapon === 'fists') {
@@ -1837,7 +1839,7 @@ export function stepSimulation(dt, elapsed) {
       fpLeft.pivot.rotation.set(0.85 * mArc, 0, 0.20 * mArc);
     } else if (swimState.active) {
       animateSwimFirstPerson();
-    } else if (gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter') {
+    } else if (gameState.isAiming && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
       fpRight.pivot.visible = false;
       fpLeft.pivot.visible = false;
     } else if (player.ragdoll) {
@@ -2114,7 +2116,7 @@ export function stepSimulation(dt, elapsed) {
         tpElbowR.rotation.x = 0.12 * (1 - gb) + (0.16 + 0.89 * sb + armFwdR * (0.42 + 0.35 * sb)) * gb;
       }
       if (!swimState.active && !legBreak.active && !player.mantle.active) {
-        if (gameState.activeRightWeapon === 'hotdog_shooter') {
+        if (RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
           tpArmR.rotation.set(1.48 + swingPitch, 0, 0);
           tpElbowR.rotation.x = 0.18;
         } else if (player.attackTimer > 0) {
@@ -2155,7 +2157,7 @@ export function stepSimulation(dt, elapsed) {
 
         if (!movingSpeed && player.grounded && !player.crouching && !swimState.active
           && player.attackTimer <= 0 && player.slideTimer <= 0 && !player.ragdoll
-          && !(gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter')) {
+          && !(gameState.isAiming && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged)) {
           const ip = idlePoseTargets(elapsed);
           tpArmL.rotation.x += ip.armLx;
           tpArmL.rotation.z += ip.armLz;

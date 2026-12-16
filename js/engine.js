@@ -45,6 +45,45 @@ export function invalidateShadows() {
   if (renderer && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
 }
 
+// ---- REALISM UPDATE: HIGH-tier smooth shading + live shadows -----------------------------------
+// LOW/MEDIUM keep the faceted look. HIGH switches every standard material whose meshes all carry vertex
+// normals to smooth shading (cylinders, wheels, canopies and car bodies stop looking like polygons;
+// boxes are unaffected because their normals are per-face anyway). Meshes without normals rely on
+// derivative-based flat normals, so their materials are left alone.
+let _smoothSeen = new WeakSet();
+const _smoothUnsafe = new WeakSet();
+const _smoothTracked = new Set();
+export function applySmoothShading(root, tier, force = false) {
+  if (!root) return;
+  if (tier !== 'high') {
+    for (const m of _smoothTracked) { if (m.flatShading === false) { m.flatShading = true; m.needsUpdate = true; } }
+    _smoothTracked.clear();
+    _smoothSeen = new WeakSet();
+    return;
+  }
+  if (force) _smoothSeen = new WeakSet();
+  root.traverse((o) => {
+    if (!o.isMesh || _smoothSeen.has(o)) return;
+    _smoothSeen.add(o);
+    const hasN = !!(o.geometry && o.geometry.attributes && o.geometry.attributes.normal);
+    const ms = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of ms) {
+      if (!m || !m.isMeshStandardMaterial || (m.userData && m.userData.keepFlat)) continue;
+      if (!hasN) {
+        _smoothUnsafe.add(m);
+        if (_smoothTracked.has(m)) { m.flatShading = true; m.needsUpdate = true; _smoothTracked.delete(m); }
+        continue;
+      }
+      if (m.flatShading && !_smoothUnsafe.has(m)) { m.flatShading = false; m.needsUpdate = true; _smoothTracked.add(m); }
+    }
+  });
+}
+
+const _tierListeners = [];
+export function onGraphicsTier(cb) { _tierListeners.push(cb); }
+
+let _shadowFrame = 0;
+let _tierNow = 'medium';
 export function updateSunPosition(targetPos) {
   if (targetPos) sunAnchor.set(targetPos.x || 0, targetPos.y || 0, targetPos.z || 0);
   else sunAnchor.set(0, 0, 0);
@@ -65,6 +104,9 @@ export function updateSunPosition(targetPos) {
   if (key !== lastShadowKey) {
     lastShadowKey = key;
     invalidateShadows();
+  } else if (_tierNow === 'high' && renderer && renderer.shadowMap.enabled && (++_shadowFrame % 3) === 0) {
+    // HIGH: refresh at ~1/3 frame rate so moving cars, pedestrians and trees cast live shadows
+    renderer.shadowMap.needsUpdate = true;
   }
 }
 
@@ -1444,6 +1486,10 @@ export function applyGraphicsTier(tier) {
     renderer.setPixelRatio(effectivePixelRatio(tier));
     resizeRenderer();
   }
+
+  _tierNow = tier;
+  applySmoothShading(scene, tier, true);
+  for (const cb of _tierListeners) { try { cb(tier); } catch (_) { /* ignore */ } }
 }
 
 export const AT = { sun: sunLight.intensity, hemi: hemiLight.intensity, bg: new THREE.Color(0x1a3680), on: false };

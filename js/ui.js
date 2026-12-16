@@ -6,8 +6,9 @@ import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes
 import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
 import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
 import { sfx } from './audio.js';
-import { LEFT_ITEMS, RIGHT_WEAPONS, dropLeftSlot, useLeftHandItem } from './items.js';
+import { LEFT_ITEMS, RIGHT_WEAPONS, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
 import { GEAR_CAPS_MPH, GEAR_LABELS, exitCurrentCar, vehicles } from './vehicles.js';
+import { torqueShape } from './vehicleDynamics.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
 import { syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding } from './player.js';
 
@@ -434,7 +435,7 @@ export function updateHUD(force) {
       setAttr(getEl('veh-rpm-needle'), 'transform', `rotate(${rpmDeg.toFixed(1)} 60 60)`);
       setAttr(getEl('veh-mph-needle'), 'transform', `rotate(${mphDeg.toFixed(1)} 60 60)`);
       const normRpm = v.rpm / 8000;
-      const torqueEff = v.gearIndex === 1 ? 0 : Math.max(0.28, 1 - Math.pow((normRpm - 0.62) / 0.65, 2));
+      const torqueEff = v.gearIndex === 1 ? 0 : torqueShape(v.rpm);
       setWidth(getEl('veh-torque-bar'), `${Math.round(torqueEff * 100)}%`);
       const shiftLight = getEl('veh-shift-light');
       if (v.rpm >= 7150 && v.gearIndex >= 2 && v.gearIndex < 7) {
@@ -464,100 +465,68 @@ function getOwnedWeaponsList() {
   return RIGHT_WEAPONS.fists ? [RIGHT_WEAPONS.fists] : Object.values(RIGHT_WEAPONS).slice(0, 1);
 }
 
-function getWeaponWheelBadge(w) {
-  if (w.id === 'ak47') {
-    const mag = Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30;
-    const res = Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270;
-    return `${mag}/${res}`;
-  }
-  if (w.id === 'hotdog_shooter') {
-    return `${gameState.hotdogAmmo}/${MAX_HOTDOG_AMMO}`;
-  }
-  return `DMG ${w.damage}`;
+let weaponPreviewRenderer = null;
+let weaponPreviewScene = null;
+let weaponPreviewCamera = null;
+let weaponPreviewCanvas = null;
+let weaponPreviewMesh = null;
+let weaponPreviewId = null;
+function ensureWeaponPreview() {
+  if (weaponPreviewRenderer) return;
+  weaponPreviewCanvas = document.createElement('canvas');
+  weaponPreviewCanvas.className = 'weapon-3d-preview';
+  weaponPreviewCanvas.width = 480;
+  weaponPreviewCanvas.height = 160;
+  weaponPreviewCanvas.style.cssText = 'display:block;width:100%;height:100%;min-height:110px;pointer-events:none';
+  weaponPreviewRenderer = new THREE.WebGLRenderer({ canvas: weaponPreviewCanvas, alpha: true, antialias: true });
+  weaponPreviewRenderer.setPixelRatio(1);
+  weaponPreviewRenderer.setSize(480, 160, false);
+  weaponPreviewRenderer.setClearColor(0x000000, 0);
+  weaponPreviewRenderer.outputColorSpace = THREE.SRGBColorSpace;
+  weaponPreviewScene = new THREE.Scene();
+  weaponPreviewScene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 2.1));
+  const key = new THREE.DirectionalLight(0xffffff, 3.2);
+  key.position.set(2.5, 3.5, 4);
+  weaponPreviewScene.add(key);
+  const rim = new THREE.DirectionalLight(0xfbbf24, 1.8);
+  rim.position.set(-3, 1, -2);
+  weaponPreviewScene.add(rim);
+  weaponPreviewCamera = new THREE.PerspectiveCamera(28, 3, 0.1, 30);
+  weaponPreviewCamera.position.set(0.1, 0.12, 4.4);
+  weaponPreviewCamera.lookAt(0, 0, 0);
 }
 
-function updateWeaponWheelStats(w) {
+function renderWeaponPreview(weapon, container, nameElement = null) {
+  if (!container) return;
+  ensureWeaponPreview();
+  if (weaponPreviewCanvas.parentElement !== container) container.appendChild(weaponPreviewCanvas);
+  if (nameElement) nameElement.textContent = weapon?.name || '';
+  const id = weapon?.id || '';
+  if (id !== weaponPreviewId) {
+    if (weaponPreviewMesh) weaponPreviewScene.remove(weaponPreviewMesh);
+    weaponPreviewMesh = weapon ? buildRightWeaponMesh(id) : null;
+    weaponPreviewId = id;
+    if (weaponPreviewMesh) {
+      const bounds = new THREE.Box3().setFromObject(weaponPreviewMesh);
+      if (!bounds.isEmpty()) {
+        const center = bounds.getCenter(new THREE.Vector3());
+        const size = bounds.getSize(new THREE.Vector3());
+        weaponPreviewMesh.position.sub(center);
+        weaponPreviewMesh.scale.multiplyScalar(2.2 / Math.max(size.x, size.y, size.z, 0.1));
+      }
+      weaponPreviewMesh.rotation.y += 0.62;
+      weaponPreviewMesh.rotation.x += 0.12;
+      weaponPreviewScene.add(weaponPreviewMesh);
+    }
+  }
+  weaponPreviewRenderer.render(weaponPreviewScene, weaponPreviewCamera);
+}
+
+function updateWeaponWheelPreview(w) {
   const statsEl = getEl('weapon-wheel-stats');
   if (!statsEl || !w) return;
-
-  statsEl.style.cssText = `
-    margin-top: 10px;
-    width: 100%;
-    height: 118px;
-    box-sizing: border-box;
-    overflow: hidden;
-    padding: 12px 14px;
-    background: rgba(15, 23, 42, 0.36);
-    backdrop-filter: blur(14px) saturate(140%);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    border-radius: 0;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-  `;
-
-  const dmgPct = Math.min(100, Math.round((w.damage / 75) * 100));
-  const ratePct = Math.min(100, Math.round((0.1 / Math.max(0.095, w.cooldown)) * 100));
-  const rangePct = Math.min(100, Math.round((w.range || 50) / 100 * 100));
-
-  let ammoInfo = '';
-  if (w.id === 'hotdog_shooter') {
-    ammoInfo = `<div style="display:flex;align-items:center;gap:8px;height:16px;font-size:11px;color:#fcd34d;">
-      <span class="font-tactical">AMMO</span>
-      <span class="font-display">${gameState.hotdogAmmo}/${MAX_HOTDOG_AMMO}</span>
-      <div style="flex:1;height:4px;background:rgba(255,255,255,0.12);overflow:hidden;">
-        <div style="height:100%;background:linear-gradient(90deg,#f43f5e,#fbbf24,#fde047);width:${(gameState.hotdogAmmo / MAX_HOTDOG_AMMO) * 100}%"></div>
-      </div>
-    </div>`;
-  } else if (w.id === 'ak47') {
-    const mag = Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30;
-    const res = Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270;
-    ammoInfo = `<div style="display:flex;align-items:center;gap:8px;height:16px;font-size:11px;color:#7dd3fc;">
-      <span class="font-tactical">7.62MM</span>
-      <span class="font-display">${mag}/${res}</span>
-    </div>`;
-  } else {
-    const tagText = w.cleave
-      ? 'CLEAVE'
-      : w.pellets
-        ? `${w.pellets}x PELLETS`
-        : 'MELEE';
-    const tagColor = w.cleave ? '#34d399' : w.pellets ? '#fb7185' : '#94a3b8';
-    ammoInfo = `<div style="display:flex;align-items:center;height:16px;font-size:10px;color:${tagColor};letter-spacing:0.08em;" class="font-tactical uppercase">${tagText}</div>`;
-  }
-
-  statsEl.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;height:16px;">
-      <span class="font-tactical text-[11px] uppercase tracking-wider text-amber-400 truncate">${w.name}</span>
-      <span class="font-tactical text-[9px] uppercase tracking-widest text-slate-400 flex-shrink-0">[Q]</span>
-    </div>
-    ${ammoInfo}
-    <div class="grid grid-cols-3 gap-3 text-center">
-      <div>
-        <div class="text-[9px] font-tactical uppercase text-slate-300/80">DAMAGE</div>
-        <div class="font-display text-base text-white leading-tight">${w.damage}</div>
-        <div class="h-1 bg-white/10 mt-1 overflow-hidden">
-          <div class="h-full bg-emerald-400" style="width: ${dmgPct}%"></div>
-        </div>
-      </div>
-      <div>
-        <div class="text-[9px] font-tactical uppercase text-slate-300/80">FIRE RATE</div>
-        <div class="font-display text-base text-white leading-tight">${(1000 / w.cooldown).toFixed(0)} RPM</div>
-        <div class="h-1 bg-white/10 mt-1 overflow-hidden">
-          <div class="h-full bg-cyan-400" style="width: ${ratePct}%"></div>
-        </div>
-      </div>
-      <div>
-        <div class="text-[9px] font-tactical uppercase text-slate-300/80">RANGE</div>
-        <div class="font-display text-base text-white leading-tight">${w.range || 50}M</div>
-        <div class="h-1 bg-white/10 mt-1 overflow-hidden">
-          <div class="h-full bg-amber-400" style="width: ${rangePct}%"></div>
-        </div>
-      </div>
-    </div>
-  `;
+  statsEl.style.cssText = 'margin-top:10px;width:100%;height:150px;box-sizing:border-box;overflow:hidden;padding:5px 14px;background:rgba(15,23,42,.30);backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 28px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;';
+  renderWeaponPreview(w, statsEl);
 }
 
 function getSlotVisualStyles(position) {
@@ -606,9 +575,6 @@ function createWeaponSlotCard(w, position, targetIndex) {
     return spacer;
   }
 
-  const isMiddle = position === 'middle';
-  const isEquipped = w.id === gameState.activeRightWeapon;
-
   const card = document.createElement('button');
   card.type = 'button';
   card.className = 'weapon-wheel-item flex items-center gap-3.5 px-3.5 text-left cursor-pointer';
@@ -622,19 +588,9 @@ function createWeaponSlotCard(w, position, targetIndex) {
   `;
   applySlotVisualStyles(card, position);
 
-  const badge = getWeaponWheelBadge(w);
   card.innerHTML = `
-    <div style="width:36px;height:36px;flex-shrink:0;display:flex;align-items:center;justify-content:center;" class="${isMiddle ? 'text-amber-400' : 'text-slate-200'}">${w.svg}</div>
     <div style="flex:1;min-width:0;overflow:hidden;display:flex;align-items:center;">
-      <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="font-display text-sm uppercase text-white tracking-wide">${w.name}</div>
-    </div>
-    <div style="width:82px;flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;">
-      <span style="display:inline-block;max-width:82px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="text-[11px] font-tactical font-bold uppercase px-2 py-0.5 ${
-        isMiddle
-          ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
-          : 'bg-white/10 text-cyan-200 border border-white/10'
-      }">${badge}</span>
-      <div style="height:12px;line-height:12px;" class="text-[8px] font-tactical text-emerald-400 mt-0.5">${isEquipped && isMiddle ? 'EQUIPPED' : '&nbsp;'}</div>
+      <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="font-display text-base uppercase text-white tracking-wide">${w.name}</div>
     </div>
   `;
 
@@ -772,7 +728,7 @@ function renderWeaponWheelSlots(dir = 0, prevIndex = null) {
 
   const selectedWeapon = ownedWeapons[weaponWheelSelectedIndex];
   updateWeaponWheelCenter(selectedWeapon);
-  updateWeaponWheelStats(selectedWeapon);
+  updateWeaponWheelPreview(selectedWeapon);
 }
 
 function selectAndEquipWheelIndex(nextIndex, dir = 0) {
@@ -785,7 +741,7 @@ function selectAndEquipWheelIndex(nextIndex, dir = 0) {
   const w = ownedWeapons[weaponWheelSelectedIndex];
   if (w) {
     gameState.activeRightWeapon = w.id;
-    if (w.id !== 'hotdog_shooter') gameState.isAiming = false;
+    if (!w.isRanged) gameState.isAiming = false;
     syncEquippedMeshes();
     updateHUD(true);
   }
@@ -1401,33 +1357,10 @@ export function renderInventoryModal() {
       transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     `;
 
-    const badge = getWeaponWheelBadge(w);
-    const subTag = w.cleave
-      ? 'CLEAVE'
-      : w.pellets
-        ? `${w.pellets}x PELLETS`
-        : w.id === 'hotdog_shooter'
-          ? 'RAPID FIRE'
-          : `${(1000 / w.cooldown).toFixed(0)} RPM`;
-
-    row.innerHTML = `
-      <div style="width:38px;height:38px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:${isEq ? 'rgba(245,158,11,0.16)' : 'rgba(255,255,255,0.05)'};border:1px solid ${isEq ? 'rgba(251,191,36,0.35)' : 'rgba(255,255,255,0.1)'};" class="${isEq ? 'text-amber-400' : 'text-slate-200'}">${w.svg}</div>
-      <div style="flex:1;min-width:0;overflow:hidden;display:flex;align-items:center;gap:8px;">
-        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="font-display text-sm uppercase text-white leading-tight">${w.name}</span>
-        <span class="text-[8px] font-tactical uppercase px-1.5 py-0.5 bg-white/8 text-slate-300 border border-white/10 flex-shrink-0">${subTag}</span>
-      </div>
-      <div style="width:94px;flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;">
-        <span style="display:inline-block;max-width:94px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="text-[11px] font-tactical font-bold uppercase px-2 py-0.5 ${
-          isEq
-            ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
-            : 'bg-white/10 text-cyan-200 border border-white/10'
-        }">${badge}</span>
-        <div style="height:12px;line-height:12px;" class="text-[9px] font-tactical uppercase mt-1 ${isEq ? 'text-emerald-400 font-bold' : 'text-slate-400'}">${isEq ? 'EQUIPPED' : 'EQUIP'}</div>
-      </div>
-    `;
+    row.innerHTML = `<span class="font-display text-base uppercase text-white leading-tight">${w.name}</span>`;
     row.onclick = () => {
       gameState.activeRightWeapon = wId;
-      if (wId !== 'hotdog_shooter') gameState.isAiming = false;
+      if (!w.isRanged) gameState.isAiming = false;
       sfx.uiClick();
       syncEquippedMeshes();
       updateHUD(true);
@@ -1435,6 +1368,8 @@ export function renderInventoryModal() {
     };
     rList.appendChild(row);
   }
+  const activeWeapon = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
+  renderWeaponPreview(activeWeapon, getEl('inv-right-preview'), getEl('inv-right-preview-name'));
 }
 
 function getItemEffectText(item) {
@@ -1552,6 +1487,7 @@ export function exportSaveFile() {
       hotdogAmmo: gameState.hotdogAmmo,
       ak47Ammo: Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30,
       ak47Reserve: Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270,
+      weaponAmmo: gameState.weaponAmmo,
       rightWeapons: gameState.rightWeapons,
       activeRightWeapon: gameState.activeRightWeapon,
       leftHotbar: gameState.leftHotbar,
@@ -1619,6 +1555,16 @@ export function importSaveFromFile(file) {
       }
       if (Number.isFinite(Number(st.ak47Reserve))) {
         gameState.ak47Reserve = Math.max(0, Math.floor(Number(st.ak47Reserve)));
+      }
+      gameState.weaponAmmo = {};
+      for (const [id, weapon] of Object.entries(RIGHT_WEAPONS)) {
+        if (!weapon.magazineSize || !weapon.reserveSize) continue;
+        const savedAmmo = st.weaponAmmo?.[id];
+        if (!savedAmmo || typeof savedAmmo !== 'object') continue;
+        gameState.weaponAmmo[id] = {
+          magazine: Math.max(0, Math.min(weapon.magazineSize, Math.floor(Number(savedAmmo.magazine) || 0))),
+          reserve: Math.max(0, Math.floor(Number(savedAmmo.reserve) || 0))
+        };
       }
       const validRightWeapons = Array.isArray(st.rightWeapons)
         ? st.rightWeapons.filter((id) => Boolean(RIGHT_WEAPONS[id]))

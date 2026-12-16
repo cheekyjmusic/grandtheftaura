@@ -103,10 +103,65 @@ export function buildGasStation(opts = {}) {
   makeBox(g, martW, 0.3, martD, mx, 0.15, mz, concreteMat(), { recv: true, ry: yaw });
   S(mx - martW/2, mx + martW/2, 0, 0.3, mz - martD/2, mz + martD/2, 'mart_foundation', true);
 
-  // Walls
   const wallMat = makeMat(martColor, { texType: 'stucco', repeatX: 4, repeatY: 2, roughness: 0.95 });
-  makeBox(g, martW, martH, martD, mx, martH/2, mz, wallMat, { cast: true, recv: true, ry: yaw, name: 'Mart walls' });
-  S(mx - martW/2, mx + martW/2, 0.3, martH, mz - martD/2, mz + martD/2, 'mart_walls', false);
+  const winMat = glassMat();
+  const doorW = 2.0, doorH = 2.4;
+  const addMartFacade = (face, openings = []) => {
+    const alongX = face === 'front' || face === 'back';
+    const length = alongX ? martW : martD;
+    const edge = face === 'front' ? martD / 2 : face === 'back' ? -martD / 2 : face === 'right' ? martW / 2 : -martW / 2;
+    const wallDepth = 0.28;
+    const cuts = openings.map((v) => ({ ...v, kind: v.kind || 'window' }));
+    const xs = [-length / 2, length / 2], ys = [0, martH];
+    for (const o of cuts) {
+      xs.push(Math.max(-length / 2, o.x - o.w / 2), Math.min(length / 2, o.x + o.w / 2));
+      ys.push(Math.max(0, o.y - o.h / 2), Math.min(martH, o.y + o.h / 2));
+    }
+    xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+    const unique = (values) => values.filter((v, i) => i === 0 || Math.abs(v - values[i - 1]) > 0.001);
+    const xCuts = unique(xs), yCuts = unique(ys), depthSign = face === 'front' || face === 'right' ? 1 : -1;
+    for (let xi = 0; xi < xCuts.length - 1; xi++) for (let yi = 0; yi < yCuts.length - 1; yi++) {
+      const x0 = xCuts[xi], x1 = xCuts[xi + 1], y0 = yCuts[yi], y1 = yCuts[yi + 1];
+      const lx = (x0 + x1) / 2, ly = (y0 + y1) / 2;
+      if (cuts.some((o) => Math.abs(lx - o.x) < o.w / 2 - 0.001 && Math.abs(ly - o.y) < o.h / 2 - 0.001)) continue;
+      const lz = alongX ? edge : lx, localX = alongX ? lx : edge;
+      const [wx, wz] = rot(martX + localX, martZ + lz);
+      const bw = alongX ? x1 - x0 : wallDepth, bd = alongX ? wallDepth : x1 - x0;
+      makeBox(g, bw, y1 - y0, bd, wx, ly, wz, wallMat, { cast: true, recv: true, ry: yaw });
+      const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+      const hx = c * bw / 2 + s * bd / 2, hz = s * bw / 2 + c * bd / 2;
+      S(wx - hx, wx + hx, y0, y1, wz - hz, wz + hz, 'mart_wall', false);
+    }
+    for (const opening of cuts) {
+      const faceOffset = edge + depthSign * (wallDepth / 2 + 0.04);
+      const localX = alongX ? opening.x : faceOffset, localZ = alongX ? faceOffset : opening.x;
+      const [wx, wz] = rot(martX + localX, martZ + localZ);
+      if (opening.kind === 'window') {
+        makeBox(g, alongX ? opening.w - 0.08 : 0.05, opening.h - 0.08, alongX ? 0.05 : opening.w - 0.08,
+          wx, opening.y, wz, winMat, { cast: false, recv: false, ry: yaw });
+        const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+        const bw = alongX ? opening.w : 0.05, bd = alongX ? 0.05 : opening.w;
+        const hx = c * bw / 2 + s * bd / 2, hz = s * bw / 2 + c * bd / 2;
+        S(wx - hx, wx + hx, opening.y - opening.h / 2, opening.y + opening.h / 2, wz - hz, wz + hz, 'mart_window', false);
+      } else {
+        const trimMat = steelMat();
+        for (const side of [-1, 1]) {
+          const ox = alongX ? opening.x + side * (opening.w / 2 + 0.07) : faceOffset;
+          const oz = alongX ? faceOffset : opening.x + side * (opening.w / 2 + 0.07);
+          const [fx, fz] = rot(martX + ox, martZ + oz);
+          makeBox(g, alongX ? 0.14 : 0.16, opening.h, alongX ? 0.16 : 0.14, fx, opening.h / 2, fz, trimMat, { ry: yaw });
+        }
+      }
+    }
+  };
+  addMartFacade('front', [
+    { kind: 'window', x: -martW / 2 + 1.5, y: 2.6, w: 2.2, h: 1.6 },
+    { kind: 'window', x: martW / 2 - 3.7, y: 2.6, w: 2.2, h: 1.6 },
+    { kind: 'door', x: 0, y: doorH / 2, w: doorW, h: doorH }
+  ]);
+  addMartFacade('back', [{ kind: 'window', x: 0, y: 2.6, w: 3.2, h: 1.4 }]);
+  addMartFacade('left', [{ kind: 'window', x: -1.5, y: 1.9, w: 2.0, h: 1.4 }]);
+  addMartFacade('right', [{ kind: 'window', x: -1.5, y: 1.9, w: 2.0, h: 1.4 }]);
 
   // Roof
   const roofMat = makeMat(roofColor, { texType: 'metalroof', repeatX: 6, repeatY: 3, roughness: 0.7 });
@@ -119,28 +174,34 @@ export function buildGasStation(opts = {}) {
   makeBox(g, 0.25, 0.6, martD + 0.1, mx + martW/2 + 0.425, martH + 0.55, mz, roofMat, { cast: true, ry: yaw });
   makeBox(g, 0.25, 0.6, martD + 0.1, mx - martW/2 - 0.425, martH + 0.55, mz, roofMat, { cast: true, ry: yaw });
 
-  // Windows (front facing pumps)
-  const winMat = glassMat();
-  const winW = 2.2, winH = 1.6, winY = 1.8;
-  const corners = [
-    { x: -martW/2 + 1.5, z: martD/2 + 0.06 }, // left window
-    { x: martW/2 - 3.7, z: martD/2 + 0.06 },  // right window (leaves room for door)
-  ];
-  for (const c of corners) {
-    const [wx, wz] = rot(martX + c.x, martZ + c.z);
-    makeBox(g, winW, winH, 0.12, wx, winY + winH/2, wz, winMat, { cast: false, recv: false, ry: yaw });
+  // Shop fittings, chilled drinks, groceries, and a staffed checkout.
+  const shelfMat = makeMat(0x64748b, { metalness: 0.4, roughness: 0.6 });
+  const shelfGoods = [0xef4444, 0xfacc15, 0x22c55e, 0x3b82f6];
+  makeBox(g, martW - 0.8, 0.08, martD - 0.8, mx, 0.34, mz, concreteMat(), { recv: true, ry: yaw });
+  for (let i = 0; i < 3; i++) {
+    const lx = -3 + i * 3;
+    const [sx, sz] = rot(martX + lx, martZ - 0.25);
+    makeBox(g, 0.9, 1.55, 5.2, sx, 1.12, sz, shelfMat, { cast: true, ry: yaw });
+    for (let level = 0; level < 3; level++) {
+      const [gx, gz] = rot(martX + lx, martZ - 2.0 + level * 1.65);
+      makeBox(g, 0.72, 0.22, 0.72, gx, 0.68 + level * 0.38, gz, makeMat(shelfGoods[(i + level) % shelfGoods.length]), { ry: yaw });
+    }
+    S(sx - 0.45, sx + 0.45, 0.3, 1.95, sz - 2.6, sz + 2.6, 'mart_shelf', true);
   }
-
-  // Door (center front)
-  const doorW = 2.0, doorH = 2.4;
-  const [dx, dz] = rot(martX, martZ + martD/2 + 0.06);
-  makeBox(g, doorW, doorH, 0.12, dx, doorH/2, dz, makeMat(0x3d2b1f, { texType: 'wood', roughness: 0.8 }), { cast: true, ry: yaw, name: 'Mart door' });
-
-  // Side window
-  const [sx1, sz1] = rot(martX + martW/2 + 0.06, martZ - 1.5);
-  makeBox(g, 0.12, 1.4, 2.0, sx1, 1.9, sz1, winMat, { ry: yaw });
-  const [sx2, sz2] = rot(martX - martW/2 - 0.06, martZ - 1.5);
-  makeBox(g, 0.12, 1.4, 2.0, sx2, 1.9, sz2, winMat, { ry: yaw });
+  const [fridgeX, fridgeZ] = rot(martX, martZ - martD / 2 + 0.85);
+  makeBox(g, 7.2, 2.4, 1.2, fridgeX, 1.55, fridgeZ, steelMat(), { cast: true, ry: yaw });
+  for (let i = 0; i < 4; i++) {
+    const [gx, gz] = rot(martX - 2.7 + i * 1.8, martZ - martD / 2 + 0.21);
+    makeBox(g, 1.65, 1.8, 0.05, gx, 1.55, gz, winMat, { ry: yaw });
+  }
+  const [checkoutX, checkoutZ] = rot(martX + 4.25, martZ + 0.5);
+  makeBox(g, 2.5, 1.05, 0.9, checkoutX, 0.85, checkoutZ, makeMat(0x78350f, { texType: 'wood' }), { cast: true, ry: yaw, name: 'Mart checkout counter' });
+  makeBox(g, 0.45, 0.14, 0.32, checkoutX, 1.45, checkoutZ, makeMat(0x0f172a, { emissive: 0x22d3ee, emissiveIntensity: 0.5 }), { ry: yaw, name: 'Cash register' });
+  S(checkoutX - 1.25, checkoutX + 1.25, 0.3, 1.4, checkoutZ - 0.45, checkoutZ + 0.45, 'mart_checkout', true);
+  for (let i = 0; i < 4; i++) {
+    const [fx, fz] = rot(martX - 5 + i * 0.7, martZ + 2.6);
+    makeBox(g, 0.55, 0.62, 0.55, fx, 0.75, fz, makeMat(shelfGoods[i]), { ry: yaw });
+  }
 
   // --- Pump Canopy ---
   const canopyX = martW/2 + 2 + canopyW/2;

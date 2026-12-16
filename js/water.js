@@ -517,6 +517,16 @@ function createOceanWaterMaterial({
         vec2 n1 = det1.ba * 2.0 - 1.0;
         vec2 n2 = det2.ba * 2.0 - 1.0;
         vec2 capGrad = (n1 * 0.24 + n2 * 0.19 * step(0.5, uQuality)) * capStrength;
+        if (uQuality > 1.5) {
+          // REALISM UPDATE: three travelling capillary-wave trains break up texture tiling and add fine
+          // moving glints. Analytic gradients, faded with distance so nothing shimmers at the horizon.
+          vec2 rp = vWorldPosW.xz;
+          vec2 rip = vec2(0.0);
+          rip += vec2(2.9, 1.7) * cos(dot(rp, vec2(2.9, 1.7)) + uTime * 1.9) * 0.0062;
+          rip += vec2(-2.1, 3.6) * cos(dot(rp, vec2(-2.1, 3.6)) - uTime * 2.4 + 1.3) * 0.0050;
+          rip += vec2(4.8, -1.2) * cos(dot(rp, vec2(4.8, -1.2)) + uTime * 3.1 + 2.1) * 0.0034;
+          capGrad += rip * smoothstep(170.0, 8.0, viewDistN) * (0.35 + 0.65 * vShoreAtten);
+        }
 
         if (uPlayerWake.z > 0.01) {
           vec2 toP = vWorldPosW.xz - uPlayerWake.xy;
@@ -561,12 +571,17 @@ function createOceanWaterMaterial({
           float horizonBand = pow(1.0 - reflUp, 6.0);
           vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(max(reflUp, 0.0), 0.48));
           skyRefl += activeLightCol * horizonBand * 0.18 * dayAmount;
+          skyRefl = mix(skyRefl, skyRefl * vec3(0.64, 0.76, 1.0), smoothstep(0.5, 1.0, reflUp) * step(1.5, uQuality));
 
           // Dual-lobe micro-facet sun/moon glitter sparkle
           float RdotL = max(dot(R_w, activeLightDir), 0.0);
-          float specSparkle = pow(max(RdotL, 0.0), mix(180.0, 420.0, step(1.5, uQuality))) * mix(1.3, 2.4, step(1.5, uQuality));
+          // exponent relaxes with distance: sparkle widens into a glittering path instead of aliasing
+          float sparkExp = mix(mix(180.0, 420.0, step(1.5, uQuality)), 55.0, smoothstep(50.0, 420.0, viewDistO));
+          float specSparkle = pow(max(RdotL, 0.0), sparkExp) * mix(1.3, 2.4, step(1.5, uQuality));
           float specSheen = pow(max(RdotL, 0.0), 28.0) * 0.22;
           vec3 sunGlint = activeLightCol * (specSparkle + specSheen);
+          // broad low-angle sun path + soft halo (HIGH)
+          sunGlint += activeLightCol * (pow(RdotL, 7.0) * 0.050 * (1.0 - NdotV) + pow(RdotL, 2.4) * 0.010) * dayAmount * step(1.5, uQuality);
 
           // Wave-crest subsurface scattering (emerald-turquoise backlit glow)
           float sssTerm = pow(max(clamp(dot(V_w, -activeLightDir + wNorm * 0.62), 0.0, 1.0), 0.0), 3.4);

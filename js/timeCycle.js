@@ -43,11 +43,14 @@ export const dayNightBase = {
 const cycle = {
   initialized: false,
   hours: 15.5,                   // Current time in 0..24 hours
-  timeScale: 24 / 960,           // 1 full 24h cycle = 16 real minutes (960s)
+  defaultTimeScale: 24 / 960,    // 1 full 24h cycle = 16 real minutes (960s)
+  timeScale: 24 / 960,
   paused: false,
   lastShadowSunDir: new THREE.Vector3(),
   starPoints: null,
   lastLampNight: -1,
+  lastMinuteKey: -1,
+  cachedFormatted: '15:30',
   starMat: null,
   moonDisc: null,
   moonHalo: null
@@ -126,11 +129,37 @@ function sampleAtmosphere(elev) {
   dayNightBase.rimIntensity = THREE.MathUtils.lerp(k0.rim, k1.rim, t);
 }
 
-export function initTimeCycle({ startHour = 15.5, dayDurationSeconds = 960 } = {}) {
-  if (cycle.initialized) return;
+export function initTimeCycle(options = {}) {
+  const hasStartHour = options && Object.prototype.hasOwnProperty.call(options, 'startHour') && Number.isFinite(Number(options.startHour));
+  const hasDuration = options && Object.prototype.hasOwnProperty.call(options, 'dayDurationSeconds') && Number.isFinite(Number(options.dayDurationSeconds));
+  const startHour = hasStartHour ? Number(options.startHour) : 15.5;
+  const dayDurationSeconds = hasDuration ? Number(options.dayDurationSeconds) : 960;
+
+  if (cycle.initialized) {
+    if (hasStartHour || options?.reset) {
+      cycle.hours = ((startHour % 24) + 24) % 24;
+    }
+    if (hasDuration && dayDurationSeconds > 0) {
+      cycle.defaultTimeScale = 24 / dayDurationSeconds;
+      cycle.timeScale = cycle.defaultTimeScale;
+    } else if (cycle.timeScale <= 0) {
+      cycle.timeScale = cycle.defaultTimeScale;
+    }
+    cycle.paused = false;
+    cycle.lastShadowSunDir.set(0, 0, 0);
+    cycle.lastLampNight = -1;
+    if (cycle.starPoints && skyGroup && cycle.starPoints.parent !== skyGroup) skyGroup.add(cycle.starPoints);
+    if (cycle.moonDisc && skyGroup && cycle.moonDisc.parent !== skyGroup) skyGroup.add(cycle.moonDisc);
+    if (cycle.moonHalo && skyGroup && cycle.moonHalo.parent !== skyGroup) skyGroup.add(cycle.moonHalo);
+    updateTimeCycle(0, 0);
+    return;
+  }
+
   cycle.initialized = true;
   cycle.hours = ((startHour % 24) + 24) % 24;
-  cycle.timeScale = dayDurationSeconds > 0 ? (24 / dayDurationSeconds) : 0;
+  cycle.defaultTimeScale = dayDurationSeconds > 0 ? (24 / dayDurationSeconds) : (24 / 960);
+  cycle.timeScale = dayDurationSeconds > 0 ? cycle.defaultTimeScale : 0;
+  cycle.paused = false;
 
   // 1. Procedural twinkling starfield inside skyGroup (radius 372 < skyDome 380)
   const isLow = gameState.settings?.graphics === 'low';
@@ -177,7 +206,7 @@ export function initTimeCycle({ startHour = 15.5, dayDurationSeconds = 960 } = {
         vElev = normalize(position).y;
         vTwinkle = 0.65 + 0.35 * sin(uTime * 2.4 + aPhase);
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = aSize * (uStarAlpha > 0.01 ? 1.0 : 0.0);
+        gl_PointSize = aSize;
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -241,38 +270,59 @@ export function initTimeCycle({ startHour = 15.5, dayDurationSeconds = 960 } = {
   updateTimeCycle(0, 0);
 }
 
+const TIME_PRESETS = {
+  dawn: 5.8,
+  morning: 8.5,
+  noon: 12.0,
+  afternoon: 15.5,
+  sunset: 18.2,
+  dusk: 19.1,
+  night: 22.5,
+  midnight: 0.0
+};
+
 export function setTimeOfDay(hours) {
   cycle.hours = ((Number(hours) || 0) % 24 + 24) % 24;
   cycle.lastShadowSunDir.set(0, 0, 0); // Force immediate shadow update
+  cycle.lastLampNight = -1;
   updateTimeCycle(0, 0);
 }
 
 export function setTimePreset(preset) {
-  const presets = {
-    dawn: 5.8,
-    morning: 8.5,
-    noon: 12.0,
-    afternoon: 15.5,
-    sunset: 18.2,
-    dusk: 19.1,
-    night: 22.5,
-    midnight: 0.0
-  };
-  if (preset in presets) setTimeOfDay(presets[preset]);
+  const key = String(preset || '').trim().toLowerCase();
+  if (key in TIME_PRESETS) setTimeOfDay(TIME_PRESETS[key]);
 }
 
-export function setTimeScale(hoursPerSecond, { paused = false } = {}) {
-  cycle.timeScale = Math.max(0, Number(hoursPerSecond) || 0);
-  cycle.paused = Boolean(paused);
+export function setTimeScale(hoursPerSecond, options = {}) {
+  const hasPaused = options && Object.prototype.hasOwnProperty.call(options, 'paused');
+  const nextPaused = hasPaused ? Boolean(options.paused) : cycle.paused;
+
+  if (hoursPerSecond === undefined || hoursPerSecond === null) {
+    if (!nextPaused && cycle.timeScale <= 0) {
+      cycle.timeScale = cycle.defaultTimeScale;
+    }
+  } else {
+    const parsed = Number(hoursPerSecond);
+    if (Number.isFinite(parsed)) {
+      cycle.timeScale = Math.max(0, parsed);
+    }
+  }
+
+  cycle.paused = hasPaused ? nextPaused : (cycle.timeScale <= 0);
 }
 
 export function getTimeState() {
-  const h = Math.floor(cycle.hours);
-  const m = Math.floor((cycle.hours - h) * 60);
-  const formatted = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  const safeHours = Number.isFinite(cycle.hours) ? (((cycle.hours % 24) + 24) % 24) : 15.5;
+  const h = Math.floor(safeHours);
+  const m = Math.floor((safeHours - h) * 60);
+  const minuteKey = h * 60 + m;
+  if (minuteKey !== cycle.lastMinuteKey) {
+    cycle.lastMinuteKey = minuteKey;
+    cycle.cachedFormatted = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
   return {
-    hours: cycle.hours,
-    formatted,
+    hours: safeHours,
+    formatted: cycle.cachedFormatted,
     isNight: timeUniforms.uNightFactor.value > 0.5,
     dayFactor: timeUniforms.uDayFactor.value,
     sunElevation: timeUniforms.uSunElev.value,
@@ -283,8 +333,9 @@ export function getTimeState() {
 export function updateTimeCycle(dt, elapsed = 0) {
   if (!cycle.initialized) initTimeCycle();
 
-  if (!cycle.paused && dt > 0) {
-    cycle.hours = (cycle.hours + dt * cycle.timeScale) % 24;
+  if (!Number.isFinite(cycle.hours)) cycle.hours = 15.5;
+  if (!cycle.paused && Number.isFinite(dt) && dt > 0 && Number.isFinite(cycle.timeScale) && cycle.timeScale > 0) {
+    cycle.hours = (((cycle.hours + dt * cycle.timeScale) % 24) + 24) % 24;
   }
 
   timeUniforms.uTimeOfDay.value = cycle.hours;
@@ -338,34 +389,49 @@ export function updateTimeCycle(dt, elapsed = 0) {
   }
 
   if (sunDisc) {
-    sunDisc.visible = sunElev > -0.12;
-    sunDisc.position.copy(_sunDir).multiplyScalar(355);
-    sunDisc.lookAt(0, 0, 0);
-    if (sunDisc.material?.color) {
-      sunDisc.material.color.setHex(0xfffae6).lerp(_sunsetDiscCol, sunsetFactor * 0.75);
+    const sunVisible = sunElev > -0.12;
+    sunDisc.visible = sunVisible;
+    if (sunVisible) {
+      sunDisc.position.copy(_sunDir).multiplyScalar(355);
+      sunDisc.lookAt(0, 0, 0);
+      if (sunDisc.material?.color) {
+        sunDisc.material.color.setHex(0xfffae6).lerp(_sunsetDiscCol, sunsetFactor * 0.75);
+      }
     }
   }
 
   if (cycle.moonDisc && cycle.moonHalo) {
-    const moonVis = THREE.MathUtils.smoothstep(_moonDir.y, -0.05, 0.16) * (1.0 - weatherUniforms.uRainIntensity.value * 0.85);
-    cycle.moonDisc.visible = moonVis > 0.01;
-    cycle.moonHalo.visible = moonVis > 0.01;
-    cycle.moonDisc.position.copy(_moonDir).multiplyScalar(352);
-    cycle.moonDisc.lookAt(0, 0, 0);
-    cycle.moonDisc.material.opacity = moonVis * 0.92;
+    if (skyGroup && cycle.moonDisc.parent !== skyGroup) skyGroup.add(cycle.moonDisc);
+    if (skyGroup && cycle.moonHalo.parent !== skyGroup) skyGroup.add(cycle.moonHalo);
+    const rainInt = weatherUniforms?.uRainIntensity?.value ?? 0;
+    const moonVis = THREE.MathUtils.smoothstep(_moonDir.y, -0.05, 0.16) * (1.0 - rainInt * 0.85);
+    const moonVisible = moonVis > 0.01;
+    cycle.moonDisc.visible = moonVisible;
+    cycle.moonHalo.visible = moonVisible;
+    if (moonVisible) {
+      cycle.moonDisc.position.copy(_moonDir).multiplyScalar(352);
+      cycle.moonDisc.lookAt(0, 0, 0);
+      cycle.moonDisc.material.opacity = moonVis * 0.92;
 
-    cycle.moonHalo.position.copy(_moonDir).multiplyScalar(354);
-    cycle.moonHalo.lookAt(0, 0, 0);
-    cycle.moonHalo.material.opacity = moonVis * 0.24;
+      cycle.moonHalo.position.copy(_moonDir).multiplyScalar(354);
+      cycle.moonHalo.lookAt(0, 0, 0);
+      cycle.moonHalo.material.opacity = moonVis * 0.24;
+    }
   }
 
   // Twinkling stars (dimmed during dusk/dawn and occluded by clouds)
   if (cycle.starMat && cycle.starPoints) {
-    const cloudBlock = 1.0 - THREE.MathUtils.smoothstep(weatherUniforms.uCloudCover.value, 0.45, 0.88);
+    if (skyGroup && cycle.starPoints.parent !== skyGroup) skyGroup.add(cycle.starPoints);
+    const cloudCover = weatherUniforms?.uCloudCover?.value ?? 0;
+    const cloudBlock = 1.0 - THREE.MathUtils.smoothstep(cloudCover, 0.45, 0.88);
     const starAlpha = THREE.MathUtils.smoothstep(sunElev, 0.04, -0.16) * cloudBlock;
-    cycle.starPoints.visible = starAlpha > 0.01;
-    cycle.starMat.uniforms.uTime.value = elapsed;
+    const starVisible = starAlpha > 0.01;
+    cycle.starPoints.visible = starVisible;
     cycle.starMat.uniforms.uStarAlpha.value = starAlpha;
+    if (starVisible) {
+      const safeElapsed = Number.isFinite(elapsed) ? elapsed : 0;
+      cycle.starMat.uniforms.uTime.value = safeElapsed % 628.3185307179586;
+    }
   }
 
   // Sample clear-sky atmospheric baseline colors & intensities

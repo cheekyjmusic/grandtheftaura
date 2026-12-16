@@ -5,6 +5,8 @@ import {
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
 import { camera, worldRoot } from './engine.js';
+import { stepDynamics, getSpec, getDynState, resetDynState, RPM_LIMIT, G_TIRE } from './vehicleDynamics.js';
+import { getWeatherState } from './weather.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
 import { querySolidBoxes } from './worldkit.js';
@@ -747,6 +749,87 @@ export function explodeVehicle(v) {
   }
 }
 
+function segmentAabbFraction(x0, y0, z0, x1, y1, z1, minX, maxX, minY, maxY, minZ, maxZ) {
+  let enter = 0, exit = 1;
+  for (const [start, end, min, max] of [[x0, x1, minX, maxX], [y0, y1, minY, maxY], [z0, z1, minZ, maxZ]]) {
+    const delta = end - start;
+    if (Math.abs(delta) < 1e-8) {
+      if (start < min || start > max) return null;
+      continue;
+    }
+    let a = (min - start) / delta, b = (max - start) / delta;
+    if (a > b) [a, b] = [b, a];
+    enter = Math.max(enter, a);
+    exit = Math.min(exit, b);
+    if (enter > exit) return null;
+  }
+  return enter >= 0 && enter <= 1 ? enter : null;
+}
+
+function segmentPointDistanceSq(x0, y0, z0, x1, y1, z1, px, py, pz) {
+  const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+  const lengthSq = dx * dx + dy * dy + dz * dz;
+  const t = lengthSq > 1e-8 ? Math.max(0, Math.min(1, ((px - x0) * dx + (py - y0) * dy + (pz - z0) * dz) / lengthSq)) : 0;
+  const ox = x0 + dx * t - px, oy = y0 + dy * t - py, oz = z0 + dz * t - pz;
+  return { t, distanceSq: ox * ox + oy * oy + oz * oz };
+}
+
+export function popVehicleTire(v, index, contact = null) {
+  if (!v || v.destroyed || v.isTank || v.isTrailer || !Number.isInteger(index)) return false;
+  if (!v.poppedTires) v.poppedTires = new Set();
+  if (v.poppedTires.has(index)) return false;
+  v.poppedTires.add(index);
+  const tire = v.wheelSpinners?.[index]?.children?.[0];
+  if (tire?.material) {
+    tire.userData._poppedTireMaterial = tire.material;
+    tire.material = tire.material.clone();
+    if (tire.material.color) tire.material.color.setHex(0x57534e);
+    tire.material.roughness = 1;
+  }
+  if (contact) spawnParticles(contact.x, contact.y, contact.z, 0x94a3b8, 8, 4.5);
+  pushFeed('TIRE POPPED — VEHICLE HANDLING DAMAGED', 'border-l-rose-500');
+  return true;
+}
+
+function hitVehicleWithProjectile(x0, y0, z0, x1, y1, z1, damage, maxT = 1) {
+  let closest = null;
+  for (const v of vehicles) {
+    if (!v || v.destroyed || v === vehicles[gameState.activeCarIndex] && gameState.inCar) continue;
+    const root = v.root;
+    if (!root) continue;
+    root.updateMatrixWorld(true);
+    for (let i = 0; i < (v.wheelPivots?.length || 0); i++) {
+      if (v.poppedTires?.has(i)) continue;
+      const p = v.wheelPivots[i].getWorldPosition(new THREE.Vector3());
+      const hit = segmentPointDistanceSq(x0, y0, z0, x1, y1, z1, p.x, p.y, p.z);
+      if (hit.t > maxT || hit.distanceSq > (0.34 * (v.carScale || 1)) ** 2) continue;
+      if (!closest || hit.t < closest.t) closest = { v, t: hit.t, wheel: i, point: p };
+    }
+    const cos = Math.cos(v.yaw), sin = Math.sin(v.yaw);
+    const localX0 = (x0 - v.x) * cos - (z0 - v.z) * sin;
+    const localZ0 = (x0 - v.x) * sin + (z0 - v.z) * cos;
+    const localX1 = (x1 - v.x) * cos - (z1 - v.z) * sin;
+    const localZ1 = (x1 - v.x) * sin + (z1 - v.z) * cos;
+    const t = segmentAabbFraction(localX0, y0, localZ0, localX1, y1, localZ1,
+      -bodyHalfWidth(v) - 0.18, bodyHalfWidth(v) + 0.18,
+      v.y + 0.16, v.y + roofHeight(v),
+      -bodyHalfLength(v) - 0.18, bodyHalfLength(v) + 0.18);
+    if (t !== null && t <= maxT && (!closest || t < closest.t)) closest = { v, t, wheel: -1 };
+  }
+  if (!closest) return false;
+  const x = x0 + (x1 - x0) * closest.t;
+  const y = y0 + (y1 - y0) * closest.t;
+  const z = z0 + (z1 - z0) * closest.t;
+  const contact = new THREE.Vector3(x, y, z);
+  if (hooks.mpIsGuest?.()) return true;
+  if (closest.wheel >= 0) popVehicleTire(closest.v, closest.wheel, contact);
+  damageVehicle(closest.v, closest.wheel >= 0 ? damage * 0.5 : damage,
+    y > closest.v.y + 0.78 ? contact : null, null);
+  return true;
+}
+
+hooks.hitVehicleWithProjectile = hitVehicleWithProjectile;
+
 export function damageVehicle(v, amount, worldContact = null, worldInwardNormal = null) {
   if (!v || v.destroyed || !Number.isFinite(amount) || amount <= 0) return;
 
@@ -778,6 +861,15 @@ export function repairVehicle(v) {
   v.hp = v.maxHp;
   v.onFire = false;
   v.fireTimer = 0;
+  for (const index of v.poppedTires || []) {
+    const tire = v.wheelSpinners?.[index]?.children?.[0];
+    if (tire?.userData?._poppedTireMaterial) {
+      tire.material.dispose();
+      tire.material = tire.userData._poppedTireMaterial;
+      delete tire.userData._poppedTireMaterial;
+    }
+  }
+  v.poppedTires?.clear();
   if (v.fireGroup) v.fireGroup.visible = false;
   if (v.glassBroken && v.windowMaterial && v._glassOrig) {
     const mat = v.windowMaterial;
@@ -1545,7 +1637,7 @@ export function getNearestVehicle(maxDist = 5.2) {
   return best;
 }
 
-export function enterVehicle(idx) {
+export function enterVehicle(idx, requestedSeat = null) {
   const v = vehicles[idx];
   if (!v || v.entryAnim || gameState.inCar) return;
   if (v.destroyed) {
@@ -1558,8 +1650,8 @@ export function enterVehicle(idx) {
     sfx.uiClick();
     return;
   }
-  const seat = firstFreeSeat(v);
-  if (seat < 0) {
+  const seat = Number.isInteger(requestedSeat) ? requestedSeat : firstFreeSeat(v);
+  if (seat < 0 || seat >= seatCapacity(v) || v.occupants.some(occupant => occupant.seat === seat)) {
     pushFeed(`${v.name} IS FULL`, 'border-l-rose-500');
     sfx.uiClick();
     return;
@@ -1570,7 +1662,9 @@ export function enterVehicle(idx) {
   if (takingDriverSeat) {
     if (hooks.mpCarEnter && !hooks.mpCarEnter(idx)) return;
   } else {
-    if (hooks.mpCarEnterSeat && !hooks.mpCarEnterSeat(idx, seat)) {
+    const seatAdmission = hooks.mpCarEnterSeat?.(idx, seat);
+    if (seatAdmission === 'pending') return;
+    if (seatAdmission === false) {
       pushFeed('COULD NOT TAKE A SEAT', 'border-l-rose-500');
       return;
     }
@@ -2319,6 +2413,10 @@ function stepPassengerRiding(v, dt, elapsed) {
   }
 }
 
+let _wetStamp = 0, _wetCache = 0;
+const _dynInp = { throttle: 0, brake: 0, handbrake: 0, steer: 0, gear: 2, capsMph: null, speedScale: 1, engineOn: true, driveEnabled: true, powerMul: 1, brakeMul: 1, steerMul: 1, gripMul: 1, absOn: true };
+const _dynEnv = { grounded: true, mu: 1, fwdSlope: 0, sideSlope: 0, slopeCos: 1, inWater: false, rollRes: 1 };
+
 export function stepVehicleDriving(dt, elapsed) {
   // Ensure physics body exists for the driven vehicle
   if (gameState.inCar) {
@@ -2409,6 +2507,14 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   let onLimiter = false;
+  // REALISM UPDATE: the tyre/engine model in vehicleDynamics.js owns grounded driving. The legacy
+  // arcade model below is kept only for the in-water and upside-down states.
+  const dynMode = !water.active && !roofDown;
+  if (dynMode) {
+    // decompose with the body's true (non-interpolated) heading so slip angles are exact
+    v.yaw = quatToYaw(body.body.rotation());
+  }
+  if (!dynMode) {
   if (gIdx === 1) {
     if (throttleInput) v.rpm = Math.min(7900, v.rpm + 6400 * dt);
     else v.rpm = Math.max(880, v.rpm - 4400 * dt);
@@ -2454,6 +2560,7 @@ export function stepVehicleDriving(dt, elapsed) {
   if (handbrake && !water.active) {
     v.speed *= Math.max(0, 1 - (v.isBus ? 1.6 : v.isSupercar ? 2.1 : 3.2) * dt);
   }
+  } // end legacy (non-dynamics) engine block
 
   // Probe ground under all 4 wheels before applying slope gravity & traction
   const groundInfo = water.active
@@ -2462,8 +2569,10 @@ export function stepVehicleDriving(dt, elapsed) {
   const grounded = groundInfo.grounded;
   const wasGrounded = v._wasGrounded !== false;
 
-  const targetSteer = steerInput * (v.isBus ? 0.40 : v.isSupercar ? 0.54 : v.isMotorcycle ? 0.62 : 0.46) * steerMul;
-  v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * (v.isBus ? 7.5 : v.isMotorcycle ? 14 : 11));
+  if (!dynMode) {
+    const targetSteer = steerInput * (v.isBus ? 0.40 : v.isSupercar ? 0.54 : v.isMotorcycle ? 0.62 : 0.46) * steerMul;
+    v.steerAngle += (targetSteer - v.steerAngle) * Math.min(1, dt * (v.isBus ? 7.5 : v.isMotorcycle ? 14 : 11));
+  }
   const headX = Math.sin(v.yaw);
   const headZ = Math.cos(v.yaw);
   const sideX = Math.cos(v.yaw);
@@ -2494,6 +2603,7 @@ export function stepVehicleDriving(dt, elapsed) {
   let vForward = v.velX * headX + v.velZ * headZ;
   let vLateral = v.velX * sideX + v.velZ * sideZ;
   const engineDelta = v.speed - prevSpeed;
+  let dyn = null;
 
   if (water.active) {
     const drag = WATER_DRAG * (water.awash ? 0.65 : 1.1);
@@ -2506,6 +2616,76 @@ export function stepVehicleDriving(dt, elapsed) {
     vForward *= Math.max(0, 1 - 2.0 * dt);
     vLateral *= Math.max(0, 1 - 2.0 * dt);
     v.speed = vForward;
+  } else if (dynMode) {
+    const spec = getSpec(v, { halfZ: wheelHalfZ(v), halfX: wheelHalfX(v), wheelR: wheelRadius(v) * (v.carScale || 1) });
+    const dd = getDynState(v);
+    if (!dd.init) {
+      dd.init = true;
+      dd.wF = dd.wR = vForward / spec.R;
+      dd.lastSpeedOut = vForward;
+      dd.r = 0;
+    }
+    // ---- wall / world impacts: Rapier resolves contacts, we adopt the post-impact velocity -----
+    const lvA = body.body.linvel();
+    const avA = body.body.angvel();
+    const cmd = v._cmd;
+    if (cmd && body.body.bodyType() === 0) {
+      const dvx = lvA.x - cmd.x, dvz = lvA.z - cmd.z;
+      const dmag = Math.hypot(dvx, dvz);
+      const opposingMotion = (dvx * cmd.x + dvz * cmd.z) < 0;
+      if (dmag > 3.2 && opposingMotion) {
+        v.velX = lvA.x; v.velZ = lvA.z;
+        vForward = v.velX * headX + v.velZ * headZ;
+        vLateral = v.velX * sideX + v.velZ * sideZ;
+        dd.wF = dd.wR = vForward / spec.R;
+        if (Math.abs(avA.y - cmd.r) > 0.4) dd.r = avA.y;
+        const nowMs = performance.now();
+        if (nowMs - (v._wallHitT || 0) > 280) {
+          v._wallHitT = nowMs;
+          const nx = dvx / dmag, nz = dvz / dmag;
+          sfx.hit();
+          spawnParticles(v.x - nx * 1.5, v.y + 0.6, v.z - nz * 1.5, 0xfbbf24, Math.min(16, 4 + Math.floor(dmag * 1.2)), 4.5);
+          damageVehicle(v, Math.max(2, (dmag - 2.4) * 2.4), new THREE.Vector3(v.x - nx * 1.5, v.y + 0.6, v.z - nz * 1.5), new THREE.Vector3(nx, 0, nz));
+          if (dmag > 9 && hooks.applyPlayerDamage) hooks.applyPlayerDamage(Math.min(30, (dmag - 9) * 1.8), 'VEHICLE COLLISION');
+        }
+      }
+    }
+    // ---- surface + weather grip ----------------------------------------------------------------
+    const nowW = performance.now();
+    if (nowW - _wetStamp > 500) { _wetStamp = nowW; try { _wetCache = getWeatherState().wetness || 0; } catch (_) { _wetCache = 0; } }
+    const rawG = surfaceGrip(v.x, v.z);
+    const normG = rawG <= 2.0 ? rawG : rawG / 14;
+    let muSurf = Math.max(0.25, Math.min(1.15, Math.pow(Math.max(0, normG), 1.05)));
+    muSurf *= 1 - (normG >= 0.85 ? 0.22 : 0.10) * _wetCache;
+    const rollRes = 1 + Math.max(0, 1 - normG) * 1.4;
+    _dynInp.throttle = throttleInput;
+    _dynInp.brake = brakeInput;
+    _dynInp.handbrake = handbrake;
+    _dynInp.steer = steerInput;
+    _dynInp.gear = gIdx;
+    _dynInp.capsMph = getGearCaps(v);
+    _dynInp.speedScale = v.isTank ? 0.48 : 1;
+    _dynInp.engineOn = !engineDead && !water.active;
+    _dynInp.driveEnabled = driveEnabled;
+    _dynInp.powerMul = accelMul;
+    _dynInp.brakeMul = brakeMul;
+    _dynInp.steerMul = steerMul;
+    _dynInp.gripMul = gripMulData * (1 - Math.min(0.72, (v.poppedTires?.size || 0) * 0.24));
+    _dynInp.absOn = true;
+    _dynEnv.grounded = grounded;
+    _dynEnv.mu = muSurf;
+    _dynEnv.fwdSlope = fwdSlope;
+    _dynEnv.sideSlope = sideSlope;
+    _dynEnv.slopeCos = slopeCos;
+    _dynEnv.inWater = false;
+    _dynEnv.rollRes = rollRes;
+    dyn = stepDynamics(v, spec, _dynInp, _dynEnv, vForward, vLateral, dt);
+    vForward = dyn.vx;
+    vLateral = dyn.vy;
+    v.speed = dyn.vx;
+    v.rpm = dyn.rpm;
+    onLimiter = dyn.onLimiter;
+    v.steerAngle = dyn.steerAngle;
   } else if (grounded) {
     vForward += engineDelta;
 
@@ -2543,12 +2723,14 @@ export function stepVehicleDriving(dt, elapsed) {
     : (v.isBus ? 3.5 : v.isSupercar ? 4.8 : v.isMotorcycle ? 5.2 : 4.1);
 
   const slipFalloff = (!handbrake && grounded) ? (1 / (1 + slipRatio * 2.5)) : 1.0;
-  const rawGrip = water.active ? 3 : surfaceGrip(v.x, v.z);
+  const rawGrip = water.active ? 0.22 : surfaceGrip(v.x, v.z);
+  const normGrip = rawGrip <= 2.0 ? rawGrip : rawGrip / 14;
   const slopeTraction = grounded ? Math.pow(slopeCos, 0.7) : 0.1;
-  const gripMul = Math.min(1, rawGrip / 14 + 0.14) * gripMulData * slopeTraction;
+  const tireGrip = 1 - Math.min(0.72, (v.poppedTires?.size || 0) * 0.24);
+  const gripMul = Math.min(1, normGrip + 0.14) * gripMulData * tireGrip * slopeTraction;
 
   const latDecay = Math.exp(-baseLatGrip * slipFalloff * gripMul * dt);
-  const nextLateral = vLateral * latDecay;
+  const nextLateral = dynMode ? vLateral : vLateral * latDecay;
   const scrubbedLateral = Math.abs(vLateral - nextLateral);
 
   // Sliding sideways scrubs a natural fraction of forward momentum
@@ -2561,19 +2743,24 @@ export function stepVehicleDriving(dt, elapsed) {
 
   // Motorcycle lean into turns (single-track vehicle dynamics)
   if (v.isMotorcycle && !water.active) {
-    const leanTarget = v.steerAngle * Math.min(1, Math.abs(v.speed) / 12) * 0.55;
-    v.roll += (leanTarget - v.roll) * Math.min(1, dt * 8);
+    // lean follows the real lateral acceleration (tan(lean) = a_y / g), into the corner
+    const leanTarget = dyn
+      ? Math.max(-0.85, Math.min(0.85, -Math.atan2(dyn.ay, G_TIRE) * 0.9))
+      : v.steerAngle * Math.min(1, Math.abs(v.speed) / 12) * 0.55;
+    v.roll += (leanTarget - v.roll) * Math.min(1, dt * (dyn ? 6 : 8));
     if (Math.abs(v.speed) < 1.5) {
       v.roll *= Math.max(0, 1 - dt * 3);
     }
   }
 
   const slipSpeed = Math.abs(vLateral);
-  const isSkidding = grounded && !water.active && !roofDown && !v.destroyed && (
-    (handbrake && Math.abs(v.speed) > 4.0)
-    || (slipSpeed > 2.4 && horizSpd > 5.5)
-    || (brakeInput && Math.abs(v.speed) > 12)
-  );
+  const isSkidding = grounded && !water.active && !roofDown && !v.destroyed && (dyn
+    ? (horizSpd > 3.5 && (dyn.skid > 0.12 || (dyn.lockedR && Math.abs(v.speed) > 4.0)))
+    : (
+      (handbrake && Math.abs(v.speed) > 4.0)
+      || (slipSpeed > 2.4 && horizSpd > 5.5)
+      || (brakeInput && Math.abs(v.speed) > 12)
+    ));
   if (isSkidding) {
     sfx.skid(dt);
     const rWheelX = v.x - headX * wheelHalfZ(v) * 0.75;
@@ -2609,7 +2796,7 @@ export function stepVehicleDriving(dt, elapsed) {
   const steerYawRate = v.steerAngle * yawRate * speedFactor * dirSign * driftYawMult * airSteerMult;
 
   // Rotate velocity smoothly with yaw so drifting carries momentum cleanly, then rebuild world vel
-  const yawStep = (steerYawRate + (v.yawVel || 0)) * dt;
+  const yawStep = dyn ? dyn.yawStep : (steerYawRate + (v.yawVel || 0)) * dt;
   const vHeadingX = Math.sin(v.yaw + yawStep);
   const vHeadingZ = Math.cos(v.yaw + yawStep);
   const vSideX = Math.cos(v.yaw + yawStep);
@@ -2622,6 +2809,9 @@ export function stepVehicleDriving(dt, elapsed) {
   if (!water.active && !roofDown) {
     if (grounded) {
       const slopeFollowVy = -(v.velX * gNormal.x + v.velZ * gNormal.z) / Math.max(0.55, gNormal.y);
+      if (slopeFollowVy > 0 && targetVy < slopeFollowVy) {
+        targetVy = slopeFollowVy;
+      }
       const steepLaunchRamp = fwdSlope <= -0.38 && horizSpd > 10.0;
       if (!steepLaunchRamp) {
         const maxClimbVy = Math.max(0.35, slopeFollowVy + 0.45);
@@ -2638,7 +2828,9 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   body.body.setLinvel({ x: v.velX, y: targetVy, z: v.velZ }, true);
-  body.body.setAngvel({ x: 0, y: steerYawRate + (v.yawVel || 0), z: 0 }, true);
+  body.body.setAngvel({ x: 0, y: dyn ? dyn.r : steerYawRate + (v.yawVel || 0), z: 0 }, true);
+  if (!v._cmd) v._cmd = { x: 0, z: 0, r: 0 };
+  v._cmd.x = v.velX; v._cmd.z = v.velZ; v._cmd.r = dyn ? dyn.r : steerYawRate + (v.yawVel || 0);
 
   // Integrate yaw using the same steerYawRate for consistency
   v.yaw += yawStep;
@@ -2702,13 +2894,16 @@ export function stepVehicleDriving(dt, elapsed) {
   } else {
     // Suspension sway (visual only, physics handles actual ground contact)
     const accelDelta = (v.speed - prevSpeed) / Math.max(0.008, dt);
-    const targetPitchSway = Math.max(-0.06, Math.min(0.06, -accelDelta * 0.0022));
-    const targetRollSway = Math.max(-0.08, Math.min(0.08, v.steerAngle * (v.speed / 28) * 0.14));
+    const targetPitchSway = dyn
+      ? Math.max(-0.075, Math.min(0.075, -dyn.ax * 0.0046))
+      : Math.max(-0.06, Math.min(0.06, -accelDelta * 0.0022));
+    const targetRollSway = dyn
+      ? (v.isMotorcycle ? 0 : Math.max(-0.10, Math.min(0.10, dyn.ay * 0.0046)))
+      : Math.max(-0.08, Math.min(0.08, v.steerAngle * (v.speed / 28) * 0.14));
     v.pitchSway = (v.pitchSway || 0) + (targetPitchSway - (v.pitchSway || 0)) * Math.min(1, dt * 5.5);
     v.rollSway = (v.rollSway || 0) + (targetRollSway - (v.rollSway || 0)) * Math.min(1, dt * 5.5);
 
     // Roof contact / rollover logic
-    roofContact = roofDownFactor(v) > ROOF_DOWN_FACTOR && grounded;
     roofContact = roofDownFactor(v) > ROOF_DOWN_FACTOR && grounded;
 
     if (v.vy > 0.2 || roofDownFactor(v) > 0.2) {
@@ -2803,9 +2998,17 @@ export function stepVehicleDriving(dt, elapsed) {
   v.chassis.rotation.z = v.rollSway;
   if (v.wheelPivots && v.wheelPivots[0]) v.wheelPivots[0].rotation.y = v.steerAngle;
   if (v.wheelPivots && v.wheelPivots[1]) v.wheelPivots[1].rotation.y = v.steerAngle;
-  const wheelRot = water.active ? 0 : (v.speed * dt) / wheelRadius(v);
-  v.wheelSpinners.forEach((ws) => { ws.rotation.x += wheelRot; });
+  if (dyn) {
+    // per-axle wheel speed: wheelspin under power, locked rear wheels on the handbrake, ABS flutter
+    const rotF = dyn.wF * dt, rotR = dyn.wR * dt;
+    const sp = v.wheelSpinners;
+    for (let wi = 0; wi < sp.length; wi++) sp[wi].rotation.x += (wi < (v.isMotorcycle ? 1 : 2)) ? rotF : rotR;
+  } else {
+    const wheelRot = water.active ? 0 : (v.speed * dt) / (wheelRadius(v) * (v.carScale || 1));
+    v.wheelSpinners.forEach((ws) => { ws.rotation.x += wheelRot; });
+  }
 
+  if (dyn && onLimiter) v.rpm = RPM_LIMIT - 100 + Math.sin(elapsed * 55) * 240;
   sfx.updateEngine(!engineDead && !water.active, (engineDead || water.active) ? 0 : v.rpm, Boolean(throttleInput) && driveEnabled, onLimiter);
 
   player.x = v.x;
@@ -2825,7 +3028,7 @@ export function stepVehicleDriving(dt, elapsed) {
     camera.position.copy(v.root.localToWorld(seatLocalPos(v, 0)));
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
-    if (!v.isMotorcycle) v.steeringPivot.rotation.z = -v.steerAngle * 1.7;
+    if (!v.isMotorcycle) v.steeringPivot.rotation.z = dyn ? -dyn.steerCmd * 0.80 : -v.steerAngle * 1.7;
   } else {
     v.cameraLookIdle = (v.cameraLookIdle || 0) + dt;
     if (v.cameraLookIdle > 2) {
@@ -3151,8 +3354,11 @@ export function suspFrame(dt, t) {
       v.chassis.rotation.z = v.rollSway || 0;
       if (v.wheelPivots && v.wheelPivots[0]) v.wheelPivots[0].rotation.y = v.steerAngle;
       if (v.wheelPivots && v.wheelPivots[1]) v.wheelPivots[1].rotation.y = v.steerAngle;
-      const wheelRot = (v.speed * dt) / v.wheelRadius;
-      v.wheelSpinners.forEach((ws) => { ws.rotation.x += wheelRot; });
+      if (!motoDriven) {
+        const wheelRot = (v.speed * dt) / (v.wheelRadius * (v.carScale || 1));
+        v.wheelSpinners.forEach((ws) => { ws.rotation.x += wheelRot; });
+        if (v._dyn) resetDynState(v);
+      }
       continue;
     }
 
@@ -3165,6 +3371,7 @@ export function suspFrame(dt, t) {
     // Suspension state (used for visual spring/damper effects on all vehicles)
     const S = v.sus || (v.sus = { hy: 0, hv: 0, p: 0, pv: 0, r: 0, rv: 0, pa: 0, ps: v.speed || 0, lat: 0 });
 
+    if (!driven && v._dyn) resetDynState(v);
     // Non-driven vehicles are driven by traffic/parked logic; keep Rapier body kinematic
     if (!driven && body) {
       if (v._physOwned || body.body.bodyType() !== 2) {

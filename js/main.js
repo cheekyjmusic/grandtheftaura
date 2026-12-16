@@ -4,8 +4,7 @@ import { levelData } from './levelData.js';
 import {
   initEngine, scene, camera, renderer, skyGroup, applyGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
   animatedWaterTex, updateSunLensFlare, updateWorldWobble,
-  sunLight, hemiLight, uLight, fxFlashLight, AT
-} from './engine.js';
+  sunLight, hemiLight, uLight, fxFlashLight, AT, applySmoothShading } from './engine.js';
 import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures } from './assets.js';
 import { sfx } from './audio.js';
 import { gameState, hooks, player, sewerLights, biomeAt, meteorDrop } from './state.js';
@@ -232,7 +231,7 @@ function stabilizeUtilityLights() {
   warmMuzzleRig();
 }
 
-function initComposer() {
+function initComposerLegacy() {
   try {
     composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
@@ -328,6 +327,119 @@ function initComposer() {
   }
 }
 
+// ---- REALISM UPDATE post chain ------------------------------------------------------------
+// Render (optionally 4x MSAA on HIGH) -> half-res bloom -> ONE patched output pass that does
+// sanitise + vignette + altitude fade + tone-map + colour grade + sRGB + dither -> (FXAA on MEDIUM).
+// This replaces the old 6-pass chain (render, vignette, bloom, sanitise, output, FXAA): two fewer
+// full-screen passes on MEDIUM and three fewer on HIGH, which is where the frame-time headroom for
+// the richer HIGH visuals comes from.
+function buildGradedOutputPass() {
+  const pass = new OutputPass();
+  const m = pass.material;
+  let fs = m.fragmentShader;
+  const a = 'gl_FragColor = texture2D( tDiffuse, vUv );';
+  const b = '#ifdef SRGB_TRANSFER';
+  if (!fs.includes(a) || !fs.includes(b) || !fs.includes('uniform sampler2D tDiffuse;')) return null;
+  fs = fs.replace('uniform sampler2D tDiffuse;', `uniform sampler2D tDiffuse;
+    uniform float uAltitude;
+    uniform float uVigInt;
+    uniform float uVigSm;
+    uniform float uSat;
+    uniform float uContrast;
+    uniform float uGrain;
+    float sanChan(float x) { return (x >= 0.0 && x <= 10.0) ? x : (x > 10.0 ? 10.0 : 0.22); }
+    float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }`);
+  fs = fs.replace(a, `vec4 src = texture2D( tDiffuse, vUv );
+      vec3 hdr = vec3(sanChan(src.r), sanChan(src.g), sanChan(src.b));
+      {
+        vec2 cc = vUv - 0.5;
+        float dd = length(cc * 2.0);
+        float fall = pow(max(smoothstep(0.5, 1.0, dd), 1e-5), uVigSm);
+        hdr = mix(hdr, hdr * 0.3, fall * uVigInt);
+        float altMix = (uAltitude >= 0.0 && uAltitude <= 1.0) ? uAltitude : 0.0;
+        hdr = mix(hdr, vec3(0.015, 0.02, 0.045), altMix);
+      }
+      gl_FragColor = vec4(hdr, 1.0);`);
+  fs = fs.replace(b, `{
+        vec3 c = max(gl_FragColor.rgb, 0.0);
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c = mix(vec3(l), c, uSat);                                  // saturation
+        c = max((c - 0.18) * uContrast + 0.18, 0.0);                // contrast around mid-grey
+        c += vec3(-0.0035, 0.0005, 0.0060) * (1.0 - smoothstep(0.0, 0.5, l));   // cool shadows
+        c += vec3(0.0050, 0.0020, -0.0030) * smoothstep(0.35, 1.0, l);         // warm highlights
+        gl_FragColor.rgb = c;
+      }
+      ${b}`);
+  // dither after the sRGB transfer to kill banding in the sky gradient
+  fs = fs.replace(/(\t*)\}\`?\s*$/, '$1}');
+  const endIdx = fs.lastIndexOf('}');
+  fs = fs.slice(0, endIdx) + '  gl_FragColor.rgb += (hash12(gl_FragCoord.xy) - 0.5) * (uGrain / 255.0);\n  }' + fs.slice(endIdx + 1);
+  m.fragmentShader = fs;
+  Object.assign(pass.uniforms, {
+    uAltitude: { value: 0 }, uVigInt: { value: 0.18 }, uVigSm: { value: 0.45 },
+    uSat: { value: 1.0 }, uContrast: { value: 1.0 }, uGrain: { value: 1.2 }
+  });
+  m.needsUpdate = true;
+  return pass;
+}
+
+function applyComposerTier(tier) {
+  if (!composer || !outputPassRef) return;
+  const high = tier === 'high';
+  const u = outputPassRef.uniforms;
+  u.uSat.value = high ? 1.13 : 1.05;
+  u.uContrast.value = high ? 1.07 : 1.0;
+  u.uVigInt.value = high ? 0.22 : 0.18;
+  if (bloomPass) {
+    bloomPass.strength = high ? 0.34 : 0.28;
+    bloomPass.radius = high ? 0.62 : 0.5;
+    bloomPass.threshold = high ? 0.88 : 0.92;
+  }
+  const wantMsaa = high && composer._msaaOk !== false ? 4 : 0;
+  if (composer.renderTarget2.samples !== wantMsaa) {
+    composer.renderTarget2.samples = wantMsaa;
+    composer.renderTarget2.dispose();
+    composer._w = -1;                       // force syncComposerSize() to re-validate the FBO
+  }
+  // MSAA already cleans geometry edges; FXAA stays for MEDIUM (and as the HIGH fallback if MSAA is unavailable).
+  if (fxaaPass) fxaaPass.enabled = !(high && wantMsaa > 0);
+  composer._tier = tier;
+}
+
+let outputPassRef = null;
+function initComposer() {
+  try {
+    const probe = buildGradedOutputPass();
+    if (!probe) { console.warn('[boot] OutputPass layout changed; using legacy post chain.'); initComposerLegacy(); return; }
+    composer = new EffectComposer(renderer);
+    composer.renderTarget1.samples = 0;
+    composer.addPass(new RenderPass(scene, camera));
+    // NaN/Inf guard BEFORE bloom: one bad HDR pixel would otherwise be blurred across the whole frame.
+    composer.addPass(new ShaderPass({
+      uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+        float sc(float x) { return (x >= 0.0 && x <= 10.0) ? x : (x > 10.0 ? 10.0 : 0.22); }
+        void main() { vec4 t = texture2D(tDiffuse, vUv); gl_FragColor = vec4(sc(t.r), sc(t.g), sc(t.b), 1.0); }`
+    }));
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.28, 0.5, 0.92);
+    const bloomSetSize = bloomPass.setSize.bind(bloomPass);
+    bloomPass.setSize = (w, h) => bloomSetSize(Math.max(2, Math.round(w * 0.5)), Math.max(2, Math.round(h * 0.5)));
+    composer.addPass(bloomPass);
+    outputPassRef = probe;
+    composer.addPass(outputPassRef);
+    fxaaPass = new ShaderPass(FXAAShader);
+    composer.addPass(fxaaPass);
+    // The diagnostics/updaters address the "vignette" by name; it now lives in the output pass.
+    vignettePass = { uniforms: outputPassRef.uniforms, get enabled() { return false; }, set enabled(_v) {} };
+    applyComposerTier(gameState.settings?.graphics || 'medium');
+    syncComposerSize();
+  } catch (e) {
+    console.warn('[boot] Post-processing unavailable; using direct render.', e);
+    composer = null; bloomPass = null; vignettePass = null; fxaaPass = null; outputPassRef = null;
+  }
+}
+
 // ---- Adaptive resolution ---------------------------------------------------------------
 // Steps the internal render resolution down when the frame rate sags and cautiously back up
 // when there is headroom. Discrete steps + long cooldowns avoid thrashing render targets.
@@ -341,7 +453,7 @@ let dynUpWait = 8000;
 let dynLastUp = -1e9;
 let dynSlowFrames = 0;
 function adaptResolution(now) {
-  if (gameState.settings?.graphics === 'low' || blackDiag.bypassDynRes || Boolean(composer)) { dynLastNow = now; return; }
+  if (gameState.settings?.graphics === 'low' || blackDiag.bypassDynRes) { dynLastNow = now; return; }
   // applyGraphicsTier() resets renderScale.dyn to 1 behind our back; resync the level from the
   // real scale so a stale dynLevel can never "raise" quality by actually lowering it.
   if (Math.abs(renderScale.dyn - DYN_STEPS[dynLevel]) > 1e-3) {
@@ -397,6 +509,11 @@ function syncComposerSize() {
     const ok2 = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     renderer.setRenderTarget(null);
     composer._fboOk = ok1 && ok2;
+    if (!composer._fboOk && composer.renderTarget2.samples > 0) {
+      // This GPU/driver cannot make a multisampled half-float target: drop MSAA, keep the post chain.
+      composer._msaaOk = false;
+      applyComposerTier(composer._tier || 'high');
+    }
   }
 }
 
@@ -482,6 +599,7 @@ function animate(now) {
       if (adds !== pbrLastAdds) {
         pbrLastAdds = adds;
         applySurfacePBRDetail(scene, { allowMaps: false });
+        if (gameState.settings?.graphics === 'high') applySmoothShading(scene, 'high');
       }
     }
   }
@@ -544,6 +662,8 @@ function animate(now) {
   const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low' && !blackDiag.bypassComposer;
   if (useComposer) {
     try {
+      const tierNow = gameState.settings?.graphics;
+      if (composer._tier !== tierNow) applyComposerTier(tierNow);
       syncComposerSize();
       if (composer._fboOk === false) {
         renderer.render(scene, camera);
@@ -568,7 +688,7 @@ function animate(now) {
   }
 
   if (gameState.screen === 'playing' && gameState.settings?.graphics !== 'low') {
-    blackDiag.tick = (blackDiag.tick + 1) % 6;
+    blackDiag.tick = (blackDiag.tick + 1) % 90;
     if (blackDiag.tick === 0 && !blackDiag.reported && sampleCenterIsBlack()) {
       blackDiag.reported = true;
       diagnoseAndRecoverBlackFrame();

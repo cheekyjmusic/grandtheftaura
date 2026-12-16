@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { AO, MAX_HOTDOG_AMMO, aura, gameState, hooks, keys, lampPosts, manholeOpen, npcs, player, pushFeed, smashableCrates, hazardBarrels, worldPickups } from './state.js';
-import { scene, worldRoot } from './engine.js';
+import { camera, scene, worldRoot } from './engine.js';
 import { levelData } from './levelData.js';
 import { sfx } from './audio.js';
-import { vehicles, enterVehicle } from './vehicles.js';
+import { applyRemoteCarSeatEvent, seatCapacity, vehicles, enterVehicle } from './vehicles.js';
 import { buildPlayerRigMesh, syncEquippedMeshes } from './player.js';
 import { buildNpcMeshRaw, buildSleepZzzGroup, buildCopMesh, buildCopCarMesh, lootFor, damageNpcBase, hurtCop, killRat, clearWantedLevel, rats, tracer } from './npcs.js';
 import { addLeftItemToBag, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
@@ -60,11 +60,11 @@ const WEAPON_BALLISTICS = {
 
 export const multiplayer = {
   mode: 'single', peer: null, hostConnection: null, connections: new Map(),
-  remotePlayers: new Map(), roomCode: '', localId: '1', hostId: '1', playerCount: 1,
+  remotePlayers: new Map(), roomCode: '', hostUsername: '', localId: '1', hostId: '1', playerCount: 1,
   playerOrder: ['1'], carOwners: new Map(),
   lastPlayerSend: 0, lastWorldSend: 0, lastVehicleSend: 0, lastJetSend: 0,
   lastHostHeard: 0, heartbeatTimer: null, connectTimer: null,
-  migrating: false, grantBypass: -1, worldVersion: 0, lastDigestReq: 0,
+  migrating: false, grantBypass: -1, seatGrantBypass: '', worldVersion: 0, lastDigestReq: 0,
   hasWelcomed: false,
   worldStreamStats: { rowsSent: 0, rowsTotal: 0, cumSent: 0, cumTotal: 0 },
   remoteJet: null, remoteJetBuf: null,
@@ -73,12 +73,21 @@ export const multiplayer = {
 
 const npcBuf = new Map();
 const carBuf = new Map();
+const seatReservations = new Map();
 const remoteCops = new Map();
 const remotePcars = new Map();
 const ratBuf = new Map();
 const pendingPickups = new Map();
 const hitCooldown = new Map();
 const activeTracers = [];
+const targetRayOrigin = new THREE.Vector3();
+const targetRayDirection = new THREE.Vector3();
+const targetCenter = new THREE.Vector3();
+const targetOffset = new THREE.Vector3();
+let playerTargetCard = null;
+let playerTargetHealthFill = null;
+let playerTargetName = null;
+let playerTargetHealth = null;
 let lastStreamVersion = -1;
 
 // -----------------------------------------------------------------------------
@@ -225,21 +234,27 @@ const lerpAngle = (a, b, t) => {
   return a + d * t;
 };
 
-function roomCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-  return code;
-}
-
 function sanitizeUsername(raw, fallback = 'PLAYER') {
   const cleaned = String(raw || '').trim().toUpperCase().slice(0, 16);
   return cleaned || fallback;
 }
 
+function peerIdForUsername(raw) {
+  const username = sanitizeUsername(raw, '');
+  if (!username) return '';
+  let hashA = 2166136261;
+  let hashB = 2246822519;
+  for (let i = 0; i < username.length; i++) {
+    const code = username.charCodeAt(i);
+    hashA = Math.imul(hashA ^ code, 16777619);
+    hashB = Math.imul(hashB ^ (code + i), 3266489917);
+  }
+  return `gta-aura-host-${(hashA >>> 0).toString(36)}${(hashB >>> 0).toString(36)}`;
+}
+
 function syncLobbyRoomCodeUI() {
-  const lobbyCodeEl = document.getElementById('mp-lobby-room-code');
-  if (lobbyCodeEl) lobbyCodeEl.textContent = multiplayer.roomCode;
+  const hostNameEl = document.getElementById('mp-lobby-host-name');
+  if (hostNameEl) hostNameEl.textContent = multiplayer.hostUsername || multiplayer.roomCode || '----';
 }
 
 function setConnectionStatus(text, isError = false) {
@@ -249,7 +264,7 @@ function setConnectionStatus(text, isError = false) {
     statusEl.style.color = isError ? '#fb7185' : '#fcd34d';
   }
   const roomLabel = document.getElementById('mp-room-label');
-  if (roomLabel && !multiplayer.roomCode && text) {
+  if (roomLabel && !multiplayer.hostUsername && text) {
     roomLabel.textContent = text;
   }
 }
@@ -263,7 +278,7 @@ function updateHud() {
   if (!isActive()) { pill.classList.add('hidden'); return; }
   pill.classList.remove('hidden');
   const roomLabel = document.getElementById('mp-room-label');
-  if (roomLabel) roomLabel.textContent = multiplayer.roomCode;
+  if (roomLabel) roomLabel.textContent = multiplayer.hostUsername || multiplayer.roomCode;
   const role = isHost() ? 'HOST' : 'GUEST';
   const countLabel = document.getElementById('mp-player-count');
   if (countLabel) {
@@ -311,8 +326,12 @@ function clearRemoteRender() {
 }
 
 export function mpResetConnectionState() {
+  const localId = multiplayer.localId;
   stopHeartbeatLoop();
   clearConnectTimer();
+  hooks.mpJetLeavePassenger?.();
+  multiplayer.remoteJet = null;
+  multiplayer.remoteJetBuf = null;
   try { multiplayer.peer?.destroy(); } catch (_) {}
   multiplayer.peer = null;
   multiplayer.mode = 'single';
@@ -321,21 +340,36 @@ export function mpResetConnectionState() {
   multiplayer.carOwners.clear();
   multiplayer.playerCount = 1;
   multiplayer.roomCode = '';
+  multiplayer.hostUsername = '';
   multiplayer.localId = '1';
   multiplayer.hostId = '1';
   multiplayer.playerOrder = ['1'];
   multiplayer.lastHostHeard = 0;
   multiplayer.migrating = false;
   multiplayer.grantBypass = -1;
+  multiplayer.seatGrantBypass = '';
+  seatReservations.clear();
   multiplayer.worldVersion = 0;
   multiplayer.hasWelcomed = false;
   lastStreamVersion = -1;
+  const usernameInput = document.getElementById('mp-username-input');
+  if (usernameInput) usernameInput.disabled = false;
+  for (const v of vehicles) {
+    const localOccupant = v.occupants.find(occupant => occupant.id === localId);
+    v.occupants = localOccupant ? [localOccupant] : [];
+    if (localOccupant && localOccupant.seat !== 0) {
+      localOccupant.seat = 0;
+      v.localSeat = 0;
+      gameState.isPassenger = false;
+    }
+  }
   for (const remote of multiplayer.remotePlayers.values()) disposeRemoteVisuals(remote);
   multiplayer.remotePlayers.clear();
   clearRemoteRender();
   worldStreamState.clear();
   hitCooldown.clear();
   hooks.mpJetApplyRemote?.(null);
+  if (playerTargetCard) playerTargetCard.style.display = 'none';
   syncLobbyRoomCodeUI();
   updateHud();
   updateLobbyPlayersUI();
@@ -399,6 +433,12 @@ function getLocalVehicleData() {
   return null;
 }
 
+function vehicleSeatRoster() {
+  return vehicles
+    .filter(v => v.occupants?.length)
+    .map(v => ({ car: v.uid, occupants: v.occupants.map(o => ({ id: o.id, seat: o.seat })) }));
+}
+
 function currentState() {
   const px = player.pos ? player.pos.x : player.x;
   const py = player.pos ? player.pos.y : player.y;
@@ -407,7 +447,20 @@ function currentState() {
   const vy = player.vel ? player.vel.y : (player.pvy || 0);
   const vz = player.vel ? player.vel.z : (player.pvz || 0);
   const moving = Math.hypot(vx, vz) > 0.4 || !!(keys.KeyW || keys.KeyS || keys.KeyA || keys.KeyD);
-  const carData = getLocalVehicleData();
+  const passengerFlight = hooks.mpJetPassengerState();
+  const localJet = passengerFlight || (() => {
+    const jet = hooks.mpJetDigest();
+    return jet?.flying && jet.owner === multiplayer.localId ? { ...jet, passenger: false, seat: 0 } : null;
+  })();
+  const aircraftYaw = localJet
+    ? Math.atan2(2 * ((localJet.qw || 1) * (localJet.qy || 0) + (localJet.qx || 0) * (localJet.qz || 0)), 1 - 2 * ((localJet.qy || 0) ** 2 + (localJet.qz || 0) ** 2))
+    : 0;
+  const carData = localJet ? {
+    x: localJet.x, y: localJet.y, z: localJet.z, yaw: aircraftYaw,
+    speed: localJet.speed || 0, vx: 0, vy: 0, vz: 0,
+    color: 0x475569, isCop: false, isAircraft: true,
+  } : getLocalVehicleData();
+  const inAircraft = !!localJet;
   const inCar = !!(gameState.inCar || player.inCar || carData);
 
   return {
@@ -421,9 +474,12 @@ function currentState() {
     weapon: player.weapon || gameState.activeRightWeapon || 'fists',
     attacking: (player.attackTimer || 0) > 0,
     inCar,
-    carIdx: gameState.activeCarIndex ?? -1,
+    inAircraft,
+    carIdx: inAircraft ? -2 : gameState.activeCarIndex ?? -1,
+    carSeat: inAircraft ? (localJet.passenger ? Math.max(1, multiplayer.playerOrder.indexOf(multiplayer.localId)) : 0) : gameState.inCar && gameState.activeCarIndex >= 0 ? (vehicles[gameState.activeCarIndex]?.localSeat ?? 0) : -1,
     car: inCar && carData ? carData : null,
     hp: Math.round(player.hp ?? gameState.hp ?? 100),
+    maxHp: Math.round(gameState.maxHp || 100),
     bodyColor: levelData.params.player.bodyColor,
     accentColor: levelData.params.player.accentColor,
     name: multiplayer.username || (isHost() ? 'HOST' : multiplayer.localId),
@@ -746,8 +802,11 @@ export function updateRemotePlayers(dt) {
 
     if (remote.inCar && remote.car) {
       const car = remote.car;
+      const sharedVehicle = remote.carIdx >= 0 ? vehicles[remote.carIdx] : null;
+      const sharedAircraft = !!(car.isAircraft && remote.carIdx === -2);
+      if ((sharedVehicle || sharedAircraft) && remote.proxyCar) disposeProxyCar(remote);
       const carKey = `${car.isCop ? 'cop' : car.isAircraft ? 'air' : 'car'}:${car.color ?? 0xdc2626}`;
-      if (!remote.proxyCar || remote.proxyCarKey !== carKey) {
+      if (!sharedVehicle && !sharedAircraft && (!remote.proxyCar || remote.proxyCarKey !== carKey)) {
         disposeProxyCar(remote);
         let group;
         if (car.isCop) {
@@ -775,9 +834,11 @@ export function updateRemotePlayers(dt) {
       remote.renderZ = cz;
       remote.renderYaw = cyaw;
 
-      remote.proxyCar.visible = isActive();
-      remote.proxyCar.position.set(cx, cy, cz);
-      remote.proxyCar.rotation.y = cyaw;
+      if (remote.proxyCar) {
+        remote.proxyCar.visible = isActive();
+        remote.proxyCar.position.set(cx, cy, cz);
+        remote.proxyCar.rotation.y = cyaw;
+      }
 
       if (remote.proxyCopLights) {
         const flash = Math.sin(now * 0.014) > 0;
@@ -785,29 +846,25 @@ export function updateRemotePlayers(dt) {
         remote.proxyCopLights.lb.visible = !flash;
       }
 
-      // Unhide a previously hidden vehicle if the remote switched cars
       if (remote.hiddenCarIdx !== undefined && remote.hiddenCarIdx >= 0 && remote.hiddenCarIdx !== remote.carIdx) {
         if (vehicles[remote.hiddenCarIdx]?.root) vehicles[remote.hiddenCarIdx].root.visible = true;
         remote.hiddenCarIdx = -1;
       }
-      // Keep shared world vehicle coordinates and mesh aligned without z-fighting
-      if (remote.carIdx >= 0 && vehicles[remote.carIdx]) {
-        const wv = vehicles[remote.carIdx];
-        wv.x = cx; wv.y = cy; wv.z = cz; wv.yaw = cyaw;
-        if (wv.root) {
-          wv.root.position.set(cx, cy, cz);
-          wv.root.rotation.y = cyaw;
-          if (wv.root.visible) {
-            wv.root.visible = false;
-            remote.hiddenCarIdx = remote.carIdx;
-          }
+      if (sharedVehicle) {
+        const v = sharedVehicle;
+        v.x = cx; v.y = cy; v.z = cz; v.yaw = cyaw;
+        if (v.root) {
+          v.root.position.set(cx, cy, cz);
+          v.root.rotation.y = cyaw;
+          v.root.visible = true;
         }
+        remote.hiddenCarIdx = -1;
       }
 
-      // Seat the remote player rig inside the driver's seat
-      const seatLocalX = car.isAircraft ? 0 : -0.36;
+      const seat = Number.isInteger(remote.carSeat) ? remote.carSeat : 0;
+      const seatLocalX = car.isAircraft ? (seat % 2 === 0 ? -0.28 : 0.28) : seat % 2 === 0 ? -0.36 : 0.36;
       const seatLocalY = car.isAircraft ? 0.55 : 0.34;
-      const seatLocalZ = car.isAircraft ? 0.85 : 0.08;
+      const seatLocalZ = car.isAircraft ? (seat >= 2 ? -0.35 : 0.25) : seat >= 2 ? -0.78 : 0.08;
       const cosY = Math.cos(cyaw), sinY = Math.sin(cyaw);
       const seatX = cx + seatLocalX * cosY + seatLocalZ * sinY;
       const seatY = cy + seatLocalY;
@@ -881,6 +938,67 @@ export function updateRemotePlayers(dt) {
     if (remote.attacking) limbs.tpArmR.rotation.x = -1.3;
     else if (remote.weapon === 'hotdog_shooter') limbs.tpArmR.rotation.x = -1.48;
   }
+  updatePlayerTargetHud();
+}
+
+function ensurePlayerTargetHud() {
+  if (playerTargetCard) return;
+  playerTargetCard = document.createElement('div');
+  playerTargetCard.id = 'mp-player-target';
+  playerTargetCard.style.cssText = 'position:fixed;left:50%;top:calc(50% + 34px);transform:translateX(-50%);z-index:28;display:none;pointer-events:none;min-width:170px;padding:8px 11px;border:1px solid rgba(245,158,11,.75);background:rgba(8,11,17,.88);box-shadow:0 6px 20px rgba(0,0,0,.45);color:#fff;font:700 11px Rajdhani,Inter,sans-serif;letter-spacing:.08em;text-transform:uppercase';
+  playerTargetName = document.createElement('div');
+  playerTargetName.style.cssText = 'color:#fcd34d;margin-bottom:5px;text-align:center';
+  playerTargetCard.appendChild(playerTargetName);
+  const track = document.createElement('div');
+  track.style.cssText = 'height:5px;background:rgba(255,255,255,.16);overflow:hidden';
+  playerTargetHealthFill = document.createElement('div');
+  playerTargetHealthFill.style.cssText = 'height:100%;background:#34d399;transition:width .12s linear';
+  track.appendChild(playerTargetHealthFill);
+  playerTargetCard.appendChild(track);
+  playerTargetHealth = document.createElement('div');
+  playerTargetHealth.style.cssText = 'margin-top:4px;color:#cbd5e1;text-align:center;font-size:10px';
+  playerTargetCard.appendChild(playerTargetHealth);
+  document.body.appendChild(playerTargetCard);
+}
+
+function updatePlayerTargetHud() {
+  if (!isActive()) {
+    if (playerTargetCard) playerTargetCard.style.display = 'none';
+    return;
+  }
+  ensurePlayerTargetHud();
+  if (gameState.screen !== 'playing' || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) {
+    playerTargetCard.style.display = 'none';
+    return;
+  }
+  camera.updateMatrixWorld();
+  camera.getWorldPosition(targetRayOrigin);
+  camera.getWorldDirection(targetRayDirection);
+  let closest = null;
+  let closestDistance = 70;
+  for (const [id, remote] of multiplayer.remotePlayers) {
+    if (id === multiplayer.localId || !remote.rig?.visible) continue;
+    targetCenter.set(remote.renderX ?? remote.x ?? 0, (remote.renderY ?? remote.y ?? 0) + (remote.inCar ? 1.15 : 0.95), remote.renderZ ?? remote.z ?? 0);
+    targetOffset.subVectors(targetCenter, targetRayOrigin);
+    const along = targetOffset.dot(targetRayDirection);
+    if (along <= 0 || along >= closestDistance) continue;
+    const perpendicularSq = targetOffset.lengthSq() - along * along;
+    const radius = remote.inCar ? 1.45 : 0.62;
+    if (perpendicularSq > radius * radius) continue;
+    closestDistance = along;
+    closest = remote;
+  }
+  if (!closest) {
+    playerTargetCard.style.display = 'none';
+    return;
+  }
+  const maxHp = Math.max(1, Number(closest.maxHp) || 100);
+  const hp = Math.max(0, Math.min(maxHp, Number(closest.hp) || 0));
+  playerTargetName.textContent = closest.name || 'PLAYER';
+  playerTargetHealth.textContent = `HEALTH ${Math.ceil(hp)} / ${maxHp}`;
+  playerTargetHealthFill.style.width = `${(hp / maxHp) * 100}%`;
+  playerTargetHealthFill.style.background = hp / maxHp < 0.3 ? '#fb7185' : hp / maxHp < 0.6 ? '#fbbf24' : '#34d399';
+  playerTargetCard.style.display = 'block';
 }
 
 const F_SLEEP = 1, F_HOSTILE = 2, F_MOVING = 4, F_FLEE = 8, F_STUN = 16, F_PICKED = 32, F_SEARCH = 64;
@@ -1294,7 +1412,7 @@ function applyWorldEvent(ev) {
   const me = multiplayer.localId;
   switch (ev.t) {
     case 'wiener':
-      if (ev.by !== me) spawnNetWiener(ev.x, ev.y, ev.z, ev.vx, ev.vy, ev.vz, ev.by, ev.kind || 'wiener', ev.fuse);
+      if (ev.by !== me) spawnNetWiener(ev.x, ev.y, ev.z, ev.vx, ev.vy, ev.vz, ev.by, ev.kind || 'wiener', ev.fuse, ev.weaponId, ev.damage, ev.life);
       break;
     case 'car_impact': {
       const v = vehicles[ev.idx];
@@ -1416,6 +1534,11 @@ function applyWorldEvent(ev) {
       if (v && v.isTraffic) hooks.onVehicleEnter(v);
       break;
     }
+    case 'car_seat_enter':
+    case 'car_seat_exit':
+    case 'car_seat_promote':
+      applyRemoteCarSeatEvent(ev);
+      break;
     case 'rat_dead': {
       const r = rats[ev.i];
       if (r && !r.dead) { r.dead = true; r.mesh.visible = false; spawnParticles(r.x, -9 + .3, r.z, 0x7c2d12, 6, 3); }
@@ -1555,6 +1678,37 @@ function hostReceiveEvent(id, ev) {
       applyWorldEvent(ev);
       broadcast({ type: 'wevt', ev });
       return;
+    case 'car_seat_enter':
+    case 'car_seat_exit':
+    case 'car_seat_promote': {
+      const v = vehicles.find(car => car.uid === ev.car);
+      const seat = Number(ev.seat);
+      if (!v || !Number.isInteger(seat)) return;
+      const idx = vehicles.indexOf(v);
+      if (ev.t === 'car_seat_enter') {
+        if (String(ev.id) !== id || seat < 0 || seat >= seatCapacity(v)) return;
+        const occupant = v.occupants.find(entry => entry.seat === seat);
+        const reservedBy = seatReservations.get(`${idx}:${seat}`);
+        if ((occupant && occupant.id !== id) || (reservedBy && reservedBy !== id) || (seat === 0 && multiplayer.carOwners.get(idx) !== id)) return;
+      } else if (ev.t === 'car_seat_exit') {
+        if (String(ev.id) !== id || !v.occupants.some(entry => entry.id === id)) return;
+      } else if (!v.occupants.some(entry => entry.id === ev.id && entry.seat > 0)) {
+        return;
+      }
+      if (ev.t === 'car_seat_enter' && seatReservations.get(`${idx}:${seat}`) === id) {
+        seatReservations.delete(`${idx}:${seat}`);
+      }
+      if (ev.t === 'car_seat_exit' && seatReservations.get(`${idx}:${seat}`) === id) {
+        seatReservations.delete(`${idx}:${seat}`);
+      }
+      applyWorldEvent(ev);
+      if (ev.t === 'car_seat_promote') {
+        multiplayer.carOwners.set(idx, String(ev.id));
+        broadcastLocks();
+      }
+      broadcast({ type: 'wevt', ev }, ev.t === 'car_seat_promote' ? null : id);
+      return;
+    }
     default:
       applyWorldEvent(ev);
       if (['wiener', 'nuke', 'jet_board', 'jet_exit', 'jet_crash', 'car_impact'].includes(ev.t)) {
@@ -1837,6 +1991,17 @@ function mpCarEnter(idx) {
   }
   return true;
 }
+function mpCarEnterSeat(idx, seat) {
+  if (!isActive()) return true;
+  const key = `${idx}:${seat}`;
+  if (multiplayer.seatGrantBypass === key) {
+    multiplayer.seatGrantBypass = '';
+    return true;
+  }
+  if (isHost()) return !seatReservations.has(key);
+  sendHost({ type: 'car_seat_req', idx, seat });
+  return 'pending';
+}
 function mpCarExit(idx) {
   if (!isActive() || idx < 0) return;
   if (isHost()) {
@@ -1899,6 +2064,7 @@ function attachHostConnection(conn) {
       playerCount: multiplayer.playerCount,
       order: multiplayer.playerOrder.slice(),
       hostState: currentState(),
+      carSeats: vehicleSeatRoster(),
       digest: buildDigest(),
     });
     broadcast({ type: 'roster', order: multiplayer.playerOrder.slice(), hostId: multiplayer.localId, playerCount: multiplayer.playerCount }, id);
@@ -1919,12 +2085,22 @@ function setupHostPeer(peer, onOpen) {
     }
   });
 }
-export function mpStartHost(requestedCode = '') {
-  if (!window.Peer) { pushFeed('PEERJS COULD NOT LOAD', 'border-l-rose-500'); return; }
+export function mpStartHost(requestedUsername = '') {
+  if (!window.Peer) { pushFeed('PEERJS COULD NOT LOAD', 'border-l-rose-500'); return false; }
   if (isActive()) mpResetConnectionState();
   captureBaseline();
-  multiplayer.roomCode = (requestedCode || roomCode()).toUpperCase();
+  multiplayer.hostUsername = sanitizeUsername(requestedUsername || multiplayer.username, '');
+  if (!multiplayer.hostUsername) {
+    setConnectionStatus('ENTER A USERNAME BEFORE HOSTING', true);
+    return false;
+  }
+  multiplayer.roomCode = multiplayer.hostUsername;
   multiplayer.mode = 'host';
+  const usernameInput = document.getElementById('mp-username-input');
+  if (usernameInput) {
+    usernameInput.value = multiplayer.hostUsername;
+    usernameInput.disabled = true;
+  }
   multiplayer.localId = '1';
   multiplayer.hostId = '1';
   multiplayer.playerCount = 1;
@@ -1933,7 +2109,7 @@ export function mpStartHost(requestedCode = '') {
   syncLobbyRoomCodeUI();
   updateLobbyPlayersUI();
 
-  const peer = new Peer(`gta-aura-main-${multiplayer.roomCode}-HOST`, PEER_CONFIG);
+  const peer = new Peer(peerIdForUsername(multiplayer.hostUsername), PEER_CONFIG);
   multiplayer.peer = peer;
 
   clearConnectTimer();
@@ -1942,6 +2118,7 @@ export function mpStartHost(requestedCode = '') {
       setConnectionStatus('CONNECTION TIMED OUT', true);
       pushFeed('HOST CONNECTION TIMED OUT — COULD NOT REACH SIGNALING SERVER', 'border-l-rose-500');
       mpResetConnectionState();
+      showLobbyStep('username');
     }
   }, CONNECT_TIMEOUT_MS);
 
@@ -1949,33 +2126,50 @@ export function mpStartHost(requestedCode = '') {
     if (multiplayer.peer !== peer) return;
     clearConnectTimer();
     startHeartbeatLoop();
-    const codeEl = document.getElementById('host-room-code');
-    const rowEl = document.getElementById('host-room-row');
-    if (codeEl) codeEl.textContent = multiplayer.roomCode;
-    if (rowEl) rowEl.className = 'flex items-center gap-2';
     syncLobbyRoomCodeUI();
-    setConnectionStatus(`ROOM ${multiplayer.roomCode} LIVE`);
+    setConnectionStatus(`HOST ${multiplayer.hostUsername} IS ONLINE`);
     updateHud();
     updateLobbyPlayersUI();
-    pushFeed(`ROOM OPEN — CODE ${multiplayer.roomCode}. PRESS ENTER CITY TO START THE SIM.`, 'border-l-amber-400');
+    pushFeed(`HOST ${multiplayer.hostUsername} IS ONLINE — FRIENDS CAN JOIN BY USERNAME.`, 'border-l-amber-400');
   });
   peer.on('error', err => {
-    if (err.type === 'unavailable-id') {
-      mpResetConnectionState();
-      setTimeout(() => mpStartHost(), 400);
-    } else {
-      clearConnectTimer();
-      setConnectionStatus(`ERROR: ${err.type || 'CONNECTION'}`, true);
-      pushFeed(`MULTIPLAYER ERROR: ${err.type || 'CONNECTION'}`, 'border-l-rose-500');
-    }
+    clearConnectTimer();
+    const message = err.type === 'unavailable-id'
+      ? `USERNAME ${multiplayer.hostUsername} IS ALREADY HOSTING`
+      : `ERROR: ${err.type || 'CONNECTION'}`;
+    setConnectionStatus(message, true);
+    pushFeed(`MULTIPLAYER ERROR: ${message}`, 'border-l-rose-500');
+    mpResetConnectionState();
+    showLobbyStep('username');
   });
+  return true;
 }
 function guestDisconnected(id) {
   if (!multiplayer.connections.has(id) && !multiplayer.remotePlayers.has(id)) return;
   multiplayer.connections.delete(id);
   worldStreamState.delete(id);
+  for (const [seatKey, reservedBy] of seatReservations) {
+    if (reservedBy === id) seatReservations.delete(seatKey);
+  }
   multiplayer.playerOrder = multiplayer.playerOrder.filter(p => p !== id);
   for (const [idx, owner] of multiplayer.carOwners) if (owner === id) multiplayer.carOwners.delete(idx);
+  for (const [idx, v] of vehicles.entries()) {
+    const occupant = v.occupants.find(entry => entry.id === id);
+    if (!occupant) continue;
+    const wasDriver = occupant.seat === 0;
+    const exitEvent = { t: 'car_seat_exit', car: v.uid, id, seat: occupant.seat, by: id };
+    applyRemoteCarSeatEvent(exitEvent);
+    broadcast({ type: 'wevt', ev: exitEvent });
+    if (wasDriver) {
+      const next = v.occupants.slice().sort((a, b) => a.seat - b.seat)[0];
+      if (next) {
+        const promoteEvent = { t: 'car_seat_promote', car: v.uid, id: next.id, seat: 0, by: id };
+        applyRemoteCarSeatEvent(promoteEvent);
+        multiplayer.carOwners.set(idx, next.id);
+        broadcast({ type: 'wevt', ev: promoteEvent });
+      }
+    }
+  }
   if (multiplayer.remoteJet?.owner === id) { multiplayer.remoteJet = null; multiplayer.remoteJetBuf = null; }
   const remote = multiplayer.remotePlayers.get(id);
   disposeRemoteVisuals(remote);
@@ -2009,6 +2203,7 @@ function hostData(id, data) {
         playerCount: multiplayer.playerCount,
         order: multiplayer.playerOrder.slice(),
         hostState: currentState(),
+        carSeats: vehicleSeatRoster(),
         digest: buildDigest(),
       });
       updateLobbyPlayersUI();
@@ -2032,6 +2227,7 @@ function hostData(id, data) {
         playerCount: multiplayer.playerCount,
         order: multiplayer.playerOrder.slice(),
         hostState: currentState(),
+        carSeats: vehicleSeatRoster(),
         digest: buildDigest(),
       });
       broadcast({ type: 'roster', order: multiplayer.playerOrder.slice(), hostId: multiplayer.localId, playerCount: multiplayer.playerCount }, id);
@@ -2102,6 +2298,32 @@ function hostData(id, data) {
     case 'car_exit':
       if (multiplayer.carOwners.get(Number(data.idx)) === id) { multiplayer.carOwners.delete(Number(data.idx)); broadcastLocks(); }
       break;
+    case 'car_seat_req': {
+      const idx = Number(data.idx);
+      const seat = Number(data.seat);
+      const v = vehicles[idx];
+      const key = `${idx}:${seat}`;
+      const occupied = v?.occupants.some(occupant => occupant.seat === seat);
+      const reservedBy = seatReservations.get(key);
+      if (!v || !Number.isInteger(seat) || seat < 1 || seat >= seatCapacity(v) || occupied || (reservedBy && reservedBy !== id)) {
+        multiplayer.connections.get(id)?.send({ type: 'car_seat_deny', idx, seat });
+        break;
+      }
+      seatReservations.set(key, id);
+      multiplayer.connections.get(id)?.send({ type: 'car_seat_grant', idx, seat });
+      setTimeout(() => {
+        if (seatReservations.get(key) === id) seatReservations.delete(key);
+      }, 5000);
+      break;
+    }
+    case 'car_seat_cancel': {
+      const key = `${Number(data.idx)}:${Number(data.seat)}`;
+      if (seatReservations.get(key) === id) seatReservations.delete(key);
+      break;
+    }
+    case 'wevt':
+      if (data.ev) hostReceiveEvent(id, data.ev);
+      break;
     case 'car_xform': {
       const v = vehicles[Number(data.idx)];
       if (v && multiplayer.carOwners.get(Number(data.idx)) === id) {
@@ -2114,9 +2336,6 @@ function hostData(id, data) {
     case 'digest_req':
       multiplayer.connections.get(id)?.send({ type: 'digest', digest: buildDigest() });
       break;
-    case 'wevt':
-      if (data.ev) hostReceiveEvent(id, data.ev);
-      break;
     case 'bye':
       try { multiplayer.connections.get(id)?.close(); } catch (_) {}
       guestDisconnected(id);
@@ -2124,17 +2343,22 @@ function hostData(id, data) {
   }
 }
 
-export function mpStartGuest(code) {
-  if (!window.Peer) { pushFeed('PEERJS COULD NOT LOAD', 'border-l-rose-500'); return; }
-  const roomCodeValue = String(code).trim().toUpperCase();
-  if (!/^[A-Z2-9]{4}$/.test(roomCodeValue)) {
-    setConnectionStatus('INVALID 4-CHAR ROOM CODE', true);
-    pushFeed('ENTER A 4-CHARACTER ROOM CODE', 'border-l-rose-500');
-    return;
+export function mpStartGuest(hostUsername) {
+  if (!window.Peer) { pushFeed('PEERJS COULD NOT LOAD', 'border-l-rose-500'); return false; }
+  const hostName = sanitizeUsername(hostUsername, '');
+  if (!hostName) {
+    setConnectionStatus('ENTER THE HOST USERNAME', true);
+    pushFeed('ENTER THE HOST USERNAME TO CONNECT', 'border-l-rose-500');
+    return false;
+  }
+  if (peerIdForUsername(hostName) === peerIdForUsername(multiplayer.username)) {
+    setConnectionStatus('YOU CANNOT JOIN YOUR OWN USERNAME', true);
+    return false;
   }
   if (isActive()) mpResetConnectionState();
   captureBaseline();
-  multiplayer.roomCode = roomCodeValue;
+  multiplayer.roomCode = hostName;
+  multiplayer.hostUsername = hostName;
   multiplayer.mode = 'guest';
   const id = `G${Math.floor(Math.random() * 8999 + 1000)}${Math.floor(Math.random() * 10)}`;
   multiplayer.localId = id;
@@ -2142,12 +2366,12 @@ export function mpStartGuest(code) {
   multiplayer.playerCount = 2;
   multiplayer.playerOrder = ['1', id];
   multiplayer.hasWelcomed = false;
-  setConnectionStatus(`CONNECTING TO ${roomCodeValue}...`);
+  setConnectionStatus(`CONNECTING TO HOST ${hostName}...`);
   syncLobbyRoomCodeUI();
   updateHud();
   updateLobbyPlayersUI();
 
-  const peer = new Peer(`gta-aura-main-${roomCodeValue}-${id}`, PEER_CONFIG);
+  const peer = new Peer(`gta-aura-player-${id}`, PEER_CONFIG);
   multiplayer.peer = peer;
 
   peer.on('open', () => {
@@ -2157,8 +2381,9 @@ export function mpStartGuest(code) {
     multiplayer.connectTimer = setTimeout(() => {
       if (multiplayer.peer === peer && !multiplayer.hostConnection?.open) {
         setConnectionStatus('CONNECTION TIMED OUT', true);
-        pushFeed(`TIMED OUT CONNECTING TO ROOM ${roomCodeValue} — INVALID CODE OR HOST UNREACHABLE`, 'border-l-rose-500');
+        pushFeed(`TIMED OUT CONNECTING TO ${hostName} — CHECK THE USERNAME OR HOST CONNECTION`, 'border-l-rose-500');
         mpResetConnectionState();
+        showLobbyStep('join');
       }
     }, CONNECT_TIMEOUT_MS);
     connectToHost(peer, 0, deadline);
@@ -2166,12 +2391,14 @@ export function mpStartGuest(code) {
   peer.on('error', err => {
     if (multiplayer.migrating) return;
     const msg = err.type === 'peer-unavailable'
-      ? `ROOM ${roomCodeValue} NOT FOUND — CHECK CODE`
-      : `COULD NOT JOIN ROOM: ${err.type || 'CONNECTION'}`;
+      ? `HOST ${hostName} NOT FOUND — CHECK THE USERNAME`
+      : `COULD NOT JOIN HOST: ${err.type || 'CONNECTION'}`;
     setConnectionStatus(msg, true);
     mpResetConnectionState();
+    showLobbyStep('join');
     pushFeed(msg, 'border-l-rose-500');
   });
+  return true;
 }
 
 function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIMEOUT_MS) {
@@ -2179,12 +2406,13 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
   const remaining = deadline - performance.now();
   if (remaining <= 0) {
     setConnectionStatus('CONNECTION TIMED OUT', true);
-    pushFeed('CONNECTION TIMED OUT — ROOM UNREACHABLE', 'border-l-rose-500');
+    pushFeed('CONNECTION TIMED OUT — CHECK THE HOST USERNAME OR NETWORK', 'border-l-rose-500');
     mpResetConnectionState();
+    showLobbyStep('join');
     return;
   }
 
-  const conn = peer.connect(`gta-aura-main-${multiplayer.roomCode}-HOST`, { reliable: true });
+  const conn = peer.connect(peerIdForUsername(multiplayer.hostUsername || multiplayer.roomCode), { reliable: true });
   multiplayer.hostConnection = conn;
   let opened = false;
 
@@ -2195,9 +2423,10 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
       if (multiplayer.peer === peer && performance.now() + 600 < deadline) {
         setTimeout(() => connectToHost(peer, attempt + 1, deadline), 600);
       } else if (multiplayer.peer === peer) {
-        setConnectionStatus('CONNECTION TIMED OUT', true);
-        pushFeed(multiplayer.migrating ? 'MIGRATION TIMED OUT — HOST DISCONNECTED' : 'CONNECTION TIMED OUT — INVALID CODE OR UNREACHABLE HOST', 'border-l-rose-500');
-        mpResetConnectionState();
+          setConnectionStatus('CONNECTION TIMED OUT', true);
+          pushFeed(multiplayer.migrating ? 'MIGRATION TIMED OUT — HOST DISCONNECTED' : 'CONNECTION TIMED OUT — CHECK THE HOST USERNAME OR NETWORK', 'border-l-rose-500');
+          mpResetConnectionState();
+          showLobbyStep('join');
       }
     }
   }, attemptWindow);
@@ -2209,7 +2438,7 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
     multiplayer.migrating = false;
     multiplayer.lastHostHeard = performance.now();
     startHeartbeatLoop();
-    setConnectionStatus(`CONNECTED · ${multiplayer.roomCode}`);
+    setConnectionStatus(`CONNECTED TO ${multiplayer.hostUsername || multiplayer.roomCode}`);
     if (!multiplayer.hasWelcomed) {
       conn.send({ type: 'hello', id: multiplayer.localId, name: multiplayer.username, s: currentState() });
     } else {
@@ -2234,10 +2463,11 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
       try { conn.close(); } catch (_) {}
       if (multiplayer.peer === peer && multiplayer.hostConnection === conn && performance.now() + 600 < deadline) {
         setTimeout(() => connectToHost(peer, attempt + 1, deadline), 600);
-      } else if (multiplayer.peer === peer && multiplayer.hostConnection === conn) {
+      } else    if (multiplayer.peer === peer && multiplayer.hostConnection === conn) {
         setConnectionStatus('CONNECTION TIMED OUT', true);
-        pushFeed(multiplayer.migrating ? 'MIGRATION TIMED OUT — HOST DISCONNECTED' : 'CONNECTION TIMED OUT — INVALID CODE OR UNREACHABLE HOST', 'border-l-rose-500');
+        pushFeed(multiplayer.migrating ? 'MIGRATION TIMED OUT — HOST DISCONNECTED' : 'CONNECTION TIMED OUT — CHECK THE HOST USERNAME OR NETWORK', 'border-l-rose-500');
         mpResetConnectionState();
+        showLobbyStep('join');
       }
       return;
     }
@@ -2255,9 +2485,15 @@ function guestData(data) {
       multiplayer.hasWelcomed = true;
       multiplayer.hostId = data.hostId || '1';
       multiplayer.roomCode = data.roomCode || multiplayer.roomCode;
+      multiplayer.hostUsername = data.roomCode || multiplayer.hostUsername;
       multiplayer.playerCount = Number(data.playerCount) || 2;
       if (Array.isArray(data.order)) multiplayer.playerOrder = data.order;
       if (!multiplayer.playerOrder.includes(multiplayer.localId)) multiplayer.playerOrder.push(multiplayer.localId);
+      for (const vehicleSeats of data.carSeats || []) {
+        for (const occupant of vehicleSeats.occupants || []) {
+          applyRemoteCarSeatEvent({ t: 'car_seat_enter', car: vehicleSeats.car, ...occupant });
+        }
+      }
       if (data.hostName) setRemotePlayerName(multiplayer.hostId, data.hostName);
       if (data.hostState) feedRemoteState(multiplayer.hostId, data.hostState);
       applyDigest(data.digest, { fullReset: true });
@@ -2339,6 +2575,23 @@ function guestData(data) {
     case 'car_deny':
       pushFeed('VEHICLE LOCKED BY ANOTHER PLAYER', 'border-l-rose-500');
       break;
+    case 'car_seat_grant': {
+      const idx = Number(data.idx);
+      const seat = Number(data.seat);
+      const v = vehicles[idx];
+      if (v && Number.isInteger(seat) && !gameState.inCar && !player.inCar && Math.hypot((v.x ?? 0) - player.x, (v.z ?? 0) - player.z) < 12) {
+        multiplayer.seatGrantBypass = `${idx}:${seat}`;
+        enterVehicle(idx, seat);
+        multiplayer.seatGrantBypass = '';
+      }
+      if (!gameState.inCar || gameState.activeCarIndex !== idx || vehicles[idx]?.localSeat !== seat) {
+        sendHost({ type: 'car_seat_cancel', idx, seat });
+      }
+      break;
+    }
+    case 'car_seat_deny':
+      pushFeed('THAT SEAT IS NO LONGER AVAILABLE', 'border-l-rose-500');
+      break;
     case 'host_bye':
       handleHostDisconnected('Host disconnected');
       break;
@@ -2418,7 +2671,7 @@ export function updateLobbyPlayersUI() {
     const isLocal = id === multiplayer.localId;
     const name = isLocal
       ? sanitizeUsername(multiplayer.username, 'PLAYER')
-      : sanitizeUsername(remote?.name, id === multiplayer.hostId ? 'HOST' : id);
+      : sanitizeUsername(remote?.name, id === multiplayer.hostId ? multiplayer.hostUsername || 'HOST' : id);
 
     const row = document.createElement('div');
     row.className = 'flex items-center gap-2 px-2 py-1.5 glass-panel text-sm font-tactical uppercase';
@@ -2470,34 +2723,41 @@ function showLobbyStep(step) {
   if (step === 'connected') {
     document.getElementById('mp-lobby-players')?.classList.remove('hidden');
     document.getElementById('btn-mp-lobby-play')?.classList.remove('hidden');
-    document.getElementById('mp-lobby-room-code')?.classList.remove('hidden');
+    document.getElementById('mp-lobby-host-name')?.classList.remove('hidden');
   }
 }
 
-export function hostRoom(requestedCode = '') {
+export function hostRoom() {
   const usernameInput = document.getElementById('mp-username-input');
-  if (usernameInput) {
-    multiplayer.username = sanitizeUsername(usernameInput.value, 'PLAYER');
+  multiplayer.username = sanitizeUsername(usernameInput?.value, '');
+  if (!multiplayer.username) {
+    setConnectionStatus('ENTER A USERNAME BEFORE HOSTING', true);
+    usernameInput?.focus();
+    return;
   }
-  mpStartHost(requestedCode);
+  if (!mpStartHost()) return;
   document.getElementById('mp-join-box')?.classList.add('hidden');
   showLobbyStep('connected');
   syncLobbyRoomCodeUI();
   updateLobbyPlayersUI();
 }
 
-export function joinRoom(code) {
+export function joinRoom(hostUsername) {
   const usernameInput = document.getElementById('mp-username-input');
-  if (usernameInput) {
-    multiplayer.username = sanitizeUsername(usernameInput.value, 'PLAYER');
-  }
-  const cleanCode = String(code || '').trim().toUpperCase();
-  if (!/^[A-Z2-9]{4}$/.test(cleanCode)) {
-    setConnectionStatus('INVALID 4-CHAR ROOM CODE', true);
-    pushFeed('ENTER A 4-CHARACTER ROOM CODE', 'border-l-rose-500');
+  multiplayer.username = sanitizeUsername(usernameInput?.value, '');
+  if (!multiplayer.username) {
+    setConnectionStatus('ENTER YOUR USERNAME FIRST', true);
+    usernameInput?.focus();
     return;
   }
-  mpStartGuest(cleanCode);
+  const hostNameInput = document.getElementById('mp-host-username-input');
+  const cleanHostName = sanitizeUsername(hostUsername || hostNameInput?.value, '');
+  if (!cleanHostName) {
+    setConnectionStatus('ENTER THE HOST USERNAME', true);
+    hostNameInput?.focus();
+    return;
+  }
+  if (!mpStartGuest(cleanHostName)) return;
   document.getElementById('mp-join-box')?.classList.add('hidden');
   showLobbyStep('connected');
   syncLobbyRoomCodeUI();
@@ -2505,16 +2765,6 @@ export function joinRoom(code) {
 }
 
 export function initMultiplayer() {
-  const hostBtn = document.getElementById('btn-host-multiplayer');
-  const joinBtn = document.getElementById('btn-join-multiplayer');
-  const copyBtn = document.getElementById('btn-copy-room');
-  hostBtn?.addEventListener('click', () => hostRoom());
-  joinBtn?.addEventListener('click', () => joinRoom(document.getElementById('join-room-code')?.value || ''));
-  copyBtn?.addEventListener('click', () => {
-    const code = document.getElementById('host-room-code')?.textContent || multiplayer.roomCode || '';
-    if (code) navigator.clipboard?.writeText(code).catch(() => {});
-  });
-
   // Start-menu Multiplayer Lobby panel wiring
   const openPanelBtn = document.getElementById('btn-open-mp-panel');
   const hostLobbyBtn = document.getElementById('btn-mp-host');
@@ -2522,7 +2772,7 @@ export function initMultiplayer() {
   const connectBtn = document.getElementById('btn-mp-connect');
   const backBtn = document.getElementById('btn-mp-back-to-hostjoin');
   const usernameInput = document.getElementById('mp-username-input');
-  const joinCodeInput = document.getElementById('mp-join-code-input');
+  const hostNameInput = document.getElementById('mp-host-username-input');
   const playBtn = document.getElementById('btn-mp-lobby-play');
   const leaveBtn = document.getElementById('btn-mp-leave-lobby');
 
@@ -2543,16 +2793,15 @@ export function initMultiplayer() {
   });
 
   const handleUsernameUpdate = () => {
+    if (isHost()) {
+      if (usernameInput) usernameInput.value = multiplayer.hostUsername;
+      return;
+    }
     multiplayer.username = sanitizeUsername(usernameInput?.value, 'PLAYER');
     updateLobbyPlayersUI();
     if (isActive()) {
       multiplayer.lastPlayerSend = performance.now();
-      const state = currentState();
-      if (isHost()) {
-        broadcast({ type: 'pstate', id: multiplayer.localId, s: state });
-      } else {
-        sendHost({ type: 'pstate', s: state });
-      }
+      sendHost({ type: 'pstate', s: currentState() });
     }
   };
   usernameInput?.addEventListener('input', handleUsernameUpdate);
@@ -2565,7 +2814,7 @@ export function initMultiplayer() {
   joinLobbyBtn?.addEventListener('click', () => {
     document.getElementById('mp-join-box')?.classList.remove('hidden');
     showLobbyStep('join');
-    joinCodeInput?.focus();
+    hostNameInput?.focus();
   });
 
   backBtn?.addEventListener('click', () => {
@@ -2574,8 +2823,7 @@ export function initMultiplayer() {
   });
 
   connectBtn?.addEventListener('click', () => {
-    const code = joinCodeInput?.value?.trim().toUpperCase() || '';
-    joinRoom(code);
+    joinRoom(hostNameInput?.value || '');
   });
 
   playBtn?.addEventListener('click', () => {
@@ -2594,7 +2842,7 @@ export function initMultiplayer() {
     if (e.key === 'Enter') hostLobbyBtn?.click();
   });
 
-  joinCodeInput?.addEventListener('keydown', (e) => {
+  hostNameInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') connectBtn?.click();
   });
 
@@ -2617,6 +2865,7 @@ Object.assign(hooks, {
   mpAward,
   mpWorldEvent,
   mpCarEnter,
+  mpCarEnterSeat,
   mpCarExit,
   mpCarLocked,
   mpCarOwner,
@@ -2627,6 +2876,7 @@ Object.assign(hooks, {
   mpMeleeCop,
   mpMeleeRat,
   mpJetLocked,
+  mpJetRemoteState: () => multiplayer.remoteJet,
   mpJetRenderRemote,
   mpDrawMap,
   mpShutdown,

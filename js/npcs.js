@@ -184,7 +184,7 @@ const ADULT_STYLES = HAIRSTYLES.filter((s) => s !== 'none');
 const ROLE_OUTFITS = [
   [/TELLER|ANALYST/, { topStyle: 'suit', bottomStyle: 'pants', shoeStyle: 'dress', glasses: true }],
   [/GUARD|TSA OFFICER/, { topStyle: 'cop', bottomStyle: 'pants', shoeStyle: 'boots', hat: 'police_hat' }],
-  [/VENDOR/, { topStyle: 'tshirt', bottomStyle: 'pants', shoeStyle: 'sneakers', hat: 'cap' }],
+  [/VENDOR|CASHIER|SHOP WORKER|WAREHOUSE WORKER/, { topStyle: 'tshirt', bottomStyle: 'pants', shoeStyle: 'sneakers', hat: 'cap' }],
   [/DOCKWORKER|CREW|BAGGAGE|MARSHAL|ATTENDANT/, { topStyle: 'tshirt', bottomStyle: 'cargo', shoeStyle: 'boots', hat: 'cap' }],
   [/JOGGER/, { topStyle: 'tank', bottomStyle: 'shorts', shoeStyle: 'sneakers' }],
   [/LIFEGUARD|SURF|BEACH|PIER|SUNBATHER|SANDCASTLE/, { topStyle: 'tank', bottomStyle: 'shorts', shoeStyle: 'sandals' }],
@@ -404,68 +404,135 @@ NPC_ROSTER.push(...makeSewerRoster());
 NPC_ROSTER.push(...makeSunnyvaleResidents());
 NPC_ROSTER.push(...makeRegionResidents());
 
-NPC_ROSTER.forEach((def, idx) => {
+function makeNpcRecord(def, idx) {
   const clan = def.clanId ? CLAN_DEFS[def.clanId] : null;
-  npcs.push({
-    id: idx,
-    name: def.name,
-    role: def.role,
-    aggro: clan ? 'clan' : (def.aggro || 'passive'),
-    clanId: def.clanId || null,
-    homeX: def.x,
-    homeZ: def.z,
-    x: def.x,
-    z: def.z,
-    y: def.sewer ? SFY + 0.02 : 0.18,
-    yaw: def.yaw,
-    shirt: clan ? clan.shirt : def.shirt,
-    pants: clan ? clan.pants : def.pants,
-    bandana: clan ? clan.bandana : null,
-    line: def.line,
-    age: def.age || 'adult',
-    skin: def.skin,
-    hair: def.hair,
-    hairstyle: def.hairstyle,
-    topStyle: def.topStyle,
-    bottomStyle: def.bottomStyle,
-    shoeStyle: def.shoeStyle,
-    hat: def.hat,
-    glasses: def.glasses,
-    height: def.height,
-    build: def.build,
-    sewer: !!def.sewer,
-    crackhead: !!def.crackhead,
-    begTimer: 2 + hash01(idx) * 4,
-    snatchTimer: 0,
+  const x = def.x, z = def.z, hp = npcHpFor(def, clan);
+  return {
+    id: idx, name: def.name, role: def.role, aggro: clan ? 'clan' : (def.aggro || 'passive'),
+    clanId: def.clanId || null, homeX: x, homeZ: z, x, z,
+    y: def.y ?? (def.sewer ? SFY + 0.02 : 0.18), yaw: def.yaw || 0,
+    shirt: clan ? clan.shirt : def.shirt, pants: clan ? clan.pants : def.pants,
+    bandana: clan ? clan.bandana : null, line: def.line,
+    age: def.age || 'adult', skin: def.skin, hair: def.hair, hairstyle: def.hairstyle,
+    topStyle: def.topStyle, bottomStyle: def.bottomStyle, shoeStyle: def.shoeStyle,
+    hat: def.hat, glasses: def.glasses, height: def.height, build: def.build,
+    sewer: !!def.sewer, crackhead: !!def.crackhead, homeRadius: def.homeRadius || 0,
+    begTimer: 2 + hash01(idx) * 4, snatchTimer: 0,
     wallet: 0, picked: false, pickCool: 0, fleeTimer: 0, kvx: 0, kvz: 0,
-    mesh: null,
-    spawned: false,
-    walkCycle: Math.random() * 6,
-    turnTimer: 2 + Math.random() * 4,
-    stunTimer: 0,
-    hostile: false,
-    alertState: 'patrol',
-    searchX: def.x,
-    searchZ: def.z,
-    searchTimer: 0,
-    attackCooldown: 0,
-    punchTimer: 0,
-    punchSide: 0,
-    hp: npcHpFor(def, clan),
-    maxHp: npcHpFor(def, clan),
-    asleep: false,
-    sleepTimer: 0,
-    sleepZGroup: null,
-    isKnockedElder: false,
-    temperament: npcTemperamentFor(def, clan),
-    phoneTimer: 0,
-    calledCops: false,
-    chatTimer: 3 + hash01(idx * 2.7) * 6,
-    chatTarget: null,
-    chatLine: '',
-    chatGesture: 0
-  });
-});
+    mesh: null, spawned: false, walkCycle: Math.random() * 6,
+    turnTimer: 2 + Math.random() * 4, stunTimer: 0, hostile: false,
+    alertState: 'patrol', searchX: x, searchZ: z, searchTimer: 0,
+    attackCooldown: 0, punchTimer: 0, punchDuration: 0.38, punchSide: 0, punchType: 'jab',
+    stanceSide: idx % 2 === 0 ? 1 : -1,
+    combatStrafeDir: idx % 2 === 0 ? 1 : -1, combatStrafeTimer: 1.2 + hash01(idx * 6.1) * 2.0,
+    npcTarget: null, brawlCooldown: 4 + hash01(idx * 4.9) * 8,
+    hp, maxHp: hp,
+    asleep: false, sleepTimer: 0, sleepZGroup: null, isKnockedElder: false,
+    temperament: npcTemperamentFor(def, clan), phoneTimer: 0, calledCops: false,
+    idleStyle: Math.floor(hash01(idx * 4.1) * 5), idleTimer: 1.5 + hash01(idx * 5.3) * 4.5,
+    pauseTimer: 0, postGoalX: x, postGoalZ: z,
+    waveTimer: 0, waveYaw: 0,
+    chatTimer: 3 + hash01(idx * 2.7) * 6, chatCooldown: 2 + hash01(idx * 3.9) * 6,
+    chatTarget: null, chatLine: '', chatGesture: 0, chatTurnTimer: 0, chatSpeaker: false
+  };
+}
+
+NPC_ROSTER.forEach((def) => npcs.push(makeNpcRecord(def, npcs.length)));
+
+const buildingNPCs = [];
+const BUILDING_NPC_PREFABS = new Set([
+  'bld_house', 'bld_block', 'bld_warehouse', 'bld_strip', 'bld_adobe', 'bld_stilt_hut',
+  'house_walkin', 'house_suburban', 'gas_station', 'shop_hotdog', 'shop_bank', 'shop_dealer',
+  'shop_armory', 'shop_diner', 'apartment_block'
+]);
+
+export function resetBuildingNPCs() {
+  for (const npc of buildingNPCs) {
+    npc._removed = true;
+    despawnNpc(npc);
+    const index = npcs.indexOf(npc);
+    if (index >= 0) npcs.splice(index, 1);
+  }
+  buildingNPCs.length = 0;
+}
+
+export function registerBuildingNPCs(placements) {
+  resetBuildingNPCs();
+  for (const placement of placements) {
+    const row = placement.row;
+    if (!row || !BUILDING_NPC_PREFABS.has(row.prefab)) continue;
+    const xf = placement.xf;
+    if (!xf) continue;
+    const scale = xf.s || 1;
+    const defaults = {
+      house_walkin: [15, 12.5], house_suburban: [16, 13.5], gas_station: [14, 10],
+      shop_hotdog: [11.4, 9.6], shop_bank: [16.4, 13.6], shop_dealer: [64, 32],
+      shop_armory: [20, 22], shop_diner: [10, 10], apartment_block: [24, 24]
+    };
+    const [defaultW, defaultD] = defaults[row.prefab] || [10, 9];
+    const w = row.w || defaultW, d = row.d || defaultD;
+    const rotation = row.prefab === 'gas_station' ? (Number(row.yaw) || 0) : (xf.ry || 0);
+    const c = Math.cos(rotation), s = Math.sin(rotation);
+    const at = (lx, lz) => row.prefab === 'gas_station'
+      ? { x: xf.x + (c * lx - s * lz) * scale, z: xf.z + (s * lx + c * lz) * scale }
+      : { x: xf.x + (c * lx + s * lz) * scale, z: xf.z + (-s * lx + c * lz) * scale };
+    const occupants = [];
+    const resident = (name, lx = w * 0.28, lz = d * 0.28) => occupants.push({ name, role: 'resident', shirt: 0x2563eb, pants: 0x1e293b, ...at(lx, lz) });
+    const shopWorker = (name, lx, lz) => occupants.push({ name, role: 'worker', shirt: 0x16a34a, pants: 0x1e293b, topStyle: 'tshirt', ...at(lx, lz) });
+    const shopper = (name, lx, lz, radius = 3.2) => occupants.push({ name, role: 'shopper', homeRadius: radius, shirt: 0xd97706, pants: 0x334155, ...at(lx, lz) });
+
+    if (row.prefab === 'bld_warehouse' && row.store) {
+      shopWorker('SUPERMARKET CASHIER', w * 0.31, d * 0.5 - 1.4);
+      shopper('SUPERMARKET SHOPPER', -w * 0.28, d * 0.5 - 2.8, 3.8);
+      shopper('GROCERY SHOPPER', -w * 0.12, 0, 4.0);
+      shopper('FRESH FOOD SHOPPER', w * 0.12, 0, 4.0);
+    } else if (row.prefab === 'shop_hotdog') {
+      const hasAuthoredNpc = npcs.some((npc) => !npc.buildingId
+        && Math.abs(npc.x - xf.x) < w / 2 && Math.abs(npc.z - xf.z) < d / 2);
+      if (!hasAuthoredNpc) {
+        shopWorker('HOTDOG COOK', -2.4, -0.5);
+        shopper('HOTDOG CUSTOMER', 2.4, 1.2, 1.8);
+      }
+    } else if (row.prefab === 'shop_diner') {
+      shopWorker('DINER COOK', -w * 0.25, -d * 0.28);
+      shopper('DINER CUSTOMER', w * 0.2, d * 0.15, 2.2);
+    } else if (row.prefab === 'shop_armory' || row.prefab === 'shop_bank' || row.prefab === 'shop_dealer') {
+      const hasAuthoredNpc = npcs.some((npc) => !npc.buildingId
+        && Math.abs(npc.x - xf.x) < w / 2 && Math.abs(npc.z - xf.z) < d / 2);
+      if (!hasAuthoredNpc) {
+        shopWorker(row.prefab === 'shop_bank' ? 'BANK TELLER' : row.prefab === 'shop_dealer' ? 'CAR DEALER' : 'ARMORY CLERK', 0, -d * 0.2);
+        shopper(row.prefab === 'shop_dealer' ? 'CAR SHOPPER' : 'CUSTOMER', w * 0.2, d * 0.15, 2.5);
+      }
+    } else if (row.prefab === 'apartment_block') {
+      resident('APARTMENT RESIDENT', 0, -d * 0.12);
+    } else if (row.prefab === 'gas_station') {
+      shopWorker('GAS STATION CLERK', -6.75, -0.5);
+      shopper('FUEL CUSTOMER', -15.5, 2.0, 2.5);
+    } else if (row.prefab === 'house_walkin' || row.prefab === 'house_suburban') {
+      resident('HOMEOWNER', 0, -d * 0.12);
+    } else if (row.prefab === 'bld_strip') {
+      shopWorker('SHOP WORKER', -w * 0.25, -d * 0.28);
+      shopper('SHOPPER', w * 0.12, -d * 0.05, 2.8);
+    } else if (row.prefab === 'bld_block' && row.ground !== 'lobby') {
+      shopWorker('SHOP WORKER', w * 0.28, -d * 0.12);
+      shopper('CUSTOMER', -w * 0.12, d * 0.18, 3.5);
+    } else if (row.prefab === 'bld_warehouse') {
+      shopWorker('WAREHOUSE WORKER', -w * 0.2, -d * 0.15);
+    } else {
+      resident(row.prefab === 'bld_stilt_hut' ? 'ISLAND RESIDENT' : 'LOCAL RESIDENT');
+    }
+
+    for (const def of occupants) {
+      const floorOffset = row.prefab === 'gas_station' ? 0.42 : row.prefab === 'bld_stilt_hut' ? 1.92 : 0.12;
+      def.y = xf.y + floorOffset * scale;
+      def.yaw = Math.atan2(xf.x - def.x, xf.z - def.z);
+      def.buildingId = placement.id;
+      const npc = makeNpcRecord(def, 100000 + buildingNPCs.length);
+      npcs.push(npc);
+      buildingNPCs.push(npc);
+    }
+  }
+}
 
 export function damageNpcBase(npc, amount, knockYaw) {
   if (!npc || npc.asleep) return;
@@ -478,6 +545,9 @@ export function damageNpcBase(npc, amount, knockYaw) {
     npc.alertState = 'patrol';
     npc.sleepTimer = 18.0;
     npc.stunTimer = 0;
+    npc.phoneTimer = 0;
+    npc.npcTarget = null;
+    npc.chatTarget = null;
     npc.isKnockedElder = true;
     removeRapierEntity(npc);
     pushFeed(`${npc.name} WAS KNOCKED TO THE GROUND!`, 'border-l-amber-500');
@@ -503,6 +573,9 @@ export function damageNpcBase(npc, amount, knockYaw) {
     npc.alertState = 'patrol';
     npc.sleepTimer = 22.0;
     npc.stunTimer = 0;
+    npc.phoneTimer = 0;
+    npc.npcTarget = null;
+    npc.chatTarget = null;
     removeRapierEntity(npc);
     if (npc.mesh && !npc.sleepZGroup) {
       const zzz = buildSleepZzzGroup();
@@ -701,7 +774,7 @@ export function updateNPCs(dt, elapsed) {
       const d2 = dx * dx + dz * dz;
       if (d2 < 6.25 && Math.abs(player.y - (npc.y || 0.18)) < 2.2
         && (dx * fx + dz * fz) / Math.max(0.1, Math.sqrt(d2)) > 0.2) {
-        damageNpc(npc, wDef.damage, player.yaw);
+        damageNpc(npc, wDef.damage, player.yaw + Math.PI);
         break;
       }
     }
@@ -780,15 +853,18 @@ export function updateNPCs(dt, elapsed) {
         npc.asleep = false;
         npc.isKnockedElder = false;
         npc.hostile = false;
+        npc.npcTarget = null;
         npc.alertState = 'patrol';
         npc.hp = npc.maxHp;
         npc.mesh.rotation.x = 0;
         npc.mesh.position.y = groundY;
+        if (u.hip && u._baseHipY !== undefined) u.hip.position.y = u._baseHipY;
+        if (u.torso) { u.torso.rotation.set(0, 0, 0); }
         if (u.kneeL) u.kneeL.rotation.x = 0;
         if (u.kneeR) u.kneeR.rotation.x = 0;
         if (u.elbowL) u.elbowL.rotation.x = 0;
         if (u.elbowR) u.elbowR.rotation.x = 0;
-        if (u.head) { u.head.rotation.y = 0; u.head.rotation.z = 0; }
+        if (u.head) { u.head.rotation.set(0, 0, 0); }
         if (npc.sleepZGroup) {
           worldRoot.remove(npc.sleepZGroup);
           freeGeo(npc.sleepZGroup);
@@ -798,13 +874,35 @@ export function updateNPCs(dt, elapsed) {
       continue;
     }
 
+    if (u.hip && u._baseHipY === undefined) u._baseHipY = u.hip.position.y;
     npc.mesh.rotation.x = 0;
     if (npc.attackCooldown > 0) npc.attackCooldown -= dt;
     if (npc.punchTimer > 0) npc.punchTimer -= dt;
     if (npc.snatchTimer > 0) npc.snatchTimer -= dt;
+    if (npc.waveTimer > 0) npc.waveTimer -= dt;
+    if (npc.chatCooldown > 0) npc.chatCooldown -= dt;
+    if (npc.brawlCooldown > 0) npc.brawlCooldown -= dt;
+
     if (npc.stunTimer > 0) {
       npc.stunTimer -= dt;
-      npc.mesh.rotation.z = Math.sin(elapsed * 24) * 0.22;
+      const flinch = Math.sin(Math.min(1, npc.stunTimer / 0.45) * Math.PI);
+      npc.mesh.rotation.z = Math.sin(elapsed * 26) * 0.14 * flinch;
+      u.torso.rotation.x = -0.32 * flinch;
+      u.torso.rotation.y = Math.sin(elapsed * 18) * 0.22 * flinch;
+      u.armL.rotation.x = -1.15 * flinch;
+      u.armL.rotation.z = 0.42 * flinch;
+      u.armR.rotation.x = -1.25 * flinch;
+      u.armR.rotation.z = -0.42 * flinch;
+      if (u.elbowL) u.elbowL.rotation.x = -1.35 * flinch;
+      if (u.elbowR) u.elbowR.rotation.x = -1.45 * flinch;
+      u.legL.rotation.x = -0.22 * flinch;
+      u.legR.rotation.x = 0.18 * flinch;
+      if (u.kneeL) u.kneeL.rotation.x = 0.35 * flinch;
+      if (u.kneeR) u.kneeR.rotation.x = 0.35 * flinch;
+      if (u.head) {
+        u.head.rotation.x = -0.36 * flinch;
+        u.head.rotation.z = 0.18 * flinch;
+      }
       npc.mesh.position.set(npc.x, groundY, npc.z);
       continue;
     }
@@ -813,22 +911,28 @@ export function updateNPCs(dt, elapsed) {
     if (npc.phoneTimer > 0) {
       npc.phoneTimer -= dt;
       npc.moving = false;
+      npc.chatTarget = null;
+      npc.npcTarget = null;
       npc.yaw = Math.atan2(tgt.x - npc.x, tgt.z - npc.z);
       u.armR.rotation.order = 'YXZ';
-      u.armR.rotation.x = -2.35;
+      u.armR.rotation.x = -2.32 + Math.sin(elapsed * 6) * 0.04;
       u.armR.rotation.y = 0;
       u.armR.rotation.z = -0.18;
       if (u.elbowR) u.elbowR.rotation.x = -1.95;
       u.armL.rotation.order = 'YXZ';
-      u.armL.rotation.x = -0.25;
+      u.armL.rotation.x = -0.55 + Math.sin(elapsed * 8.5) * 0.18;
       u.armL.rotation.y = 0;
-      u.armL.rotation.z = 0.12;
-      if (u.elbowL) u.elbowL.rotation.x = -0.35;
-      u.legL.rotation.x = 0; u.legR.rotation.x = 0;
-      if (u.kneeL) u.kneeL.rotation.x = 0;
-      if (u.kneeR) u.kneeR.rotation.x = 0;
-      u.torso.rotation.y = 0;
-      if (u.head) { u.head.rotation.y = 0; u.head.rotation.z = 0.14; }
+      u.armL.rotation.z = 0.22;
+      if (u.elbowL) u.elbowL.rotation.x = -0.85;
+      u.legL.rotation.x = -0.06; u.legR.rotation.x = 0.06;
+      if (u.kneeL) u.kneeL.rotation.x = 0.12;
+      if (u.kneeR) u.kneeR.rotation.x = 0.04;
+      u.torso.rotation.set(0.06, Math.sin(elapsed * 2.2) * 0.06, 0);
+      if (u.head) {
+        u.head.rotation.x = Math.sin(elapsed * 7.5) * 0.08;
+        u.head.rotation.y = 0;
+        u.head.rotation.z = 0.14;
+      }
       if (npc.phoneTimer <= 0 && !npc.calledCops) {
         npc.calledCops = true;
         crime(0.7);
@@ -848,6 +952,8 @@ export function updateNPCs(dt, elapsed) {
         if (npc.alertState !== 'chasing') {
           npc.alertState = 'chasing';
           npc.hostile = true;
+          npc.npcTarget = null;
+          npc.chatTarget = null;
           if (tgt.local) pushFeed(`${npc.line.replace(/"/g, '')}`, 'border-l-rose-500');
         }
         npc.searchX = tgt.x;
@@ -876,20 +982,59 @@ export function updateNPCs(dt, elapsed) {
 
     if (npc.aggro === 'thug' && !meteorDrop.active && !npc.hostile && !tgt.inCar
       && distSqToPlayer < (tgt.crouching ? 64 : 256) && Math.abs(tgt.y - groundY) < 3) {
-      npc.hostile = true; npc.alertState = 'chasing';
+      npc.hostile = true;
+      npc.npcTarget = null;
+      npc.chatTarget = null;
+      npc.alertState = 'chasing';
       if (tgt.local) pushFeed(`${npc.name}: ${npc.line.replace(/"/g, '')}`, 'border-l-rose-500');
     }
 
+    // Rival clan / thug street skirmishes when not aggroed on player
+    if (!npc.hostile && !meteorDrop.active && (npc.clanId || npc.aggro === 'thug')) {
+      if (npc.npcTarget) {
+        const foe = npc.npcTarget;
+        if (!foe.spawned || foe.asleep || foe.hostile || Math.hypot(foe.x - npc.x, foe.z - npc.z) > 22) {
+          npc.npcTarget = null;
+          npc.brawlCooldown = 14 + Math.random() * 12;
+        }
+      } else if (npc.brawlCooldown <= 0 && !npc.chatTarget) {
+        for (let j = 0; j < npcs.length; j++) {
+          if (j === i) continue;
+          const o = npcs[j];
+          if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.brawlCooldown > 0) continue;
+          const isRivalClan = npc.clanId && o.clanId && npc.clanId !== o.clanId;
+          const isThugClash = (npc.aggro === 'thug' && o.clanId) || (o.aggro === 'thug' && npc.clanId);
+          if (!isRivalClan && !isThugClash) continue;
+          const rdx = o.x - npc.x, rdz = o.z - npc.z;
+          if (rdx * rdx + rdz * rdz < 9.5 * 9.5 && Math.abs((o.y || 0.18) - groundY) < 2.5) {
+            npc.npcTarget = o;
+            o.npcTarget = npc;
+            npc.chatTarget = null;
+            o.chatTarget = null;
+            if (distToPlayer < 26) {
+              pushFeed(`${npc.name} AND ${o.name} THREW HANDS IN THE STREET!`, 'border-l-amber-400');
+            }
+            break;
+          }
+        }
+      }
+    }
+
     let moveSpeed = 0;
+    let moveYaw = npc.yaw;
+    let isInCombat = false;
+    let combatSway = 0;
 
     if (npc.aggro === 'crackhead') {
       npc.begTimer -= dt;
       if (npc.fleeTimer > 0) {
         npc.fleeTimer -= dt;
         npc.yaw = Math.atan2(npc.x - tgt.x, npc.z - tgt.z);
+        moveYaw = npc.yaw;
         moveSpeed = 5.4;
       } else if (distToPlayer < 13 && Math.abs(tgt.y - groundY) < 3) {
         npc.yaw = Math.atan2(tgt.x - npc.x, tgt.z - npc.z) + Math.sin(elapsed * 9 + npc.id) * 0.35;
+        moveYaw = npc.yaw;
         if (distToPlayer > 1.5) {
           moveSpeed = 3.1;
         } else if (npc.snatchTimer <= 0) {
@@ -913,6 +1058,7 @@ export function updateNPCs(dt, elapsed) {
           npc.yaw += (Math.random() - 0.5) * 2.6;
           npc.turnTimer = 0.5 + Math.random() * 1.1;
         }
+        moveYaw = npc.yaw;
         moveSpeed = 1.7;
         if (npc.begTimer <= 0) {
           npc.begTimer = 12 + Math.random() * 10;
@@ -921,37 +1067,129 @@ export function updateNPCs(dt, elapsed) {
       }
     } else if (npc.fleeTimer > 0 && !npc.hostile) {
       npc.fleeTimer -= dt;
+      npc.chatTarget = null;
+      npc.npcTarget = null;
       npc.yaw = Math.atan2(npc.x - tgt.x, npc.z - tgt.z);
+      moveYaw = npc.yaw;
       moveSpeed = 5.6;
-    } else if ((npc.hostile || npc.alertState === 'chasing') && !meteorDrop.active) {
-      const dx = tgt.x - npc.x, dz = tgt.z - npc.z;
-      const d = Math.hypot(dx, dz);
+    } else if (((npc.hostile || npc.alertState === 'chasing') && !meteorDrop.active) || npc.npcTarget) {
+      isInCombat = true;
+      npc.chatTarget = null;
+      const fightingPlayer = (npc.hostile || npc.alertState === 'chasing') && !meteorDrop.active;
+      const foe = fightingPlayer ? tgt : npc.npcTarget;
+      const dx = foe.x - npc.x, dz = foe.z - npc.z;
+      const d = Math.hypot(dx, dz) || 0.001;
+      const foeY = fightingPlayer ? tgt.y : (foe.y || 0.18);
       npc.yaw = Math.atan2(dx, dz);
-      if (d > 48 || Math.abs(tgt.y - groundY) > 6.5) {
+
+      npc.combatStrafeTimer -= dt;
+      if (npc.combatStrafeTimer <= 0) {
+        npc.combatStrafeDir *= -1;
+        npc.combatStrafeTimer = 1.1 + Math.random() * 1.8;
+      }
+
+      if (fightingPlayer && (d > 48 || Math.abs(foeY - groundY) > 6.5)) {
         npc.hostile = false;
         npc.alertState = 'patrol';
-      } else if (d > 1.45) {
-        moveSpeed = npc.aggro === 'clan' ? 5.1 : 4.5;
+        isInCombat = false;
       } else {
-        if (npc.attackCooldown <= 0 && !tgt.inCar) {
-          npc.attackCooldown = 1.05;
-          npc.punchTimer = 0.34;
-          npc.punchSide = (npc.punchSide + 1) % 2;
+        const optDist = fightingPlayer ? 1.55 : 1.38;
+        if (npc.punchTimer > 0) {
+          const pProg = 1 - npc.punchTimer / Math.max(0.1, npc.punchDuration);
+          if (pProg > 0.18 && pProg < 0.48 && d > 0.95) {
+            moveYaw = npc.yaw;
+            moveSpeed = 2.6;
+          }
+        } else if (d > optDist + 0.45) {
+          moveYaw = npc.yaw + npc.combatStrafeDir * 0.22;
+          moveSpeed = npc.aggro === 'clan' ? 5.1 : 4.5;
+        } else if (d < optDist - 0.35) {
+          moveYaw = npc.yaw + Math.PI;
+          moveSpeed = 1.65;
+          combatSway = -1;
+        } else {
+          // Circle / footwork strafe at striking range instead of standing rigid
+          moveYaw = npc.yaw + (Math.PI * 0.5) * npc.combatStrafeDir;
+          moveSpeed = 1.55;
+          combatSway = npc.combatStrafeDir;
+        }
+
+        if (d <= optDist + 0.42 && npc.attackCooldown <= 0 && (!fightingPlayer || !tgt.inCar)) {
+          const canKick = npc.age !== 'elder' && npc.age !== 'child';
+          const roll = Math.random();
+          if (roll < 0.32) {
+            npc.punchType = 'jab';
+            npc.punchSide = npc.stanceSide > 0 ? 1 : 0;
+            npc.punchDuration = 0.30;
+            npc.attackCooldown = 0.72 + Math.random() * 0.25;
+          } else if (roll < 0.62) {
+            npc.punchType = 'cross';
+            npc.punchSide = npc.stanceSide > 0 ? 0 : 1;
+            npc.punchDuration = 0.38;
+            npc.attackCooldown = 0.95 + Math.random() * 0.3;
+          } else if (roll < 0.82) {
+            npc.punchType = 'hook';
+            npc.punchSide = (npc.punchSide + 1) % 2;
+            npc.punchDuration = 0.42;
+            npc.attackCooldown = 1.05 + Math.random() * 0.3;
+          } else if (roll < 0.92 || !canKick) {
+            npc.punchType = 'uppercut';
+            npc.punchSide = npc.stanceSide > 0 ? 0 : 1;
+            npc.punchDuration = 0.44;
+            npc.attackCooldown = 1.12 + Math.random() * 0.28;
+          } else {
+            npc.punchType = 'kick';
+            npc.punchSide = npc.stanceSide > 0 ? 0 : 1;
+            npc.punchDuration = 0.48;
+            npc.attackCooldown = 1.25 + Math.random() * 0.35;
+          }
+          npc.punchTimer = npc.punchDuration;
           sfx.swing();
-          const dmg = (npc.aggro === 'clan' ? 11 : npc.aggro === 'thug' ? 9 : 8)
+
+          const typeMult = npc.punchType === 'jab' ? 0.75
+            : npc.punchType === 'kick' ? 1.25
+            : npc.punchType === 'uppercut' ? 1.2
+            : 1.0;
+          const baseDmg = (npc.aggro === 'clan' ? 11 : npc.aggro === 'thug' ? 9 : 8) * typeMult
             * (npc.age === 'elder' ? 0.5 : npc.age === 'child' ? 0.3 : npc.age === 'teen' ? 0.8 : 1);
-          if (tgt.local) hooks.applyPlayerDamage(dmg, npc.name);
-          else hooks.mpHitPlayer(tgt.id, dmg, npc.name);
-          if (npc.aggro === 'thug' && Math.random() < 0.4) {
-            if (tgt.local && gameState.cash > 0) {
-              const stolen = Math.min(gameState.cash, 10 + Math.floor(Math.random() * 30));
-              gameState.cash -= stolen;
-              npc.wallet = (npc.wallet || 0) + stolen;
-              pushFeed(`${npc.name} MUGGED YOU: -$${stolen} (KNOCK THEM OUT TO GET IT BACK)`, 'border-l-rose-500');
-            } else if (!tgt.local) {
-              const stolen = 10 + Math.floor(Math.random() * 30);
-              npc.wallet = (npc.wallet || 0) + stolen;
-              hooks.mpWorldEvent({ t: 'mugged', targetId: tgt.id, amount: stolen, npcName: npc.name });
+
+          if (fightingPlayer) {
+            if (tgt.local) hooks.applyPlayerDamage(baseDmg, npc.name);
+            else hooks.mpHitPlayer(tgt.id, baseDmg, npc.name);
+            if (npc.aggro === 'thug' && Math.random() < 0.35) {
+              if (tgt.local && gameState.cash > 0) {
+                const stolen = Math.min(gameState.cash, 10 + Math.floor(Math.random() * 30));
+                gameState.cash -= stolen;
+                npc.wallet = (npc.wallet || 0) + stolen;
+                pushFeed(`${npc.name} MUGGED YOU: -$${stolen} (KNOCK THEM OUT TO GET IT BACK)`, 'border-l-rose-500');
+              } else if (!tgt.local) {
+                const stolen = 10 + Math.floor(Math.random() * 30);
+                npc.wallet = (npc.wallet || 0) + stolen;
+                hooks.mpWorldEvent({ t: 'mugged', targetId: tgt.id, amount: stolen, npcName: npc.name });
+              }
+            }
+          } else if (foe) {
+            // NPC-vs-NPC brawl exchange
+            const brawlDmg = Math.max(4, Math.round(baseDmg * 0.85));
+            foe.hp = Math.max(0, (foe.hp || 60) - brawlDmg);
+            foe.stunTimer = 0.28;
+            foe.kvx = (foe.kvx || 0) + Math.sin(npc.yaw) * 3.2;
+            foe.kvz = (foe.kvz || 0) + Math.cos(npc.yaw) * 3.2;
+            if (distToPlayer < 25) {
+              sfx.hit();
+              spawnParticles(foe.x, (foe.y || 0.18) + 1.0, foe.z, 0xef4444, 4, 3);
+            }
+            if (foe.hp <= 0) {
+              foe.asleep = true;
+              foe.npcTarget = null;
+              foe.sleepTimer = 16.0;
+              foe.stunTimer = 0;
+              removeRapierEntity(foe);
+              npc.npcTarget = null;
+              npc.brawlCooldown = 18.0;
+              if (distToPlayer < 28) {
+                pushFeed(`${npc.name} KNOCKED OUT ${foe.name}!`, 'border-l-amber-400');
+              }
             }
           }
         }
@@ -961,9 +1199,50 @@ export function updateNPCs(dt, elapsed) {
       const d2 = dx * dx + dz * dz;
       if (d2 > 2.56) {
         npc.yaw = Math.atan2(dx, dz);
+        moveYaw = npc.yaw;
         moveSpeed = 3.2;
       } else {
         npc.yaw += Math.sin(elapsed * 3.5 + npc.id) * 1.8 * dt;
+      }
+    } else if (npc.chatTarget) {
+      const o = npc.chatTarget;
+      const cdx = o.x - npc.x, cdz = o.z - npc.z;
+      const cd = Math.hypot(cdx, cdz);
+      npc.chatTimer -= dt;
+      if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || cd > 8.5 || npc.chatTimer <= 0) {
+        npc.chatTarget = null;
+        npc.chatCooldown = 8 + Math.random() * 8;
+        if (o.chatTarget === npc) {
+          o.chatTarget = null;
+          o.chatCooldown = 8 + Math.random() * 8;
+        }
+      } else {
+        npc.yaw = Math.atan2(cdx, cdz);
+        if (cd > 1.65) {
+          moveYaw = npc.yaw;
+          moveSpeed = 1.45;
+        }
+      }
+    } else if (npc.pauseTimer > 0) {
+      npc.pauseTimer -= dt;
+      moveSpeed = 0;
+    } else if (npc.role === 'shopper') {
+      npc.turnTimer -= dt;
+      if (npc.turnTimer <= 0) {
+        const dx = npc.x - npc.homeX, dz = npc.z - npc.homeZ;
+        if (dx * dx + dz * dz > (npc.homeRadius || 3.2) ** 2) {
+          npc.yaw = Math.atan2(npc.homeX - npc.x, npc.homeZ - npc.z);
+        } else if (Math.random() < 0.35) {
+          npc.pauseTimer = 2.0 + Math.random() * 3.0;
+          npc.idleStyle = Math.floor(Math.random() * 5);
+        } else {
+          npc.yaw += (Math.random() - 0.5) * Math.PI * 1.2;
+        }
+        npc.turnTimer = 2.5 + Math.random() * 3.5;
+      }
+      if (npc.pauseTimer <= 0) {
+        moveYaw = npc.yaw;
+        moveSpeed = 0.85;
       }
     } else if (npc.role === 'patrol' || npc.role === 'clan') {
       npc.turnTimer -= dt;
@@ -971,115 +1250,479 @@ export function updateNPCs(dt, elapsed) {
         const hdx = npc.x - npc.homeX, hdz = npc.z - npc.homeZ;
         if (npc.role === 'clan' && hdx * hdx + hdz * hdz > 484) {
           npc.yaw = Math.atan2(npc.homeX - npc.x, npc.homeZ - npc.z);
+        } else if (Math.random() < 0.26) {
+          npc.pauseTimer = 2.2 + Math.random() * 3.2;
+          npc.idleStyle = Math.floor(Math.random() * 5);
         } else {
-          npc.yaw += (Math.random() > 0.5 ? 1 : -1) * (Math.PI / 2);
+          npc.yaw += (Math.random() > 0.5 ? 1 : -1) * (Math.PI * (0.35 + Math.random() * 0.4));
         }
-        npc.turnTimer = 3.0 + Math.random() * 4.0;
+        npc.turnTimer = 3.2 + Math.random() * 4.2;
       }
-      moveSpeed = 2.15;
+      if (npc.pauseTimer <= 0) {
+        moveYaw = npc.yaw;
+        moveSpeed = 2.15;
+      }
+    } else {
+      // Stationary, worker, and resident roles micro-patrol their post/home instead of standing frozen
+      npc.turnTimer -= dt;
+      const postRad = npc.homeRadius || (npc.role === 'worker' ? 1.8 : 2.5);
+      const pdx = npc.postGoalX - npc.x, pdz = npc.postGoalZ - npc.z;
+      const distGoal = Math.hypot(pdx, pdz);
+      if (npc.turnTimer <= 0) {
+        if (Math.random() < 0.45) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 0.5 + Math.random() * postRad;
+          npc.postGoalX = npc.homeX + Math.cos(ang) * rad;
+          npc.postGoalZ = npc.homeZ + Math.sin(ang) * rad;
+        } else {
+          // Turn subtly toward nearby player or street activity
+          if (distToPlayer < 9.0) {
+            npc.yaw = Math.atan2(tgt.x - npc.x, tgt.z - npc.z) + (Math.random() - 0.5) * 0.5;
+          } else {
+            npc.yaw += (Math.random() - 0.5) * 1.4;
+          }
+        }
+        npc.turnTimer = 3.5 + Math.random() * 4.5;
+      }
+      if (distGoal > 0.35) {
+        npc.yaw = Math.atan2(pdx, pdz);
+        moveYaw = npc.yaw;
+        moveSpeed = 0.85;
+      }
     }
 
     if (npc.age === 'elder') moveSpeed *= 0.6;
     else if (npc.age === 'child') moveSpeed *= 1.1;
-    npc.moving = moveSpeed > 0;
+    npc.moving = moveSpeed > 0.05;
 
-    if (moveSpeed > 0) {
-      const nx = npc.x + Math.sin(npc.yaw) * moveSpeed * dt;
-      const nz = npc.z + Math.cos(npc.yaw) * moveSpeed * dt;
+    if (npc.moving) {
+      const nx = npc.x + Math.sin(moveYaw) * moveSpeed * dt;
+      const nz = npc.z + Math.cos(moveYaw) * moveSpeed * dt;
       if (npcMoveBlocked(npc, nx, nz, i)) {
-        npc.yaw += Math.PI * 0.65;
+        if (isInCombat) {
+          npc.combatStrafeDir *= -1;
+        } else {
+          npc.yaw += Math.PI * 0.65;
+          npc.postGoalX = npc.homeX;
+          npc.postGoalZ = npc.homeZ;
+        }
       } else {
         npc.x = nx;
         npc.z = nz;
       }
-      npc.walkCycle += dt * (moveSpeed > 3.5 ? 12.5 : 7.5);
-      const sw = Math.sin(npc.walkCycle) * (moveSpeed > 3.5 ? 0.78 : 0.52);
-      u.legL.rotation.x = sw;
-      u.legR.rotation.x = -sw;
-      if (u.kneeL) u.kneeL.rotation.x = Math.max(0, -sw * 0.55);
-      if (u.kneeR) u.kneeR.rotation.x = Math.max(0, sw * 0.55);
+
+      // Passing pedestrians wave/nod to each other without stopping
+      if (!isInCombat && !npc.chatTarget && npc.waveTimer <= 0 && npc.chatCooldown <= 0 && Math.random() < dt * 0.45) {
+        for (let j = 0; j < npcs.length; j++) {
+          if (j === i) continue;
+          const o = npcs[j];
+          if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.waveTimer > 0) continue;
+          const wdx = o.x - npc.x, wdz = o.z - npc.z;
+          const wd2 = wdx * wdx + wdz * wdz;
+          if (wd2 > 1.8 * 1.8 && wd2 < 4.2 * 4.2 && Math.abs((o.y || 0.18) - groundY) < 1.8) {
+            npc.waveTimer = 1.05;
+            npc.waveYaw = Math.atan2(wdx, wdz);
+            o.waveTimer = 1.05;
+            o.waveYaw = Math.atan2(-wdx, -wdz);
+            npc.chatCooldown = 7 + Math.random() * 6;
+            break;
+          }
+        }
+      }
+
+      // Walking NPCs can also stop to strike up a conversation with nearby pedestrians
+      if (!isInCombat && !npc.chatTarget && npc.chatCooldown <= 0 && npc.fleeTimer <= 0 && Math.random() < dt * 0.35) {
+        for (let j = 0; j < npcs.length; j++) {
+          if (j === i) continue;
+          const o = npcs[j];
+          if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || o.chatTarget || o.chatCooldown > 0) continue;
+          if (o.age === 'child' && npc.age !== 'child') continue;
+          const cdx = o.x - npc.x, cdz = o.z - npc.z;
+          if (cdx * cdx + cdz * cdz < 5.2 * 5.2 && Math.abs((o.y || 0.18) - groundY) < 1.8) {
+            const dur = 6.5 + Math.random() * 5.0;
+            npc.chatTarget = o;
+            o.chatTarget = npc;
+            npc.chatTimer = dur;
+            o.chatTimer = dur;
+            npc.chatSpeaker = true;
+            o.chatSpeaker = false;
+            npc.chatTurnTimer = 2.6 + Math.random() * 1.0;
+            o.chatTurnTimer = npc.chatTurnTimer;
+            npc.chatGesture = 1.4;
+            o.chatGesture = 0;
+            npc.chatLine = NPC_CHAT_LINES[(Math.random() * NPC_CHAT_LINES.length) | 0];
+            o.chatLine = NPC_CHAT_REPLIES[(Math.random() * NPC_CHAT_REPLIES.length) | 0];
+            if (distToPlayer < 16) {
+              pushFeed(`${npc.name}: ${npc.chatLine}`, 'border-l-slate-300');
+            }
+            break;
+          }
+        }
+      }
+
+      npc.walkCycle += dt * (moveSpeed > 3.5 ? 12.8 : 7.6);
+      const isSprint = moveSpeed > 3.5;
+      const amp = isSprint ? 0.82 : 0.54;
+      const sw = Math.sin(npc.walkCycle) * amp;
+      const cosSw = Math.cos(npc.walkCycle);
+
+      if (u.hip && u._baseHipY !== undefined) {
+        u.hip.position.y = u._baseHipY + Math.abs(cosSw) * (isSprint ? 0.045 : 0.022);
+        u.hip.rotation.z = sw * 0.06;
+      }
+
+      if (isInCombat && combatSway !== 0) {
+        // Athletic side-shuffle / backpedal footwork while facing opponent
+        const shuf = Math.sin(npc.walkCycle * 1.15) * 0.34;
+        u.legL.rotation.x = -0.22 + shuf * 0.5;
+        u.legR.rotation.x = 0.22 - shuf * 0.5;
+        u.legL.rotation.z = Math.max(0, shuf * 0.45);
+        u.legR.rotation.z = Math.min(0, -shuf * 0.45);
+        if (u.kneeL) u.kneeL.rotation.x = 0.28 + Math.max(0, -shuf * 0.3);
+        if (u.kneeR) u.kneeR.rotation.x = 0.28 + Math.max(0, shuf * 0.3);
+      } else {
+        u.legL.rotation.x = sw;
+        u.legR.rotation.x = -sw;
+        u.legL.rotation.z = 0;
+        u.legR.rotation.z = 0;
+        if (u.kneeL) u.kneeL.rotation.x = Math.max(0, -sw * 0.62) + (isSprint ? 0.14 : 0.05);
+        if (u.kneeR) u.kneeR.rotation.x = Math.max(0, sw * 0.62) + (isSprint ? 0.14 : 0.05);
+      }
+
       if (npc.punchTimer <= 0) {
-        if (npc.hostile) {
-          u.armL.rotation.x = -1.25; u.armL.rotation.z = 0.38;
-          u.armR.rotation.x = -1.25; u.armR.rotation.z = -0.38;
-          if (u.elbowL) u.elbowL.rotation.x = -0.45;
-          if (u.elbowR) u.elbowR.rotation.x = -0.45;
-          u.torso.rotation.y = Math.sin(elapsed * 7.0 + npc.id) * 0.18;
+        if (isInCombat) {
+          const sgn = npc.stanceSide || 1;
+          const leadArm = sgn > 0 ? u.armL : u.armR;
+          const rearArm = sgn > 0 ? u.armR : u.armL;
+          const leadElbow = sgn > 0 ? u.elbowL : u.elbowR;
+          const rearElbow = sgn > 0 ? u.elbowR : u.elbowL;
+          const bounce = Math.sin(elapsed * 7.2 + npc.id);
+          leadArm.rotation.order = 'YXZ';
+          rearArm.rotation.order = 'YXZ';
+          leadArm.rotation.x = -1.32 + bounce * 0.08;
+          leadArm.rotation.y = 0.18 * sgn;
+          leadArm.rotation.z = 0.26 * sgn;
+          if (leadElbow) leadElbow.rotation.x = -1.62;
+          rearArm.rotation.x = -1.62 - bounce * 0.08;
+          rearArm.rotation.y = -0.22 * sgn;
+          rearArm.rotation.z = -0.32 * sgn;
+          if (rearElbow) rearElbow.rotation.x = -2.05;
+          u.torso.rotation.x = 0.14;
+          u.torso.rotation.y = -0.34 * sgn + Math.sin(elapsed * 4.5 + npc.id) * 0.08;
+          u.torso.rotation.z = Math.sin(elapsed * 5.0 + npc.id) * 0.06;
+          if (u.head) {
+            u.head.rotation.x = 0.08;
+            u.head.rotation.y = 0.18 * sgn;
+            u.head.rotation.z = -u.torso.rotation.z * 0.7;
+          }
         } else {
-          u.armL.rotation.x = -sw * 0.75; u.armR.rotation.x = sw * 0.75;
-          u.armL.rotation.z = 0; u.armR.rotation.z = 0; u.torso.rotation.y = 0;
-          if (u.elbowL) u.elbowL.rotation.x = -0.18;
-          if (u.elbowR) u.elbowR.rotation.x = -0.18;
+          u.armL.rotation.order = 'YXZ';
+          u.armR.rotation.order = 'YXZ';
+          u.armL.rotation.x = -sw * 0.78;
+          u.armR.rotation.x = sw * 0.78;
+          u.armL.rotation.y = 0;
+          u.armR.rotation.y = 0;
+          u.armL.rotation.z = 0.06;
+          u.armR.rotation.z = -0.06;
+          if (u.elbowL) u.elbowL.rotation.x = -0.20 - Math.max(0, sw) * 0.28;
+          if (u.elbowR) u.elbowR.rotation.x = -0.20 - Math.max(0, -sw) * 0.28;
+          u.torso.rotation.x = isSprint ? 0.12 : 0.03;
+          u.torso.rotation.y = sw * 0.16;
+          u.torso.rotation.z = -sw * 0.04;
+          if (u.head) {
+            u.head.rotation.x = isSprint ? -0.06 : 0.02;
+            u.head.rotation.y = -sw * 0.08 + Math.sin(elapsed * 0.9 + npc.id) * 0.12;
+            u.head.rotation.z = 0;
+          }
+          if (npc.waveTimer > 0) {
+            const wProg = Math.sin((1 - npc.waveTimer / 1.05) * Math.PI);
+            u.armR.rotation.x = -2.25 * wProg;
+            u.armR.rotation.z = -0.45 * wProg + Math.sin(elapsed * 16) * 0.22 * wProg;
+            if (u.elbowR) u.elbowR.rotation.x = -0.85 * wProg;
+            if (u.head) {
+              let lookDiff = Math.atan2(Math.sin(npc.waveYaw - npc.yaw), Math.cos(npc.waveYaw - npc.yaw));
+              u.head.rotation.y = Math.max(-0.65, Math.min(0.65, lookDiff)) * wProg;
+            }
+          }
         }
       }
     } else {
-      u.legL.rotation.x = 0;
-      u.legR.rotation.x = 0;
-      if (u.kneeL) u.kneeL.rotation.x = 0;
-      if (u.kneeR) u.kneeR.rotation.x = 0;
+      u.legL.rotation.z = 0;
+      u.legR.rotation.z = 0;
       if (npc.punchTimer <= 0) {
-        if (npc.hostile) {
-          u.armL.rotation.x = -1.25; u.armL.rotation.z = 0.38;
-          u.armR.rotation.x = -1.25; u.armR.rotation.z = -0.38;
-          if (u.elbowL) u.elbowL.rotation.x = -0.45;
-          if (u.elbowR) u.elbowR.rotation.x = -0.45;
-          u.torso.rotation.y = Math.sin(elapsed * 7.0 + npc.id) * 0.18;
-        } else {
-          const br = Math.sin(elapsed * 1.6 + npc.id * 1.3);
-          u.armL.rotation.order = 'YXZ';
-          u.armR.rotation.order = 'YXZ';
-          u.armL.rotation.x = br * 0.05;
-          u.armR.rotation.x = -br * 0.05;
-          u.armL.rotation.z = 0.07;
-          u.armR.rotation.z = -0.07;
-          u.torso.rotation.y = Math.sin(elapsed * 0.9 + npc.id) * 0.05;
-          if (u.elbowL) u.elbowL.rotation.x = -0.14;
-          if (u.elbowR) u.elbowR.rotation.x = -0.14;
+        if (isInCombat) {
+          // Live rhythmic boxer/martial guard stance (never frozen)
+          const sgn = npc.stanceSide || 1;
+          const bounce = Math.abs(Math.sin(elapsed * 6.8 + npc.id));
+          const weave = Math.sin(elapsed * 3.8 + npc.id * 1.4);
+          if (u.hip && u._baseHipY !== undefined) {
+            u.hip.position.y = u._baseHipY - 0.045 + bounce * 0.032;
+            u.hip.rotation.z = weave * 0.04;
+          }
+          u.legL.rotation.x = -0.24 * sgn;
+          u.legR.rotation.x = 0.24 * sgn;
+          if (u.kneeL) u.kneeL.rotation.x = 0.26 + (1 - bounce) * 0.08;
+          if (u.kneeR) u.kneeR.rotation.x = 0.28 + (1 - bounce) * 0.08;
+
+          const leadArm = sgn > 0 ? u.armL : u.armR;
+          const rearArm = sgn > 0 ? u.armR : u.armL;
+          const leadElbow = sgn > 0 ? u.elbowL : u.elbowR;
+          const rearElbow = sgn > 0 ? u.elbowR : u.elbowL;
+          leadArm.rotation.order = 'YXZ';
+          rearArm.rotation.order = 'YXZ';
+          leadArm.rotation.x = -1.36 + Math.sin(elapsed * 5.5 + npc.id) * 0.09;
+          leadArm.rotation.y = 0.20 * sgn;
+          leadArm.rotation.z = 0.28 * sgn;
+          if (leadElbow) leadElbow.rotation.x = -1.68;
+
+          rearArm.rotation.x = -1.68 - Math.sin(elapsed * 5.5 + npc.id) * 0.07;
+          rearArm.rotation.y = -0.24 * sgn;
+          rearArm.rotation.z = -0.34 * sgn;
+          if (rearElbow) rearElbow.rotation.x = -2.08;
+
+          u.torso.rotation.x = 0.15;
+          u.torso.rotation.y = -0.38 * sgn + weave * 0.12;
+          u.torso.rotation.z = weave * 0.09;
           if (u.head) {
-            u.head.rotation.y = Math.sin(elapsed * 0.55 + npc.id * 1.7) * 0.3;
-            u.head.rotation.z = 0;
+            u.head.rotation.x = 0.10;
+            u.head.rotation.y = 0.20 * sgn - weave * 0.08;
+            u.head.rotation.z = -weave * 0.07;
+          }
+        } else {
+          // Multi-style expressive idle poses + active NPC-to-NPC interactions
+          const br = Math.sin(elapsed * 1.7 + npc.id * 1.3);
+          const sway = Math.sin(elapsed * 0.65 + npc.id * 2.1);
+          npc.idleTimer -= dt;
+          if (npc.idleTimer <= 0) {
+            npc.idleStyle = (npc.idleStyle + 1 + Math.floor(Math.random() * 2)) % 5;
+            npc.idleTimer = 4.0 + Math.random() * 4.5;
           }
 
+          if (u.hip && u._baseHipY !== undefined) {
+            u.hip.position.y = u._baseHipY - Math.abs(sway) * 0.015;
+            u.hip.rotation.z = sway * 0.045;
+          }
+          // Subtle natural weight shift between left and right legs
+          const shiftRight = sway > 0;
+          u.legL.rotation.x = shiftRight ? -0.05 : 0.02;
+          u.legR.rotation.x = shiftRight ? 0.02 : -0.05;
+          if (u.kneeL) u.kneeL.rotation.x = shiftRight ? 0.11 : 0.02;
+          if (u.kneeR) u.kneeR.rotation.x = shiftRight ? 0.02 : 0.11;
+
+          u.armL.rotation.order = 'YXZ';
+          u.armR.rotation.order = 'YXZ';
+          u.armL.rotation.y = 0;
+          u.armR.rotation.y = 0;
+          u.torso.rotation.x = 0.02 + br * 0.015;
+          u.torso.rotation.y = Math.sin(elapsed * 0.85 + npc.id) * 0.07;
+          u.torso.rotation.z = -sway * 0.035;
+          if (u.head) {
+            u.head.rotation.x = Math.sin(elapsed * 0.7 + npc.id) * 0.06;
+            u.head.rotation.y = Math.sin(elapsed * 0.52 + npc.id * 1.7) * 0.34;
+            u.head.rotation.z = sway * 0.04;
+          }
+
+          const style = npc.idleStyle;
+          if (style === 1) {
+            // Checking phone / scrolling
+            u.armR.rotation.x = -1.15 + Math.sin(elapsed * 2.2 + npc.id) * 0.05;
+            u.armR.rotation.y = -0.28;
+            u.armR.rotation.z = -0.15;
+            if (u.elbowR) u.elbowR.rotation.x = -1.45;
+            u.armL.rotation.x = -0.65 + Math.sin(elapsed * 5.0 + npc.id) * 0.12;
+            u.armL.rotation.y = 0.32;
+            u.armL.rotation.z = 0.18;
+            if (u.elbowL) u.elbowL.rotation.x = -1.15;
+            if (u.head) {
+              u.head.rotation.x = 0.28 + Math.sin(elapsed * 1.4 + npc.id) * 0.05;
+              u.head.rotation.y = Math.sin(elapsed * 0.4 + npc.id) * 0.12;
+            }
+          } else if (style === 2) {
+            // Arms crossed / observant stance
+            u.armL.rotation.x = -0.82;
+            u.armL.rotation.y = 0.55;
+            u.armL.rotation.z = 0.28;
+            if (u.elbowL) u.elbowL.rotation.x = -1.55;
+            u.armR.rotation.x = -0.88;
+            u.armR.rotation.y = -0.58;
+            u.armR.rotation.z = -0.28;
+            if (u.elbowR) u.elbowR.rotation.x = -1.62;
+            u.torso.rotation.x = -0.03;
+          } else if (style === 3) {
+            // Shoulder stretch / hand-on-hip look around
+            const stretchWave = Math.max(0, Math.sin(elapsed * 1.5 + npc.id));
+            u.armR.rotation.x = -0.35 - stretchWave * 1.95;
+            u.armR.rotation.z = -0.25 - stretchWave * 0.25;
+            if (u.elbowR) u.elbowR.rotation.x = -0.45 - stretchWave * 0.85;
+            u.armL.rotation.x = 0.18;
+            u.armL.rotation.z = 0.34;
+            if (u.elbowL) u.elbowL.rotation.x = -0.95;
+            if (u.head) u.head.rotation.y = Math.sin(elapsed * 0.9 + npc.id) * 0.45;
+          } else if (style === 4 && (npc.role === 'worker' || npc.role === 'stationary' || npc.role === 'shopper')) {
+            // Tending counter / inspecting wares
+            const work = Math.sin(elapsed * 3.6 + npc.id);
+            u.armR.rotation.x = -0.85 + work * 0.22;
+            u.armR.rotation.y = -0.2 + Math.cos(elapsed * 2.8 + npc.id) * 0.25;
+            u.armR.rotation.z = -0.14;
+            if (u.elbowR) u.elbowR.rotation.x = -0.95 + work * 0.2;
+            u.armL.rotation.x = -0.55 - work * 0.15;
+            u.armL.rotation.z = 0.16;
+            if (u.elbowL) u.elbowL.rotation.x = -0.75;
+            u.torso.rotation.x = 0.10;
+            if (u.head) u.head.rotation.x = 0.20;
+          } else {
+            // Relaxed breathing & expressive weight shift
+            u.armL.rotation.x = br * 0.07;
+            u.armR.rotation.x = -br * 0.07;
+            u.armL.rotation.z = 0.09 + Math.max(0, sway) * 0.05;
+            u.armR.rotation.z = -0.09 - Math.max(0, -sway) * 0.05;
+            if (u.elbowL) u.elbowL.rotation.x = -0.18 - br * 0.05;
+            if (u.elbowR) u.elbowR.rotation.x = -0.18 + br * 0.05;
+          }
+
+          if (npc.waveTimer > 0) {
+            const wProg = Math.sin((1 - npc.waveTimer / 1.05) * Math.PI);
+            u.armR.rotation.x = -2.35 * wProg;
+            u.armR.rotation.y = 0;
+            u.armR.rotation.z = -0.45 * wProg + Math.sin(elapsed * 16) * 0.24 * wProg;
+            if (u.elbowR) u.elbowR.rotation.x = -0.75 * wProg;
+          }
+
+          // React to nearby street brawls
+          let brawlNear = null;
+          for (let j = 0; j < npcs.length; j++) {
+            if (j === i) continue;
+            const o = npcs[j];
+            if (!o.spawned || o.asleep || (!o.hostile && !o.npcTarget)) continue;
+            const bdx = o.x - npc.x, bdz = o.z - npc.z;
+            if (bdx * bdx + bdz * bdz < 11.0 * 11.0 && Math.abs((o.y || 0.18) - groundY) < 2.2) {
+              brawlNear = o;
+              break;
+            }
+          }
+          if (brawlNear && !npc.chatTarget) {
+            npc.yaw = Math.atan2(brawlNear.x - npc.x, brawlNear.z - npc.z);
+            if (npc.temperament === 'fighter') {
+              const pump = Math.abs(Math.sin(elapsed * 6.5 + npc.id));
+              u.armR.rotation.x = -2.1 - pump * 0.35;
+              u.armR.rotation.z = -0.25;
+              if (u.elbowR) u.elbowR.rotation.x = -0.65;
+            } else {
+              u.armL.rotation.x = -1.25;
+              u.armR.rotation.x = -1.25;
+              u.armL.rotation.z = 0.35;
+              u.armR.rotation.z = -0.35;
+              if (u.elbowL) u.elbowL.rotation.x = -1.1;
+              if (u.elbowR) u.elbowR.rotation.x = -1.1;
+              u.torso.rotation.x = -0.12;
+            }
+            if (u.head) u.head.rotation.y = 0;
+          }
+
+          // Multi-turn NPC-to-NPC conversation system
           npc.chatTimer -= dt;
           if (npc.chatTarget) {
             const o = npc.chatTarget;
-            if (!o.spawned || o.asleep || o.hostile || o.moving || o.phoneTimer > 0) {
+            if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0) {
               npc.chatTarget = null;
-              npc.chatTimer = 6 + Math.random() * 6;
+              npc.chatCooldown = 10 + Math.random() * 8;
+            } else if (npc.chatTimer <= 0) {
+              // End conversation naturally with a wave and cooldown
+              npc.chatTarget = null;
+              npc.waveTimer = 0.95;
+              npc.waveYaw = Math.atan2(o.x - npc.x, o.z - npc.z);
+              npc.chatCooldown = 14 + Math.random() * 12;
+              if (o.chatTarget === npc) {
+                o.chatTarget = null;
+                o.waveTimer = 0.95;
+                o.waveYaw = Math.atan2(npc.x - o.x, npc.z - o.z);
+                o.chatCooldown = 14 + Math.random() * 12;
+              }
             } else {
               npc.yaw = Math.atan2(o.x - npc.x, o.z - npc.z);
-              if (npc.chatGesture > 0) {
-                npc.chatGesture -= dt;
-                const g = Math.sin((1.2 - npc.chatGesture) * 12) * 0.5 + 0.5;
-                u.armR.rotation.x = -0.9 - g * 0.5;
-                u.armR.rotation.z = -0.25;
-                if (u.elbowR) u.elbowR.rotation.x = -0.9;
-                if (u.head) u.head.rotation.y = 0;
+              npc.chatTurnTimer -= dt;
+              if (npc.chatTurnTimer <= 0 && npc.id < o.id) {
+                npc.chatSpeaker = !npc.chatSpeaker;
+                o.chatSpeaker = !npc.chatSpeaker;
+                const nextTurn = 2.4 + Math.random() * 1.3;
+                npc.chatTurnTimer = nextTurn;
+                o.chatTurnTimer = nextTurn;
+                if (npc.chatSpeaker) {
+                  npc.chatGesture = 1.6;
+                  if (distToPlayer < 16 && Math.random() < 0.55) {
+                    const line = NPC_CHAT_LINES[(Math.random() * NPC_CHAT_LINES.length) | 0];
+                    pushFeed(`${npc.name}: ${line}`, 'border-l-slate-300');
+                  }
+                } else {
+                  o.chatGesture = 1.6;
+                  if (distToPlayer < 16 && Math.random() < 0.55) {
+                    const reply = NPC_CHAT_REPLIES[(Math.random() * NPC_CHAT_REPLIES.length) | 0];
+                    pushFeed(`${o.name}: ${reply}`, 'border-l-slate-300');
+                  }
+                }
+              }
+
+              if (u.head) {
+                u.head.rotation.y = Math.sin(elapsed * 1.8 + npc.id) * 0.08;
+                u.head.rotation.x = npc.chatSpeaker
+                  ? Math.sin(elapsed * 5.2 + npc.id) * 0.08
+                  : Math.max(0, Math.sin(elapsed * 4.4 + npc.id)) * 0.14;
+              }
+
+              if (npc.chatSpeaker) {
+                const g = Math.sin(elapsed * 5.5 + npc.id) * 0.5 + 0.5;
+                const g2 = Math.cos(elapsed * 4.2 + npc.id) * 0.5 + 0.5;
+                u.armR.rotation.x = -0.85 - g * 0.55;
+                u.armR.rotation.y = -0.25 + g2 * 0.35;
+                u.armR.rotation.z = -0.28;
+                if (u.elbowR) u.elbowR.rotation.x = -0.85 - g * 0.35;
+                u.armL.rotation.x = -0.55 - g2 * 0.35;
+                u.armL.rotation.y = 0.25;
+                u.armL.rotation.z = 0.24;
+                if (u.elbowL) u.elbowL.rotation.x = -0.75;
+                u.torso.rotation.x = 0.06;
+                u.torso.rotation.y = Math.sin(elapsed * 2.8 + npc.id) * 0.12;
+              } else {
+                // Attentive listener pose
+                u.armL.rotation.x = -0.22;
+                u.armL.rotation.z = 0.12;
+                if (u.elbowL) u.elbowL.rotation.x = -0.35;
+                u.armR.rotation.x = -0.25;
+                u.armR.rotation.z = -0.12;
+                if (u.elbowR) u.elbowR.rotation.x = -0.38;
+                u.torso.rotation.x = 0.03;
               }
             }
-          } else if (npc.chatTimer <= 0) {
-            let partner = null, bestD = 6.5 * 6.5;
+          } else if (npc.chatCooldown <= 0) {
+            let partner = null, bestD = 6.2 * 6.2;
             for (let j = 0; j < npcs.length; j++) {
               if (j === i) continue;
               const o = npcs[j];
-              if (!o.spawned || o.asleep || o.hostile || o.moving || o.phoneTimer > 0 || o.chatTarget) continue;
+              if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || o.chatTarget || o.chatCooldown > 0) continue;
               if (o.age === 'child' && npc.age !== 'child') continue;
               const ddx = o.x - npc.x, ddz = o.z - npc.z;
               const dd2 = ddx * ddx + ddz * ddz;
-              if (dd2 < bestD) { bestD = dd2; partner = o; }
+              if (dd2 < bestD && Math.abs((o.y || 0.18) - groundY) < 1.8) { bestD = dd2; partner = o; }
             }
             if (partner) {
+              const dur = 6.5 + Math.random() * 5.0;
               npc.chatTarget = partner;
               partner.chatTarget = npc;
-              npc.chatTimer = 4 + Math.random() * 4;
-              partner.chatTimer = 4 + Math.random() * 4;
-              npc.chatGesture = 1.2;
-              partner.chatGesture = 1.2;
+              npc.chatTimer = dur;
+              partner.chatTimer = dur;
+              npc.chatSpeaker = true;
+              partner.chatSpeaker = false;
+              npc.chatTurnTimer = 2.6 + Math.random() * 1.0;
+              partner.chatTurnTimer = npc.chatTurnTimer;
+              npc.chatGesture = 1.6;
+              partner.chatGesture = 0;
               npc.chatLine = NPC_CHAT_LINES[(Math.random() * NPC_CHAT_LINES.length) | 0];
-              partner.chatLine = NPC_CHAT_LINES[(Math.random() * NPC_CHAT_LINES.length) | 0];
-              pushFeed(`${npc.name}: ${npc.chatLine}`, 'border-l-slate-300');
+              partner.chatLine = NPC_CHAT_REPLIES[(Math.random() * NPC_CHAT_REPLIES.length) | 0];
+              if (distToPlayer < 16) {
+                pushFeed(`${npc.name}: ${npc.chatLine}`, 'border-l-slate-300');
+              }
             } else {
-              npc.chatTimer = 5 + Math.random() * 6;
+              npc.chatCooldown = 4 + Math.random() * 5;
             }
           }
         }
@@ -1087,21 +1730,83 @@ export function updateNPCs(dt, elapsed) {
     }
 
     if (npc.punchTimer > 0) {
-      // Delta from the current (rest + walk) pose so the punch overrides the
-      // walk swing and blends back to it as k -> 0. Negative X = forward on
-      // these shoulder pivots (see the driving pose), so subtract to punch out.
-      const pProg = Math.min(1, Math.max(0, 1 - npc.punchTimer / 0.34));
-      const k = Math.sin(pProg * Math.PI);
-      if (npc.punchSide === 0) {
-        u.armR.rotation.x -= 1.5 * k;
-        u.armR.rotation.z -= 0.35 * k;
-        if (u.elbowR) u.elbowR.rotation.x -= 0.55 * k;
-        u.torso.rotation.y += 0.32 * k;
+      // 3-phase combat strike envelope: wind-up -> explosive strike -> guard recovery
+      const dur = Math.max(0.1, npc.punchDuration || 0.38);
+      const pProg = Math.min(1, Math.max(0, 1 - npc.punchTimer / dur));
+      let strike = 0;
+      if (pProg < 0.22) {
+        strike = -0.32 * (pProg / 0.22); // coil / telegraph back
+      } else if (pProg < 0.52) {
+        strike = Math.sin(((pProg - 0.22) / 0.30) * (Math.PI * 0.5)); // snap forward
       } else {
-        u.armL.rotation.x -= 1.5 * k;
-        u.armL.rotation.z += 0.35 * k;
-        if (u.elbowL) u.elbowL.rotation.x -= 0.55 * k;
-        u.torso.rotation.y -= 0.32 * k;
+        strike = Math.cos(((pProg - 0.52) / 0.48) * (Math.PI * 0.5)); // retract to guard
+      }
+
+      const isRight = npc.punchSide === 0;
+      const atkArm = isRight ? u.armR : u.armL;
+      const offArm = isRight ? u.armL : u.armR;
+      const atkElbow = isRight ? u.elbowR : u.elbowL;
+      const offElbow = isRight ? u.elbowL : u.elbowR;
+      const sideSgn = isRight ? -1 : 1;
+
+      atkArm.rotation.order = 'YXZ';
+      offArm.rotation.order = 'YXZ';
+
+      if (npc.punchType === 'kick') {
+        const atkLeg = isRight ? u.legR : u.legL;
+        const plantLeg = isRight ? u.legL : u.legR;
+        const atkKnee = isRight ? u.kneeR : u.kneeL;
+        const plantKnee = isRight ? u.kneeL : u.kneeR;
+        atkLeg.rotation.x = -1.35 * Math.max(0, strike);
+        if (atkKnee) atkKnee.rotation.x = pProg < 0.32 ? 1.15 * Math.abs(strike) : 0.18 * Math.max(0, strike);
+        plantLeg.rotation.x = 0.18 * Math.max(0, strike);
+        if (plantKnee) plantKnee.rotation.x = 0.24 * Math.max(0, strike);
+        u.torso.rotation.x = -0.26 * Math.max(0, strike);
+        u.torso.rotation.y += 0.35 * sideSgn * strike;
+        atkArm.rotation.x = -0.45 * Math.max(0, strike);
+        atkArm.rotation.z = -0.45 * sideSgn * Math.max(0, strike);
+        offArm.rotation.x = -1.45;
+        offArm.rotation.z = 0.32 * sideSgn;
+      } else if (npc.punchType === 'hook') {
+        atkArm.rotation.x = -1.38 - 0.18 * strike;
+        atkArm.rotation.y = -0.85 * sideSgn * strike;
+        atkArm.rotation.z = 0.45 * sideSgn * strike;
+        if (atkElbow) atkElbow.rotation.x = -1.45;
+        offArm.rotation.x = -1.65;
+        offArm.rotation.z = 0.34 * sideSgn;
+        if (offElbow) offElbow.rotation.x = -2.05;
+        u.torso.rotation.x = 0.18;
+        u.torso.rotation.y = -0.58 * sideSgn * strike;
+        if (u.head) u.head.rotation.y = 0.32 * sideSgn * strike;
+      } else if (npc.punchType === 'uppercut') {
+        const dip = pProg < 0.28 ? (pProg / 0.28) : Math.max(0, 1 - (pProg - 0.28) / 0.4);
+        if (u.kneeL) u.kneeL.rotation.x = 0.35 + dip * 0.32;
+        if (u.kneeR) u.kneeR.rotation.x = 0.35 + dip * 0.32;
+        atkArm.rotation.x = -0.55 - 1.55 * Math.max(0, strike);
+        atkArm.rotation.y = -0.22 * sideSgn * strike;
+        atkArm.rotation.z = 0.18 * sideSgn * strike;
+        if (atkElbow) atkElbow.rotation.x = -1.55 + 0.35 * Math.max(0, strike);
+        offArm.rotation.x = -1.65;
+        offArm.rotation.z = 0.34 * sideSgn;
+        if (offElbow) offElbow.rotation.x = -2.05;
+        u.torso.rotation.x = 0.22 - 0.28 * Math.max(0, strike);
+        u.torso.rotation.y = -0.44 * sideSgn * strike;
+      } else {
+        // Crisp jab or straight cross with full shoulder extension & guard tuck
+        const reach = npc.punchType === 'cross' ? 1.62 : 1.48;
+        atkArm.rotation.x = -0.35 - reach * strike;
+        atkArm.rotation.y = -0.18 * sideSgn * strike;
+        atkArm.rotation.z = 0.14 * sideSgn * strike;
+        if (atkElbow) atkElbow.rotation.x = -1.55 + 1.38 * Math.max(0, strike);
+        offArm.rotation.x = -1.68;
+        offArm.rotation.z = 0.34 * sideSgn;
+        if (offElbow) offElbow.rotation.x = -2.08;
+        u.torso.rotation.x = 0.18 * Math.max(0, strike);
+        u.torso.rotation.y = (npc.punchType === 'cross' ? -0.52 : -0.32) * sideSgn * strike;
+        if (u.head) {
+          u.head.rotation.y = 0.24 * sideSgn * strike;
+          u.head.rotation.z = -0.12 * sideSgn * strike;
+        }
       }
     }
 
@@ -1140,7 +1845,7 @@ export function updateNPCs(dt, elapsed) {
     if (k > 0 && performance.now() - _spawnT0 > 3) break;
     const npc = npcSpawnQueue.shift();
     npc.queued = false;
-    if (npc.spawned) continue;
+    if (npc._removed || npc.spawned) continue;
     const { dist } = nearestTo(npc.x, npc.z, targets);
     if (npc.sewer) {
       if (!under() || dist > SEWER_DESPAWN) continue;
@@ -1186,7 +1891,10 @@ function despawnNpc(npc) {
   npc.alertState = 'patrol';
   npc.hp = npc.maxHp;
   npc.chatTarget = null;
+  npc.npcTarget = null;
   npc.phoneTimer = 0;
+  npc.pauseTimer = 0;
+  npc.waveTimer = 0;
 }
 function snapNpcGround(npc) {
   const refY = Number.isFinite(npc.y) ? npc.y : terrainH(npc.x, npc.z);
@@ -1231,6 +1939,15 @@ const NPC_CHAT_LINES = [
   '"My knees are not what they used to be."'
 ];
 
+const NPC_CHAT_REPLIES = [
+  '"Tell me about it! Always something going on around here."',
+  '"Yeah, I was just thinking the exact same thing."',
+  '"For real? Keep your head on a swivel out here."',
+  '"Haha, no kidding! Have a good one."',
+  '"Honestly, I just hope traffic clears up before evening."',
+  '"Right? Best to stay out of trouble in this part of town."'
+];
+
 let _wallSubset = null;
 let _wallSubsetLen = -1;
 function npcWallBoxes() {
@@ -1246,9 +1963,7 @@ function npcWallBoxes() {
 }
 
 function npcWallCandidates(x, z, radius = 0.4) {
-  const candidates = querySolidBoxes(x - radius, x + radius, z - radius, z + radius);
-  if (!candidates.length) return npcWallBoxes();
-  return candidates;
+  return querySolidBoxes(x - radius, x + radius, z - radius, z + radius);
 }
 
 export function npcBlocked(nx, nz, selfIdx = -1) {
@@ -2066,7 +2781,6 @@ export function copFrame(dt, t) {
   jackPrompt(Boolean(jack), 'PULL OFFICER OUT & TAKE CRUISER');
 
   updateWantedHud(t);
-  updateCarcassPrompt();
 }
 
 export const rats = [];
@@ -2496,9 +3210,9 @@ function createCarcass(animal) {
   bodyMesh.position.set(0, 0, 0);
   bodyMesh.rotation.set(0, 0, 0);
   carcassGroup.add(bodyMesh);
-  carcassGroup.rotation.x = -Math.PI / 2;
-  carcassGroup.rotation.z = (Math.random() - 0.5) * 0.5;
-  carcassGroup.position.set(animal.x, animal.y + 0.1, animal.z);
+  carcassGroup.rotation.z = Math.PI / 2;
+  carcassGroup.rotation.y = animal.yaw || 0;
+  carcassGroup.position.set(animal.x, animal.y + 0.25, animal.z);
   worldRoot.add(carcassGroup);
 
   const carcass = {
@@ -2531,6 +3245,14 @@ function despawnAnimal(animal) {
       carcasses.splice(idx, 1);
     }
     animal.carcass = null;
+  }
+  if (animal.state === 'dead') {
+    animal.state = animal.kind === 'bear' ? 'roam' : 'graze';
+    animal.hp = animal.maxHp;
+    animal.extraPitch = 0;
+    animal.extraRoll = 0;
+    animal.x = animal.homeX;
+    animal.z = animal.homeZ;
   }
   animal.spawned = false;
 }
@@ -2574,6 +3296,7 @@ function damageWildlife(animal, amount, knockYaw) {
       animal.state = 'dead';
       animal.deadTimer = 2.0;
       animal.extraRoll = Math.PI / 2;
+      removeRapierEntity(animal);
       pushFeed(`${animal.name} WAS TAKEN DOWN!`, 'border-l-amber-400');
     } else {
       animal.state = 'chase';
@@ -2585,6 +3308,7 @@ function damageWildlife(animal, amount, knockYaw) {
       animal.state = 'dead';
       animal.deadTimer = 2.0;
       animal.extraRoll = Math.PI / 2;
+      removeRapierEntity(animal);
       pushFeed(`${animal.name} COLLAPSED!`, 'border-l-amber-400');
     }
     if (animal.herd) {
@@ -2663,7 +3387,7 @@ export function updateWildlife(dt, elapsed) {
     const d = deer[i];
     const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(d.x, d.z, targets);
 
-    if (!d.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
+    if (!d.spawned && d.state !== 'dead' && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
       d.y = rapierGroundY(d.x, d.z, terrainH(d.x, d.z), () => terrainH(d.x, d.z));
       if (!Number.isFinite(d.y)) d.y = 2.0;
       d.mesh = buildDeerMesh({ id: d.id, variant: d.variant, species: d.species });
@@ -2702,7 +3426,7 @@ export function updateWildlife(dt, elapsed) {
         const dx = d.x - player.x, dz = d.z - player.z;
         if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
           player._wildlifeHit = true;
-          damageWildlife(d, wDef.damage, player.yaw);
+          damageWildlife(d, wDef.damage, player.yaw + Math.PI);
         }
       }
       for (let wi = 0; wi < projectileWieners.length; wi++) {
@@ -2846,7 +3570,7 @@ export function updateWildlife(dt, elapsed) {
     const b = bears[i];
     const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(b.x, b.z, targets);
 
-    if (!b.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
+    if (!b.spawned && b.state !== 'dead' && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
       b.y = rapierGroundY(b.x, b.z, terrainH(b.x, b.z), () => terrainH(b.x, b.z));
       if (!Number.isFinite(b.y)) b.y = 8.0;
       b.mesh = buildBearMesh({ id: b.id, variant: b.variant, scale: b.scale });
@@ -2886,7 +3610,7 @@ export function updateWildlife(dt, elapsed) {
         const dx = b.x - player.x, dz = b.z - player.z;
         if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
           player._wildlifeHit = true;
-          damageWildlife(b, wDef.damage, player.yaw);
+          damageWildlife(b, wDef.damage, player.yaw + Math.PI);
         }
       }
       for (let wi = 0; wi < projectileWieners.length; wi++) {
@@ -3022,6 +3746,7 @@ export function updateWildlife(dt, elapsed) {
           target.state = 'dead';
           target.deadTimer = 45 + Math.random() * 25;
           target.extraRoll = Math.PI / 2;
+          removeRapierEntity(target);
           spawnParticles(target.x, target.y + 0.6, target.z, 0xb91c1c, 9, 4.5);
           b.state = 'eat_deer';
           b.eatTimer = 6.5;

@@ -23,8 +23,26 @@ let world = null;
 let eventQueue = null;
 let accumulator = 0;
 let renderAlpha = 1;
-let lastBoxesLen = -1;
-let lastRampsLen = -1;
+let lastSolidsSig = null;
+let solidsDirtyForced = false;
+const _neededChunks = new Set();
+
+export function markWorldSolidsDirty() {
+  solidsDirtyForced = true;
+}
+
+function computeSolidsSig() {
+  let sig = (worldBoxes.length * 1315423911) ^ (driveableRamps.length * 2654435761);
+  for (let i = 0; i < worldBoxes.length; i++) {
+    const b = worldBoxes[i];
+    if (!b || b.dead) {
+      sig ^= (i + 1) * 97531;
+    } else {
+      sig = ((sig << 5) - sig + ((b.minX * 16) | 0) + ((b.minZ * 16) | 0)) | 0;
+    }
+  }
+  return sig;
+}
 
 export function getPhysicsAlpha() {
   return renderAlpha;
@@ -116,7 +134,10 @@ export function resetPhysics() {
   trackedBodies.clear();
 
   accumulator = 0;
+  lastSolidsSig = null;
+  solidsDirtyForced = false;
   syncWorldBoundaries(true);
+  syncSewerFloors();
 }
 
 // =============================================================================
@@ -144,12 +165,19 @@ export function stepPhysics(dt, extraFocusPoints = []) {
   while (accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
     for (const handle of trackedBodies) {
       if (!handle.body || handle.body.bodyType() !== RAPIER.RigidBodyType.Dynamic) continue;
-      const t = handle.body.translation();
-      const y = quatToYaw(handle.body.rotation());
-      handle.prev.x = t.x;
-      handle.prev.y = t.y;
-      handle.prev.z = t.z;
-      handle.prev.yaw = y;
+      if (steps === 0) {
+        const t = handle.body.translation();
+        const y = quatToYaw(handle.body.rotation());
+        handle.prev.x = t.x;
+        handle.prev.y = t.y;
+        handle.prev.z = t.z;
+        handle.prev.yaw = y;
+      } else {
+        handle.prev.x = handle.curr.x;
+        handle.prev.y = handle.curr.y;
+        handle.prev.z = handle.curr.z;
+        handle.prev.yaw = handle.curr.yaw;
+      }
     }
 
     world.step(eventQueue);
@@ -182,11 +210,12 @@ function chunkCoord(v) {
 }
 
 function chunkKey(cx, cz) {
-  return `${cx},${cz}`;
+  return ((cx + 32768) << 16) | ((cz + 32768) & 0xffff);
 }
 
 function updatePhysicsChunks(extraFocusPoints) {
-  const needed = new Set();
+  const needed = _neededChunks;
+  needed.clear();
 
   const markAround = (x, z) => {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
@@ -220,17 +249,17 @@ function updatePhysicsChunks(extraFocusPoints) {
     }
   }
 
-  const solidsDirty = worldBoxes.length !== lastBoxesLen || driveableRamps.length !== lastRampsLen;
-  lastBoxesLen = worldBoxes.length;
-  lastRampsLen = driveableRamps.length;
+  const solidsSig = computeSolidsSig();
+  const solidsDirty = solidsDirtyForced || solidsSig !== lastSolidsSig;
+  lastSolidsSig = solidsSig;
+  solidsDirtyForced = false;
 
   // Load new chunks or reconcile existing chunks when world solids change
   for (const key of needed) {
     let chunk = activeChunks.get(key);
     if (!chunk) {
-      const sep = key.indexOf(',');
-      const cx = Number(key.slice(0, sep));
-      const cz = Number(key.slice(sep + 1));
+      const cx = (key >>> 16) - 32768;
+      const cz = (key & 0xffff) - 32768;
       chunk = loadChunk(cx, cz);
       activeChunks.set(key, chunk);
     } else if (solidsDirty) {
@@ -276,7 +305,7 @@ function reconcileChunkSolids(chunk) {
   const centerZ = minZ + CHUNK_SIZE * 0.5;
 
   // 1. Reconcile worldBoxes overlapping this chunk
-  const candidates = queryNearbyBoxes(centerX, centerZ, CHUNK_SIZE * 0.75);
+  const candidates = queryNearbyBoxes(centerX, centerZ, CHUNK_SIZE * 1.25);
   const currentBoxes = new Set();
 
   for (let i = 0; i < candidates.length; i++) {
@@ -684,9 +713,13 @@ export function forceChunkUpdateAt(x, z) {
  * Cast a downward ray to probe exact Rapier surface height and normal
  * (useful for wheel ground contact, slope pitch/roll visuals, and shadow drop).
  */
+let _groundRay = null;
 export function raycastGround(x, y, z, maxDist = 4.0, excludeCollider = null) {
   if (!world) return null;
-  const ray = new RAPIER.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
+  // one reusable Ray: this runs several times per driven vehicle every frame (no per-call allocation)
+  if (!_groundRay) _groundRay = new RAPIER.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
+  const ray = _groundRay;
+  ray.origin.x = x; ray.origin.y = y; ray.origin.z = z;
   const hit = world.castRayAndGetNormal(
     ray,
     maxDist,
@@ -721,10 +754,11 @@ export function computeVehicleHalfExtents(v) {
  * Estimate vehicle mass for physics from its type and scale.
  */
 export function estimateVehicleMass(v) {
-  if (v.isTank) return 3600;
-  if (v.isSemiTruck) return 4400;
-  if (v.isTrailer) return 4000;
-  if (v.isBus) return 3200;
-  if (v.isMotorcycle) return 450;
-  return (v.carScale || 1) * 1200;
+  if (v.isTank) return 19000;
+  if (v.isSemiTruck) return 9500;
+  if (v.isTrailer) return 8500;
+  if (v.isBus) return 11500;
+  if (v.isMotorcycle) return 330;
+  if (v.isSupercar) return 1480;
+  return 1580;
 }

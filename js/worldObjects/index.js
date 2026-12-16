@@ -25,6 +25,8 @@ import {
 import { towerMetrics, towerFloorY } from './towers.js';
 import './cityKit.js';
 import { registerFoliage } from './foliage.js';
+import { gameState } from '../state.js';
+const HI_FOLIAGE = () => gameState?.settings?.graphics === 'high';
 import { groundYForProp } from '../worldTerrain.js';
 import { makeSlicer } from '../yield.js';
 import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
@@ -548,6 +550,28 @@ definePrefabs({
     if (v === 'pine') return getPrefab('prop_pine').build({ ...ctx, snow: false, tall: false });
     if (v === 'oak' || v === 'birch') {
       const birch = v === 'birch', k = birch ? 0.72 : 1;
+      if (HI_FOLIAGE()) {
+        const lean = (ctx.rng() - 0.5) * 0.10;
+        const barkM = birch ? 'barkBirch' : 'bark';
+        const br = (yaw, up, len, th, y) => ({
+          g: 'htrunk', m: barkM, p: [Math.cos(yaw) * len * 0.34, y + Math.sin(up) * len * 0.5, Math.sin(yaw) * len * 0.34],
+          s: [th, len, th], r: [Math.sin(yaw) * (Math.PI / 2 - up), -yaw, -Math.cos(yaw) * (Math.PI / 2 - up)], cast: true
+        });
+        return {
+          parts: [
+            { g: 'htrunk', m: barkM, p: [0, 1.65, 0], s: [birch ? 0.40 : 0.74, 3.3, birch ? 0.40 : 0.74], r: [0, 0, lean], cast: true },
+            br(0.4, 1.0, 1.6, birch ? 0.16 : 0.26, 2.7),
+            br(2.5, 0.95, 1.5, birch ? 0.15 : 0.24, 2.9),
+            br(4.6, 1.1, 1.4, birch ? 0.14 : 0.22, 2.6),
+            { g: 'hcanopy', m: 'leaf', p: [0, 3.9, 0],        s: [4.0 * k, 3.6 * k, 4.0 * k], r: [0, ctx.rng() * 6.28, 0], cast: true },
+            { g: 'hcanopy', m: 'leaf', p: [1.0, 3.3, 0.5],    s: [3.0 * k, 2.8 * k, 3.0 * k], r: [0, 1.7, 0], cast: true },
+            { g: 'hcanopy', m: 'leaf', p: [-0.9, 3.4, -0.6],  s: [3.2 * k, 2.9 * k, 3.2 * k], r: [0, 3.9, 0], cast: true },
+            { g: 'hcanopy', m: 'leaf', p: [0.1, 4.7, -0.3],   s: [2.4 * k, 2.1 * k, 2.4 * k], r: [0, 0.8, 0], cast: true, tier: 'near' },
+            { g: 'hcanopy', m: 'foliageDark', p: [-0.2, 2.9, 0.9], s: [2.2 * k, 1.7 * k, 2.2 * k], r: [0, 2.2, 0], tier: 'near' }
+          ],
+          solids: [{ b: [-0.4, 0.4, 0, 3.0, -0.4, 0.4], tag: 'tree', climb: false }]
+        };
+      }
       return {
         parts: [
           { g: 'cyl', m: birch ? 'barkBirch' : 'bark', p: [0, 1.6, 0],
@@ -557,6 +581,17 @@ definePrefabs({
           { g: 'ico', m: 'leaf', p: [-0.8, 3.4, -0.5], s: [3.04 * k, 3.04 * k, 3.04 * k], cast: true }
         ],
         solids: [{ b: [-0.4, 0.4, 0, 3.0, -0.4, 0.4], tag: 'tree', climb: false }]
+      };
+    }
+    if (HI_FOLIAGE()) {
+      return {
+        parts: [
+          { g: 'htrunk', m: 'bark', p: [0, 1.0, 0], s: [0.64, 2.0, 0.64], cast: true },
+          { g: 'hcone', m: 'leaf', p: [0, 2.35, 0], s: [3.30, 2.40, 3.30], r: [0, ctx.rng() * 6.28, 0], cast: true },
+          { g: 'hcone', m: 'leaf', p: [0, 3.60, 0], s: [2.50, 2.00, 2.50], r: [0, ctx.rng() * 6.28, 0], cast: true },
+          { g: 'hcone', m: 'leaf', p: [0, 4.65, 0], s: [1.70, 1.60, 1.70], r: [0, ctx.rng() * 6.28, 0], cast: true, tier: 'near' }
+        ],
+        solids: [{ b: [-0.38, 0.38, 0, 2.20, -0.38, 0.38], tag: 'tree', climb: false }]
       };
     }
     return {
@@ -578,20 +613,22 @@ prop_pine: {
     const sy = Number.isFinite(ctx.sy) ? ctx.sy : 1;
     const parts = [];
     const solids = [{ b: [-0.6, 0.6, 0, 4.8, -0.6, 0.6], tag: 'pine_tree', climb: false }];
+    const hi = HI_FOLIAGE();
+    const gCyl = hi ? 'htrunk' : 'cyl', gCone = hi ? 'hcone' : 'cone';
     if (ctx.tall) {
-      parts.push({ g: 'cyl', m: 'bark', p: [0, 1.2, 0], s: [0.66, 2.4, 0.66], cast: true });
+      parts.push({ g: gCyl, m: 'bark', p: [0, 1.2, 0], s: [0.66, 2.4, 0.66], cast: true });
       if (snow) {
-        parts.push({ g: 'cone', m: 'leaf', p: [0, 4.2, 0], s: [3.6, 6.4, 3.6], cast: true });
-        parts.push({ g: 'cone', m: 'snow', p: [0, 6.6, 0], s: [2.5, 2.6, 2.5] });
+        parts.push({ g: gCone, m: 'leaf', p: [0, 4.2, 0], s: [3.6, 6.4, 3.6], cast: true });
+        parts.push({ g: gCone, m: 'snow', p: [0, 6.6, 0], s: [2.5, 2.6, 2.5] });
       } else {
-        parts.push({ g: 'cone', m: 'leaf', p: [0, 5.0, 0], s: [4.2, 8.0, 4.2], cast: true });
+        parts.push({ g: gCone, m: 'leaf', p: [0, 5.0, 0], s: [4.2, 8.0, 4.2], cast: true });
       }
     } else {
-      parts.push({ g: 'cyl', m: 'bark', p: [0, 0.8, 0], s: [0.50, 1.60, 0.50], cast: true });
+      parts.push({ g: gCyl, m: 'bark', p: [0, 0.8, 0], s: [0.50, 1.60, 0.50], cast: true });
       for (const [y, dia, h] of [[2.2, 3.4, 2.2], [3.4, 2.6, 1.9], [4.5, 1.8, 1.6]]) {
-        parts.push({ g: 'cone', m: 'leaf', p: [0, y, 0], s: [dia, h, dia], cast: true });
+        parts.push({ g: gCone, m: 'leaf', p: [0, y, 0], s: [dia, h, dia], cast: true });
         if (snow && ctx.rng() > 0.5) {
-          parts.push({ g: 'cone', m: 'snow', p: [0, y + 0.22, 0], s: [dia * 0.86, h * 0.86, dia * 0.86] });
+          parts.push({ g: gCone, m: 'snow', p: [0, y + 0.22, 0], s: [dia * 0.86, h * 0.86, dia * 0.86] });
         }
       }
       if (snow) parts.push({ g: 'sphere', m: 'snow', p: [0, 5.76, 0], s: [1.0, 0.7, 1.0] });
@@ -609,6 +646,25 @@ prop_palm: {
   build(ctx) {
     const lean = (ctx.rng() - 0.5) * 0.4;
     const tx = -Math.sin(lean) * 2.5;
+    if (HI_FOLIAGE()) {
+      const topX = tx + 0.60 * Math.cos(lean), topY = 2.5 + Math.cos(lean) * 2.5;
+      const fr = [];
+      const n = 10;
+      for (let i = 0; i < n; i++) {
+        const yaw = (i / n) * Math.PI * 2 + ctx.rng() * 0.3;
+        const len = 3.1 + ctx.rng() * 0.9;
+        fr.push({ g: 'hfrond', m: 'palmFrond', p: [topX, topY - 0.05, 0.0], s: [len, len, len * (0.9 + ctx.rng() * 0.2)],
+          r: [0, -yaw, 0.10 + ctx.rng() * 0.45 - (i % 2 ? 0.25 : 0)], cast: i % 2 === 0 });
+      }
+      return {
+        parts: [
+          { g: 'hpalmtrunk', m: 'bark', p: [0, 2.5, 0], s: [0.46, 5.0, 0.46], r: [0, 0, lean], cast: true },
+          { g: 'hcanopy', m: 'bark', p: [topX, topY + 0.05, 0], s: [0.55, 0.50, 0.55] },
+          ...fr
+        ],
+        solids: [{ b: [-0.35, 0.35, 0, 4.0, -0.35, 0.35], tag: 'tree', climb: false }]
+      };
+    }
     return {
       parts: [
         { g: 'cyl', m: 'bark', p: [0, 2.5, 0], s: [0.40, 5.0, 0.40], r: [0, 0, lean], cast: true },

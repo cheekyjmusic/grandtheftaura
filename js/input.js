@@ -2,7 +2,7 @@ import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, aura, climb, flashEdge, gameState, hooks, inputState, keys, manholeOpen, meteorDrop, npcs, player, pushFeed, sausageRefillZones, under } from './state.js';
 import { canvas } from './engine.js';
 import { sfx } from './audio.js';
-import { useLeftHandItem } from './items.js';
+import { RIGHT_WEAPONS, tryToggleNearbyFridge, useLeftHandItem } from './items.js';
 import { enterVehicle, exitCurrentCar, getNearestVehicle, shiftVehicleGear, vehicles } from './vehicles.js';
 import { findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack } from './player.js';
 import { savePrefs } from './prefs.js';
@@ -39,9 +39,9 @@ canvas.addEventListener('mousedown', (e) => {
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
   sfx.unlock();
 
-  if (e.button === 2) {
+    if (e.button === 2) {
     e.preventDefault();
-    if (!gameState.inCar && !meteorDrop.active && gameState.activeRightWeapon === 'hotdog_shooter') {
+    if (!gameState.inCar && !meteorDrop.active && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
       gameState.isAiming = !gameState.isAiming;
       sfx.uiClick();
       hooks.updateHUD();
@@ -211,44 +211,52 @@ window.addEventListener('keydown', (e) => {
   } else if (code === 'KeyK' && gameState.inCar) {
     shiftVehicleGear(-1);
   } else if (code === 'KeyF') {
-if (gameState.inCar) {
-exitCurrentCar();
-} else if (!climb.on) {
-const u = under();
-const mi = nearestManhole(u ? 3.2 : 2.4);
-if (mi >= 0) {
-if (u) { startClimb(1, mi); }
-else if (!manholeOpen[mi]) {
-manholeOpen[mi] = true; sfx.mantle();
-pushFeed('MANHOLE COVER OPENED — [F] TO CLIMB DOWN', 'border-l-amber-400');
-hooks.mpWorldEvent({ t: 'manhole', i: mi });
-}
-else startClimb(-1, mi);
-} else if (aura.ahF && aura.ahHint && aura.ahHint()) {
-aura.ahF();
-} else {
-const elev = getNearestElevatorPad();
-if (elev) {
-player.x = elev.dest.x;
-player.y = elev.dest.y;
-player.z = elev.dest.z;
-player.vy = 0;
-player.grounded = true;
-player.peakAirY = elev.dest.y;
-sfx.elevatorDing();
-flashEdge('rgba(56, 189, 248, 0.35)');
-pushFeed(
-elev.toRoof ? `ROOFTOP HELIPAD — ${elev.sk.name}` : `GROUND LOBBY — ${elev.sk.name}`,
-'border-l-sky-400'
-);
-hooks.updateHUD();
-} else {
-const near = getNearestVehicle(4.2);
-if (near) enterVehicle(near.idx);
-}
-}
-}
-} else if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(code)) {
+    if (e.repeat) return;
+    if (!gameState.inCar && !climb.on && tryToggleNearbyFridge()) {
+      e.preventDefault();
+      return;
+    }
+    if (gameState.inCar) {
+      exitCurrentCar();
+    } else if (!climb.on) {
+      const u = under();
+      const mi = nearestManhole(u ? 3.2 : 2.4);
+      if (mi >= 0) {
+        if (u) {
+          startClimb(1, mi);
+        } else if (!manholeOpen[mi]) {
+          manholeOpen[mi] = true;
+          sfx.mantle();
+          pushFeed('MANHOLE COVER OPENED — [F] TO CLIMB DOWN', 'border-l-amber-400');
+          hooks.mpWorldEvent({ t: 'manhole', i: mi });
+        } else {
+          startClimb(-1, mi);
+        }
+      } else if (aura.ahF && aura.ahHint && aura.ahHint()) {
+        aura.ahF();
+      } else {
+        const elev = getNearestElevatorPad();
+        if (elev) {
+          player.x = elev.dest.x;
+          player.y = elev.dest.y;
+          player.z = elev.dest.z;
+          player.vy = 0;
+          player.grounded = true;
+          player.peakAirY = elev.dest.y;
+          sfx.elevatorDing();
+          flashEdge('rgba(56, 189, 248, 0.35)');
+          pushFeed(
+            elev.toRoof ? `ROOFTOP HELIPAD — ${elev.sk.name}` : `GROUND LOBBY — ${elev.sk.name}`,
+            'border-l-sky-400'
+          );
+          hooks.updateHUD();
+        } else {
+          const near = getNearestVehicle(4.2);
+          if (near) enterVehicle(near.idx);
+        }
+      }
+    }
+  } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(code)) {
     gameState.activeLeftSlot = Number(code.replace('Digit', '')) - 1;
     syncEquippedMeshes();
     hooks.updateHUD();

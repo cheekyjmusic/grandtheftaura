@@ -133,6 +133,128 @@ defineGeo('torus',   () => new THREE.TorusGeometry(0.5, 0.07, 8, 20));
 defineGeo('ring',    () => new THREE.RingGeometry(0.36, 0.5, 24));
 defineGeo('capsule', () => new THREE.CapsuleGeometry(0.25, 0.5, 6, 10));
 
+// ---- REALISM UPDATE: HIGH-tier organic geometries (trees / palms) ---------------------------------
+// Only ever referenced by prefabs when the HIGH tier is active at build time, so LOW/MEDIUM pay nothing.
+function _fixSeam(geo, radial, rows) {
+  const n = geo.attributes.normal;
+  for (let r = 0; r <= rows; r++) {
+    const a = r * (radial + 1), b = a + radial;
+    const x = n.getX(a) + n.getX(b), y = n.getY(a) + n.getY(b), z = n.getZ(a) + n.getZ(b);
+    const l = Math.hypot(x, y, z) || 1;
+    n.setXYZ(a, x / l, y / l, z / l); n.setXYZ(b, x / l, y / l, z / l);
+  }
+}
+function _taperedTrunk(radial, rows, topK, ridge, flare, ring, bend) {
+  const g = new THREE.CylinderGeometry(0.5 * topK, 0.5, 1, radial, rows, true);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const yn = y + 0.5, th = Math.atan2(z, x);
+    let k = 1 + flare * Math.exp(-yn * 9);
+    k *= 1 + ridge * Math.sin(th * 9 + yn * 3.0) + ridge * 0.6 * Math.sin(th * 5 - yn * 5.0 + 1.3);
+    if (ring) k *= 1 + ring * Math.sin(yn * Math.PI * 2 * 17);
+    x *= k; z *= k;
+    x += bend * yn * yn;
+    pos.setXYZ(i, x, y, z);
+  }
+  g.computeVertexNormals();
+  _fixSeam(g, radial, rows);
+  return g;
+}
+defineGeo('htrunk',     () => _taperedTrunk(16, 7, 0.78, 0.035, 0.45, 0, 0));
+defineGeo('hpalmtrunk', () => _taperedTrunk(14, 16, 0.70, 0.012, 0.55, 0.045, 1.5));
+
+// lumpy, smooth-lit canopy blob (unit diameter 1, like 'ico')
+defineGeo('hcanopy', () => {
+  const g = new THREE.IcosahedronGeometry(0.5, 2);
+  const pos = g.attributes.position;
+  const nor = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const l = Math.hypot(x, y, z) || 1;
+    const dx = x / l, dy = y / l, dz = z / l;
+    const n1 = Math.sin(dx * 6.1 + 1.7) * Math.sin(dy * 5.3 + 0.4) * Math.sin(dz * 6.7 + 2.9);
+    const n2 = Math.sin(dx * 13 + dy * 11) * Math.cos(dz * 12 - dx * 7);
+    const k = 1 + 0.16 * n1 + 0.06 * n2;
+    pos.setXYZ(i, dx * 0.5 * k, dy * 0.5 * k * 0.92, dz * 0.5 * k);
+    // slightly flattened-bottom, radial-ish normals give a soft, rounded foliage mass
+    const ny = dy * 1.0 - 0.10;
+    const nl = Math.hypot(dx, ny, dz) || 1;
+    nor[i * 3] = dx / nl; nor[i * 3 + 1] = ny / nl; nor[i * 3 + 2] = dz / nl;
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return g;
+});
+
+// layered conifer cone: scalloped skirt + droop, smooth normals
+defineGeo('hcone', () => {
+  const radial = 20, rows = 5;
+  const g = new THREE.ConeGeometry(0.5, 1, radial, rows, false);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const yn = y + 0.5, th = Math.atan2(z, x);
+    if (Math.hypot(x, z) > 1e-4) {
+      const scallop = 1 + 0.10 * Math.sin(th * 7 + yn * 5) * (1 - yn) + 0.07 * Math.sin(th * 13) * (1 - yn);
+      const tier = 1 + 0.12 * Math.max(0, Math.sin(yn * Math.PI * 3.0));
+      x *= scallop * tier; z *= scallop * tier;
+      y -= 0.05 * Math.sin(th * 3.0 + 1.0) * (1 - yn);
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  g.computeVertexNormals();
+  _fixSeam(g, radial, rows);
+  return g;
+});
+
+// palm frond: arching rachis with individual drooping leaflets (feathery silhouette). Length 1 along +X.
+defineGeo('hfrond', () => {
+  const P = [], N = [], UV = [], IDX = [];
+  const pushV = (x, y, z, nx, ny, nz, u, v) => { P.push(x, y, z); N.push(nx, ny, nz); UV.push(u, v); return P.length / 3 - 1; };
+  const arch = (t) => ({ y: 0.20 * t - 0.62 * t * t, dy: 0.20 - 1.24 * t });
+  const tri = (a, b, c) => { IDX.push(a, b, c); };   // leaf material is DoubleSide: one winding, three flips the normal for us
+  // rachis ribbon
+  const seg = 12;
+  for (let i = 0; i <= seg; i++) {
+    const t = i / seg, a = arch(t), w = 0.018 * (1 - t * 0.7);
+    const nl = Math.hypot(a.dy, 1);
+    pushV(t, a.y, -w, -a.dy / nl, 1 / nl, 0, 0.5, t);
+    pushV(t, a.y, w, -a.dy / nl, 1 / nl, 0, 0.5, t);
+  }
+  for (let i = 0; i < seg; i++) { const a = i * 2; IDX.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  // leaflets
+  const L = 15;
+  for (let side = -1; side <= 1; side += 2) {
+    for (let i = 0; i < L; i++) {
+      const t = 0.07 + 0.90 * i / (L - 1);
+      const a = arch(t);
+      const len = 0.30 * Math.sin(Math.PI * Math.min(1, 0.18 + 0.92 * (1 - t) * 1.15 + 0.1 * Math.sin(i))) + 0.04;
+      const sweep = 0.55 + 0.25 * t;                // leaflets angle forward towards the tip
+      const dirX = Math.sin(sweep) * 0.9, dirZ = side * Math.cos(sweep) * 0.9;
+      const droop = -0.28 - 0.25 * t;
+      const bx = t, by = a.y, bz = 0;
+      const half = 0.030;
+      const tipX = bx + dirX * len, tipY = by + droop * len, tipZ = dirZ * len;
+      // facet normal (up-facing)
+      const e1 = [tipX - bx, tipY - by, tipZ - bz], e2 = [2 * half, 0, 0];
+      let nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      const v0 = pushV(bx - half, by, bz, nx, ny, nz, 0.2, t);
+      const v1 = pushV(bx + half, by, bz, nx, ny, nz, 0.8, t);
+      const v2 = pushV(tipX, tipY, tipZ, nx, ny, nz, 0.5, Math.min(1, t + 0.08));
+      if (side > 0) tri(v0, v2, v1); else tri(v0, v1, v2);   // wind so the front face is the lit top side
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
+  g.setIndex(IDX);
+  return g;
+});
+
+
 /**
  * Canonicalise a caller-built BufferGeometry. Identical (type, parameters)
  * collapse onto ONE kit-owned geometry, so builders that write

@@ -137,6 +137,7 @@ const _vForward = new THREE.Vector3();
 const _vLeft = new THREE.Vector3();
 const _vUp = new THREE.Vector3();
 const _vCamPos = new THREE.Vector3();
+const _vPassengerPos = new THREE.Vector3();
 const _vCamFwd = new THREE.Vector3();
 const _vCamUp = new THREE.Vector3();
 const _vCamOffset = new THREE.Vector3();
@@ -165,6 +166,8 @@ let flameAspect = 2.05;
 let lastFlameSwap = -1;
 let chute = null;
 let chuteActive = false;
+let jetPassenger = false;
+let passengerFlight = null;
 let netSyncTimer = 0;
 let previousAhHint = null;
 let nvOn = false;
@@ -1203,7 +1206,7 @@ function clearParachute() {
 }
 
 function findNearestBoardableAircraft() {
-  if (jetState.flying || gameState.inCar || meteorDrop.active) return null;
+  if (jetState.flying || jetPassenger || gameState.inCar || meteorDrop.active) return null;
   let best = null;
   let bestDist = Infinity;
   for (const ac of aircraftFleet) {
@@ -1286,8 +1289,20 @@ export function boardJet() {
   const targetAc = findNearestBoardableAircraft();
   if (!targetAc) return false;
   if (targetAc.id === 'jet' && hooks.mpJetLocked()) {
-    pushFeed('STRIKE JET IS IN USE BY ANOTHER PLAYER', 'border-l-rose-500');
-    return false;
+    const flight = hooks.mpJetRemoteState();
+    if (!flight?.flying || flight.dead) {
+      pushFeed('STRIKE JET IS IN USE BY ANOTHER PLAYER', 'border-l-rose-500');
+      return false;
+    }
+    jetPassenger = true;
+    passengerFlight = flight;
+    gameState.inCar = true;
+    gameState.activeCarIndex = -2;
+    clearParachute();
+    const crosshair = hudEls.crosshair || document.getElementById('crosshair');
+    if (crosshair) crosshair.style.display = 'none';
+    pushFeed('BOARDED AS A PASSENGER — PRESS [F] TO EXIT / EJECT', 'border-l-sky-400');
+    return true;
   }
   clearParachute();
   loadRecordToJetState(targetAc);
@@ -1312,7 +1327,38 @@ export function boardJet() {
   return true;
 }
 
-export function isAircraftFlying() { return jetState.flying; }
+export function isAircraftFlying() { return jetState.flying || jetPassenger; }
+
+function getPassengerJetState() {
+  if (!jetPassenger) return null;
+  const flight = hooks.mpJetRemoteState();
+  return flight?.flying && !flight.dead ? { ...flight, passenger: true, seat: 1 } : null;
+}
+
+function followPassengerJet(flight) {
+  passengerFlight = flight;
+  player.x = flight.x;
+  player.y = flight.y;
+  player.z = flight.z;
+  player.vy = 0;
+  player.pvx = 0;
+  player.pvz = 0;
+  player.grounded = true;
+  player.peakAirY = player.y;
+  const q = _q0.set(flight.qx || 0, flight.qy || 0, flight.qz || 0, flight.qw || 1);
+  _vPassengerPos.set(flight.x, flight.y, flight.z);
+  _vCamPos.set(0, 1.35, -1.5).applyQuaternion(q).add(_vPassengerPos);
+  _vForward.set(0, 0, 1).applyQuaternion(q);
+  camera.up.set(0, 1, 0);
+  camera.position.copy(_vCamPos);
+  camera.lookAt(flight.x + _vForward.x * 26, flight.y + 1.2 + _vForward.y * 26, flight.z + _vForward.z * 26);
+  camera.fov = 72;
+  camera.near = 0.14;
+  camera.far = 760;
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  fpRoot.visible = false;
+}
 
 export function endJetFlight() {
   saveActiveToRecord();
@@ -1350,6 +1396,39 @@ function buildParachute() {
 }
 
 export function leaveJet() {
+  if (jetPassenger) {
+    const flight = hooks.mpJetRemoteState() || passengerFlight;
+    jetPassenger = false;
+    gameState.inCar = false;
+    gameState.activeCarIndex = -1;
+    if (flight && flight.ground && (flight.speed || 0) < 12) {
+      _vLeft.set(1, 0, 0).applyQuaternion(_q0.set(flight.qx || 0, flight.qy || 0, flight.qz || 0, flight.qw || 1));
+      placePlayerAt(flight.x + _vLeft.x * 7, flight.z + _vLeft.z * 7, -_vLeft.x, -_vLeft.z);
+      pushFeed('EXITED THE STRIKE JET', 'border-l-sky-400');
+    } else if (flight) {
+      chute = chute || buildParachute();
+      chute.visible = true;
+      chuteActive = true;
+      player.x = flight.x;
+      player.y = flight.y;
+      player.z = flight.z;
+      player.vy = -4;
+      player.pvx = 0;
+      player.pvz = 0;
+      player.grounded = false;
+      player.peakAirY = player.y;
+      pushFeed('EJECTED — PARACHUTE DEPLOYED', 'border-l-sky-400');
+    }
+    passengerFlight = null;
+    camera.up.set(0, 1, 0);
+    camera.fov = 72;
+    camera.near = 0.14;
+    camera.far = 760;
+    camera.updateProjectionMatrix();
+    const crosshair = hudEls.crosshair || document.getElementById('crosshair');
+    if (crosshair) crosshair.style.display = '';
+    return;
+  }
   const ac = activeAircraft || aircraftFleet[0];
   const exitOffset = ac.id === 'boeing' ? 9.5 : 7;
   if (jetState.ground && jetState.speed < 12) {
@@ -2148,6 +2227,7 @@ function jetVisuals(elapsed) {
 }
 
 export function getAircraftInteractionHint() {
+  if (jetPassenger) return '[F] EXIT AIRCRAFT';
   if (jetState.flying) return '';
   const nearest = findNearestBoardableAircraft();
   if (nearest) return `[F] BOARD ${nearest.specs.name}`;
@@ -2187,8 +2267,15 @@ export function initAircraft() {
     if (isUiBlocked()) return;
     keysJet[event.code] = true;
     if (event.code === 'KeyF') {
-      if (jetState.flying) { event.stopImmediatePropagation(); event.preventDefault(); if (!event.repeat) leaveJet(); }
+      if (jetState.flying || jetPassenger) { event.stopImmediatePropagation(); event.preventDefault(); if (!event.repeat) leaveJet(); }
       else if (nearJet()) { event.stopImmediatePropagation(); if (!event.repeat) boardJet(); }
+      return;
+    }
+    if (jetPassenger) {
+      if (event.code !== 'Tab' && event.code !== 'Escape') {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+      }
       return;
     }
     if (event.code === 'KeyJ' && !jetState.flying && !gameState.inCar && !meteorDrop.active && !event.repeat) {
@@ -2210,6 +2297,11 @@ export function initAircraft() {
   bindWindowEvent('keyup', event => { keysJet[event.code] = false; }, true);
   bindWindowEvent('blur', () => { clearJetKeys(); });
   bindWindowEvent('mousedown', event => {
+    if (jetPassenger && gameState.screen === 'playing' && !isUiBlocked()) {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      return;
+    }
     if (!jetState.flying || gameState.screen !== 'playing' || isUiBlocked()) return;
     event.stopImmediatePropagation();
     if (event.button === 0) { keysJet.M0 = true; if (canvas && canvas.requestPointerLock) try { canvas.requestPointerLock(); } catch (_) {} }
@@ -2217,6 +2309,10 @@ export function initAircraft() {
   }, true);
   bindWindowEvent('mouseup', event => { if (event.button === 0) keysJet.M0 = false; }, true);
   bindWindowEvent('mousemove', event => {
+    if (jetPassenger && gameState.screen === 'playing' && !isUiBlocked()) {
+      event.stopImmediatePropagation();
+      return;
+    }
     if (!jetState.flying || gameState.screen !== 'playing' || isUiBlocked()) return;
     event.stopImmediatePropagation();
     if (document.pointerLockElement === canvas) {
@@ -2232,6 +2328,8 @@ export function initAircraft() {
 
   Object.assign(hooks, {
     mpJetDigest: jetDigest,
+    mpJetPassengerState: getPassengerJetState,
+    mpJetLeavePassenger: () => { if (jetPassenger) leaveJet(); },
     mpJetApplyRemote: applyRemoteJet,
     mpSpawnBomb: spawnNetBomb,
   });
@@ -2310,6 +2408,19 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
     pushFeed('NEW: PRESS [J] TO WARP TO THE AURA AIR BUNKER (OR FLY THE BOEING AT LAX)', 'border-l-sky-400');
   }
 
+  if (jetPassenger) {
+    const flight = hooks.mpJetRemoteState();
+    if (!flight?.flying || flight.dead) {
+      leaveJet();
+      if (stepPlayer) stepSimulation(dt, elapsed);
+      jetVisuals(elapsed);
+      return false;
+    }
+    followPassengerJet(flight);
+    jetVisuals(elapsed);
+    if (stepPlayer && !meteorDrop.active) enhancePerFrame(dt, elapsed);
+    return true;
+  }
   if (!jetState.flying && jetState.crashCamTimer > 0) {
     updateCrashCamera(dt, elapsed, stepPlayer);
     return true;

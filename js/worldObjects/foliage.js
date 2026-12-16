@@ -19,7 +19,9 @@
 // idempotent and re-runs from registerEverything() after disposeWorld().
 // =============================================================================
 import * as THREE from 'three';
-import { loadTexture } from '../assets.js';
+import { loadTexture, bumpFromBrightness, syncBrightnessBump } from '../assets.js';
+import { onGraphicsTier } from '../engine.js';
+import { gameState } from '../state.js';
 import { defineMaterial } from '../worldkit.js';
 
 let barkTex = null, leafTex = null;
@@ -46,8 +48,11 @@ export function tick(elapsed) {
 }
 
 /** Optional hook if you want to advance wind using your main game loop's dt. */
+let _barkRetryT = 0;
 export function updateFoliage(dt) {
   if (!Number.isFinite(dt)) return;
+  _barkRetryT += dt;
+  if (_barkRetryT > 2.5) { _barkRetryT = 0; refreshBarkRelief(gameState.settings?.graphics, false); }
   lastElapsed += dt;
   windUniforms.uTime.value = lastElapsed;
 }
@@ -231,6 +236,49 @@ function applyFoliageShader(material) {
   };
 }
 
+// ---- REALISM UPDATE: bark relief ------------------------------------------------------------------
+// HIGH tier: a height map derived from the bark texture's BRIGHTNESS drives (1) a strong bump so ridges
+// catch the light, (2) crevice darkening (dark bark pixels = deep grooves) and (3) rougher grooves.
+// Applied to every tree trunk (oak, birch, conifer, pine, palm, kapok) through the shared bark materials.
+const barkDepthU = { value: 0 };
+let barkTierHooked = false;
+function applyBarkRelief(material) {
+  material.customProgramCacheKey = () => 'gta-bark-relief-v1';
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uBarkDepth = barkDepthU;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uBarkDepth;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float bkL = 0.45;
+        #ifdef USE_MAP
+          bkL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          diffuseColor.rgb *= mix(1.0, mix(0.55, 1.16, smoothstep(0.04, 0.55, bkL)), uBarkDepth);
+        #endif`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (0.45 - bkL) * 0.32 * uBarkDepth, 0.35, 1.0);`);
+  };
+}
+let _barkImgA = null, _barkImgB = null;
+function refreshBarkRelief(tier, force) {
+  if (!barkM) return;
+  const high = tier === 'high';
+  barkDepthU.value = high ? 1 : 0;
+  for (const m of [barkM, birchM]) {
+    if (!m || !m.map) continue;
+    if (!high) { syncBrightnessBump(m); continue; }       // MEDIUM/LOW: the generic (gentler) behaviour
+    const img = m.map.image;
+    const stamp = m === barkM ? _barkImgA : _barkImgB;
+    if (!img || (!force && stamp === img && m.bumpMap)) continue;
+    const b = bumpFromBrightness(m.map);
+    if (!b) continue;
+    m.bumpMap = b;
+    m.bumpScale = 0.62;                                   // deep, readable relief on trunks
+    m.roughness = 0.95;
+    m.needsUpdate = true;
+    if (m === barkM) _barkImgA = img; else _barkImgB = img;
+  }
+}
+
 export function registerFoliage() {
   if (!barkM) {
     barkTex = loadTexture('assets/textures/bark.png', { repeatX: 1, repeatY: 4 });
@@ -253,6 +301,13 @@ export function registerFoliage() {
 
     applyFoliageShader(leafM);
     applyFoliageShader(foliageDarkM);
+    applyBarkRelief(barkM);
+    applyBarkRelief(birchM);
+    if (!barkTierHooked) {
+      barkTierHooked = true;
+      onGraphicsTier((t) => refreshBarkRelief(t, true));
+      refreshBarkRelief(gameState.settings?.graphics, true);
+    }
   }
 
   defineMaterial('bark', barkM);
@@ -260,6 +315,26 @@ export function registerFoliage() {
   defineMaterial('leaf', leafM);
   defineMaterial('foliage', leafM);
   defineMaterial('foliageDark', foliageDarkM);
+  // Palm fronds are thin double-sided cards: the canopy shader (which darkens back faces to read as the
+  // inside of a leaf mass) would turn their undersides black, so they get a plain lit material.
+  const frondM = new THREE.MeshStandardMaterial({
+    color: 0x3f8f3a, roughness: 0.68, metalness: 0, side: THREE.DoubleSide, flatShading: false
+  });
+  frondM.userData.keepFlat = false;
+  frondM.customProgramCacheKey = () => 'gta-frond-noflip-v1';
+  frondM.onBeforeCompile = (shader) => {
+    // Light both faces of a leaflet as if facing its stored (upward) normal: no black undersides.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;',
+      'float faceDirection = 1.0;'
+    ).replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+      // foliage lighting: lean every leaflet's normal toward world-up so fronds read lit from any angle
+      normal = normalize(mix(normal, normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), 0.72));`
+    );
+  };
+  defineMaterial('palmFrond', frondM);
 }
 
 /** Direct getters for the legacy mesh builders (street trees, bushes, river logs). */
