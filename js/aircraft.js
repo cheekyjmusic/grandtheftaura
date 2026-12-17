@@ -172,6 +172,14 @@ let netSyncTimer = 0;
 let previousAhHint = null;
 let nvOn = false;
 const nukeWaves = [];
+// GOLD_JET_EASTER_EGG
+let flameTexturesBlue = [];
+let goldJetActive = false;
+let goldJetPressCount = 0;
+let goldJetLastPressMs = 0;
+const GOLD_JET_PRESSES = 2; // Set to 4 if you want four P presses (p-p-p-p)
+const GOLD_JET_WINDOW_MS = 650;
+const goldWaves = [];
 
 const hudEls = {};
 const hudCache = {
@@ -406,16 +414,23 @@ function solid(x0, x1, y0, y1, z0, z1) {
   return addWorldBox(x0, x1, y0, y1, z0, z1, 'solid', false);
 }
 
-function createFallbackFlameTexture() {
+function createFallbackFlameTexture(blue = false) {
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 256;
   const ctx = c.getContext('2d');
   const grad = ctx.createRadialGradient(64, 210, 8, 64, 150, 120);
-  grad.addColorStop(0, 'rgba(255, 252, 210, 1)');
-  grad.addColorStop(0.35, 'rgba(255, 165, 35, 0.9)');
-  grad.addColorStop(0.75, 'rgba(235, 65, 15, 0.45)');
-  grad.addColorStop(1, 'rgba(180, 20, 0, 0)');
+  if (blue) {
+    grad.addColorStop(0, 'rgba(210, 245, 255, 1)');
+    grad.addColorStop(0.35, 'rgba(35, 175, 255, 0.9)');
+    grad.addColorStop(0.75, 'rgba(15, 95, 245, 0.45)');
+    grad.addColorStop(1, 'rgba(0, 30, 180, 0)');
+  } else {
+    grad.addColorStop(0, 'rgba(255, 252, 210, 1)');
+    grad.addColorStop(0.35, 'rgba(255, 165, 35, 0.9)');
+    grad.addColorStop(0.75, 'rgba(235, 65, 15, 0.45)');
+    grad.addColorStop(1, 'rgba(180, 20, 0, 0)');
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 256);
   const tex = new THREE.CanvasTexture(c);
@@ -424,9 +439,61 @@ function createFallbackFlameTexture() {
   return tex;
 }
 
+function hue2rgb(p, q, t) {
+  if (t < 0) t += 1;
+  if (t > 1) t -= 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 1 / 2) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
+}
+
+function createBlueHueCanvas(img, w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+  try {
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      const r = data[i] / 255;
+      const g = data[i + 1] / 255;
+      const b = data[i + 2] / 255;
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      if (max === min) continue;
+      const l = (max + min) * 0.5;
+      const d = max - min;
+      const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      let hue;
+      if (max === r) hue = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) hue = (b - r) / d + 2;
+      else hue = (r - g) / d + 4;
+      // Rotate fire hues (0-60 deg) by +180 deg into cyan/sky/cobalt blue
+      hue = (hue / 6 + 0.5) % 1;
+      const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      const p = 2 * l - q;
+      data[i] = Math.round(hue2rgb(p, q, hue + 1 / 3) * 255);
+      data[i + 1] = Math.round(hue2rgb(p, q, hue) * 255);
+      data[i + 2] = Math.round(hue2rgb(p, q, hue - 1 / 3) * 255);
+    }
+    ctx.putImageData(imgData, 0, 0);
+  } catch (_) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.filter = 'hue-rotate(180deg) saturate(1.2)';
+    ctx.drawImage(img, 0, 0, w, h);
+    ctx.filter = 'none';
+  }
+  return c;
+}
+
 function initFlameTextures() {
   if (flameTextures.length) return;
-  flameTextures = [createFallbackFlameTexture()];
+  flameTextures = [createFallbackFlameTexture(false)];
+  flameTexturesBlue = [createFallbackFlameTexture(true)];
 
   const img = new Image();
   img.onload = () => {
@@ -449,13 +516,13 @@ function initFlameTextures() {
       return tex;
     };
 
-    const variantDrawers = [
-      (ctx, cw, ch) => { ctx.drawImage(img, 0, 0, cw, ch); },
+    const makeVariantDrawers = (src) => [
+      (ctx, cw, ch) => { ctx.drawImage(src, 0, 0, cw, ch); },
       (ctx, cw, ch) => {
         ctx.save();
         ctx.translate(cw, 0);
         ctx.scale(-1, 1);
-        ctx.drawImage(img, 0, 0, cw, ch);
+        ctx.drawImage(src, 0, 0, cw, ch);
         ctx.restore();
       },
       (ctx, cw, ch) => {
@@ -463,7 +530,7 @@ function initFlameTextures() {
         for (let i = 0; i < slices; i++) {
           const sy = i * sh, tipFactor = 1 - i / slices;
           const shift = Math.sin(tipFactor * Math.PI * 2.6) * cw * 0.065 * tipFactor;
-          ctx.drawImage(img, 0, sy, cw, sh + 1, shift, sy, cw, sh + 1);
+          ctx.drawImage(src, 0, sy, cw, sh + 1, shift, sy, cw, sh + 1);
         }
       },
       (ctx, cw, ch) => {
@@ -474,28 +541,34 @@ function initFlameTextures() {
           ctx.save();
           ctx.translate(cw + shift, sy);
           ctx.scale(-1, 1);
-          ctx.drawImage(img, 0, sy, cw, sh + 1, 0, 0, cw, sh + 1);
+          ctx.drawImage(src, 0, sy, cw, sh + 1, 0, 0, cw, sh + 1);
           ctx.restore();
         }
       },
       (ctx, cw, ch) => {
         const inset = cw * 0.07;
-        ctx.drawImage(img, inset, 0, cw - inset * 2, ch);
+        ctx.drawImage(src, inset, 0, cw - inset * 2, ch);
       }
     ];
 
     const oldTextures = flameTextures;
-    flameTextures = variantDrawers.map(buildVariant);
+    const oldBlueTextures = flameTexturesBlue;
+    const blueSrc = createBlueHueCanvas(img, w, h);
+    flameTextures = makeVariantDrawers(img).map(buildVariant);
+    flameTexturesBlue = makeVariantDrawers(blueSrc).map(buildVariant);
     for (const ac of aircraftFleet) {
+      const useBlue = ac.id === 'jet' && goldJetActive;
+      const texSet = useBlue ? flameTexturesBlue : flameTextures;
       const blades = ac.mesh?.userData?.flameBlades || [];
       for (let i = 0; i < blades.length; i++) {
         const blade = blades[i];
-        blade.texIdx = i % flameTextures.length;
-        blade.mat.map = flameTextures[blade.texIdx];
+        blade.texIdx = i % texSet.length;
+        blade.mat.map = texSet[blade.texIdx];
         blade.mat.needsUpdate = true;
       }
     }
     oldTextures.forEach(t => t.dispose());
+    oldBlueTextures.forEach(t => t.dispose());
   };
   img.src = 'assets/textures/flame.png';
 }
@@ -663,6 +736,7 @@ function attachFlameBlades(parent, x, y, z, scale = 1, sideOffset = 0, bladesLis
     bladesList.push({
       mesh,
       mat,
+      origTint: cfg.tint,
       baseWidth: cfg.width,
       lengthMult: cfg.lengthMult,
       minOp: cfg.minOp,
@@ -837,6 +911,23 @@ function buildJet() {
     jet.userData.muzzle.push(m);
   }
 
+  const snapshotMat = (mat, goldOpts) => ({
+    mat,
+    origColor: mat.color.getHex(),
+    origEmissive: mat.emissive ? mat.emissive.getHex() : 0x000000,
+    origEmissiveIntensity: mat.emissiveIntensity ?? 1,
+    origMetalness: mat.metalness,
+    origRoughness: mat.roughness,
+    gold: goldOpts
+  });
+  jet.userData.paintMats = [
+    snapshotMat(body, { color: 0xffd700, emissive: 0x422d00, emissiveIntensity: 0.24, metalness: 0.95, roughness: 0.18 }),
+    snapshotMat(double, { color: 0xf4c430, emissive: 0x382600, emissiveIntensity: 0.2, metalness: 0.92, roughness: 0.2 }),
+    snapshotMat(red, { color: 0xffae00, emissive: 0x3a2400, emissiveIntensity: 0.18, metalness: 0.9, roughness: 0.22 }),
+    snapshotMat(dark, { color: 0x7a5710, emissive: 0x1f1400, emissiveIntensity: 0.12, metalness: 0.92, roughness: 0.24 }),
+    snapshotMat(missileMat, { color: 0xffe88a, emissive: 0x2b2000, emissiveIntensity: 0.15, metalness: 0.85, roughness: 0.22 }),
+    snapshotMat(glassMat, { color: 0x60a5fa, emissive: 0x0c2d5e, emissiveIntensity: 0.25, metalness: 0.15, roughness: 0.06 })
+  ];
   jet.userData.flameBlades = bladesList;
   scene.add(jet);
 }
@@ -1040,8 +1131,10 @@ function updateAircraftFlame(ac, throttle, afterburner, active, elapsed) {
   const shouldSwap = elapsed < lastFlameSwap || elapsed - lastFlameSwap >= 0.04;
   if (shouldSwap) {
     lastFlameSwap = elapsed;
-    const count = flameTextures.length;
     for (const fleetAc of aircraftFleet) {
+      const useBlue = fleetAc.id === 'jet' && goldJetActive && flameTexturesBlue.length > 0;
+      const texSet = useBlue ? flameTexturesBlue : flameTextures;
+      const count = texSet.length;
       const acBlades = fleetAc.mesh?.userData?.flameBlades || [];
       for (let i = 0; i < acBlades.length; i++) {
         const blade = acBlades[i];
@@ -1049,7 +1142,10 @@ function updateAircraftFlame(ac, throttle, afterburner, active, elapsed) {
           let nextIdx = Math.floor(Math.random() * count);
           if (nextIdx === blade.texIdx) nextIdx = (nextIdx + 1) % count;
           blade.texIdx = nextIdx;
-          blade.mat.map = flameTextures[nextIdx];
+          blade.mat.map = texSet[nextIdx];
+        } else if (count === 1) {
+          blade.texIdx = 0;
+          blade.mat.map = texSet[0];
         }
         blade.flip = Math.random() < 0.5 ? -1 : 1;
         blade.baseOpacity = blade.minOp + Math.random() * (blade.maxOp - blade.minOp);
@@ -1175,7 +1271,10 @@ function resetAircraft(ac) {
     loadRecordToJetState(ac);
     jetState.crashCamTimer = 0;
   }
-  if (ac.id === 'jet') clearParachute();
+  if (ac.id === 'jet') {
+    clearParachute();
+    setJetGold(false, false);
+  }
 }
 
 function placePlayerAt(x, z, fx, fz) {
@@ -1807,6 +1906,134 @@ function detonateBomb(position) {
   }
 }
 
+function spawnGoldWorldFlash(position) {
+  const geo = new THREE.SphereGeometry(1, 32, 20);
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffe066,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(position);
+  mesh.scale.setScalar(12);
+  mesh.renderOrder = 10;
+  scene.add(mesh);
+
+  const ringGeo = new THREE.CylinderGeometry(1, 1, 900, 48, 1, true);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0x60a5fa,
+    transparent: true,
+    opacity: 0.55,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false
+  });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.position.set(position.x, position.y, position.z);
+  ring.scale.set(16, 1, 16);
+  ring.renderOrder = 9;
+  scene.add(ring);
+
+  const light = new THREE.PointLight(0xffdf70, 2200, 2000, 1.5);
+  light.position.copy(position);
+  scene.add(light);
+
+  let flashEl = null;
+  if (typeof document !== 'undefined' && document.body) {
+    flashEl = document.createElement('div');
+    flashEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:30;opacity:0.9;background:radial-gradient(circle,rgba(255,248,200,0.85),rgba(255,205,50,0.55) 45%,rgba(56,189,248,0.3) 80%,transparent);';
+    document.body.appendChild(flashEl);
+  }
+
+  goldWaves.push({ mesh, mat, geo, ring, ringMat, ringGeo, light, flashEl, time: 0, life: 1.8 });
+  flashEdge('rgba(255,215,64,.95)');
+}
+
+function updateGoldWaves(dt) {
+  for (let i = goldWaves.length - 1; i >= 0; i--) {
+    const w = goldWaves[i];
+    w.time += dt;
+    const k = Math.min(1, w.time / w.life);
+    const easeOut = 1 - Math.pow(1 - k, 2.2);
+    w.mesh.scale.setScalar(12 + 3400 * easeOut);
+    w.mat.opacity = Math.max(0, 0.72 * (1 - k));
+    const rr = 16 + 3600 * easeOut;
+    w.ring.scale.set(rr, 1, rr);
+    w.ringMat.opacity = Math.max(0, 0.55 * (1 - k));
+    w.light.intensity = Math.max(0, 2200 * (1 - k));
+    if (w.flashEl) {
+      w.flashEl.style.opacity = String(Math.max(0, 0.9 * (1 - Math.min(1, k * 2.1))));
+    }
+    if (k >= 1) {
+      scene.remove(w.mesh);
+      scene.remove(w.ring);
+      scene.remove(w.light);
+      if (w.flashEl && w.flashEl.parentNode) w.flashEl.parentNode.removeChild(w.flashEl);
+      w.geo.dispose();
+      w.mat.dispose();
+      w.ringGeo.dispose();
+      w.ringMat.dispose();
+      goldWaves.splice(i, 1);
+    }
+  }
+}
+
+function setJetGold(on, withFlash = true) {
+  goldJetActive = !!on;
+  const paintMats = jet && jet.userData ? jet.userData.paintMats : null;
+  if (paintMats) {
+    for (const entry of paintMats) {
+      const m = entry.mat;
+      if (goldJetActive) {
+        m.color.setHex(entry.gold.color);
+        if (m.emissive) m.emissive.setHex(entry.gold.emissive);
+        if ('emissiveIntensity' in m) m.emissiveIntensity = entry.gold.emissiveIntensity;
+        m.metalness = entry.gold.metalness;
+        m.roughness = entry.gold.roughness;
+      } else {
+        m.color.setHex(entry.origColor);
+        if (m.emissive) m.emissive.setHex(entry.origEmissive);
+        if ('emissiveIntensity' in m) m.emissiveIntensity = entry.origEmissiveIntensity;
+        m.metalness = entry.origMetalness;
+        m.roughness = entry.origRoughness;
+      }
+      m.needsUpdate = true;
+    }
+  }
+  const blades = jet && jet.userData ? jet.userData.flameBlades : null;
+  if (blades && blades.length) {
+    const useBlue = goldJetActive && flameTexturesBlue.length > 0;
+    const texSet = useBlue ? flameTexturesBlue : flameTextures;
+    const blueTints = [0xffffff, 0x93c5fd, 0xdbeafe];
+    for (let i = 0; i < blades.length; i++) {
+      const blade = blades[i];
+      if (texSet.length) {
+        blade.texIdx = i % texSet.length;
+        blade.mat.map = texSet[blade.texIdx];
+      }
+      blade.mat.color.setHex(goldJetActive ? blueTints[i % blueTints.length] : (blade.origTint ?? 0xffffff));
+      blade.mat.needsUpdate = true;
+    }
+  }
+  if (withFlash) {
+    if (goldJetActive) {
+      spawnGoldWorldFlash(jetState.pos);
+      [0xffd700, 0xfacc15, 0x38bdf8, 0x60a5fa].forEach(c => spawnParticles(jetState.pos.x, jetState.pos.y, jetState.pos.z, c, 14, 24));
+      sfx.tone(523.25, 1046.5, 0.55, 'triangle', 0.22);
+      sfx.tone(783.99, 1567.98, 0.75, 'sine', 0.16);
+      pushFeed('GOLD JET ACTIVATED \u2014 BLUE THRUSTERS ENGAGED', 'border-l-amber-400');
+    } else {
+      sfx.tone(440, 220, 0.28, 'sine', 0.12);
+      pushFeed('STANDARD STEALTH LIVERY RESTORED', 'border-l-sky-400');
+    }
+  }
+}
+
 function clearTransientEntities() {
   clearAllScheduledTimeouts();
   for (let i = bombs.length - 1; i >= 0; i--) {
@@ -1833,6 +2060,19 @@ function clearTransientEntities() {
     w.mat.dispose();
   }
   nukeWaves.length = 0;
+
+  for (let i = goldWaves.length - 1; i >= 0; i--) {
+    const w = goldWaves[i];
+    scene.remove(w.mesh);
+    scene.remove(w.ring);
+    scene.remove(w.light);
+    if (w.flashEl && w.flashEl.parentNode) w.flashEl.parentNode.removeChild(w.flashEl);
+    w.geo.dispose();
+    w.mat.dispose();
+    w.ringGeo.dispose();
+    w.ringMat.dispose();
+  }
+  goldWaves.length = 0;
 
   for (let i = 0; i < tracerPool.length; i++) {
     tracerPool[i].life = 0;
@@ -2287,6 +2527,22 @@ export function initAircraft() {
       jetState.inverted = !jetState.inverted;
       pushFeed(jetState.inverted ? 'MOUSE PITCH: MOUSE UP = UP' : 'MOUSE PITCH: MOUSE DOWN = UP', 'border-l-sky-400');
     }
+    else if (event.code === 'KeyP' && !event.repeat && jetState.type === 'jet') {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      const now = performance.now();
+      if (now - goldJetLastPressMs <= GOLD_JET_WINDOW_MS) {
+        goldJetPressCount++;
+      } else {
+        goldJetPressCount = 1;
+      }
+      goldJetLastPressMs = now;
+      if (goldJetPressCount >= GOLD_JET_PRESSES) {
+        goldJetPressCount = 0;
+        goldJetLastPressMs = 0;
+        setJetGold(!goldJetActive, true);
+      }
+    }
     if (['KeyE', 'KeyQ', 'KeyB', 'KeyN', 'KeyV', 'KeyC', 'KeyU', 'KeyI', 'KeyK', 'KeyM', 'KeyG', 'KeyJ', 'Space', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(event.code)) {
       event.stopImmediatePropagation(); event.preventDefault();
       if (event.repeat) return;
@@ -2368,6 +2624,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   }
 
   updateBombs(dt);
+  updateGoldWaves(dt);
   for (const beacon of beaconMeshes) beacon.visible = Math.sin(elapsed * 6) > 0;
 
   if (chuteActive) {
@@ -2474,7 +2731,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
       hooks.mpWorldEvent({
         t: 'jet_xform', x: jetState.pos.x, y: jetState.pos.y, z: jetState.pos.z,
         qx: jetState.q.x, qy: jetState.q.y, qz: jetState.q.z, qw: jetState.q.w,
-        speed: jetState.speed, throttle: jetState.throttle, ground: jetState.ground, dead: jetState.dead > 0, nukes: jetState.nukes, ab: jetState.afterburner
+        speed: jetState.speed, throttle: jetState.throttle, ground: jetState.ground, dead: jetState.dead > 0, nukes: jetState.nukes, ab: jetState.afterburner, gold: goldJetActive
       });
     }
   }
@@ -2511,6 +2768,7 @@ export function applyRemoteJet(d) {
   jet.userData.gear.visible = d.ground || (d.y < 60 && d.speed < 95);
   jet.userData.bomb.visible = (d.nukes ?? 0) > 0;
   if (jet.userData.can) jet.userData.can.visible = true;
+  if (typeof d.gold === 'boolean' && d.gold !== goldJetActive) setJetGold(d.gold, false);
   updateAircraftFlame(strikeAc, d.throttle || 0, !!d.ab, true, performance.now() * 0.001);
   for (const m of jet.userData.muzzle) m.visible = false;
   return true;
@@ -2529,7 +2787,7 @@ export function jetDigest() {
     throttle: isJetActive ? jetState.throttle : 0,
     ground: isJetActive ? jetState.ground : (strikeAc ? strikeAc.ground : true),
     nukes: isJetActive ? jetState.nukes : (strikeAc ? strikeAc.nukes : 4),
-    ab: isJetActive ? jetState.afterburner : false };
+    ab: isJetActive ? jetState.afterburner : false, gold: isJetActive ? goldJetActive : false };
 }
 
 export function drawAircraftMapOverlay(canvas, centerOnPlayer) {
@@ -2646,6 +2904,11 @@ export function disposeAircraft() {
 
   flameTextures.forEach(t => t.dispose());
   flameTextures = [];
+  flameTexturesBlue.forEach(t => t.dispose());
+  flameTexturesBlue = [];
+  goldJetActive = false;
+  goldJetPressCount = 0;
+  goldJetLastPressMs = 0;
   lastFlameSwap = -1;
 
   if (metalScratchTex) { metalScratchTex.dispose(); metalScratchTex = null; }
