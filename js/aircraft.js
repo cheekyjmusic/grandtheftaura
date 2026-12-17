@@ -174,7 +174,7 @@ let netSyncTimer = 0;
 let previousAhHint = null;
 let nvOn = false;
 const nukeWaves = [];
-// GOLD_JET_EASTER_EGG_V2
+// GOLD_JET_EASTER_EGG_V3
 let flameTexturesBlue = [];
 let goldJetActive = false;
 let goldJetPressCount = 0;
@@ -184,6 +184,35 @@ const GOLD_JET_WINDOW_MS = 650;
 let goldEnvMap = null;
 let solidWhiteTex = null;
 let goldFlash = null;
+
+const NUKE_WAVE_POOL_SIZE = 3;
+const nukeWavePool = [];
+let nukeWaveCursor = 0;
+let nukeFlashEl = null;
+let nukeFlashOpacity = 0;
+let nukeFlashTime = 0;
+let nukeFlashLife = 2.2;
+let nukeLightToken = -1;
+let nukeLightPeak = 2800;
+let nukeShakePower = 0;
+let nukeShakeTime = 0;
+let nukeShakeLife = 0;
+let nukeShakeActive = false;
+
+const missiles = [];
+const MAX_MISSILES = 24;
+let missileCooldown = 0;
+let missileSide = 1;
+let sharedMissileBodyGeo = null;
+let sharedMissileConeGeo = null;
+let sharedMissileExhaustGeo = null;
+let sharedMissileBodyMat = null;
+let sharedMissileConeMat = null;
+let sharedMissileExhaustMat = null;
+const _vMissileMove = new THREE.Vector3();
+const _vMissileImpact = new THREE.Vector3();
+const _vMissileOffset = new THREE.Vector3();
+const _vLookTarget = new THREE.Vector3();
 
 const SMOKE_POOL_SIZE = 96;
 let smokeMesh = null;
@@ -478,7 +507,6 @@ function makeEnvFace(topHex, midHex, botHex, sunX, sunY) {
 
 function getGoldEnvMap() {
   if (goldEnvMap) return goldEnvMap;
-  // Sky/horizon/ground studio reflection cubemap gives crisp metallic gold sheen
   const px = makeEnvFace('#2563eb', '#bae6fd', '#261d12', 42, 20);
   const nx = makeEnvFace('#2563eb', '#bae6fd', '#261d12', null, null);
   const py = makeEnvFace('#1d4ed8', '#60a5fa', '#e0f2fe', 32, 32);
@@ -1363,6 +1391,7 @@ function resetAircraft(ac) {
   if (ac.id === 'jet') {
     clearParachute();
     setJetGold(false, false);
+    missileCooldown = 0;
   }
 }
 
@@ -1675,7 +1704,7 @@ function crashExplosion(position) {
     }, i * 140);
   }
   [0xf97316, 0xfacc15, 0xef4444, 0x1f2937, 0x111827].forEach(c => spawnParticles(position.x, position.y + 0.6, position.z, c, 22, 24));
-  if (fxFlashLight.userData.origColor !== undefined) fxFlashLight.color.setHex(fxFlashLight.userData.origColor);
+  if (fxFlashLight && fxFlashLight.userData && fxFlashLight.userData.origColor !== undefined) fxFlashLight.color.setHex(fxFlashLight.userData.origColor);
   fxFlashLight.position.set(position.x, position.y + 3, position.z);
   fxFlashLight.intensity = fxFlashLight.userData.baseIntensity;
   const flashToken = (fxFlashLight.userData.flashToken = (fxFlashLight.userData.flashToken || 0) + 1);
@@ -1903,7 +1932,7 @@ export function spawnNetBomb(x, y, z, vx, vy, vz) {
   const position = new THREE.Vector3(x, y, z), velocity = new THREE.Vector3(vx, vy, vz);
   group.position.copy(position);
   scene.add(group);
-  bombs.push({ mesh: group, position, velocity });
+  bombs.push({ mesh: group, position, velocity, life: 0 });
 }
 
 export function dropNuke() {
@@ -1922,14 +1951,23 @@ export function dropNuke() {
   sfx.tone(1700, 400, 3, 'sine', 0.05); pushFeed('☢ NUKE AWAY — GET CLEAR!', 'border-l-red-500'); return true;
 }
 
-function boom(position, scale) {
+function boom(position, scale, particleCount = 8) {
+  while (effects.length >= 24) {
+    const oldFx = effects.shift();
+    scene.remove(oldFx.mesh);
+    if (oldFx.mesh.material) oldFx.mesh.material.dispose();
+  }
   const mesh = new THREE.Mesh(getExplosionGeo(), basic(0xff9a2a, { transparent: true, opacity: 0.95, depthWrite: false }));
   mesh.position.copy(position);
   scene.add(mesh);
   effects.push({ mesh, time: 0, life: 1.3, scale });
-  [0xf97316, 0xfacc15, 0xef4444, 0x4b5563].forEach(c => spawnParticles(position.x, position.y, position.z, c, 12, 16));
-  sfx.tone(130, 25, 1.2, 'sawtooth', 0.3);
-  sfx.tone(70, 20, 1.6, 'sine', 0.35);
+  if (typeof spawnParticles === 'function' && particleCount > 0) {
+    [0xf97316, 0xfacc15, 0xef4444, 0x4b5563].forEach(c => spawnParticles(position.x, position.y, position.z, c, particleCount, 16));
+  }
+  if (sfx && typeof sfx.tone === 'function') {
+    sfx.tone(130, 25, 1.2, 'sawtooth', 0.3);
+    sfx.tone(70, 20, 1.6, 'sine', 0.35);
+  }
 }
 
 function setNightVision(on) {
@@ -1940,59 +1978,398 @@ function setNightVision(on) {
   }
 }
 
+function triggerWorldShake(power, duration) {
+  const cur = nukeShakeActive && nukeShakeLife > 0
+    ? nukeShakePower * Math.max(0, 1 - nukeShakeTime / nukeShakeLife)
+    : 0;
+  nukeShakePower = Math.max(cur, power);
+  nukeShakeLife = Math.max(nukeShakeActive ? Math.max(0, nukeShakeLife - nukeShakeTime) : 0, duration);
+  nukeShakeTime = 0;
+  nukeShakeActive = true;
+}
+
+function getCurrentShake() {
+  if (!nukeShakeActive || nukeShakeLife <= 0) return 0;
+  const k = Math.max(0, 1 - nukeShakeTime / nukeShakeLife);
+  return nukeShakePower * Math.pow(k, 1.35);
+}
+
+function ensureNukePool() {
+  if (nukeWavePool.length === 0) {
+    for (let i = 0; i < NUKE_WAVE_POOL_SIZE; i++) {
+      const domeGeo = new THREE.SphereGeometry(1, 20, 12);
+      const domeMat = new THREE.MeshBasicMaterial({
+        color: 0xfff6d1,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false
+      });
+      const dome = new THREE.Mesh(domeGeo, domeMat);
+      dome.frustumCulled = false;
+      dome.scale.setScalar(0.1);
+      dome.renderOrder = 12;
+      dome.visible = true; // Pre-warm shader once at load
+      scene.add(dome);
+
+      const ringGeo = new THREE.RingGeometry(0.72, 1.0, 32);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffd266,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.frustumCulled = false;
+      ring.scale.setScalar(0.1);
+      ring.renderOrder = 11;
+      ring.visible = true;
+      scene.add(ring);
+
+      nukeWavePool.push({
+        dome, domeGeo, domeMat,
+        ring, ringGeo, ringMat,
+        active: false,
+        warmupFrames: 2,
+        time: 0,
+        life: 2.6
+      });
+    }
+  }
+  if (!nukeFlashEl && typeof document !== 'undefined' && document.body) {
+    nukeFlashEl = document.createElement('div');
+    nukeFlashEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:35;display:none;opacity:0;background:radial-gradient(circle,#ffffff 0%,#fff6cc 45%,#ffd266 100%);will-change:opacity;';
+    document.body.appendChild(nukeFlashEl);
+  }
+}
+
+function hideNukeEffects() {
+  for (const w of nukeWavePool) {
+    w.active = false;
+    w.time = 0;
+    w.dome.visible = false;
+    w.domeMat.opacity = 0;
+    w.ring.visible = false;
+    w.ringMat.opacity = 0;
+  }
+  nukeFlashOpacity = 0;
+  nukeFlashTime = 0;
+  if (nukeFlashEl) {
+    nukeFlashEl.style.opacity = '0';
+    nukeFlashEl.style.display = 'none';
+  }
+  nukeShakeActive = false;
+  nukeShakePower = 0;
+  nukeShakeTime = 0;
+  nukeShakeLife = 0;
+  if (fxFlashLight && fxFlashLight.userData && fxFlashLight.userData.flashToken === nukeLightToken) {
+    fxFlashLight.intensity = 0;
+    if (fxFlashLight.userData.origColor !== undefined) {
+      fxFlashLight.color.setHex(fxFlashLight.userData.origColor);
+    }
+  }
+}
+
 function spawnNukeWave(position) {
-  const geo = new THREE.SphereGeometry(1, 24, 16);
-  const mat = new THREE.MeshBasicMaterial({
-    color: 0xfff3cf,
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.copy(position);
-  mesh.scale.setScalar(20);
-  scene.add(mesh);
+  ensureNukePool();
+  const w = nukeWavePool[nukeWaveCursor];
+  nukeWaveCursor = (nukeWaveCursor + 1) % nukeWavePool.length;
+  w.active = true;
+  w.warmupFrames = 0;
+  w.time = 0;
+  w.life = 2.6;
+  w.dome.position.copy(position);
+  w.dome.scale.setScalar(20);
+  w.domeMat.opacity = 0.9;
+  w.dome.visible = true;
+  const ry = Math.max(position.y, groundHeight(position.x, position.z) + 1.5);
+  w.ring.position.set(position.x, ry, position.z);
+  w.ring.scale.setScalar(24);
+  w.ringMat.opacity = 0.85;
+  w.ring.visible = true;
 
-  const light = new THREE.PointLight(0xffe7b3, 1600, 1200, 2);
-  light.position.copy(position);
-  light.position.y += 24;
-  scene.add(light);
+  // Full-viewport white-gold flash overlay
+  nukeFlashTime = 0;
+  nukeFlashLife = 2.2;
+  nukeFlashOpacity = 0.96;
+  if (nukeFlashEl) {
+    nukeFlashEl.style.display = 'block';
+    nukeFlashEl.style.opacity = '0.96';
+  }
 
-  nukeWaves.push({ mesh, mat, geo, light, time: 0, life: 2.6 });
-  flashEdge('rgba(255,255,255,.92)');
-  sfx.tone(64, 16, 2.4, 'sine', 0.5);
+  // Reuse existing fxFlashLight instead of adding a new PointLight (avoids shader recompile crash)
+  if (fxFlashLight) {
+    if (!fxFlashLight.userData) fxFlashLight.userData = {};
+    if (fxFlashLight.userData.origColor === undefined) {
+      fxFlashLight.userData.origColor = fxFlashLight.color.getHex();
+    }
+    fxFlashLight.color.setHex(0xfff5d6);
+    fxFlashLight.position.set(position.x, position.y + 30, position.z);
+    nukeLightPeak = Math.max(fxFlashLight.userData.baseIntensity || 2800, 2800);
+    fxFlashLight.intensity = nukeLightPeak;
+    nukeLightToken = (fxFlashLight.userData.flashToken = (fxFlashLight.userData.flashToken || 0) + 1);
+  }
+
+  triggerWorldShake(1.0, 2.8);
+  if (typeof flashEdge === 'function') flashEdge('rgba(255,255,255,.95)');
+  if (sfx && typeof sfx.tone === 'function') {
+    sfx.tone(64, 16, 2.4, 'sine', 0.5);
+    sfx.tone(110, 24, 1.8, 'sawtooth', 0.25);
+  }
+}
+
+function updateNukeEffects(dt) {
+  for (const w of nukeWavePool) {
+    if (w.warmupFrames > 0) {
+      w.warmupFrames--;
+      if (w.warmupFrames <= 0 && !w.active) {
+        w.dome.visible = false;
+        w.ring.visible = false;
+      }
+      continue;
+    }
+    if (!w.active) continue;
+    w.time += dt;
+    const k = Math.min(1, w.time / w.life);
+    const ease = 1 - Math.pow(1 - k, 2.1);
+    w.dome.scale.setScalar(20 + 1630 * ease);
+    w.domeMat.opacity = Math.max(0, 0.9 * (1 - k * k));
+    w.ring.scale.setScalar(24 + 1780 * ease);
+    w.ringMat.opacity = Math.max(0, 0.85 * (1 - k));
+    if (k >= 1) {
+      w.active = false;
+      w.dome.visible = false;
+      w.ring.visible = false;
+    }
+  }
+
+  if (nukeFlashOpacity > 0) {
+    nukeFlashTime += dt;
+    const fk = Math.min(1, nukeFlashTime / nukeFlashLife);
+    nukeFlashOpacity = Math.max(0, 0.96 * Math.pow(1 - fk, 1.8));
+    if (nukeFlashEl) {
+      nukeFlashEl.style.opacity = String(nukeFlashOpacity);
+      if (nukeFlashOpacity <= 0.002) {
+        nukeFlashEl.style.display = 'none';
+        nukeFlashOpacity = 0;
+      }
+    }
+    if (fxFlashLight && fxFlashLight.userData && fxFlashLight.userData.flashToken === nukeLightToken) {
+      fxFlashLight.intensity = Math.max(0, nukeLightPeak * Math.max(0, 1 - fk));
+      if (fk >= 1 && fxFlashLight.userData.origColor !== undefined) {
+        fxFlashLight.color.setHex(fxFlashLight.userData.origColor);
+      }
+    }
+  }
+
+  if (nukeShakeActive) {
+    nukeShakeTime += dt;
+    if (nukeShakeTime >= nukeShakeLife) {
+      nukeShakeActive = false;
+      nukeShakePower = 0;
+      nukeShakeTime = 0;
+      nukeShakeLife = 0;
+    }
+  }
 }
 
 function detonateBomb(position) {
   const radius = 280;
-  boom(position, 2.4);
-  spawnNukeWave(position);
-  for (const n of npcs) {
-    if (n.spawned === false) continue;
-    const ny = typeof n.y === 'number' ? n.y : groundHeight(n.x, n.z);
-    if (Math.hypot(n.x - position.x, ny - position.y, n.z - position.z) < radius) {
-      damageNpc(n, 1000, Math.atan2(n.x - position.x, n.z - position.z));
+  try { boom(position, 2.4, 8); } catch (_) {}
+  try { spawnNukeWave(position); } catch (_) {}
+  if (Array.isArray(npcs)) {
+    for (const n of npcs.slice()) {
+      if (!n || n.spawned === false || !Number.isFinite(n.x) || !Number.isFinite(n.z)) continue;
+      const ny = typeof n.y === 'number' && Number.isFinite(n.y) ? n.y : groundHeight(n.x, n.z);
+      if (Math.hypot(n.x - position.x, ny - position.y, n.z - position.z) < radius) {
+        try { damageNpc(n, 1000, Math.atan2(n.x - position.x, n.z - position.z)); } catch (_) {}
+      }
     }
   }
-  for (const c of AO.cops.slice()) {
-    if (c.hp <= 0) continue;
-    const cy = typeof c.y === 'number' ? c.y : groundHeight(c.x, c.z);
-    if (Math.hypot(c.x - position.x, cy - position.y, c.z - position.z) < radius) hurtCop(c, 1000);
+  if (AO && Array.isArray(AO.cops)) {
+    for (const c of AO.cops.slice()) {
+      if (!c || c.hp <= 0 || !Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
+      const cy = typeof c.y === 'number' && Number.isFinite(c.y) ? c.y : groundHeight(c.x, c.z);
+      if (Math.hypot(c.x - position.x, cy - position.y, c.z - position.z) < radius) {
+        try { hurtCop(c, 1000); } catch (_) {}
+      }
+    }
   }
-  for (const c of AO.cars) {
-    if (c.hp <= 0) continue;
-    const cy = typeof c.y === 'number' ? c.y : groundHeight(c.x, c.z);
-    if (Math.hypot(c.x - position.x, cy - position.y, c.z - position.z) < radius) c.hp -= 1000;
+  if (AO && Array.isArray(AO.cars)) {
+    for (const c of AO.cars.slice()) {
+      if (!c || c.hp <= 0 || !Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
+      const cy = typeof c.y === 'number' && Number.isFinite(c.y) ? c.y : groundHeight(c.x, c.z);
+      if (Math.hypot(c.x - position.x, cy - position.y, c.z - position.z) < radius) {
+        c.hp = 0;
+      }
+    }
   }
   // Kill any player caught in the blast. The pilot is airborne, but an ejected
   // or on-foot player inside the radius is not spared; remote players are
   // resolved by the multiplayer layer from the broadcast nuke event.
-  if (!jetState.flying && player.y > -1.2 &&
+  if (!jetState.flying && player && player.y > -1.2 &&
       Math.hypot(player.x - position.x, player.y - position.y, player.z - position.z) < radius) {
-    if (typeof hooks.hurtPlayer === 'function') hooks.hurtPlayer(1000);
-    if (typeof hooks.killPlayer === 'function') hooks.killPlayer();
+    try { if (typeof hooks.hurtPlayer === 'function') hooks.hurtPlayer(1000); } catch (_) {}
+    try { if (typeof hooks.killPlayer === 'function') hooks.killPlayer(); } catch (_) {}
+  }
+}
+
+function ensureMissileAssets() {
+  if (sharedMissileBodyGeo) return;
+  sharedMissileBodyGeo = new THREE.CylinderGeometry(0.16, 0.16, 3.0, 8);
+  sharedMissileBodyGeo.rotateX(Math.PI / 2);
+  sharedMissileConeGeo = new THREE.ConeGeometry(0.16, 0.9, 8);
+  sharedMissileConeGeo.rotateX(Math.PI / 2);
+  sharedMissileExhaustGeo = new THREE.ConeGeometry(0.22, 1.8, 8);
+  sharedMissileExhaustGeo.rotateX(-Math.PI / 2);
+  sharedMissileBodyMat = material(0xe5e7eb, { metalness: 0.5, roughness: 0.35 });
+  sharedMissileConeMat = material(0xdc2626, { metalness: 0.35, roughness: 0.4 });
+  sharedMissileExhaustMat = basic(0xffa033, { transparent: true, opacity: 0.9, depthWrite: false });
+}
+
+function makeMissileMesh() {
+  ensureMissileAssets();
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(sharedMissileBodyGeo, sharedMissileBodyMat));
+  const cone = new THREE.Mesh(sharedMissileConeGeo, sharedMissileConeMat);
+  cone.position.z = 1.95;
+  group.add(cone);
+  const flame = new THREE.Mesh(sharedMissileExhaustGeo, sharedMissileExhaustMat);
+  flame.position.z = -2.4;
+  group.add(flame);
+  return group;
+}
+
+function detonateMissile(pos) {
+  const radius = 22;
+  try { boom(pos, 1.35, 5); } catch (_) {}
+  if (fxFlashLight && nukeFlashOpacity <= 0.08) {
+    if (!fxFlashLight.userData) fxFlashLight.userData = {};
+    if (fxFlashLight.userData.origColor === undefined) {
+      fxFlashLight.userData.origColor = fxFlashLight.color.getHex();
+    }
+    fxFlashLight.color.setHex(0xffb347);
+    fxFlashLight.position.set(pos.x, pos.y + 4, pos.z);
+    fxFlashLight.intensity = fxFlashLight.userData.baseIntensity || 1600;
+    const tok = (fxFlashLight.userData.flashToken = (fxFlashLight.userData.flashToken || 0) + 1);
+    scheduleTimeout(() => {
+      if (fxFlashLight && fxFlashLight.userData && fxFlashLight.userData.flashToken === tok) {
+        fxFlashLight.intensity = 0;
+        if (fxFlashLight.userData.origColor !== undefined) {
+          fxFlashLight.color.setHex(fxFlashLight.userData.origColor);
+        }
+      }
+    }, 180);
+  }
+  triggerWorldShake(0.32, 0.45);
+  if (Array.isArray(npcs)) {
+    for (const n of npcs.slice()) {
+      if (!n || n.spawned === false || !Number.isFinite(n.x) || !Number.isFinite(n.z)) continue;
+      const ny = typeof n.y === 'number' && Number.isFinite(n.y) ? n.y : groundHeight(n.x, n.z);
+      if (Math.hypot(n.x - pos.x, ny - pos.y, n.z - pos.z) < radius) {
+        try { damageNpc(n, 250, Math.atan2(n.x - pos.x, n.z - pos.z)); } catch (_) {}
+      }
+    }
+  }
+  if (AO && Array.isArray(AO.cops)) {
+    for (const c of AO.cops.slice()) {
+      if (!c || c.hp <= 0 || !Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
+      const cy = typeof c.y === 'number' && Number.isFinite(c.y) ? c.y : groundHeight(c.x, c.z);
+      if (Math.hypot(c.x - pos.x, cy - pos.y, c.z - pos.z) < radius) {
+        try { hurtCop(c, 250); } catch (_) {}
+      }
+    }
+  }
+  if (AO && Array.isArray(AO.cars)) {
+    for (const c of AO.cars.slice()) {
+      if (!c || c.hp <= 0 || !Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
+      const cy = typeof c.y === 'number' && Number.isFinite(c.y) ? c.y : groundHeight(c.x, c.z);
+      if (Math.hypot(c.x - pos.x, cy - pos.y, c.z - pos.z) < radius) {
+        c.hp = Math.max(0, c.hp - 250);
+      }
+    }
+  }
+  if (typeof hooks.damageVehicle === 'function') {
+    try { hooks.damageVehicle(pos.x, pos.y, pos.z, radius, 250); } catch (_) {}
+  }
+}
+
+export function fireMissile() {
+  if (!jetState.flying) return false;
+  if (!jetState.specs.hasWeapons) {
+    pushFeed('COMMERCIAL AIRLINER IS NOT EQUIPPED WITH WEAPONS', 'border-l-amber-400');
+    return false;
+  }
+  if (missileCooldown > 0) return false;
+  missileCooldown = 0.22;
+  missileSide = -missileSide;
+
+  while (missiles.length >= MAX_MISSILES) {
+    const oldest = missiles.shift();
+    scene.remove(oldest.mesh);
+  }
+
+  _vMissileOffset.set(missileSide * 6.25, -0.15, 2.8).applyQuaternion(jetState.q).add(jetState.pos);
+  const pos = _vMissileOffset.clone();
+  const dir = Z_FORWARD.clone().applyQuaternion(jetState.q).normalize();
+  const speed = Math.max(280, jetState.speed + 240);
+
+  const mesh = makeMissileMesh();
+  mesh.position.copy(pos);
+  mesh.quaternion.setFromUnitVectors(Z_FORWARD, dir);
+  scene.add(mesh);
+
+  missiles.push({ mesh, pos, dir, speed, life: 0, maxLife: 3.0, smokeTimer: 0 });
+  if (sfx && typeof sfx.tone === 'function') {
+    sfx.tone(950, 260, 0.35, 'sawtooth', 0.14);
+    sfx.tone(420, 120, 0.42, 'triangle', 0.12);
+  }
+  return true;
+}
+
+function updateMissiles(dt) {
+  for (let i = missiles.length - 1; i >= 0; i--) {
+    const m = missiles[i];
+    m.life += dt;
+    if (!Number.isFinite(m.pos.x) || !Number.isFinite(m.pos.y) || !Number.isFinite(m.pos.z) || m.pos.y < -150) {
+      scene.remove(m.mesh);
+      missiles.splice(i, 1);
+      continue;
+    }
+    const stepDist = m.speed * dt;
+    if (stepDist > 0) {
+      const hit = rayHit(m.pos, m.dir, stepDist, true);
+      if (hit < stepDist) {
+        _vMissileImpact.copy(m.pos).addScaledVector(m.dir, hit);
+        const impactPos = _vMissileImpact.clone();
+        scene.remove(m.mesh);
+        missiles.splice(i, 1);
+        detonateMissile(impactPos);
+        continue;
+      }
+      _vMissileMove.copy(m.dir).multiplyScalar(stepDist);
+      m.pos.add(_vMissileMove);
+      m.mesh.position.copy(m.pos);
+    }
+    m.smokeTimer -= dt;
+    if (m.smokeTimer <= 0) {
+      m.smokeTimer = 0.045;
+      if (typeof spawnParticles === 'function') {
+        spawnParticles(m.pos.x, m.pos.y, m.pos.z, Math.random() < 0.35 ? 0xffa033 : 0xd1d5db, 1, 2);
+      }
+    }
+    if (m.life >= m.maxLife) {
+      const endPos = m.pos.clone();
+      scene.remove(m.mesh);
+      missiles.splice(i, 1);
+      detonateMissile(endPos);
+    }
   }
 }
 
@@ -2012,7 +2389,7 @@ function ensureGoldFlashPool() {
   sphere.frustumCulled = false;
   sphere.scale.setScalar(0.1);
   sphere.renderOrder = 10;
-  sphere.visible = true; // Warm up shader once at load while opacity is 0
+  sphere.visible = true;
   scene.add(sphere);
 
   const ringGeo = new THREE.CylinderGeometry(1, 1, 120, 24, 1, true);
@@ -2070,8 +2447,8 @@ function spawnGoldWorldFlash(position) {
     gf.flashEl.style.display = 'block';
     gf.flashEl.style.opacity = '0.55';
   }
-  // Reuse existing fxFlashLight so Three.js never recompiles scene shaders on light count change
   if (fxFlashLight) {
+    if (!fxFlashLight.userData) fxFlashLight.userData = {};
     if (fxFlashLight.userData.origColor === undefined) {
       fxFlashLight.userData.origColor = fxFlashLight.color.getHex();
     }
@@ -2096,7 +2473,7 @@ function hideGoldFlash() {
     goldFlash.flashEl.style.opacity = '0';
     goldFlash.flashEl.style.display = 'none';
   }
-  if (fxFlashLight && fxFlashLight.userData.flashToken === goldFlash.lightToken) {
+  if (fxFlashLight && fxFlashLight.userData && fxFlashLight.userData.flashToken === goldFlash.lightToken) {
     fxFlashLight.intensity = 0;
     if (fxFlashLight.userData.origColor !== undefined) {
       fxFlashLight.color.setHex(fxFlashLight.userData.origColor);
@@ -2123,7 +2500,7 @@ function updateGoldFlash(dt) {
   const rr = 16 + 3000 * easeOut;
   goldFlash.ring.scale.set(rr, 1, rr);
   goldFlash.ringMat.opacity = Math.max(0, 0.45 * (1 - k));
-  if (fxFlashLight && fxFlashLight.userData.flashToken === goldFlash.lightToken) {
+  if (fxFlashLight && fxFlashLight.userData && fxFlashLight.userData.flashToken === goldFlash.lightToken) {
     fxFlashLight.intensity = Math.max(0, goldFlash.lightPeak * (1 - Math.min(1, k * 2.0)));
   }
   if (goldFlash.flashEl) {
@@ -2139,7 +2516,6 @@ function setJetGold(on, withFlash = true) {
   const paintMats = jet && jet.userData ? jet.userData.paintMats : null;
   const whiteTex = jet && jet.userData ? jet.userData.whiteTex : null;
   if (paintMats) {
-    // Uniform + same-type texture swap only: zero needsUpdate = zero shader recompile stutter
     for (const entry of paintMats) {
       const m = entry.mat;
       if (goldJetActive) {
@@ -2338,6 +2714,12 @@ function clearTransientEntities() {
     w.mat.dispose();
   }
   nukeWaves.length = 0;
+  for (let i = missiles.length - 1; i >= 0; i--) {
+    scene.remove(missiles[i].mesh);
+  }
+  missiles.length = 0;
+  missileCooldown = 0;
+  hideNukeEffects();
   hideGoldFlash();
   resetJetSmoke();
 
@@ -2348,9 +2730,15 @@ function clearTransientEntities() {
 }
 
 function updateBombs(dt) {
-  const authority = !hooks.mpIsGuest();
+  const authority = typeof hooks.mpIsGuest === 'function' ? !hooks.mpIsGuest() : true;
   for (let i = bombs.length - 1; i >= 0; i--) {
     const bomb = bombs[i];
+    bomb.life = (bomb.life || 0) + dt;
+    if (bomb.life > 25 || !Number.isFinite(bomb.position.x) || !Number.isFinite(bomb.position.y) || !Number.isFinite(bomb.position.z) || bomb.position.y < -150) {
+      scene.remove(bomb.mesh);
+      bombs.splice(i, 1);
+      continue;
+    }
     bomb.velocity.y -= 18 * dt;
     _vBombMove.copy(bomb.velocity).multiplyScalar(dt);
     const length = _vBombMove.length();
@@ -2359,14 +2747,19 @@ function updateBombs(dt) {
       const hit = rayHit(bomb.position, _vBombDir, length);
       if (hit < length) {
         _vBombImpact.copy(bomb.position).addScaledVector(_vBombDir, hit);
+        const impactPos = _vBombImpact.clone();
         scene.remove(bomb.mesh);
-        if (authority) {
-          detonateBomb(_vBombImpact);
-        } else {
-          boom(_vBombImpact, 2.4);
-          spawnNukeWave(_vBombImpact);
-        }
         bombs.splice(i, 1);
+        try {
+          if (authority) {
+            detonateBomb(impactPos);
+          } else {
+            boom(impactPos, 2.4, 8);
+            spawnNukeWave(impactPos);
+          }
+        } catch (err) {
+          console.error('[aircraft] nuke detonate error:', err);
+        }
         continue;
       }
       bomb.mesh.quaternion.setFromUnitVectors(Z_FORWARD, _vBombDir);
@@ -2584,6 +2977,7 @@ function jetUpdate(dt) {
   }
 
   jetState.nukeCooldown = Math.max(0, jetState.nukeCooldown - dt);
+  missileCooldown = Math.max(0, missileCooldown - dt);
   jetState.muzzle = Math.max(0, jetState.muzzle - dt);
   if ((keysJet.M0 || keysJet.Space) && !isUiBlocked()) fireCannon(dt);
 }
@@ -2592,7 +2986,7 @@ function buildHUD() {
   if (document.getElementById('jet-hud')) return;
   const hud = document.createElement('div');
   hud.id = 'jet-hud';
-  hud.innerHTML = '<div id="jh-ret"></div><div class="p" style="top:14px;left:50%;transform:translateX(-50%)">HDG <span id="jh-hdg">N</span></div><div id="jh-warn"></div><div class="p" style="left:24px;top:50%;transform:translateY(-50%)"><b id="jh-spd">0</b>KM/H</div><div class="p" style="right:24px;top:50%;transform:translateY(-50%)"><b id="jh-alt">0</b>ALT M · AGL <span id="jh-agl">0</span></div><div class="p" style="bottom:22px;left:50%;transform:translateX(-50%);display:flex;gap:18px;align-items:center"><div>THROTTLE <span id="jh-ab">AB</span><div class="jbar"><i id="jh-thr"></i></div></div><div>HULL<div class="jbar"><i id="jh-hull"></i></div></div><div id="jh-nuke-box">NUKES <span id="jh-nuke"></span></div></div><div class="p" id="jh-help" style="left:24px;bottom:22px;text-align:left;line-height:1.55;font-size:11px">W/S THROTTLE · SHIFT AFTERBURNER · MOUSE DOWN = UP / MOUSE UP = DOWN<br>A/D ROLL · Q/E RUDDER · LMB/SPACE CANNON · B NUKE · V CAMERA · Y INVERT · F EXIT</div>';
+  hud.innerHTML = '<div id="jh-ret"></div><div class="p" style="top:14px;left:50%;transform:translateX(-50%)">HDG <span id="jh-hdg">N</span></div><div id="jh-warn"></div><div class="p" style="left:24px;top:50%;transform:translateY(-50%)"><b id="jh-spd">0</b>KM/H</div><div class="p" style="right:24px;top:50%;transform:translateY(-50%)"><b id="jh-alt">0</b>ALT M · AGL <span id="jh-agl">0</span></div><div class="p" style="bottom:22px;left:50%;transform:translateX(-50%);display:flex;gap:18px;align-items:center"><div>THROTTLE <span id="jh-ab">AB</span><div class="jbar"><i id="jh-thr"></i></div></div><div>HULL<div class="jbar"><i id="jh-hull"></i></div></div><div id="jh-nuke-box">NUKES <span id="jh-nuke"></span></div></div><div class="p" id="jh-help" style="left:24px;bottom:22px;text-align:left;line-height:1.55;font-size:11px">W/S THROTTLE · SHIFT AFTERBURNER · MOUSE DOWN = UP / MOUSE UP = DOWN<br>A/D ROLL · Q/E RUDDER · LMB/SPACE CANNON · N NUKE / M MISSILE · V CAMERA · Y INVERT · F EXIT</div>';
   document.body.appendChild(hud);
   const style = document.createElement('style');
   style.id = 'jet-hud-style';
@@ -2631,21 +3025,34 @@ function jetCamera(dt) {
       .addScaledVector(_vCamOffset, -(sp.camDist + jetState.speed * 0.035))
       .addScaledVector(_vCamUp, sp.camHeight);
   }
+  const worldShake = getCurrentShake();
   const shake = (jetState.muzzle > 0 ? 0.05 : 0) + (jetState.afterburner ? 0.05 : 0);
   if (shake) {
     _vCamPos.x += (Math.random() - 0.5) * shake * 3;
     _vCamPos.y += (Math.random() - 0.5) * shake * 3;
   }
+  if (worldShake > 0.001) {
+    _vCamPos.x += (Math.random() - 0.5) * worldShake * 4.5;
+    _vCamPos.y += (Math.random() - 0.5) * worldShake * 4.5;
+    _vCamPos.z += (Math.random() - 0.5) * worldShake * 4.5;
+    _vCamUp.x += (Math.random() - 0.5) * worldShake * 0.16;
+    _vCamUp.normalize();
+  }
   _vCamPos.y = Math.max(_vCamPos.y, groundHeight(_vCamPos.x, _vCamPos.z) + 1.5);
   camera.up.copy(_vCamUp);
   camera.position.copy(_vCamPos);
-  camera.lookAt(
+  _vLookTarget.set(
     jetState.cameraMode ? _vCamPos.x + _vCamFwd.x * 50 : jetState.pos.x + _vCamFwd.x * 35,
     jetState.cameraMode ? _vCamPos.y + _vCamFwd.y * 50 : jetState.pos.y + _vCamFwd.y * 35,
     jetState.cameraMode ? _vCamPos.z + _vCamFwd.z * 50 : jetState.pos.z + _vCamFwd.z * 35
   );
+  if (worldShake > 0.001) {
+    _vLookTarget.x += (Math.random() - 0.5) * worldShake * 6.5;
+    _vLookTarget.y += (Math.random() - 0.5) * worldShake * 6.5;
+  }
+  camera.lookAt(_vLookTarget);
   const fovRef = jetState.type === 'jet' ? 315 : 210;
-  const targetFov = 70 + (jetState.speed / fovRef) * 15 + (jetState.afterburner ? 4 : 0);
+  const targetFov = 70 + (jetState.speed / fovRef) * 15 + (jetState.afterburner ? 4 : 0) + worldShake * 6;
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
   camera.near = 0.4;
   camera.far = 1800;
@@ -2760,6 +3167,8 @@ export function initAircraft() {
   buildBoeing();
   ensureGoldFlashPool();
   initJetSmoke();
+  ensureNukePool();
+  ensureMissileAssets();
 
   const strikeJetRecord = createAircraftRecord(AIRCRAFT_SPECS.jet, jet, { x: -384, z: AIRFIELD.rz, yaw: Math.PI / 2 });
   const boeingRecord = createAircraftRecord(AIRCRAFT_SPECS.boeing, boeing, { x: LAX_AIRPORT.x, z: LAX_AIRPORT.z, yaw: LAX_AIRPORT.yaw });
@@ -2820,7 +3229,8 @@ export function initAircraft() {
     if (['KeyE', 'KeyQ', 'KeyB', 'KeyN', 'KeyV', 'KeyC', 'KeyU', 'KeyI', 'KeyK', 'KeyM', 'KeyG', 'KeyJ', 'Space', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(event.code)) {
       event.stopImmediatePropagation(); event.preventDefault();
       if (event.repeat) return;
-      if (event.code === 'KeyB') dropNuke();
+      if (event.code === 'KeyN') dropNuke();
+      else if (event.code === 'KeyM') fireMissile();
       else if (event.code === 'KeyV') jetState.cameraMode ^= 1;
     }
   }, true);
@@ -2898,6 +3308,8 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   }
 
   updateBombs(dt);
+  updateMissiles(dt);
+  updateNukeEffects(dt);
   updateGoldFlash(dt);
   updateJetSmoke(dt, jetState.flying && jetState.type === 'jet');
   for (const beacon of beaconMeshes) beacon.visible = Math.sin(elapsed * 6) > 0;
@@ -2961,6 +3373,14 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
     if (stepPlayer) stepSimulation(dt, elapsed);
     jetVisuals(elapsed);
     if (stepPlayer && !meteorDrop.active) enhancePerFrame(dt, elapsed);
+    const ws = getCurrentShake();
+    if (ws > 0.001 && camera) {
+      camera.position.x += (Math.random() - 0.5) * ws * 2.2;
+      camera.position.y += (Math.random() - 0.5) * ws * 2.2;
+      camera.position.z += (Math.random() - 0.5) * ws * 2.2;
+      camera.rotation.z += (Math.random() - 0.5) * ws * 0.06;
+      camera.updateMatrixWorld();
+    }
     return false;
   }
 
@@ -3181,6 +3601,25 @@ export function disposeAircraft() {
   flameTextures = [];
   flameTexturesBlue.forEach(t => t.dispose());
   flameTexturesBlue = [];
+  hideNukeEffects();
+  for (const w of nukeWavePool) {
+    if (w.dome.parent) w.dome.parent.remove(w.dome);
+    if (w.ring.parent) w.ring.parent.remove(w.ring);
+    w.domeGeo.dispose();
+    w.domeMat.dispose();
+    w.ringGeo.dispose();
+    w.ringMat.dispose();
+  }
+  nukeWavePool.length = 0;
+  nukeWaveCursor = 0;
+  if (nukeFlashEl && nukeFlashEl.parentNode) nukeFlashEl.parentNode.removeChild(nukeFlashEl);
+  nukeFlashEl = null;
+  if (sharedMissileBodyGeo) { sharedMissileBodyGeo.dispose(); sharedMissileBodyGeo = null; }
+  if (sharedMissileConeGeo) { sharedMissileConeGeo.dispose(); sharedMissileConeGeo = null; }
+  if (sharedMissileExhaustGeo) { sharedMissileExhaustGeo.dispose(); sharedMissileExhaustGeo = null; }
+  if (sharedMissileBodyMat) { sharedMissileBodyMat.dispose(); sharedMissileBodyMat = null; }
+  if (sharedMissileConeMat) { sharedMissileConeMat.dispose(); sharedMissileConeMat = null; }
+  if (sharedMissileExhaustMat) { sharedMissileExhaustMat.dispose(); sharedMissileExhaustMat = null; }
   if (goldFlash) {
     hideGoldFlash();
     if (goldFlash.sphere.parent) goldFlash.sphere.parent.remove(goldFlash.sphere);
@@ -3223,4 +3662,4 @@ export function disposeAircraft() {
   initialized = false;
 }
 
-export const aircraftAPI = Object.freeze({ initAircraft, updateAircraft, boardJet, leaveJet, endJetFlight, warpToAirBunker, dropNuke, damageJet, isJetFlying, isNearJet, getJetState, getAircraftInteractionHint, drawAircraftMapOverlay, setAircraftScreen, applyJetLookDelta, disposeAircraft });
+export const aircraftAPI = Object.freeze({ initAircraft, updateAircraft, boardJet, leaveJet, endJetFlight, warpToAirBunker, dropNuke, fireMissile, damageJet, isJetFlying, isNearJet, getJetState, getAircraftInteractionHint, drawAircraftMapOverlay, setAircraftScreen, applyJetLookDelta, disposeAircraft });
