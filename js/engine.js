@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCurrentEffectiveRD } from './renderDistance.js';
 import { gameState } from './state.js';
 import { applyWetnessShader } from './weather.js';
 import { isBrightnessBumpEnabled, setBrightnessBumpEnabled, syncBrightnessBump } from './assets.js';
@@ -84,6 +85,9 @@ export function onGraphicsTier(cb) { _tierListeners.push(cb); }
 
 let _shadowFrame = 0;
 let _tierNow = 'medium';
+let lastShadowCellKey = '';
+let lastShadowChildCount = -1;
+let lastChildShadowAt = 0;
 export function updateSunPosition(targetPos) {
   if (targetPos) sunAnchor.set(targetPos.x || 0, targetPos.y || 0, targetPos.z || 0);
   else sunAnchor.set(0, 0, 0);
@@ -100,51 +104,58 @@ export function updateSunPosition(targetPos) {
   sunLight.position.set(qx, qy, qz).add(SUN_OFFSET);
   sunLight.updateMatrixWorld();
 
-  const key = `${qx}|${qy}|${qz}|${worldRoot.children.length}`;
-  if (key !== lastShadowKey) {
-    lastShadowKey = key;
+  const cellKey = `${qx}|${qy}|${qz}`;
+  const childCount = worldRoot.children.length;
+  const nowMs = performance.now();
+  const cellChanged = lastShadowKey === '' || cellKey !== lastShadowCellKey;
+  const childrenChanged = childCount !== lastShadowChildCount && (nowMs - lastChildShadowAt) > 250;
+  if (cellChanged || childrenChanged) {
+    lastShadowKey = `${cellKey}|${childCount}`;
+    lastShadowCellKey = cellKey;
+    lastShadowChildCount = childCount;
+    lastChildShadowAt = nowMs;
     invalidateShadows();
-  } else if (_tierNow === 'high' && renderer && renderer.shadowMap.enabled && (++_shadowFrame % 3) === 0) {
-    // HIGH: refresh at ~1/3 frame rate so moving cars, pedestrians and trees cast live shadows
+  } else if (_tierNow === 'high' && renderer && renderer.shadowMap.enabled && (++_shadowFrame & 3) === 0) {
     renderer.shadowMap.needsUpdate = true;
   }
 }
 
 export function buildStudioEnvMap() {
-  const size = 256;
+  const size = 128;
   const faces = ['px', 'nx', 'py', 'ny', 'pz', 'nz'].map((face) => {
     const c = document.createElement('canvas');
     c.width = size;
     c.height = size;
     const ctx = c.getContext('2d');
-
     if (face === 'py') {
-      const g = ctx.createRadialGradient(size * 0.66, size * 0.34, 8, size * 0.5, size * 0.5, size * 0.78);
-      g.addColorStop(0.0, '#fffbeb');
-      g.addColorStop(0.22, '#fde68a');
-      g.addColorStop(0.58, '#3b82f6');
-      g.addColorStop(1.0, '#1e3a8a');
+      const g = ctx.createRadialGradient(size * 0.66, size * 0.34, 3, size * 0.5, size * 0.5, size * 0.80);
+      g.addColorStop(0.0, '#fffdf4');
+      g.addColorStop(0.14, '#fef08a');
+      g.addColorStop(0.32, '#93c5fd');
+      g.addColorStop(0.66, '#2563eb');
+      g.addColorStop(1.0, '#172554');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, size, size);
     } else if (face === 'ny') {
       const g = ctx.createLinearGradient(0, 0, 0, size);
-      g.addColorStop(0.0, '#334155');
-      g.addColorStop(1.0, '#1e293b');
+      g.addColorStop(0.0, '#44403c');
+      g.addColorStop(0.55, '#292524');
+      g.addColorStop(1.0, '#1c1917');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, size, size);
     } else {
       const g = ctx.createLinearGradient(0, 0, 0, size);
-      g.addColorStop(0.0, '#1e3a8a');
-      g.addColorStop(0.36, '#60a5fa');
-      g.addColorStop(0.49, '#fed7aa');
-      g.addColorStop(0.52, '#475569');
-      g.addColorStop(1.0, '#1e293b');
+      g.addColorStop(0.0, '#172554');
+      g.addColorStop(0.28, '#3b82f6');
+      g.addColorStop(0.45, '#fdba74');
+      g.addColorStop(0.50, '#fef3c7');
+      g.addColorStop(0.54, '#57534e');
+      g.addColorStop(1.0, '#1c1917');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, size, size);
     }
     return c;
   });
-
   const cubeTex = new THREE.CubeTexture(faces);
   cubeTex.colorSpace = THREE.SRGBColorSpace;
   cubeTex.needsUpdate = true;
@@ -154,7 +165,7 @@ export function buildStudioEnvMap() {
 let envRenderTarget = null;
 scene.environment = buildStudioEnvMap();
 
-export const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.14, 520);
+export const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.14, 520); // ENGINE_MAX_OPT_V1
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
@@ -168,7 +179,7 @@ sunLight.target = sunTarget;
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.width = 1024;
 sunLight.shadow.mapSize.height = 1024;
-sunLight.shadow.camera.near = 20;
+sunLight.shadow.camera.near = 40;
 sunLight.shadow.camera.far = 240;
 
 // Tight, player-centred shadow box: the shadow camera is anchored to the snapped
@@ -220,7 +231,8 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
       vec4 worldPosition = modelMatrix * vec4(position, 1.0);
       vWorldPosition = position.xyz;
       vSunDir = normalize(sunPosition);
-      gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      vec4 clipPos = projectionMatrix * viewMatrix * worldPosition;
+      gl_Position = vec4(clipPos.xy, clipPos.w * 0.999996, clipPos.w);
     }
   `,
   fragmentShader: `
@@ -234,7 +246,7 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
       float h = max(-0.12, dir.y);
 
       // Rayleigh-inspired vertical sky gradient
-      float skyGrad = pow(max(0.0, h), 0.48);
+      float skyGrad = sqrt(max(0.0, h));
       vec3 skyCol = mix(horizonColor, topColor, skyGrad);
 
       // Warm atmospheric horizon band + ground bounce below horizon
@@ -262,21 +274,38 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
   `,
   side: THREE.BackSide,
   fog: false,
-  depthWrite: false
+  depthWrite: false,
+  depthTest: true,
+  depthFunc: THREE.LessEqualDepth
 });
 
-export const skyDome = new THREE.Mesh(new THREE.SphereGeometry(380, 28, 18), skyShaderMaterial);
+export const skyDome = new THREE.Mesh(new THREE.SphereGeometry(380, 24, 14), skyShaderMaterial);
+skyDome.frustumCulled = false;
+skyDome.renderOrder = 1;
 skyGroup.add(skyDome);
 
-export const sunDisc = new THREE.Mesh(
-  new THREE.CircleGeometry(22, 24),
-  new THREE.MeshBasicMaterial({ color: 0xfffae6, fog: false, depthWrite: false })
-);
+const sunDiscMat = new THREE.MeshBasicMaterial({
+  color: 0xfffae6,
+  fog: false,
+  depthWrite: false,
+  depthTest: true,
+  depthFunc: THREE.LessEqualDepth
+});
+sunDiscMat.onBeforeCompile = (shader) => {
+  shader.vertexShader = shader.vertexShader.replace(
+    '#include <project_vertex>',
+    '#include <project_vertex>\ngl_Position = vec4(gl_Position.xy, gl_Position.w * 0.999992, gl_Position.w);'
+  );
+};
+sunDiscMat.customProgramCacheKey = () => 'sun_disc_far_opt_v1';
+export const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(22, 20), sunDiscMat);
+sunDisc.frustumCulled = false;
+sunDisc.renderOrder = 2;
 sunDisc.position.copy(SUN_SKY_DIR);
 sunDisc.lookAt(0, 0, 0);
 skyGroup.add(sunDisc);
 
-export const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffedd5, transparent: true, opacity: 0.82, fog: false });
+export const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffedd5, transparent: true, opacity: 0.82, fog: false, depthWrite: false });
 
 const CLOUD_COUNT = 18;
 const cloudInstancedMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), cloudMat, CLOUD_COUNT * 2);
@@ -310,6 +339,20 @@ scene.add(skyGroup);
 
 export function updateSkyAnchor() {
   skyGroup.position.copy(camera.position);
+  const alt = Math.max(0, camera.position.y);
+  const horizRD = Math.min(2600, getCurrentEffectiveRD());
+  const desiredFar = Math.max(520, Math.max(horizRD + 160, alt * 1.3 + 500));
+  const desiredNear = Math.min(0.6, 0.14 + Math.max(0, alt - 150) * 0.0008);
+  let dirty = false;
+  if (Math.abs(desiredFar - camera.far) > 120 || (desiredFar === 520 && camera.far !== 520)) {
+    camera.far = desiredFar;
+    dirty = true;
+  }
+  if (Math.abs(desiredNear - camera.near) > 0.04) {
+    camera.near = desiredNear;
+    dirty = true;
+  }
+  if (dirty) camera.updateProjectionMatrix();
 }
 
 const prevCamQuat = new THREE.Quaternion();
@@ -337,7 +380,7 @@ export function updateSunLensFlare() {
   turnSpeedSmooth += (rawTurnSpeed - turnSpeedSmooth) * 0.18;
 
   const targetFov = BASE_FOV + turnSpeedSmooth * 6.5;
-  if (Math.abs(camera.fov - targetFov) > 0.01) {
+  if (Math.abs(camera.fov - targetFov) > 0.05) {
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 0.15);
     camera.updateProjectionMatrix();
   }
@@ -349,8 +392,7 @@ export function updateSunLensFlare() {
       motionBlurOverlayEl.id = 'ps3-motion-blur';
       motionBlurOverlayEl.style.cssText =
         'position:fixed;inset:0;pointer-events:none;z-index:1;opacity:0;will-change:opacity;' +
-        'box-shadow:inset 0 0 95px rgba(0,0,0,0.58);' +
-        'background:radial-gradient(circle, transparent 48%, rgba(15,12,10,0.34) 94%);';
+        'background:radial-gradient(circle, transparent 44%, rgba(10,8,6,0.48) 78%, rgba(5,4,3,0.78) 100%);';
       document.body.appendChild(motionBlurOverlayEl);
     }
   }
@@ -403,8 +445,8 @@ export function updateSunLensFlare() {
     lastFlareOpacity = nextOpacity;
   }
 
-  const sunXStr = `${sunX.toFixed(2)}%`;
-  const sunYStr = `${sunY.toFixed(2)}%`;
+  const sunXStr = `${sunX.toFixed(1)}%`;
+  const sunYStr = `${sunY.toFixed(1)}%`;
   // left/top writes dirty layout; skip them all when the projected sun position hasn't moved.
   const flareKey = sunXStr + '|' + sunYStr;
   if (flareKey === lastFlareKey) return;
@@ -413,8 +455,8 @@ export function updateSunLensFlare() {
     for (let index = 0; index < cachedFlareGhosts.length; index++) {
       const ghost = cachedFlareGhosts[index];
       const t = GHOST_POSITIONS[index] ?? 1.0;
-      ghost.style.left = `${(sunX + (50 - sunX) * t).toFixed(2)}%`;
-      ghost.style.top = `${(sunY + (50 - sunY) * t).toFixed(2)}%`;
+      ghost.style.left = `${(sunX + (50 - sunX) * t).toFixed(1)}%`;
+      ghost.style.top = `${(sunY + (50 - sunY) * t).toFixed(1)}%`;
     }
   }
   if (cachedFlareSource) {
@@ -517,7 +559,21 @@ retBeam.position.y = 21;
 meteorReticle.add(retOuter, retInner, retBeam);
 scene.add(meteorReticle);
 
+const _perfMetrics = {
+  initMs: 0,
+  pmremMs: 0,
+  texBuildCount: 0,
+  texBuildMs: 0,
+  texClones: 0
+};
+function _getDesiredAniso() {
+  const tier = gameState.settings.graphics;
+  if (tier === 'low') return 1;
+  const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
+  return tier === 'high' ? Math.min(8, maxAniso) : Math.min(4, maxAniso);
+}
 export function buildTexture(type) {
+  const _bt0 = performance.now();
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
@@ -526,34 +582,38 @@ export function buildTexture(type) {
   ctx.scale(2, 2);
 
   if (type === 'asphalt') {
-    ctx.fillStyle = '#1a1f26';
-    ctx.fillRect(0, 0, 128, 128);
-
-    // Fine mineral aggregate at half-pixel steps (1px on 256x256 canvas)
-    for (let i = 0; i < 3200; i++) {
-      const v = 22 + Math.floor(Math.random() * 38);
-      const variation = Math.random();
-      ctx.fillStyle = variation > 0.975
-        ? `rgba(${185 + Math.random() * 45},${185 + Math.random() * 45},${205 + Math.random() * 35},${0.18 + Math.random() * 0.12})`
-        : `rgb(${v},${v + 2},${v + 6})`;
-      const size = variation > 0.95 ? 1.0 : 0.5;
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
+    const img = ctx.createImageData(256, 256);
+    const d = img.data;
+    let s = 0x13572468;
+    for (let i = 0; i < d.length; i += 4) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const r0 = s & 255;
+      const r1 = (s >>> 8) & 255;
+      let v = 22 + ((r0 * 32) >> 8);
+      if (r1 > 246) v += 14;
+      else if (r1 < 18) v -= 6;
+      d[i] = v;
+      d[i + 1] = v + 2;
+      d[i + 2] = v + 6;
+      d[i + 3] = 255;
     }
-
-    // Medium aggregate clusters
-    for (let i = 0; i < 160; i++) {
-      const v = 36 + Math.floor(Math.random() * 32);
-      const size = 1.2 + Math.random() * 2.0;
-      ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
-      const x = Math.random() * 128;
-      const y = Math.random() * 128;
-      ctx.fillRect(x, y, size, size);
-      if (Math.random() > 0.65) {
-        ctx.fillRect(x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3, 0.8, 0.8);
+    for (let k = 0; k < 220; k++) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const px = s & 255;
+      const py = (s >>> 8) & 255;
+      const sz = 2 + ((s >>> 16) & 3);
+      const v = 38 + ((s >>> 20) & 31);
+      for (let oy = 0; oy < sz; oy++) {
+        const row = ((py + oy) & 255) << 10;
+        for (let ox = 0; ox < sz; ox++) {
+          const idx = row + (((px + ox) & 255) << 2);
+          d[idx] = v; d[idx + 1] = v + 1; d[idx + 2] = v + 4;
+        }
       }
     }
+    ctx.putImageData(img, 0, 0);
 
-    // Tire wear tracks
+        // Tire wear tracks
     ctx.strokeStyle = 'rgba(10,12,15,0.20)';
     ctx.lineWidth = 1.4;
     for (let i = 0; i < 4; i++) {
@@ -857,28 +917,47 @@ export function buildTexture(type) {
       ctx.stroke();
     }
   } else if (type === 'granite') {
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(0, 0, 128, 128);
-    const specks = ['#f8fafc', '#94a3b8', '#38bdf8', '#0f172a'];
-    for (let i = 0; i < 1400; i++) {
-      ctx.fillStyle = specks[i % specks.length];
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1.2, 1.2);
+    const img = ctx.createImageData(256, 256);
+    const d = img.data;
+    const sr = [248, 148, 56, 15, 30, 30, 30, 30];
+    const sg = [250, 163, 189, 23, 41, 41, 41, 41];
+    const sb = [252, 184, 248, 42, 59, 59, 59, 59];
+    let s = 0x9e3779b9;
+    for (let y = 0; y < 256; y++) {
+      const row = y << 10;
+      for (let x = 0; x < 256; x++) {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        const k = (s >>> 29) & 7;
+        const idx = row + (x << 2);
+        d[idx] = sr[k]; d[idx + 1] = sg[k]; d[idx + 2] = sb[k]; d[idx + 3] = 255;
+      }
     }
-  } else if (type === 'concrete') {
-    ctx.fillStyle = '#8a9ab0';
-    ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 1400; i++) {
-      const v = 120 + Math.floor(Math.random() * 42);
-      ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 0.65, 0.65);
+    ctx.putImageData(img, 0, 0);
+    } else if (type === 'concrete') {
+    const img = ctx.createImageData(256, 256);
+    const d = img.data;
+    let s = 0x24681357;
+    for (let i = 0; i < d.length; i += 4) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const v = 128 + ((s & 31) - 14);
+      d[i] = v; d[i + 1] = v + 4; d[i + 2] = v + 12; d[i + 3] = 255;
     }
-    for (let i = 0; i < 90; i++) {
-      const v = 100 + Math.floor(Math.random() * 30);
-      const size = 1.2 + Math.random() * 1.5;
-      ctx.fillStyle = `rgb(${v},${v},${v + 2})`;
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, size, size);
+    for (let k = 0; k < 140; k++) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const px = s & 255;
+      const py = (s >>> 8) & 255;
+      const sz = 2 + ((s >>> 16) & 3);
+      const v = 104 + ((s >>> 20) & 31);
+      for (let oy = 0; oy < sz; oy++) {
+        const row = ((py + oy) & 255) << 10;
+        for (let ox = 0; ox < sz; ox++) {
+          const idx = row + (((px + ox) & 255) << 2);
+          d[idx] = v; d[idx + 1] = v + 1; d[idx + 2] = v + 4;
+        }
+      }
     }
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
+    ctx.putImageData(img, 0, 0);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
     ctx.fillRect(0, 62.5, 128, 1.5);
     ctx.fillRect(62.5, 0, 1.5, 128);
     for (let i = 0; i < 30; i++) {
@@ -933,13 +1012,19 @@ export function buildTexture(type) {
       ctx.stroke();
     }
   } else if (type === 'sand') {
-    ctx.fillStyle = '#d99b52';
-    ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 1600; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(180, 105, 42, 0.25)' : 'rgba(253, 230, 138, 0.22)';
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.0);
+    const img = ctx.createImageData(256, 256);
+    const d = img.data;
+    let s = 0x517cc1b7;
+    for (let i = 0; i < d.length; i += 4) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const n = ((s & 31) - 15);
+      d[i] = 217 + n;
+      d[i + 1] = 155 + (n > 0 ? n : (n >> 1));
+      d[i + 2] = 82 + (n >> 1);
+      d[i + 3] = 255;
     }
-    ctx.strokeStyle = 'rgba(146, 64, 14, 0.18)';
+    ctx.putImageData(img, 0, 0);
+        ctx.strokeStyle = 'rgba(146, 64, 14, 0.18)';
     ctx.lineWidth = 1.8;
     for (let y = 12; y < 128; y += 24) {
       ctx.beginPath();
@@ -956,20 +1041,46 @@ export function buildTexture(type) {
       ctx.fillRect(0, y, 128, 14);
     }
   } else if (type === 'metallicflake') {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 1800; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.24)' : 'rgba(15,23,42,0.12)';
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 0.85, 0.85);
+    const img = ctx.createImageData(256, 256);
+    const d = img.data;
+    let s = 0x85ebca6b;
+    for (let i = 0; i < d.length; i += 4) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const k = (s >>> 28) & 15;
+      const v = k === 0 ? 228 : k === 1 ? 236 : k === 2 ? 245 : 255;
+      d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
     }
-  } else if (type === 'grass') {
-    ctx.fillStyle = '#60a152';
-    ctx.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 1200; i++) {
-      ctx.fillStyle = i % 2 === 0 ? '#539146' : '#71b362';
-      ctx.fillRect(Math.random() * 128, Math.random() * 128, 1.2, 2.5);
+    ctx.putImageData(img, 0, 0);
+    } else if (type === 'grass') {
+    const img = ctx.createImageData(256, 256);
+    const d = img.data;
+    let s = 0xc2b2ae35;
+    for (let i = 0; i < d.length; i += 4) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const n = ((s & 31) - 16);
+      d[i] = 96 + (n >> 1);
+      d[i + 1] = 161 + n;
+      d[i + 2] = 82 + (n >> 1);
+      d[i + 3] = 255;
     }
-  } else if (type === 'siding') {
+    for (let k = 0; k < 900; k++) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const px = s & 255;
+      const py = (s >>> 8) & 255;
+      const light = (k & 1) === 0;
+      const r = light ? 113 : 83;
+      const g = light ? 179 : 145;
+      const b = light ? 98 : 70;
+      for (let oy = 0; oy < 5; oy++) {
+        const row = ((py + oy) & 255) << 10;
+        const idx = row + (px << 2);
+        const idx2 = row + (((px + 1) & 255) << 2);
+        d[idx] = r; d[idx + 1] = g; d[idx + 2] = b;
+        d[idx2] = r; d[idx2 + 1] = g; d[idx2 + 2] = b;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    } else if (type === 'siding') {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 128, 128);
     ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
@@ -1017,6 +1128,11 @@ export function buildTexture(type) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.anisotropy = _getDesiredAniso();
+  _perfMetrics.texBuildCount++;
+  _perfMetrics.texBuildMs += performance.now() - _bt0;
   return tex;
 }
 
@@ -1264,7 +1380,7 @@ export function makeMat(hex, opts = {}) {
 
   const params = {
     color: hex,
-    flatShading: opts.flatShading ?? true,
+    flatShading: opts.flatShading ?? (gameState.settings.graphics !== 'high'),
     roughness: defaultRoughness,
     metalness,
     emissive: emissiveVal,
@@ -1396,14 +1512,21 @@ function tierTexture(texType, repeatX, repeatY, anisotropy) {
   if (!tex) {
     const baseTex = procTextures[texType];
     if (!baseTex) return null;
+    if (baseTex.anisotropy < anisotropy) {
+      baseTex.anisotropy = anisotropy;
+      baseTex.needsUpdate = true;
+    }
     tex = baseTex.clone();
-    tex.needsUpdate = true;
     tex.repeat.set(repeatX, repeatY);
+    tex.anisotropy = anisotropy;
+    tex.updateMatrix();
+    // Do NOT set tex.needsUpdate = true on clones (bumps shared source.version & re-uploads mipmaps!).
     tierTexCache.set(key, tex);
+    _perfMetrics.texClones++;
+    return tex;
   }
   if (tex.anisotropy !== anisotropy) {
     tex.anisotropy = anisotropy;
-    tex.needsUpdate = true;
   }
   return tex;
 }
@@ -1428,7 +1551,7 @@ export function applyGraphicsTier(tier) {
       ? tierTexture(entry.texType, entry.repeatX, entry.repeatY, targetAniso)
       : null;
     const wantBump = isHigh && entry.bumpScale > 0 ? wantMap : null;
-    const wantFlat = entry.keepSmooth ? false : true;
+    const wantFlat = (isHigh || entry.keepSmooth) ? false : true;
 
     let changed = false;
     if (mat.map !== wantMap) { mat.map = wantMap; changed = true; }
@@ -1487,8 +1610,9 @@ export function applyGraphicsTier(tier) {
     resizeRenderer();
   }
 
+  const _tierChanged = _tierNow !== tier;
   _tierNow = tier;
-  applySmoothShading(scene, tier, true);
+  applySmoothShading(scene, tier, _tierChanged);
   for (const cb of _tierListeners) { try { cb(tier); } catch (_) { /* ignore */ } }
 }
 
@@ -1540,6 +1664,7 @@ export function onViewportResize(cb) {
 let contextHandlersBound = false;
 
 export async function initEngine({ canvas: providedCanvas } = {}) {
+  const _init0 = performance.now();
   let el = providedCanvas || null;
   if (!el) {
     el = document.getElementById('game-canvas');
@@ -1579,6 +1704,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
 
   // Pre-filter studio cubemap via PMREM so wet asphalt, puddles, glass, and car paint get smooth roughness mip reflections
   if (!envRenderTarget) {
+    const _pm0 = performance.now();
     const rawEnv = scene.environment && scene.environment.isCubeTexture ? scene.environment : buildStudioEnvMap();
     const pmrem = new THREE.PMREMGenerator(renderer);
     pmrem.compileCubemapShader();
@@ -1586,6 +1712,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
     scene.environment = envRenderTarget.texture;
     pmrem.dispose();
     if (rawEnv && typeof rawEnv.dispose === 'function') rawEnv.dispose();
+    _perfMetrics.pmremMs = performance.now() - _pm0;
   }
 
   if (!contextHandlersBound) {
@@ -1617,5 +1744,716 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
   lastShadowKey = '';
   updateSunPosition(null);
 
+  _perfMetrics.initMs = performance.now() - _init0;
+  console.log(`[perf] initEngine: ${Math.round(_perfMetrics.initMs)}ms (PMREM: ${Math.round(_perfMetrics.pmremMs)}ms)`);
   return { scene, camera, renderer, worldRoot };
+}
+
+if (typeof window !== 'undefined') {
+  window.__perfReport = function __perfReport() {
+    const stats = getPerfStats();
+    const report = {
+      ...stats,
+      tier: gameState.settings.graphics,
+      pixelRatio: renderer ? Number(renderer.getPixelRatio().toFixed(2)) : 0,
+      camFar: Math.round(camera.far),
+      initMs: Math.round(_perfMetrics.initMs),
+      pmremMs: Math.round(_perfMetrics.pmremMs),
+      texBuildCount: _perfMetrics.texBuildCount,
+      texBuildMs: Math.round(_perfMetrics.texBuildMs),
+      texClones: _perfMetrics.texClones
+    };
+    console.table(report);
+    return report;
+  };
+  window.__sampleFps = function __sampleFps(seconds = 3) {
+    return new Promise((resolve) => {
+      const times = [];
+      const endAt = performance.now() + Math.max(0.5, seconds) * 1000;
+      let last = performance.now();
+      function step(now) {
+        const dt = now - last;
+        last = now;
+        if (dt > 0 && dt < 1000) times.push(dt);
+        if (now < endAt) { requestAnimationFrame(step); return; }
+        times.sort((a, b) => a - b);
+        const n = times.length || 1;
+        const avg = times.reduce((a, b) => a + b, 0) / n;
+        const p95 = times[Math.min(n - 1, Math.floor(n * 0.95))] || 0;
+        const worst = times[n - 1] || 0;
+        const base = window.__perfReport();
+        const hint = base.calls > 350 ? "Likely CPU/draw-call bound (paste worldStream.js / city / grass.js)" : base.triangles > 600000 ? "Likely GPU vertex/overdraw bound (paste grass.js / main.js)" : base.programs > 25 ? "High shader program count (paste weather.js / assets.js)" : "Check EffectComposer / post-processing (paste main.js)";
+        const out = { avgFps: Number((1000 / Math.max(avg, 0.01)).toFixed(1)), avgFrameMs: Number(avg.toFixed(2)), p95FrameMs: Number(p95.toFixed(2)), worstFrameMs: Number(worst.toFixed(2)), boundHint: hint, ...base };
+        console.table(out);
+        resolve(out);
+      }
+      requestAnimationFrame(step);
+    });
+  };
+}
+
+if (typeof window !== 'undefined' && !window.__deepDiag) {
+  window.__deepDiag = function __deepDiag() {
+    if (!renderer) { console.warn('[deepDiag] renderer not ready'); return Promise.resolve(null); }
+    const progs = renderer.info.programs || [];
+    const byKey = new Map();
+    for (let i = 0; i < progs.length; i++) {
+      const p = progs[i];
+      const raw = String(p.cacheKey || p.name || 'unknown');
+      const short = raw.length > 96 ? raw.slice(0, 96) + '...' : raw;
+      const entry = byKey.get(short) || { name: p.name || '', variants: 0, usedTimes: 0 };
+      entry.variants++;
+      entry.usedTimes += p.usedTimes || 0;
+      byKey.set(short, entry);
+    }
+    const topProgs = Array.from(byKey.entries())
+      .sort((a, b) => b[1].variants - a[1].variants)
+      .slice(0, 15)
+      .map(([key, v]) => ({ name: v.name, variants: v.variants, usedTimes: v.usedTimes, key }));
+
+    let meshes = 0, instanced = 0, skinned = 0, lights = 0;
+    const geos = new Set();
+    const mats = new Set();
+    const texs = new Set();
+    const byGeoType = new Map();
+    const byMatType = new Map();
+    const texSlots = ['map', 'bumpMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'aoMap'];
+    scene.traverse((o) => {
+      if (o.isLight) lights++;
+      if (o.isInstancedMesh) instanced++;
+      if (o.isSkinnedMesh) skinned++;
+      if (o.isMesh || o.isInstancedMesh) {
+        meshes++;
+        if (o.geometry && !geos.has(o.geometry)) {
+          geos.add(o.geometry);
+          const gt = o.geometry.type || 'Unknown';
+          byGeoType.set(gt, (byGeoType.get(gt) || 0) + 1);
+        }
+        const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (let j = 0; j < ms.length; j++) {
+          const m = ms[j];
+          if (!m || mats.has(m)) continue;
+          mats.add(m);
+          const mt = m.type || 'Unknown';
+          byMatType.set(mt, (byMatType.get(mt) || 0) + 1);
+          for (let k = 0; k < texSlots.length; k++) {
+            const t = m[texSlots[k]];
+            if (t && t.isTexture) texs.add(t);
+          }
+        }
+      }
+    });
+
+    const origRender = renderer.render;
+    const passes = [];
+    let totalCalls = 0;
+    let totalTris = 0;
+    let done = false;
+    renderer.render = function patchedOnce(sc, cam) {
+      try {
+        return origRender.call(this, sc, cam);
+      } finally {
+        if (!done) {
+          const rt = renderer.getRenderTarget();
+          const c = renderer.info.render.calls || 0;
+          const tr = renderer.info.render.triangles || 0;
+          passes.push({
+            target: rt ? (rt.width + 'x' + rt.height) : 'screen',
+            scene: sc && sc.name ? sc.name : ('objs:' + (sc && sc.children ? sc.children.length : 0)),
+            calls: c,
+            triangles: tr
+          });
+          totalCalls += c;
+          totalTris += tr;
+        }
+      }
+    };
+
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          done = true;
+          renderer.render = origRender;
+          const summary = {
+            totalPassCount: passes.length,
+            sumPassCalls: totalCalls,
+            sumPassTriangles: totalTris,
+            liveInfoGeos: renderer.info.memory.geometries,
+            sceneUniqueGeos: geos.size,
+            notOnSceneGeos: renderer.info.memory.geometries - geos.size,
+            liveInfoTexs: renderer.info.memory.textures,
+            sceneUniqueTexs: texs.size,
+            notOnSceneTexs: renderer.info.memory.textures - texs.size,
+            sceneMeshes: meshes,
+            sceneInstancedMeshes: instanced,
+            sceneSkinnedMeshes: skinned,
+            sceneLights: lights,
+            sceneUniqueMats: mats.size,
+            totalPrograms: progs.length
+          };
+          console.log('=== DEEP DIAG: SUMMARY ===');
+          console.table(summary);
+          console.log('=== DEEP DIAG: RENDER PASSES ===');
+          console.table(passes);
+          console.log('=== DEEP DIAG: TOP SHADER PROGRAMS ===');
+          console.table(topProgs);
+          console.log('=== DEEP DIAG: GEO TYPES ===');
+          console.table(Object.fromEntries(Array.from(byGeoType.entries()).sort((a, b) => b[1] - a[1])));
+          console.log('=== DEEP DIAG: MAT TYPES ===');
+          console.table(Object.fromEntries(Array.from(byMatType.entries()).sort((a, b) => b[1] - a[1])));
+          resolve({ summary, passes, topProgs });
+        }, 0);
+      });
+    });
+  };
+}
+
+if (typeof window !== 'undefined' && !window.__diagWho) {
+  window.__diagWho = function __diagWho() {
+    if (typeof renderer === 'undefined' || !renderer || typeof scene === 'undefined' || !scene) {
+      console.warn('[diagWho] renderer or scene not ready');
+      return null;
+    }
+    function geoTris(g) {
+      if (!g) return 0;
+      if (g.index) return Math.round(g.index.count / 3);
+      var pos = g.attributes && g.attributes.position;
+      return pos ? Math.round(pos.count / 3) : 0;
+    }
+    var groups = [];
+    var allMats = new Set();
+    var untexStd = 0;
+    var matSigs = new Set();
+    var visMeshesTotal = 0;
+    var totalMeshes = 0;
+    var totalTrisRaw = 0;
+    var totalTrisVis = 0;
+    function walk(o, parentVis, bucket) {
+      var vis = parentVis && o.visible !== false;
+      if (o.isMesh || o.isInstancedMesh) {
+        bucket.meshes++;
+        totalMeshes++;
+        if (o.isInstancedMesh) bucket.instanced++;
+        if (vis) { bucket.visMeshes++; visMeshesTotal++; }
+        var g = o.geometry;
+        if (g) {
+          var t = geoTris(g);
+          var mul = o.isInstancedMesh ? (o.count || 0) : 1;
+          bucket.tris += t * mul;
+          totalTrisRaw += t * mul;
+          if (vis) { bucket.visTris += t * mul; totalTrisVis += t * mul; }
+          if (!bucket.geos.has(g)) {
+            bucket.geos.add(g);
+            var gt = g.type || 'Unknown';
+            bucket.geoTypes[gt] = (bucket.geoTypes[gt] || 0) + 1;
+          }
+        }
+        var ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (var j = 0; j < ms.length; j++) {
+          var m = ms[j];
+          if (!m) continue;
+          bucket.mats.add(m);
+          if (!allMats.has(m)) {
+            allMats.add(m);
+            var hasTex = !!(m.map || m.normalMap || m.bumpMap || m.roughnessMap || m.metalnessMap || m.emissiveMap || m.alphaMap || m.aoMap);
+            if (m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial && !hasTex) untexStd++;
+            var col = m.color ? m.color.getHexString() : 'none';
+            var em = m.emissive ? m.emissive.getHexString() : 'none';
+            var sig = [m.type, col, em, hasTex ? (m.map && m.map.uuid || 't') : '0', m.roughness, m.metalness, m.transparent ? 1 : 0, m.opacity, m.side, m.vertexColors ? 1 : 0].join('|');
+            matSigs.add(sig);
+          }
+        }
+      }
+      var ch = o.children;
+      if (ch) {
+        for (var k = 0; k < ch.length; k++) walk(ch[k], vis, bucket);
+      }
+    }
+    for (var i = 0; i < scene.children.length; i++) {
+      var root = scene.children[i];
+      var b = {
+        idx: i, label: root.name || (root.userData && root.userData.id) || root.type || 'Node',
+        type: root.type, visible: root.visible !== false,
+        meshes: 0, visMeshes: 0, instanced: 0, tris: 0, visTris: 0,
+        geos: new Set(), mats: new Set(), geoTypes: {}
+      };
+      walk(root, true, b);
+      if (b.meshes > 0 || b.geos.size > 0) {
+        groups.push({
+          idx: b.idx, label: b.label, vis: b.visible,
+          meshes: b.meshes, visMeshes: b.visMeshes, inst: b.instanced,
+          geos: b.geos.size, mats: b.mats.size,
+          tris: b.tris, visTris: b.visTris,
+          topGeo: Object.entries(b.geoTypes).sort(function (a, c) { return c[1] - a[1]; }).slice(0, 3).map(function (e) { return e[0] + ':' + e[1]; }).join(', ')
+        });
+      }
+    }
+    groups.sort(function (a, c) { return (c.geos + c.mats) - (a.geos + a.mats); });
+
+    var progs = renderer.info.programs || [];
+    var buckets = new Map();
+    for (var pIdx = 0; pIdx < progs.length; pIdx++) {
+      var p = progs[pIdx];
+      var ck = String(p.cacheKey || '');
+      var parts = ck.split(',');
+      var bKey = (p.name || '') + '|' + parts.slice(0, 3).join(',');
+      if (!buckets.has(bKey)) buckets.set(bKey, []);
+      buckets.get(bKey).push({ name: p.name || '', used: p.usedTimes || 0, key: ck, parts: parts });
+    }
+    var progDiffs = [];
+    Array.from(buckets.entries()).sort(function (a, c) { return c[1].length - a[1].length; }).slice(0, 6).forEach(function (entry) {
+      var bName = entry[0];
+      var list = entry[1];
+      var maxParts = 0;
+      for (var li = 0; li < list.length; li++) {
+        if (list[li].parts.length > maxParts) maxParts = list[li].parts.length;
+      }
+      if (maxParts > 140) maxParts = 140;
+      var diffFields = [];
+      for (var ti = 0; ti < maxParts; ti++) {
+        var vals = new Set();
+        for (var lj = 0; lj < list.length; lj++) {
+          var v = ti < list[lj].parts.length ? list[lj].parts[ti] : '<END>';
+          if (v.length > 48) v = v.slice(0, 48) + '...';
+          vals.add(v);
+        }
+        if (vals.size > 1) {
+          diffFields.push('[' + ti + ']: ' + Array.from(vals).slice(0, 6).join(' | ') + (vals.size > 6 ? (' (+' + (vals.size - 6) + ' more)') : ''));
+        }
+      }
+      var sampleTails = Array.from(new Set(list.map(function (x) { return x.key.slice(-110); }))).slice(0, 4);
+      progDiffs.push({ bucket: bName, variants: list.length, diffFields: diffFields.slice(0, 12), sampleTails: sampleTails });
+    });
+
+    var stats = {
+      programs: progs.length,
+      memGeos: renderer.info.memory.geometries,
+      memTexs: renderer.info.memory.textures,
+      totalMeshes: totalMeshes,
+      visMeshes: visMeshesTotal,
+      totalTrisRaw: totalTrisRaw,
+      totalTrisVis: totalTrisVis,
+      uniqueMats: allMats.size,
+      untexturedStdMats: untexStd,
+      uniqueMatSigsApprox: matSigs.size
+    };
+    console.log('=== DIAG WHO: STATS ===', JSON.stringify(stats, null, 2));
+    console.log('=== DIAG WHO: TOP SCENE CHILDREN ===');
+    console.table(groups.slice(0, 20));
+    console.log('=== DIAG WHO: SHADER VARIANT DIFFS ===', JSON.stringify(progDiffs, null, 2));
+    return { stats: stats, groups: groups.slice(0, 20), progDiffs: progDiffs };
+  };
+}
+
+if (typeof window !== 'undefined' && !window.__diagWorldRoot) {
+  window.__diagWorldRoot = async function __diagWorldRoot(sampleFrames = 20) {
+    if (typeof renderer === 'undefined' || !renderer || typeof scene === 'undefined' || !scene) {
+      console.warn('[diagWorldRoot] renderer or scene not ready');
+      return null;
+    }
+    function lbl(o) {
+      if (!o) return "null";
+      var ud = o.userData || {};
+      return o.name || ud.studioName || ud.id || ud.prefab || o.type || "Node";
+    }
+    function geoTris(g) {
+      if (!g) return 0;
+      if (g.index) return Math.round(g.index.count / 3);
+      var p = g.attributes && g.attributes.position;
+      return p ? Math.round(p.count / 3) : 0;
+    }
+    var worldRootObj = null;
+    var bestMeshes = -1;
+    for (var si = 0; si < scene.children.length; si++) {
+      var sc = scene.children[si];
+      if (sc.name === "WorldRoot") { worldRootObj = sc; break; }
+      var mc = 0;
+      sc.traverse(function (o) { if (o.isMesh || o.isInstancedMesh) mc++; });
+      if (mc > bestMeshes) { bestMeshes = mc; worldRootObj = sc; }
+    }
+
+    var wrChildren = [];
+    if (worldRootObj && worldRootObj.children) {
+      for (var ci = 0; ci < worldRootObj.children.length; ci++) {
+        var root = worldRootObj.children[ci];
+        var geos = new Set(), mats = new Set();
+        var meshes = 0, visMeshes = 0, inst = 0, skinned = 0, tris = 0, visTris = 0;
+        (function walk(o, pv) {
+          var vis = pv && o.visible !== false;
+          if (o.isMesh || o.isInstancedMesh) {
+            meshes++;
+            if (vis) visMeshes++;
+            if (o.isInstancedMesh) inst++;
+            if (o.isSkinnedMesh) skinned++;
+            var g = o.geometry;
+            if (g) {
+              geos.add(g);
+              var t = geoTris(g) * (o.isInstancedMesh ? (o.count || 0) : 1);
+              tris += t;
+              if (vis) visTris += t;
+            }
+            var ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+            for (var mi = 0; mi < ms.length; mi++) if (ms[mi]) mats.add(ms[mi]);
+          }
+          var ch = o.children;
+          if (ch) for (var k = 0; k < ch.length; k++) walk(ch[k], vis);
+        })(root, worldRootObj.visible !== false);
+        if (meshes > 0) {
+          wrChildren.push({
+            idx: ci, label: lbl(root), vis: root.visible !== false,
+            meshes: meshes, visMeshes: visMeshes, inst: inst, skinned: skinned,
+            geos: geos.size, mats: mats.size, tris: tris, visTris: visTris
+          });
+        }
+      }
+      wrChildren.sort(function (a, b) {
+        return (b.inst * 3 + b.meshes + b.geos + b.mats) - (a.inst * 3 + a.meshes + a.geos + a.mats);
+      });
+    }
+
+    var instStats = { total: 0, c0: 0, c1: 0, c2to4: 0, c5to16: 0, c17to64: 0, cOver64: 0, noCull: 0, castShadow: 0, totalInstances: 0 };
+    var instOwners = new Map();
+    var skinnedOwners = new Map();
+    var lights = [];
+    var boxParams = new Map();
+    var boxTotal = 0;
+    var seenGeos = new Set();
+    var stdSigs = new Map();
+    var seenMats = new Set();
+    var totalBones = 0;
+    var visSkinned = 0;
+
+    (function scan(o, pv) {
+      var vis = pv && o.visible !== false;
+      if (o.isLight) {
+        lights.push({
+          type: o.type, name: lbl(o), parent: lbl(o.parent), vis: vis,
+          intensity: Number((o.intensity || 0).toFixed(3)),
+          castShadow: !!o.castShadow,
+          distance: o.distance || 0,
+          shadowMap: (o.shadow && o.shadow.mapSize) ? (o.shadow.mapSize.x + "x" + o.shadow.mapSize.y) : null
+        });
+      }
+      if (o.isInstancedMesh) {
+        var cnt = o.count || 0;
+        instStats.total++;
+        instStats.totalInstances += cnt;
+        if (cnt === 0) instStats.c0++;
+        else if (cnt === 1) instStats.c1++;
+        else if (cnt <= 4) instStats.c2to4++;
+        else if (cnt <= 16) instStats.c5to16++;
+        else if (cnt <= 64) instStats.c17to64++;
+        else instStats.cOver64++;
+        if (o.frustumCulled === false) instStats.noCull++;
+        if (o.castShadow) instStats.castShadow++;
+        var ok = lbl(o.parent) + " > " + lbl(o);
+        instOwners.set(ok, (instOwners.get(ok) || 0) + 1);
+      }
+      if (o.isSkinnedMesh) {
+        if (vis) visSkinned++;
+        if (o.skeleton && o.skeleton.bones) totalBones += o.skeleton.bones.length;
+        var skKey = lbl(o.parent && o.parent.parent) + " > " + lbl(o.parent);
+        skinnedOwners.set(skKey, (skinnedOwners.get(skKey) || 0) + 1);
+      }
+      if (o.geometry && !seenGeos.has(o.geometry)) {
+        seenGeos.add(o.geometry);
+        if (o.geometry.type === "BoxGeometry" && o.geometry.parameters) {
+          boxTotal++;
+          var bp = o.geometry.parameters;
+          var bk = [bp.width, bp.height, bp.depth, bp.widthSegments || 1, bp.heightSegments || 1, bp.depthSegments || 1].map(function (v) { return Number(v).toFixed(2); }).join("x");
+          boxParams.set(bk, (boxParams.get(bk) || 0) + 1);
+        }
+      }
+      if (o.isMesh || o.isInstancedMesh) {
+        var ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+        for (var j = 0; j < ms.length; j++) {
+          var m = ms[j];
+          if (!m || seenMats.has(m)) continue;
+          seenMats.add(m);
+          var hasTex = !!(m.map || m.normalMap || m.bumpMap || m.roughnessMap || m.metalnessMap || m.emissiveMap || m.alphaMap || m.aoMap);
+          if (m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial && !hasTex) {
+            var msig = [m.color ? m.color.getHexString() : "?", m.emissive ? m.emissive.getHexString() : "0", Number(m.roughness).toFixed(2), Number(m.metalness).toFixed(2), m.side, m.transparent ? 1 : 0, Number(m.opacity).toFixed(2), m.vertexColors ? 1 : 0, m.userData && m.userData._wetnessHooked ? "w" : ""].join("|");
+            stdSigs.set(msig, (stdSigs.get(msig) || 0) + 1);
+          }
+        }
+      }
+      var ch = o.children;
+      if (ch) for (var k = 0; k < ch.length; k++) scan(ch[k], vis);
+    })(scene, true);
+
+    var tM0 = performance.now();
+    scene.updateMatrixWorld(false);
+    var oneShotMatrixMs = Number((performance.now() - tM0).toFixed(2));
+
+    var origRender = renderer.render;
+    var frames = [];
+    var curPass0Ms = 0, curPostMs = 0, curRenderCalls = 0;
+    var lastRaf = performance.now();
+    var done = false;
+    renderer.render = function timedRender(sc, cam) {
+      var t0 = performance.now();
+      try {
+        return origRender.call(this, sc, cam);
+      } finally {
+        if (!done) {
+          var dt = performance.now() - t0;
+          curRenderCalls++;
+          if (sc === scene) curPass0Ms += dt;
+          else curPostMs += dt;
+        }
+      }
+    };
+
+    await new Promise(function (resolve) {
+      var timer = setTimeout(resolve, 8000);
+      function step() {
+        var now = performance.now();
+        var frameDt = now - lastRaf;
+        lastRaf = now;
+        if (curRenderCalls > 0) {
+          frames.push({
+            total: frameDt,
+            pass0: curPass0Ms,
+            post: curPostMs,
+            outside: Math.max(0, frameDt - curPass0Ms - curPostMs)
+          });
+        }
+        curPass0Ms = 0; curPostMs = 0; curRenderCalls = 0;
+        if (frames.length >= sampleFrames) {
+          clearTimeout(timer);
+          resolve();
+        } else {
+          requestAnimationFrame(step);
+        }
+      }
+      requestAnimationFrame(step);
+    });
+    done = true;
+    renderer.render = origRender;
+
+    function avg(key) {
+      if (!frames.length) return 0;
+      var s = 0; for (var i = 0; i < frames.length; i++) s += frames[i][key];
+      return Number((s / frames.length).toFixed(2));
+    }
+    var sortedTot = frames.map(function (f) { return f.total; }).sort(function (a, b) { return a - b; });
+    var timing = {
+      samples: frames.length,
+      avgFrameMs: avg("total"),
+      p95FrameMs: sortedTot.length ? Number(sortedTot[Math.floor(sortedTot.length * 0.95)].toFixed(2)) : 0,
+      avgPass0CpuMs: avg("pass0"),
+      avgPostCpuMs: avg("post"),
+      avgOutsideRenderMs: avg("outside"),
+      oneShotMatrixCheckMs: oneShotMatrixMs,
+      shadowAutoUpdate: renderer.shadowMap.autoUpdate,
+      shadowEnabled: renderer.shadowMap.enabled,
+      shadowType: renderer.shadowMap.type
+    };
+
+    var out = {
+      timing: timing,
+      worldRootLabel: lbl(worldRootObj),
+      worldRootTop25: wrChildren.slice(0, 25),
+      instStats: instStats,
+      topInstOwners: Array.from(instOwners.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 15),
+      skinned: { visSkinned: visSkinned, totalBones: totalBones, topOwners: Array.from(skinnedOwners.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 10) },
+      lights: lights,
+      boxDedup: { totalBoxes: boxTotal, uniqueBoxParams: boxParams.size, topDupes: Array.from(boxParams.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 10) },
+      topUntexStdDupes: Array.from(stdSigs.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 15)
+    };
+    console.log("=== DIAG WORLD ROOT ===", JSON.stringify(out, null, 2));
+    return out;
+  };
+}
+
+if (typeof window !== 'undefined' && !window.__benchFixes) {
+  window.__benchFixes = async function __benchFixes(framesPerTest = 15) {
+    if (typeof renderer === 'undefined' || !renderer || typeof scene === 'undefined' || !scene || typeof camera === 'undefined' || !camera) {
+      console.warn('[benchFixes] renderer/scene/camera not ready');
+      return null;
+    }
+    function lbl(o) {
+      if (!o) return "null";
+      var ud = o.userData || {};
+      return String(o.name || ud.studioName || ud.id || ud.prefab || o.type || "Node");
+    }
+    var wr = null;
+    for (var si = 0; si < scene.children.length; si++) {
+      if (scene.children[si].name === "WorldRoot") { wr = scene.children[si]; break; }
+    }
+    if (!wr) {
+      var best = -1;
+      for (var si2 = 0; si2 < scene.children.length; si2++) {
+        var mc = 0;
+        scene.children[si2].traverse(function (o) { if (o.isMesh || o.isInstancedMesh) mc++; });
+        if (mc > best) { best = mc; wr = scene.children[si2]; }
+      }
+    }
+    if (!wr) { console.warn("[benchFixes] WorldRoot not found"); return null; }
+
+    scene.updateMatrixWorld(false);
+    camera.updateMatrixWorld(false);
+    var ce = camera.matrixWorld.elements;
+    var camX = ce[12], camY = ce[13], camZ = ce[14];
+
+    function worldSphereEdgeDist(m) {
+      if (!m.boundingSphere && typeof m.computeBoundingSphere === "function") {
+        try { m.computeBoundingSphere(); } catch (_) {}
+      }
+      var bs = m.boundingSphere;
+      if (!bs || !bs.center) return NaN;
+      var e = m.matrixWorld && m.matrixWorld.elements;
+      if (!e) return NaN;
+      var cx = bs.center.x, cy = bs.center.y, cz = bs.center.z;
+      var wx = e[0] * cx + e[4] * cy + e[8] * cz + e[12];
+      var wy = e[1] * cx + e[5] * cy + e[9] * cz + e[13];
+      var wz = e[2] * cx + e[6] * cy + e[10] * cz + e[14];
+      var sx = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+      var sy = e[4] * e[4] + e[5] * e[5] + e[6] * e[6];
+      var sz = e[8] * e[8] + e[9] * e[9] + e[10] * e[10];
+      var maxScale = Math.sqrt(Math.max(sx, sy, sz));
+      var rad = (bs.radius || 0) * (Number.isFinite(maxScale) ? maxScale : 1);
+      var dx = wx - camX, dy = wy - camY, dz = wz - camZ;
+      return Math.sqrt(dx * dx + dy * dy + dz * dz) - rad;
+    }
+
+    var chunks = [];
+    var chunkStaticObjs = [];
+    var exoticMotors = [];
+    var chunkInstCount = 0;
+    var farChunks240 = 0;
+    var farInst240 = 0;
+    var minChunkDist = Infinity, maxChunkDist = -Infinity;
+
+    for (var ci = 0; ci < wr.children.length; ci++) {
+      var child = wr.children[ci];
+      var label = lbl(child);
+      if (label === "AURA EXOTIC MOTORS") {
+        exoticMotors.push({
+          idx: ci,
+          pos: [Number(child.position.x.toFixed(1)), Number(child.position.y.toFixed(1)), Number(child.position.z.toFixed(1))],
+          vis: child.visible !== false
+        });
+      }
+      if (label.indexOf("chunk ") === 0) {
+        var instInChunk = 0;
+        var minEdge = Infinity;
+        child.traverse(function (o) {
+          if (o.isMesh || o.isInstancedMesh) {
+            chunkStaticObjs.push({ o: o, auto: o.matrixAutoUpdate });
+          }
+          if (o.isInstancedMesh) {
+            instInChunk++;
+            var d = worldSphereEdgeDist(o);
+            if (Number.isFinite(d) && d < minEdge) minEdge = d;
+          }
+        });
+        chunkInstCount += instInChunk;
+        if (Number.isFinite(minEdge)) {
+          if (minEdge < minChunkDist) minChunkDist = minEdge;
+          if (minEdge > maxChunkDist) maxChunkDist = minEdge;
+        }
+        var isFar = Number.isFinite(minEdge) && minEdge > 240;
+        if (isFar) { farChunks240++; farInst240 += instInChunk; }
+        chunks.push({ obj: child, vis: child.visible, inst: instInChunk, edgeDist: minEdge, isFar: isFar });
+      }
+    }
+
+    var fefOwners = new Map();
+    scene.traverse(function (o) {
+      if (!(o.isMesh || o.isInstancedMesh)) return;
+      var ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (var i = 0; i < ms.length; i++) {
+        var m = ms[i];
+        if (m && m.color && m.emissive && m.color.getHexString() === "fef08a" && m.emissive.getHexString() === "facc15") {
+          var key = lbl(o.parent) + " -> " + lbl(o);
+          fefOwners.set(key, (fefOwners.get(key) || 0) + 1);
+        }
+      }
+    });
+
+    async function measure(count) {
+      var pass0Times = [], frameTimes = [], shadowTimes = [];
+      var shadowCalls = 0, curPass0 = 0, curShadow = 0, curHadRender = false;
+      var last = performance.now();
+      var origR = renderer.render;
+      var hasSR = renderer.shadowMap && typeof renderer.shadowMap.render === "function";
+      var origSR = hasSR ? renderer.shadowMap.render : null;
+      var active = true;
+      renderer.render = function (sc, cam) {
+        var t0 = performance.now();
+        try { return origR.call(this, sc, cam); }
+        finally {
+          if (active && sc === scene) { curPass0 += performance.now() - t0; curHadRender = true; }
+        }
+      };
+      if (hasSR) {
+        renderer.shadowMap.render = function () {
+          var t0 = performance.now();
+          try { return origSR.apply(this, arguments); }
+          finally { if (active) { curShadow += performance.now() - t0; shadowCalls++; } }
+        };
+      }
+      try {
+        await new Promise(function (resolve) {
+          var guard = setTimeout(resolve, 10000);
+          function tick() {
+            var now = performance.now();
+            var dt = now - last; last = now;
+            if (curHadRender) { frameTimes.push(dt); pass0Times.push(curPass0); shadowTimes.push(curShadow); }
+            curPass0 = 0; curShadow = 0; curHadRender = false;
+            if (frameTimes.length >= count) { clearTimeout(guard); resolve(); }
+            else requestAnimationFrame(tick);
+          }
+          requestAnimationFrame(tick);
+        });
+      } finally {
+        active = false;
+        renderer.render = origR;
+        if (hasSR) renderer.shadowMap.render = origSR;
+      }
+      function avg(a) {
+        if (!a.length) return 0;
+        var s = 0; for (var i = 0; i < a.length; i++) s += a[i];
+        return Number((s / a.length).toFixed(2));
+      }
+      return { frames: frameTimes.length, avgFrameMs: avg(frameTimes), avgPass0Ms: avg(pass0Times), avgShadowMs: avg(shadowTimes), shadowCalls: shadowCalls };
+    }
+
+    var result = {};
+    try {
+      var t0 = performance.now();
+      scene.updateMatrixWorld(false);
+      result.matrixCheckBaselineMs = Number((performance.now() - t0).toFixed(2));
+      result.baseline = await measure(framesPerTest);
+
+      for (var fi = 0; fi < chunkStaticObjs.length; fi++) chunkStaticObjs[fi].o.matrixAutoUpdate = false;
+      var t1 = performance.now();
+      scene.updateMatrixWorld(false);
+      result.matrixCheckFrozenMs = Number((performance.now() - t1).toFixed(2));
+      result.frozenChunkMatrices = await measure(framesPerTest);
+
+      for (var hi = 0; hi < chunks.length; hi++) if (chunks[hi].isFar) chunks[hi].obj.visible = false;
+      result.cullChunksOver240 = await measure(framesPerTest);
+
+      for (var ai = 0; ai < chunks.length; ai++) chunks[ai].obj.visible = false;
+      result.hideAllChunks = await measure(framesPerTest);
+    } finally {
+      for (var r1 = 0; r1 < chunks.length; r1++) chunks[r1].obj.visible = chunks[r1].vis;
+      for (var r2 = 0; r2 < chunkStaticObjs.length; r2++) chunkStaticObjs[r2].o.matrixAutoUpdate = chunkStaticObjs[r2].auto;
+    }
+
+    result.chunkSummary = {
+      totalChunks: chunks.length,
+      chunkInstancedMeshes: chunkInstCount,
+      farChunks240: farChunks240,
+      farInst240: farInst240,
+      minEdgeDist: Number.isFinite(minChunkDist) ? Number(minChunkDist.toFixed(1)) : null,
+      maxEdgeDist: Number.isFinite(maxChunkDist) ? Number(maxChunkDist.toFixed(1)) : null
+    };
+    result.exoticMotors = exoticMotors;
+    result.topFef08aOwners = Array.from(fefOwners.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 10);
+    console.log("=== BENCH FIXES ===", JSON.stringify(result, null, 2));
+    return result;
+  };
 }

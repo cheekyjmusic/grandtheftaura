@@ -13,13 +13,11 @@ import { clearWantedLevel, copFrame, pp, ratFrame, reviveRats, setFaceMood, upda
 import { getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
 import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
 
-// Reusable meteor impact meshes (avoid GC/allocation stutter on landing)
 const _craterGeo = new THREE.CircleGeometry(3.4, 24);
 const _craterMat = new THREE.MeshBasicMaterial({ color: 0x1c1917 });
 const _shockGeo = new THREE.RingGeometry(0.8, 1.4, 28);
 const _shockMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
 
-// Pre-create crater and shockwave meshes at startup
 const _craterMesh = new THREE.Mesh(_craterGeo, _craterMat);
 _craterMesh.rotation.x = -Math.PI / 2;
 _craterMesh.visible = false;
@@ -113,7 +111,6 @@ const meteorFlamePlanes = [];
   meteorGroup.add(meteorFlame);
 }
 
-// Pooled world-space flame trail sprites using flame.png
 const SKYDIVE_TRAIL_COUNT = 28;
 const _skydiveTrailGeo = new THREE.PlaneGeometry(1.75, 2.35);
 const _skydiveTrailPool = Array.from({ length: SKYDIVE_TRAIL_COUNT }, () => {
@@ -194,8 +191,6 @@ const FLASHLIGHT_INTENSITY = 3.6;
 export const spotLight = new THREE.SpotLight(0xfef9c3, 0, 36, Math.PI / 5.5, 0.42, 1.1);
 spotLight.position.set(-0.32, -0.24, -0.64);
 spotLight.target.position.set(-0.32, -0.24, -10.64);
-// Always "visible" (intensity 0 when off): toggling .visible changes the scene light count, which
-// forces every lit material to recompile (a multi-second freeze when switching the flashlight).
 spotLight.visible = true;
 camera.add(spotLight);
 camera.add(spotLight.target);
@@ -238,8 +233,6 @@ export function syncEquippedMeshes() {
 function disposeMeteorMesh(m) {
   if (!m) return;
   worldRoot.remove(m);
-  // Note: crater/shockwave meshes now use shared geometries/materials, so don't dispose them here.
-  // Only dispose if it's a unique mesh (e.g., meteorCore).
   if (m.userData?.uniqueGeometry && m.geometry) m.geometry.dispose();
   if (m.userData?.uniqueMaterial && m.material) m.material.dispose();
 }
@@ -298,8 +291,6 @@ const _idleOut = {
   elbowL: 0, elbowR: 0, torsoX: 0, torsoY: 0,
   headX: 0, headY: 0, hipY: 0
 };
-// Natural standing idle: quiet breathing most of the time, with an occasional
-// watch-check (right wrist up, head dips to look) or an overhead stretch.
 function idlePoseTargets(elapsed, out = _idleOut) {
   out.armLx = 0; out.armLz = 0; out.armRx = 0; out.armRz = 0;
   out.elbowL = 0; out.elbowR = 0; out.torsoX = 0; out.torsoY = 0;
@@ -339,11 +330,6 @@ let wasSwimming = false;
 let swimO2Warned = false;
 let swimDrownT = 0;
 
-// Only the nearest few sewer fixtures run as real PointLights; every fixture keeps
-// its emissive mesh so the tunnel looks identical. We keep EXACTLY
-// SEWER_LIGHT_COUNT roaming PointLights visible at all times (constant light count
-// -> no shader recompiles), re-sorted at 5 Hz with hysteresis, and fade intensity
-// over ~0.2 s when a slot retires/claims a fixture so swaps never pop.
 const SEWER_LIGHT_COUNT = 4;
 const SEWER_LIGHT_FADE = 0.2;
 const SEWER_LIGHT_BASE = 30;
@@ -357,7 +343,7 @@ function initSewerLightSlots() {
     const slot = sewerLightSlots[s];
     if (!slot.light) {
       const l = new THREE.PointLight(0xffd27a, 0, 20, 2);
-      l.visible = true; // stays visible forever; only intensity animates
+      l.visible = true;       
       l.userData.baseIntensity = SEWER_LIGHT_BASE;
       scene.add(l);
       slot.light = l;
@@ -365,7 +351,6 @@ function initSewerLightSlots() {
   }
 }
 
-// Per-fixture flicker, identical in feel to the original first-10 loop.
 function sewerFlicker(fixture, dt) {
   const chance = 1 - Math.pow(0.99, dt * 60);
   const lerp = 1 - Math.pow(0.9, dt * 60);
@@ -394,7 +379,7 @@ function updateSewerLights(dt, elapsed, active) {
 
   sewerLightSortT -= dt;
   if (sewerLightSortT <= 0) {
-    sewerLightSortT = 0.2; // 5 Hz
+    sewerLightSortT = 0.2;   
     const order = [];
     for (let i = 0; i < n; i++) {
       const l = sewerLights[i];
@@ -405,7 +390,6 @@ function updateSewerLights(dt, elapsed, active) {
 
     const desired = new Set();
     for (let k = 0; k < SEWER_LIGHT_COUNT && k < order.length; k++) desired.add(order[k][0]);
-    // Hysteresis: keep a held fixture unless it fell out of the nearest (count + 2).
     const keep = new Set();
     for (let k = 0; k < SEWER_LIGHT_COUNT + 2 && k < order.length; k++) keep.add(order[k][0]);
     const held = new Set();
@@ -763,7 +747,6 @@ export function applyPlayerDamage(amount, sourceLabel) {
       player.slideTimer = 0;
       player.airSlideReady = false;
     } else {
-      // Play the full zoom-out / black & white cardiac sequence before respawning.
       clearWantedLevel();
       hooks.mpWorldEvent({ t: 'player_died' });
       triggerCinematicRespawn();
@@ -906,15 +889,11 @@ function updateCinematicRespawn(dt) {
 
   cinematicRespawnTimer += dt;
 
-  // Keep the collapse animation anchored to the player's real location so it
-  // never plays at a stale/origin transform left over from first-person play.
   tpRig.position.set(player.x, player.y, player.z);
   tpRig.rotation.y = player.yaw;
 
-  // Phase 0: Heart attack collapse (0-2.5s)
   if (cinematicRespawnPhase === 0) {
     const t = Math.min(1, cinematicRespawnTimer / 2.6);
-    // Hands fly up to clutch the chest over the heart, then the body gives out.
     const clutch = Math.min(1, t / 0.32);
     const clutchEase = clutch * clutch * (3 - 2 * clutch);
     const fallT = t < 0.42 ? 0 : (t - 0.42) / 0.58;
@@ -933,7 +912,6 @@ function updateCinematicRespawn(dt) {
     tpKneeL.rotation.x = 0.9 * fall;
     tpKneeR.rotation.x = 0.9 * fall;
 
-    // Camera pushes IN on the face, then eases back a touch as they collapse.
     const camDist = 3.65 - 2.55 * clutchEase + 1.1 * fall;
     const faceY = player.y + 1.42 - 0.9 * fall;
     const cosP = Math.cos(player.pitch);
@@ -943,7 +921,6 @@ function updateCinematicRespawn(dt) {
     camera.position.set(camX, camY, camZ);
     camera.lookAt(player.x, faceY, player.z);
 
-    // Fade toward black & white as the heart gives out.
     if (clutchEase > 0.25 && scene.fog) {
       const bwFactor = (clutchEase - 0.25) / 0.75;
       if (scene.fog.color) scene.fog.color.setRGB(0.5, 0.5, 0.5);
@@ -957,10 +934,8 @@ function updateCinematicRespawn(dt) {
       if (typeof sfx.meteorDive === 'function') sfx.meteorDive();
     }
   }
-  // Phase 1: White flash hold / transition (2.5-3.5s)
   else if (cinematicRespawnPhase === 1) {
     const t = Math.min(1, cinematicRespawnTimer / 1.2);
-    // Zoom back out while the world drains to black & white, then to black.
     flashEdge(`rgba(0, 0, 0, ${t})`);
 
     const zoomFactor = 1 + t * 6;
@@ -989,7 +964,6 @@ function updateCinematicRespawn(dt) {
       triggerMeteorLanding();
     }
   }
-  // Phase 2: Meteor descent (handled by meteorDrop.active in stepSimulation)
   else if (cinematicRespawnPhase === 2) {
     if (!meteorDrop.active) {
       cinematicRespawnPhase = 3;
@@ -999,7 +973,6 @@ function updateCinematicRespawn(dt) {
       gameState.cash = Math.max(0, gameState.cash - 50);
     }
   }
-  // Phase 3: Post-landing recovery
   else if (cinematicRespawnPhase === 3) {
     const t = Math.min(1, cinematicRespawnTimer / 2.0);
 
@@ -1139,11 +1112,6 @@ let meteorReticleSurfaceX = NaN;
 let meteorReticleSurfaceZ = NaN;
 let meteorReticleSurfaceY = 0;
 
-// --- Camera solid/terrain clearance -----------------------------------------
-// After the camera is placed each frame, make sure it never sits inside opaque
-// world geometry (bridges, overpasses, roofs, walls) or below the terrain.
-// Non-opaque / water / trigger volumes are ignored so the camera passes through
-// them exactly like the player can.
 const CAM_NONOPAQUE_TAG = /water|trigger|zone|non.?solid|nosolid|decor|foliage|grass|canopy|cloud|smoke|glass|window/i;
 function cameraSolidBlocks(b) {
   if (!b || b.dead) return false;
@@ -1160,7 +1128,6 @@ function isPlayerUnderground() {
 
 function enforceCameraClearance() {
   const cam = camera.position;
-  // Never sink below the terrain while above ground.
   if (!isPlayerUnderground()) {
     const th = terrainH(cam.x, cam.z);
     if (th > -90 && cam.y < th + 0.25) cam.y = th + 0.25;
@@ -1236,7 +1203,6 @@ export function stepSimulation(dt, elapsed) {
     player.y = meteorDrop.y;
     player.z = meteorDrop.z;
 
-    // Pose the third-person player rig in a belly-to-earth skydive arch (or head-first fast dive)
     _skydiveDiveBlend += ((fastDive ? 1 : 0) - _skydiveDiveBlend) * Math.min(1, dt * 8);
     const db = _skydiveDiveBlend;
     const horizSpd = Math.hypot(meteorDrop.vx, meteorDrop.vz);
@@ -1315,7 +1281,6 @@ export function stepSimulation(dt, elapsed) {
       targetLabelEl.textContent = `TARGET: ${locTag} (${Math.round(predX)}, ${Math.round(predZ)}) • ALT ${Math.max(0, Math.round(meteorDrop.y))}M`;
     }
 
-    // Stream the flame.png wake and world-space flame trail behind the skydiver
     meteorGroup.visible = true;
     meteorGroup.position.set(player.x, player.y + 0.95, player.z);
     meteorGroup.lookAt(
@@ -1363,8 +1328,6 @@ export function stepSimulation(dt, elapsed) {
       Math.max(0.2, player.y + sinPitch * 12 - 3.2),
       player.z - cosYaw * 12
     );
-    // Probe from the previous (higher) altitude so a fast dive can't tunnel
-    // through the ground between frames.
     const surfaceAtMeteor = computeSupportFloor(
       player.x,
       player.z,
@@ -1395,7 +1358,6 @@ export function stepSimulation(dt, elapsed) {
       camera.fov = 72;
       camera.updateProjectionMatrix();
       sfx.meteorImpact();
-      // Prime physics chunks at new position to avoid streaming spike next frame
       forceChunkUpdateAt(player.x, player.z);
       meteorDrop.cameraShake = 0.72;
       flashEdge('rgba(249, 115, 22, 0.65)');
@@ -1414,12 +1376,10 @@ export function stepSimulation(dt, elapsed) {
         spawnParticles(player.x, impactSurf + 0.1, player.z, 0x38bdf8, 7, 9.0);
         pushFeed('SKYDIVE SPLASHDOWN — RIGHT INTO THE WATER', 'border-l-cyan-400');
       } else {
-        // Reuse pre-created crater mesh (permanent mark)
         _craterMesh.position.set(player.x, player.y + 0.035, player.z);
         _craterMesh.visible = true;
         pushFeed('SKYDIVE TOUCHDOWN — LANDED AT YOUR TARGET!', 'border-l-amber-400');
       }
-      // Reuse pre-created shockwave mesh (temporary effect)
       _shockwaveMesh.position.set(player.x, (waterImpact ? impactSurf : player.y) + 0.06, player.z);
       _shockwaveMesh.scale.set(1, 1, 1);
       _shockwaveMesh.material.opacity = 0.9;
@@ -1557,10 +1517,8 @@ export function stepSimulation(dt, elapsed) {
       player.peakAirY = player.y;
       player.walkCycle = swimState.strokePhase;
     } else {
-      // Track genuine airtime so a spawn/teleport settle is never mistaken for a fall.
       if (player.grounded) player._airTime = 0;
       else player._airTime = (player._airTime || 0) + dt;
-      // Big, fast drops send the player into a mid-air ragdoll until they hit the floor.
       player.ragdoll = !player.grounded && !legBreak.active
         && player.vy < -6.5 && (player.peakAirY - player.y) > 4.5;
       const locked = legBreak.active || player.ragdoll;
@@ -1685,8 +1643,6 @@ export function stepSimulation(dt, elapsed) {
       } else {
         player.pvz = 0;
       }
-      // Snap to terrain height when grounded so player.y follows hills/dunes
-      // without lagging behind and causing false wall blocks next frame.
       if (player.grounded) {
         const groundY = terrainH(player.x, player.z);
         if (groundY > -90 && player.y < groundY) {
@@ -1751,8 +1707,6 @@ export function stepSimulation(dt, elapsed) {
     }
     if (player.landingDip > 0) player.landingDip = Math.max(0, player.landingDip - dt * 1.4);
     player.coyote = player.grounded ? 0.12 : Math.max(0, (player.coyote || 0) - dt);
-    // Void safety net: recover if a fall/teleport ever strands the player below the
-    // authored terrain instead of leaving them stuck on invisible ground.
     if (!swimState.active) {
       const hereGroundH = terrainH(player.x, player.z);
       if (player.grounded && hereGroundH > -90 && !isPlayerUnderground()) {
@@ -1856,7 +1810,6 @@ export function stepSimulation(dt, elapsed) {
       const isRightHook = gameState.activeRightWeapon === 'fists' && player.punchCombo === 0 && player.attackTimer > 0;
       const isLeftHook = gameState.activeRightWeapon === 'fists' && player.punchCombo === 1 && player.attackTimer > 0;
 
-      // Smooth walk/sprint gait blend for first-person viewmodel arms
       const fpHorizSpd = Math.hypot(player.pvx || 0, player.pvz || 0);
       const fpMoveInput = Boolean(
         keys['KeyW'] || keys['KeyS'] || keys['KeyA'] || keys['KeyD'] ||
@@ -1874,7 +1827,6 @@ export function stepSimulation(dt, elapsed) {
       const bounce = Math.cos(player.walkCycle * 2);
       const sway = Math.cos(player.walkCycle);
 
-      // Item-aware swing scaling and carry posture
       const rWeaponId = gameState.activeRightWeapon || 'fists';
       const rWeaponDef = RIGHT_WEAPONS[rWeaponId];
       const hasRightItem = rWeaponId !== 'fists' && Boolean(rWeaponDef);
@@ -1888,7 +1840,6 @@ export function stepSimulation(dt, elapsed) {
       const lBusyEase = (player.leftUseTimer > 0 || isLeftHook) ? 0.15 : 1.0;
       const lScale = (isActiveFlashlight ? 0.22 : hasLeftItem ? 0.42 : 1.0) * lBusyEase;
 
-      // Right arm swing & carry pose
       const rFwd = Math.max(0, rWave);
       const rSwingX = (sway * 0.008 + rFwd * (0.014 + 0.026 * s)) * g * rScale;
       const rSwingY = (-bobY * 0.35 + (rFwd * (0.018 + 0.032 * s) - bounce * (0.007 + 0.009 * s)) * rScale) * g;
@@ -1902,7 +1853,6 @@ export function stepSimulation(dt, elapsed) {
       const rCarryPitch = isRangedRight ? (-0.04 * s * g) : hasRightItem ? ((0.08 + 0.06 * s) * g) : 0;
       const rCarryRoll = isRangedRight ? (0.15 * s * g) : hasRightItem ? ((0.06 + 0.08 * s) * g) : 0;
 
-      // Left arm swing & carry pose
       const lFwd = Math.max(0, lWave);
       const lSwingX = (-sway * 0.008 + lFwd * (0.014 + 0.026 * s)) * g * lScale;
       const lSwingY = (-bobY * 0.35 + (lFwd * (0.018 + 0.032 * s) - bounce * (0.007 + 0.009 * s)) * lScale) * g;
@@ -1948,8 +1898,6 @@ export function stepSimulation(dt, elapsed) {
       if (isMoving || !gameState.thirdPerson) {
         player.bodyYaw += wrapAngleDiff(player.yaw, player.bodyYaw) * Math.min(1, dt * 18);
       } else {
-        // Standing still: the head tracks the camera up to a limit, then the body turns
-        // in place to follow (otherwise the head ends up wrenched sideways on a fixed torso).
         const idleDiff = wrapAngleDiff(player.yaw, player.bodyYaw);
         const LIM = 0.6;
         if (Math.abs(idleDiff) > LIM) player.bodyYaw += (idleDiff - Math.sign(idleDiff) * LIM) * Math.min(1, dt * 9);
@@ -2084,27 +2032,22 @@ export function stepSimulation(dt, elapsed) {
         const armBackR = Math.max(0, -stride);
         const wade = swimState.wading && activeMove;
 
-        // Pelvic lean, roll, and double-step vertical bounce
         tpHip.rotation.x = -(0.04 + 0.18 * sb) * gb - (wade ? 0.10 : 0);
         tpHip.rotation.z = stride * (0.045 + 0.03 * sb) * gb;
 
-        // Upper torso counter-twist & shoulder roll opposing hip swing
         tpTorso.rotation.x = (0.04 + 0.12 * sb) * gb;
         tpTorso.rotation.y = -stride * (0.11 + 0.13 * sb) * gb;
         tpTorso.rotation.z = -stride * (0.035 + 0.035 * sb) * gb;
 
-        // Stabilize head forward against torso twist and lean
         tpHead.rotation.y += stride * (0.06 + 0.08 * sb) * gb;
         tpHead.rotation.x += (0.02 + 0.12 * sb) * gb;
 
-        // Legs & dynamic knee lift / recovery fold
         const legAmp = (0.62 + 0.50 * sb) * gb * (wade ? 1.2 : 1);
         tpLegL.rotation.x = stride * legAmp;
         tpLegR.rotation.x = oppStride * legAmp;
         tpKneeL.rotation.x = (0.08 + fwdL * (0.28 + 0.32 * sb) + backL * (0.48 + 0.65 * sb)) * gb + (wade ? 0.28 : 0);
         tpKneeR.rotation.x = (0.08 + fwdR * (0.28 + 0.32 * sb) + backR * (0.48 + 0.65 * sb)) * gb + (wade ? 0.28 : 0);
 
-        // Natural counter-swinging arms with inward cross-body sweep and dynamic elbow pump
         tpArmL.rotation.x = (armFwdL * (0.72 + 0.56 * sb) - armBackL * (0.54 + 0.44 * sb) + 0.12 * sb) * gb + leftRaise * 3.5;
         tpArmL.rotation.y = -armFwdL * (0.10 + 0.12 * sb) * gb;
         tpArmL.rotation.z = (-0.07 - 0.03 * sb + (armFwdL * (0.14 + 0.12 * sb) - armBackL * 0.05) * gb) + (wade ? -0.20 : 0);
@@ -2139,8 +2082,6 @@ export function stepSimulation(dt, elapsed) {
         }
       }
       if (!legBreak.active && !player.mantle.active) {
-        // Crouch is a real pose—bent knees, lowered hips and a slight forward
-        // lean—blended in and out, rather than a vertical squash of the whole rig.
         const targetCrouch = player.crouching ? 1 : 0;
         player.crouchBlend = (player.crouchBlend || 0)
           + (targetCrouch - (player.crouchBlend || 0)) * Math.min(1, dt * 12);
@@ -2178,7 +2119,7 @@ export function stepSimulation(dt, elapsed) {
       const pivotY = legBreak.active
         ? player.y + 0.55 + (1 - lbPose.k) * 0.9
         : swimState.active ? player.y + 0.90 : player.y + (player.crouching ? 1.15 : 1.56);
-      const camDist = 6.5;  // Increased from 3.65 for proper 3rd person view
+      const camDist = 6.5;          
       const sinYaw = Math.sin(player.yaw);
       const cosYaw = Math.cos(player.yaw);
       const sinPitch = Math.sin(player.pitch);
@@ -2187,17 +2128,14 @@ export function stepSimulation(dt, elapsed) {
       const idealY = pivotY - camSign * sinPitch * camDist + 0.35;
       const idealZ = player.z + camSign * cosYaw * cosPitch * camDist;
       let safeDist = camDist;
-      // Check camera path for collisions with solids and terrain
       for (let s = 0.1; s <= 1.0; s += 0.1) {
         const tx = player.x + (idealX - player.x) * s;
         const tz = player.z + (idealZ - player.z) * s;
         const ty = pivotY + (idealY - pivotY) * s;
-        // Check both solid collision and terrain
         if (collidesHorizontally(tx, tz, ty - 0.3, 0.5, 0.25)) {
           safeDist = Math.max(1.0, camDist * (s - 0.08));
           break;
         }
-        // Also check terrain height at camera position
         const th = terrainH(tx, tz);
         if (th > -90 && ty < th + 0.5) {
           safeDist = Math.max(1.0, camDist * (s - 0.08));
@@ -2216,8 +2154,6 @@ export function stepSimulation(dt, elapsed) {
       } else {
         camY = Math.max(0.55, terrainH(camX, camZ) + 0.7, camY);
       }
-      // De-penetrate: if the camera ends up inside a solid, walk it back toward
-      // the player in 0.25 m steps until it's clear (or too close to bother).
       for (let guard = 0; guard < 24; guard++) {
         const dx = player.x - camX;
         const dz = player.z - camZ;
@@ -2226,7 +2162,6 @@ export function stepSimulation(dt, elapsed) {
         camX += (dx / distToPlayer) * 0.25;
         camZ += (dz / distToPlayer) * 0.25;
       }
-      // Also ensure camera doesn't go below terrain
       if (!swimState.active) {
         const th = terrainH(camX, camZ);
         if (th > -90 && camY < th + 0.5) camY = th + 0.5;
@@ -2258,7 +2193,6 @@ export function stepSimulation(dt, elapsed) {
         ? Math.sin(elapsed * 2.2) * 0.03 + lbPose.k * 0.14
         : 0;
     }
-    // Ensure camera never clips through terrain in first person either
     if (!swimState.active && !gameState.inCar) {
       const th = terrainH(camera.position.x, camera.position.z);
       if (th > -90 && camera.position.y < th + 0.3) {
@@ -2320,14 +2254,8 @@ export function stepSimulation(dt, elapsed) {
     sunLight.target.position.set(sqx, sqy, sqz);
     sunLight.target.updateMatrixWorld();
     sh.x = sqx; sh.y = sqy; sh.z = sqz;
-    // Underground the sun is forced to intensity 0, so re-rendering the shadow map is wasted GPU
-    // work (and extra depth-shader compiles). It resumes within ~450ms of surfacing.
     if (!under()) renderer.shadowMap.needsUpdate = true;
   }
-  // Keep the light on the day/night arc (SUN_OFFSET is driven by timeCycle). This used to be a
-  // hard-coded (78,130,52) applied only on cell change, which froze light + shadow direction while
-  // timeCycle kept invalidating the shadow map for a light that never moved. Setting a position is
-  // free; the expensive shadow re-render is still gated by the cell change / timeCycle invalidation.
   if (sh.x === sh.x) sunLight.position.set(sh.x + SUN_OFFSET.x, sh.y + SUN_OFFSET.y, sh.z + SUN_OFFSET.z);
   enforceCameraClearance();
   updateZoneAndPrompts();
@@ -2343,8 +2271,6 @@ export function enhancePerFrame(dt, elapsed) {
     const bl = n.asleep || ((elapsed * 0.8 + n.id * 1.37) % 3.6) < 0.13;
     setFaceMood(n.mesh.userData.face, n.asleep ? 'neutral' : n.hostile ? 'angry' : n.fleeTimer > 0 ? 'scared' : (n.age === 'child' ? 'happy' : 'neutral'), bl);
   }
-  // 10 Hz cadence for the pickpocket scan and flashlight-beam refresh: these do
-  // not need per-frame precision, and running them every frame wasted CPU/GPU.
   const nowMs = performance.now();
   enhancePerFrame._auxAcc = (enhancePerFrame._auxAcc || 0) + dt;
   if (nowMs - (enhancePerFrame._auxT || 0) >= 100) {
@@ -2394,7 +2320,6 @@ export const hazeC = new THREE.Color(0xb8d4ea);
 const UNDER_BG = new THREE.Color(0x070a09);
 const ABOVE_FOG_MAX = 0.02;
 
-// ?debugVoid overlay (allocation-free after first init; text refreshed at ~10 Hz).
 const DEBUG_VOID = typeof location !== 'undefined' && /[?&]debugVoid\b/.test(location.search);
 let _dbgVoidEl = null;
 function initDebugVoid() {
@@ -2417,9 +2342,6 @@ export function auraFrame(dt, t) {
   climbFrame(dt); ratFrame(dt, t); if (aura.ahCull) aura.ahCull(dt);
   const u = isPlayerUnderground();
 
-  // Idempotent, allocation-free backdrop assertion EVERY frame: if a transition
-  // throws part-way (or a stray write leaves the sewer colour / hidden sky), the
-  // next frame restores the above-ground backdrop instead of staying black forever.
   if (u) {
     if (scene.background !== UNDER_BG) scene.background = UNDER_BG;
     if (skyGroup.visible) skyGroup.visible = false;
@@ -2433,8 +2355,6 @@ export function auraFrame(dt, t) {
     for (let i = 0; i < sewerLights.length; i++) {
       const l = sewerLights[i];
       if (l.userData.baseIntensity === undefined) l.userData.baseIntensity = l.intensity;
-      // Fixture PointLights stay dark; their emissive meshes remain lit. The nearest
-      // few are driven by the roaming slot lights in updateSewerLights().
       l.visible = false;
       l.intensity = 0;
     }
@@ -2457,8 +2377,6 @@ export function auraFrame(dt, t) {
     }
   }
   if (!u && scene.fog && Number.isFinite(scene.fog.density)) {
-    // Above ground never allow a fully-opaque fog, even if the camera dips below
-    // the terrain and a height-fog term would otherwise spike the density.
     const d = scene.fog.density;
     scene.fog.density = d < 0 ? 0 : (d > ABOVE_FOG_MAX ? ABOVE_FOG_MAX : d);
   }

@@ -1,62 +1,94 @@
+// ENGINE_MAX_OPT_V1
 import * as THREE from 'three';
 import { withoutRenderFade } from './renderDistance.js';
 
+const K_MAIN = 0.0042;
+const K_SHADOW = 0.012;
+const HORIZ_MAXDIST_MIN_R2 = 9;
+const NO_DETAIL_CULL_R2 = 144;
+
 const state = {
   enabled: true,
-  kMain: 0.0042,             
-  kShadow: 0.012,               
+  kMain: K_MAIN,
+  kShadow: K_SHADOW,
+  kMainSq: K_MAIN * K_MAIN,
+  kShadowSq: K_SHADOW * K_SHADOW,
   cx: 0, cy: 0, cz: 0,
   inShadow: false,
-  maxDist: Infinity,           // objects wholly beyond this are skipped (render distance)
-  suspended: 0,                
+  maxDist: Infinity,
+  maxDistSq: Infinity,
+  suspended: 0,
   adds: 0
 };
 
 let installed = false;
 const _v = new THREE.Vector3();
+const _sphere = new THREE.Sphere();
 
 export function installDetailCull(renderer) {
   if (installed) return;
   installed = true;
 
   const origAdd = THREE.Object3D.prototype.add;
-  THREE.Object3D.prototype.add = function patchedAdd(...args) {
+  THREE.Object3D.prototype.add = function patchedAdd() {
     state.adds++;
-    return origAdd.apply(this, args);
+    if (arguments.length === 1) return origAdd.call(this, arguments[0]);
+    return origAdd.apply(this, arguments);
   };
 
   const origIntersects = THREE.Frustum.prototype.intersectsObject;
   THREE.Frustum.prototype.intersectsObject = function patchedIntersectsObject(object) {
-    if (!state.enabled || state.suspended > 0 || object.isInstancedMesh || object.isSkinnedMesh || object.isBatchedMesh) {
+    if (!state.enabled || state.suspended > 0 || object.isInstancedMesh || object.isSkinnedMesh || object.isBatchedMesh || object.isSprite) {
       return origIntersects.call(this, object);
     }
     const g = object.geometry;
-    const bs = g && g.boundingSphere;
+    const bs = object.boundingSphere || (g && g.boundingSphere);
     if (!bs || bs.radius <= 0 || (object.userData && object.userData.noDetailCull)) {
       return origIntersects.call(this, object);
     }
 
-    // Reject out-of-range meshes before the more expensive frustum-plane test.
-    // Measure to the bounding-sphere centre: baked world-space geometry can have an
-    // object origin far from its geometry.
+    const te = object.matrixWorld.elements;
     const c = bs.center;
     let wx, wy, wz;
     if (c.x === 0 && c.y === 0 && c.z === 0) {
-      const e = object.matrixWorld.elements;
-      wx = e[12]; wy = e[13]; wz = e[14];
+      wx = te[12]; wy = te[13]; wz = te[14];
     } else {
-      _v.copy(c).applyMatrix4(object.matrixWorld);
-      wx = _v.x; wy = _v.y; wz = _v.z;
+      wx = te[0] * c.x + te[4] * c.y + te[8] * c.z + te[12];
+      wy = te[1] * c.x + te[5] * c.y + te[9] * c.z + te[13];
+      wz = te[2] * c.x + te[6] * c.y + te[10] * c.z + te[14];
     }
-    const dx = wx - state.cx, dy = wy - state.cy, dz = wz - state.cz;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    const r = bs.radius * object.matrixWorld.getMaxScaleOnAxis();
-    if (!state.inShadow && state.maxDist < 1e8) {
-      const lim = state.maxDist + r;
-      if (d2 > lim * lim) return false;
+
+    const dx = wx - state.cx;
+    const dy = wy - state.cy;
+    const dz = wz - state.cz;
+    const d2h = dx * dx + dz * dz;
+    const d2 = d2h + dy * dy;
+
+    const s0 = te[0] * te[0] + te[1] * te[1] + te[2] * te[2];
+    const s1 = te[4] * te[4] + te[5] * te[5] + te[6] * te[6];
+    const s2 = te[8] * te[8] + te[9] * te[9] + te[10] * te[10];
+    const maxScaleSq = s0 > s1 ? (s0 > s2 ? s0 : s2) : (s1 > s2 ? s1 : s2);
+    const r2 = bs.radius * bs.radius * maxScaleSq;
+    let r = -1;
+
+    if (!state.inShadow) {
+      if (state.maxDist < 1e8) {
+        const d2Max = r2 >= HORIZ_MAXDIST_MIN_R2 ? d2h : d2;
+        if (d2Max > state.maxDistSq) {
+          r = Math.sqrt(r2);
+          const lim = state.maxDist + r;
+          if (d2Max > lim * lim) return false;
+        }
+      }
+      if (r2 < NO_DETAIL_CULL_R2 && r2 <= state.kMainSq * d2) return false;
+    } else if (r2 <= state.kShadowSq * d2) {
+      return false;
     }
-    const k = state.inShadow ? state.kShadow : state.kMain;
-    return r * r > k * k * d2 && origIntersects.call(this, object);
+
+    // Directly test world sphere so Three.js skips redundant applyMatrix4 + 3x sqrt().
+    _sphere.center.set(wx, wy, wz);
+    _sphere.radius = r >= 0 ? r : Math.sqrt(r2);
+    return this.intersectsSphere(_sphere);
   };
 
   const sm = renderer && renderer.shadowMap;
@@ -75,11 +107,14 @@ export function updateDetailCull(camera) {
 }
 
 export function setDetailCullEnabled(on) { state.enabled = !!on; }
-export function setCullMaxDist(d) { state.maxDist = Number.isFinite(d) && d > 0 ? d : Infinity; }
+export function setCullMaxDist(d) {
+  const valid = Number.isFinite(d) && d > 0;
+  state.maxDist = valid ? d : Infinity;
+  state.maxDistSq = valid ? d * d : Infinity;
+}
 
 export function withoutDetailCull(fn) {
   state.suspended++;
-  // Map/satellite captures also need the render-distance fade off, so wrap in that too.
   try { return withoutRenderFade(fn); } finally { state.suspended--; }
 }
 

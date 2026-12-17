@@ -1,9 +1,3 @@
-// =============================================================================
-// worldSystems/hideout.js — SCORPION TANK HULL
-//
-// The vehicle adapter only sets isTank; the original built the armour hull in
-// world.js. This ports it: hide chassis + wheels, attach tracks/turret/barrel.
-// =============================================================================
 import * as THREE from 'three';
 import { makeMat, worldRoot } from '../engine.js';
 import { worldPickups } from '../state.js';

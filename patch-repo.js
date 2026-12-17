@@ -1,354 +1,301 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
-function patchFile(relPath, edits) {
-  const fullPath = path.join(__dirname, relPath);
-  if (!fs.existsSync(fullPath)) {
-    console.error(`[ERR]  Missing file: ${relPath}`);
-    return;
+const MARKER = 'RD_EARLYZ_OPT_V1';
+const BAK = '.bak-rd-opt';
+
+function resolveTarget(candidates) {
+  for (const relPath of candidates) {
+    if (fs.existsSync(path.join(__dirname, relPath))) return relPath;
   }
-
-  const raw = fs.readFileSync(fullPath, 'utf8');
-  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
-  let text = raw.replace(/\r\n/g, '\n');
-
-  for (const { name, find, replace } of edits) {
-    if (text.includes(find)) {
-      text = text.split(find).join(replace);
-      console.log(`[OK]   ${relPath}: ${name}`);
-    } else if (text.includes(replace)) {
-      console.log(`[SKIP] ${relPath}: ${name} (already applied)`);
-    } else {
-      console.warn(`[WARN] ${relPath}: ${name} (target block not found)`);
-    }
-  }
-
-  fs.writeFileSync(fullPath, text.replace(/\n/g, eol), 'utf8');
+  return null;
 }
 
-patchFile('js/npcs.js', [
-  {
-    name: 'Remove duplicate NPC_CHAT_REPLIES declarations (SyntaxError)',
-    find: `const NPC_CHAT_REPLIES = [
-  '"Tell me about it! Always something going on around here."',
-  '"Yeah, I was just thinking the exact same thing."',
-  '"For real? Keep your head on a swivel out here."',
-  '"Haha, no kidding! Have a good one."',
-  '"Honestly, I just hope traffic clears up before evening."',
-  '"Right? Best to stay out of trouble in this part of town."'
-];
+const NEW_RENDER_DISTANCE = [
+  '// ' + MARKER + ' (Early-Z safe fog dissolve; keeps hz4 cache key on eligible materials)',
+  "import * as THREE from 'three';",
+  '',
+  '// Set true to restore the original Bayer stipple discard() fade edge (disables GPU Early-Z).',
+  'const USE_DITHER_DISCARD = false;',
+  '',
+  'export const RD_LIMITS = { min: 150, max: 1500, step: 25, def: 320 };',
+  'const FADE_START = 0.68;',
+  'const INV_SQRT2 = 0.70710678;',
+  '',
+  'const RD_UNIFORM = { value: new THREE.Vector4(1e9, 2e9, 1e9 * INV_SQRT2, 1e-9) };',
+  'const _savedRD = new THREE.Vector4(1e9, 2e9, 1e9 * INV_SQRT2, 1e-9);',
+  '',
+  'let distance = RD_LIMITS.def;',
+  'let currentEffRD = RD_LIMITS.def;',
+  '',
+  'export function clampRenderDistance(v) {',
+  '  const n = Number(v);',
+  '  if (!Number.isFinite(n)) return RD_LIMITS.def;',
+  '  return Math.min(RD_LIMITS.max, Math.max(RD_LIMITS.min, Math.round(n / RD_LIMITS.step) * RD_LIMITS.step));',
+  '}',
+  'export function setRenderDistance(v) { distance = clampRenderDistance(v); currentEffRD = Math.max(distance, currentEffRD); return distance; }',
+  'export function getRenderDistance() { return distance; }',
+  'export function getCurrentEffectiveRD() { return currentEffRD; }',
+  '',
+  'export function effectiveRenderDistance(flying) {',
+  '  return flying ? Math.min(2600, distance * 2.4) : distance;',
+  '}',
+  '',
+  'let fadeSuspended = 0;',
+  'export function withoutRenderFade(fn) {',
+  '  if (fadeSuspended === 0) _savedRD.copy(RD_UNIFORM.value);',
+  '  fadeSuspended++;',
+  '  RD_UNIFORM.value.set(1e9, 2e9, 1e9 * INV_SQRT2, 1e-9);',
+  '  try {',
+  '    return fn();',
+  '  } finally {',
+  '    fadeSuspended--;',
+  '    if (fadeSuspended === 0) RD_UNIFORM.value.copy(_savedRD);',
+  '  }',
+  '}',
+  '',
+  'export function updateRenderDistanceUniform(flying) {',
+  '  const d = effectiveRenderDistance(flying);',
+  '  currentEffRD = d;',
+  '  const start = d * FADE_START;',
+  '  const invRange = 1.0 / Math.max(d - start, 1.0);',
+  '  if (fadeSuspended > 0) {',
+  '    _savedRD.set(start, d, start * INV_SQRT2, invRange);',
+  '    RD_UNIFORM.value.set(1e9, 2e9, 1e9 * INV_SQRT2, 1e-9);',
+  '  } else {',
+  '    RD_UNIFORM.value.set(start, d, start * INV_SQRT2, invRange);',
+  '  }',
+  '  return d;',
+  '}',
+  '',
+  'const GLSL_FRAG_FUNCS = (USE_DITHER_DISCARD ? [',
+  "  'uniform vec4 uRDFade;',",
+  "  'varying vec2 vRDHoriz;',",
+  "  'float rdBayer(vec2 p) {',",
+  "  '  vec2 q = floor(mod(p + 0.5, 4.0));',",
+  "  '  vec2 hi = step(vec2(1.5), q);',",
+  "  '  vec2 lo = q - hi * 2.0;',",
+  "  '  float b0 = 2.0 * lo.x + 3.0 * lo.y - 4.0 * lo.x * lo.y;',",
+  "  '  float b1 = 2.0 * hi.x + 3.0 * hi.y - 4.0 * hi.x * hi.y;',",
+  "  '  return (4.0 * b0 + b1 + 0.5) * 0.0625;',",
+  "  '}'",
+  '] : [',
+  "  'uniform vec4 uRDFade;',",
+  "  'varying vec2 vRDHoriz;'",
+  "]).join('\\n');",
+  '',
+  'const GLSL_FRAG_DISCARD = [',
+  "  '{',",
+  "  '  if (max(abs(vRDHoriz.x), abs(vRDHoriz.y)) > uRDFade.z) {',",
+  "  '    float rdDist = length(vRDHoriz);',",
+  "  '    if (rdDist > uRDFade.x) {',",
+  "  '      float rdT = clamp((rdDist - uRDFade.x) * uRDFade.w, 0.0, 1.0);',",
+  "  '      if (rdT + 0.001 > rdBayer(floor(gl_FragCoord.xy * 0.5))) discard;',",
+  "  '    }',",
+  "  '  }',",
+  "  '}'",
+  "].join('\\n');",
+  '',
+  "const HAZE_WEIGHT = USE_DITHER_DISCARD ? ' * 0.8' : '';",
+  'const GLSL_FRAG_HAZE = [',
+  "  '#ifdef USE_FOG',",
+  "  '{',",
+  "  '  #ifdef FOG_EXP2',",
+  "  '    vec2 rdScaled = vRDHoriz * fogDensity;',",
+  "  '    float rdFogFactor = 1.0 - exp(-min(dot(rdScaled, rdScaled), 20.0));',",
+  "  '    float rdHaze = 0.0;',",
+  "  '    if (max(abs(vRDHoriz.x), abs(vRDHoriz.y)) > uRDFade.z) {',",
+  "  '      rdHaze = smoothstep(uRDFade.x, uRDFade.y, length(vRDHoriz))' + HAZE_WEIGHT + ';',",
+  "  '    }',",
+  "  '    float rdMix = rdFogFactor + rdHaze - rdFogFactor * rdHaze;',",
+  "  '    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, rdMix);',",
+  "  '  #else',",
+  "  '    float rdDist = length(vRDHoriz);',",
+  "  '    float rdFogFactor = smoothstep(fogNear, fogFar, rdDist);',",
+  "  '    float rdHaze = rdDist > uRDFade.x ? smoothstep(uRDFade.x, uRDFade.y, rdDist)' + HAZE_WEIGHT + ' : 0.0;',",
+  "  '    float rdMix = rdFogFactor + rdHaze - rdFogFactor * rdHaze;',",
+  "  '    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, rdMix);',",
+  "  '  #endif',",
+  "  '}',",
+  "  '#endif'",
+  "].join('\\n');",
+  '',
+  'const GLSL_VERT_HORIZ = [',
+  "  '#include <project_vertex>',",
+  "  'vRDHoriz = vec2(',",
+  "  '  dot(viewMatrix[0].xyz, mvPosition.xyz),',",
+  "  '  dot(viewMatrix[2].xyz, mvPosition.xyz)',",
+  "  ');'",
+  "].join('\\n');",
+  '',
+  'function eligible(mat) {',
+  '  if (!mat) return false;',
+  '  if (mat.isShaderMaterial || mat.isRawShaderMaterial) return false;',
+  '  if (mat.isPointsMaterial || mat.isLineBasicMaterial || mat.isSpriteMaterial) return false;',
+  '  if (mat.isMeshDepthMaterial || mat.isMeshDistanceMaterial) return false;',
+  '  if (mat.fog === false) return false;',
+  '  if (mat.userData && mat.userData.noRenderFade) return false;',
+  '  return true;',
+  '}',
+  '',
+  'function patchShader(shader, mat) {',
+  '  if (!shader || !eligible(mat)) return;',
+  '  if (shader.uniforms && shader.uniforms.uRDFade) return;',
+  '  let vs = shader.vertexShader, fs = shader.fragmentShader;',
+  '  if (!vs || !fs) return;',
+  "  if (!vs.includes('#include <common>') || !vs.includes('#include <project_vertex>')) return;",
+  "  if (!fs.includes('#include <common>') || !fs.includes('#include <fog_fragment>')) return;",
+  '',
+  '  vs = vs',
+  "    .replace('#include <common>', '#include <common>\\nvarying vec2 vRDHoriz;')",
+  "    .replace('#include <project_vertex>', GLSL_VERT_HORIZ);",
+  '',
+  "  fs = fs.replace('#include <common>', '#include <common>\\n' + GLSL_FRAG_FUNCS);",
+  '  if (USE_DITHER_DISCARD) {',
+  "    if (fs.includes('#include <clipping_planes_fragment>')) {",
+  "      fs = fs.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\\n' + GLSL_FRAG_DISCARD);",
+  '    } else {',
+  "      fs = fs.replace('#include <fog_fragment>', GLSL_FRAG_DISCARD + '\\n#include <fog_fragment>');",
+  '    }',
+  '  }',
+  "  fs = fs.replace('#include <fog_fragment>', GLSL_FRAG_HAZE);",
+  '',
+  '  shader.vertexShader = vs;',
+  '  shader.fragmentShader = fs;',
+  '  shader.uniforms.uRDFade = RD_UNIFORM;',
+  '}',
+  '',
+  "const RD_KEY_SUFFIX = '|rdf|renderDistance-hz4';",
+  'const _fnKeyCache = new WeakMap();',
+  'const _ineligibleKeyCache = new WeakMap();',
+  'let _compileDepth = 0;',
+  '',
+  'let installed = false;',
+  'export function installRenderFade() {',
+  '  if (installed) return;',
+  '  installed = true;',
+  '  const proto = THREE.Material.prototype;',
+  '  const baseHook = proto.onBeforeCompile;',
+  '  const baseKey = proto.customProgramCacheKey;',
+  '  const INELIGIBLE_BASE_KEY = baseKey.call({ onBeforeCompile: baseHook });',
+  '  const BASE_KEY = INELIGIBLE_BASE_KEY + RD_KEY_SUFFIX;',
+  '',
+  "  Object.defineProperty(proto, 'onBeforeCompile', {",
+  '    configurable: true,',
+  '    get() {',
+  '      if (this === proto) return baseHook;',
+  "      if (!Object.prototype.hasOwnProperty.call(this, '_rdWrapped') || !this._rdWrapped) {",
+  "        const user = Object.prototype.hasOwnProperty.call(this, '_rdUser') ? this._rdUser : baseHook;",
+  '        const wrapped = function rdOnBeforeCompile(shader, renderer) {',
+  '          const isOuter = _compileDepth === 0;',
+  '          _compileDepth++;',
+  '          try {',
+  '            if (user) user.call(this, shader, renderer);',
+  '          } finally {',
+  '            _compileDepth--;',
+  '          }',
+  '          if (isOuter) patchShader(shader, this);',
+  '        };',
+  '        wrapped._isRDWrapper = true;',
+  "        Object.defineProperty(this, '_rdWrapped', {",
+  '          value: wrapped,',
+  '          writable: true,',
+  '          configurable: true,',
+  '          enumerable: false',
+  '        });',
+  '      }',
+  '      return this._rdWrapped;',
+  '    },',
+  '    set(fn) {',
+  "      if (typeof fn === 'function' && fn._isRDWrapper) return;",
+  "      const next = typeof fn === 'function' ? fn : null;",
+  "      if (Object.prototype.hasOwnProperty.call(this, '_rdUser')) {",
+  '        this._rdUser = next;',
+  '      } else {',
+  "        Object.defineProperty(this, '_rdUser', {",
+  '          value: next,',
+  '          writable: true,',
+  '          configurable: true,',
+  '          enumerable: false',
+  '        });',
+  '      }',
+  "      if (Object.prototype.hasOwnProperty.call(this, '_rdWrapped')) {",
+  '        this._rdWrapped = null;',
+  '      }',
+  '    }',
+  '  });',
+  '',
+  '  const baseCopy = proto.copy;',
+  '  proto.copy = function rdCopy(source) {',
+  '    baseCopy.call(this, source);',
+  "    if (source && Object.prototype.hasOwnProperty.call(source, '_rdUser')) {",
+  '      this.onBeforeCompile = source._rdUser;',
+  '    }',
+  '    return this;',
+  '  };',
+  '',
+  '  proto.customProgramCacheKey = function rdKey() {',
+  "    const u = Object.prototype.hasOwnProperty.call(this, '_rdUser') ? this._rdUser : null;",
+  '    if (!eligible(this)) {',
+  '      if (!u) return INELIGIBLE_BASE_KEY;',
+  '      let ik = _ineligibleKeyCache.get(u);',
+  '      if (ik === undefined) {',
+  '        ik = u.toString();',
+  '        _ineligibleKeyCache.set(u, ik);',
+  '      }',
+  '      return ik;',
+  '    }',
+  '    if (!u) return BASE_KEY;',
+  '    let k = _fnKeyCache.get(u);',
+  '    if (k === undefined) {',
+  '      k = u.toString() + RD_KEY_SUFFIX;',
+  '      _fnKeyCache.set(u, k);',
+  '    }',
+  '    return k;',
+  '  };',
+  '}',
+  '',
+  'installRenderFade();',
+  ''
+].join('\n');
 
-const NPC_CHAT_REPLIES = [
-  '"Tell me about it! Always something going on around here."',
-  '"Yeah, I was just thinking the exact same thing."',
-  '"For real? Keep your head on a swivel out here."',
-  '"Haha, no kidding! Have a good one."',
-  '"Honestly, I just hope traffic clears up before evening."',
-  '"Right? Best to stay out of trouble in this part of town."'
-];
+const rdPath = resolveTarget(['js/renderDistance.js', 'src/renderDistance.js', 'renderDistance.js']);
+if (!rdPath) {
+  console.error('[ERR]  Could not find renderDistance.js');
+  process.exit(1);
+}
 
-const NPC_CHAT_REPLIES = [
-  '"Tell me about it! Always something going on around here."',
-  '"Yeah, I was just thinking the exact same thing."',
-  '"For real? Keep your head on a swivel out here."',
-  '"Haha, no kidding! Have a good one."',
-  '"Honestly, I just hope traffic clears up before evening."',
-  '"Right? Best to stay out of trouble in this part of town."'
-];`,
-    replace: `const NPC_CHAT_REPLIES = [
-  '"Tell me about it! Always something going on around here."',
-  '"Yeah, I was just thinking the exact same thing."',
-  '"For real? Keep your head on a swivel out here."',
-  '"Haha, no kidding! Have a good one."',
-  '"Honestly, I just hope traffic clears up before evening."',
-  '"Right? Best to stay out of trouble in this part of town."'
-];`
-  },
-  {
-    name: 'Mark removed building NPCs in resetBuildingNPCs() to prevent orphan spawns',
-    find: `export function resetBuildingNPCs() {
-  for (const npc of buildingNPCs) {
-    despawnNpc(npc);
-    const index = npcs.indexOf(npc);
-    if (index >= 0) npcs.splice(index, 1);
+const fullPath = path.join(__dirname, rdPath);
+const currentRaw = fs.readFileSync(fullPath, 'utf8');
+if (currentRaw.includes(MARKER)) {
+  console.log('[SKIP] ' + rdPath + ': already at ' + MARKER);
+  process.exit(0);
+}
+
+const bakPath = fullPath + BAK;
+if (!fs.existsSync(bakPath)) {
+  fs.writeFileSync(bakPath, currentRaw, 'utf8');
+  console.log('[OK]   Backup saved to ' + rdPath + BAK);
+}
+
+const eol = currentRaw.includes('\r\n') ? '\r\n' : '\n';
+const outText = NEW_RENDER_DISTANCE.replace(/\n/g, eol);
+
+const tmpFile = path.join(os.tmpdir(), 'rd_opt_check_' + process.pid + '.mjs');
+try {
+  fs.writeFileSync(tmpFile, outText, 'utf8');
+  const res = spawnSync(process.execPath, ['--check', tmpFile], { encoding: 'utf8' });
+  if (res.status !== 0) {
+    console.error('[ERR]  ' + rdPath + ': syntax check failed — aborting write.');
+    if (res.stderr) console.error(res.stderr.split(tmpFile).join(rdPath).trim());
+    process.exit(1);
   }
-  buildingNPCs.length = 0;
-}`,
-    replace: `export function resetBuildingNPCs() {
-  for (const npc of buildingNPCs) {
-    npc._removed = true;
-    despawnNpc(npc);
-    const index = npcs.indexOf(npc);
-    if (index >= 0) npcs.splice(index, 1);
-  }
-  buildingNPCs.length = 0;
-}`
-  },
-  {
-    name: 'Skip removed building NPCs when draining npcSpawnQueue',
-    find: `    const npc = npcSpawnQueue.shift();
-    npc.queued = false;
-    if (npc.spawned) continue;`,
-    replace: `    const npc = npcSpawnQueue.shift();
-    npc.queued = false;
-    if (npc._removed || npc.spawned) continue;`
-  },
-  {
-    name: 'Clear phoneTimer, npcTarget, and chatTarget on elder knockdown',
-    find: `  if (npc.age === 'elder') {
-    npc.hp = 0;
-    npc.asleep = true;
-    npc.hostile = false;
-    npc.alertState = 'patrol';
-    npc.sleepTimer = 18.0;
-    npc.stunTimer = 0;
-    npc.isKnockedElder = true;
-    removeRapierEntity(npc);`,
-    replace: `  if (npc.age === 'elder') {
-    npc.hp = 0;
-    npc.asleep = true;
-    npc.hostile = false;
-    npc.alertState = 'patrol';
-    npc.sleepTimer = 18.0;
-    npc.stunTimer = 0;
-    npc.phoneTimer = 0;
-    npc.npcTarget = null;
-    npc.chatTarget = null;
-    npc.isKnockedElder = true;
-    removeRapierEntity(npc);`
-  },
-  {
-    name: 'Clear phoneTimer, npcTarget, and chatTarget on standard NPC knockout',
-    find: `  if (npc.hp <= 0) {
-    npc.asleep = true;
-    npc.hostile = false;
-    npc.alertState = 'patrol';
-    npc.sleepTimer = 22.0;
-    npc.stunTimer = 0;
-    removeRapierEntity(npc);`,
-    replace: `  if (npc.hp <= 0) {
-    npc.asleep = true;
-    npc.hostile = false;
-    npc.alertState = 'patrol';
-    npc.sleepTimer = 22.0;
-    npc.stunTimer = 0;
-    npc.phoneTimer = 0;
-    npc.npcTarget = null;
-    npc.chatTarget = null;
-    removeRapierEntity(npc);`
-  },
-  {
-    name: 'Fix inverted player melee knockback direction on NPCs',
-    find: `      if (d2 < 6.25 && Math.abs(player.y - (npc.y || 0.18)) < 2.2
-        && (dx * fx + dz * fz) / Math.max(0.1, Math.sqrt(d2)) > 0.2) {
-        damageNpc(npc, wDef.damage, player.yaw);
-        break;
-      }`,
-    replace: `      if (d2 < 6.25 && Math.abs(player.y - (npc.y || 0.18)) < 2.2
-        && (dx * fx + dz * fz) / Math.max(0.1, Math.sqrt(d2)) > 0.2) {
-        damageNpc(npc, wDef.damage, player.yaw + Math.PI);
-        break;
-      }`
-  },
-  {
-    name: 'Tick chatTimer while NPCs approach each other to prevent obstacle soft-locks',
-    find: `    } else if (npc.chatTarget) {
-      const o = npc.chatTarget;
-      const cdx = o.x - npc.x, cdz = o.z - npc.z;
-      const cd = Math.hypot(cdx, cdz);
-      if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || cd > 8.5) {
-        npc.chatTarget = null;
-        npc.chatCooldown = 8 + Math.random() * 8;
-      } else {
-        npc.yaw = Math.atan2(cdx, cdz);
-        if (cd > 1.65) {
-          moveYaw = npc.yaw;
-          moveSpeed = 1.45;
-        }
-      }`,
-    replace: `    } else if (npc.chatTarget) {
-      const o = npc.chatTarget;
-      const cdx = o.x - npc.x, cdz = o.z - npc.z;
-      const cd = Math.hypot(cdx, cdz);
-      npc.chatTimer -= dt;
-      if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || cd > 8.5 || npc.chatTimer <= 0) {
-        npc.chatTarget = null;
-        npc.chatCooldown = 8 + Math.random() * 8;
-        if (o.chatTarget === npc) {
-          o.chatTarget = null;
-          o.chatCooldown = 8 + Math.random() * 8;
-        }
-      } else {
-        npc.yaw = Math.atan2(cdx, cdz);
-        if (cd > 1.65) {
-          moveYaw = npc.yaw;
-          moveSpeed = 1.45;
-        }
-      }`
-  },
-  {
-    name: 'Avoid full-world wall box scan when spatial hash cell is empty',
-    find: `function npcWallCandidates(x, z, radius = 0.4) {
-  const candidates = querySolidBoxes(x - radius, x + radius, z - radius, z + radius);
-  if (!candidates.length) return npcWallBoxes();
-  return candidates;
-}`,
-    replace: `function npcWallCandidates(x, z, radius = 0.4) {
-  return querySolidBoxes(x - radius, x + radius, z - radius, z + radius);
-}`
-  },
-  {
-    name: 'Remove duplicate updateCarcassPrompt() call in copFrame()',
-    find: `  const jack = nearestJackableCar(3.4);
-  jackPrompt(Boolean(jack), 'PULL OFFICER OUT & TAKE CRUISER');
-
-  updateWantedHud(t);
-  updateCarcassPrompt();
-}`,
-    replace: `  const jack = nearestJackableCar(3.4);
-  jackPrompt(Boolean(jack), 'PULL OFFICER OUT & TAKE CRUISER');
-
-  updateWantedHud(t);
-}`
-  },
-  {
-    name: 'Lay wildlife carcasses on their side instead of vertical pitch',
-    find: `  animal.mesh = null;
-  bodyMesh.position.set(0, 0, 0);
-  bodyMesh.rotation.set(0, 0, 0);
-  carcassGroup.add(bodyMesh);
-  carcassGroup.rotation.x = -Math.PI / 2;
-  carcassGroup.rotation.z = (Math.random() - 0.5) * 0.5;
-  carcassGroup.position.set(animal.x, animal.y + 0.1, animal.z);
-  worldRoot.add(carcassGroup);`,
-    replace: `  animal.mesh = null;
-  bodyMesh.position.set(0, 0, 0);
-  bodyMesh.rotation.set(0, 0, 0);
-  carcassGroup.add(bodyMesh);
-  carcassGroup.rotation.z = Math.PI / 2;
-  carcassGroup.rotation.y = animal.yaw || 0;
-  carcassGroup.position.set(animal.x, animal.y + 0.25, animal.z);
-  worldRoot.add(carcassGroup);`
-  },
-  {
-    name: 'Reset dead wildlife state when despawned out of range',
-    find: `  if (animal.carcass) {
-    const idx = carcasses.indexOf(animal.carcass);
-    if (idx !== -1) {
-      worldRoot.remove(animal.carcass.mesh);
-      freeGeo(animal.carcass.mesh);
-      carcasses.splice(idx, 1);
-    }
-    animal.carcass = null;
-  }
-  animal.spawned = false;
-}`,
-    replace: `  if (animal.carcass) {
-    const idx = carcasses.indexOf(animal.carcass);
-    if (idx !== -1) {
-      worldRoot.remove(animal.carcass.mesh);
-      freeGeo(animal.carcass.mesh);
-      carcasses.splice(idx, 1);
-    }
-    animal.carcass = null;
-  }
-  if (animal.state === 'dead') {
-    animal.state = animal.kind === 'bear' ? 'roam' : 'graze';
-    animal.hp = animal.maxHp;
-    animal.extraPitch = 0;
-    animal.extraRoll = 0;
-    animal.x = animal.homeX;
-    animal.z = animal.homeZ;
-  }
-  animal.spawned = false;
-}`
-  },
-  {
-    name: 'Remove Rapier capsule immediately when wildlife dies in damageWildlife()',
-    find: `    if (animal.hp <= 0) {
-      animal.state = 'dead';
-      animal.deadTimer = 2.0;
-      animal.extraRoll = Math.PI / 2;`,
-    replace: `    if (animal.hp <= 0) {
-      animal.state = 'dead';
-      animal.deadTimer = 2.0;
-      animal.extraRoll = Math.PI / 2;
-      removeRapierEntity(animal);`
-  },
-  {
-    name: 'Prevent dead deer from respawning upright mesh over carcass',
-    find: `  for (let i = 0; i < deer.length; i++) {
-    const d = deer[i];
-    const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(d.x, d.z, targets);
-
-    if (!d.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {`,
-    replace: `  for (let i = 0; i < deer.length; i++) {
-    const d = deer[i];
-    const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(d.x, d.z, targets);
-
-    if (!d.spawned && d.state !== 'dead' && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {`
-  },
-  {
-    name: 'Fix inverted melee knockYaw on deer so herds flee away from player',
-    find: `      if (meleeActive && distToPlayer < 2.6 && Math.abs(player.y - d.y) < 2.2) {
-        const dx = d.x - player.x, dz = d.z - player.z;
-        if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
-          player._wildlifeHit = true;
-          damageWildlife(d, wDef.damage, player.yaw);
-        }
-      }`,
-    replace: `      if (meleeActive && distToPlayer < 2.6 && Math.abs(player.y - d.y) < 2.2) {
-        const dx = d.x - player.x, dz = d.z - player.z;
-        if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
-          player._wildlifeHit = true;
-          damageWildlife(d, wDef.damage, player.yaw + Math.PI);
-        }
-      }`
-  },
-  {
-    name: 'Prevent dead bears from respawning upright mesh over carcass',
-    find: `  for (let i = 0; i < bears.length; i++) {
-    const b = bears[i];
-    const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(b.x, b.z, targets);
-
-    if (!b.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {`,
-    replace: `  for (let i = 0; i < bears.length; i++) {
-    const b = bears[i];
-    const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(b.x, b.z, targets);
-
-    if (!b.spawned && b.state !== 'dead' && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {`
-  },
-  {
-    name: 'Fix inverted melee knockYaw on bears',
-    find: `      if (meleeActive && distToPlayer < 2.8 && Math.abs(player.y - b.y) < 2.4) {
-        const dx = b.x - player.x, dz = b.z - player.z;
-        if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
-          player._wildlifeHit = true;
-          damageWildlife(b, wDef.damage, player.yaw);
-        }
-      }`,
-    replace: `      if (meleeActive && distToPlayer < 2.8 && Math.abs(player.y - b.y) < 2.4) {
-        const dx = b.x - player.x, dz = b.z - player.z;
-        if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
-          player._wildlifeHit = true;
-          damageWildlife(b, wDef.damage, player.yaw + Math.PI);
-        }
-      }`
-  },
-  {
-    name: 'Remove Rapier capsule when a bear kills a deer in hunt_deer',
-    find: `        } else {
-          target.state = 'dead';
-          target.deadTimer = 45 + Math.random() * 25;
-          target.extraRoll = Math.PI / 2;
-          spawnParticles(target.x, target.y + 0.6, target.z, 0xb91c1c, 9, 4.5);`,
-    replace: `        } else {
-          target.state = 'dead';
-          target.deadTimer = 45 + Math.random() * 25;
-          target.extraRoll = Math.PI / 2;
-          removeRapierEntity(target);
-          spawnParticles(target.x, target.y + 0.6, target.z, 0xb91c1c, 9, 4.5);`
-  }
-]);
-
+  fs.writeFileSync(fullPath, outText, 'utf8');
+  console.log('[CHECK] ' + rdPath + ': passed node --check');
+  console.log('[OK]    ' + rdPath + ': upgraded to ' + MARKER + ' (Early-Z restored, clean cache keys)');
+} finally {
+  try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) {}
+}
 console.log('PATCH COMPLETE');

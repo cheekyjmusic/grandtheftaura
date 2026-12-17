@@ -51,6 +51,498 @@ function setSvgIcon(el, svg) {
 
 let satelliteMapCanvas = null;
 let _snapshotScheduled = false;
+let _snapshotInFlight = false;
+let _snapshotRetryTimer = null;
+let _snapshotAttempts = 0;
+let _snapshotLastAttemptAt = -Infinity;
+const MAX_SNAPSHOT_ATTEMPTS = 8;
+const MAP_OCEAN_COLOR = 0x0b3f66;
+const MAP_OCEAN_CSS = '#0b3f66';
+const _mapOceanThreeColor = new THREE.Color(MAP_OCEAN_COLOR);
+const _tmpClearColor = new THREE.Color();
+const _localMini = {
+  canvas: null,
+  ctx: null,
+  target: null,
+  cam: null,
+  pixels: null,
+  imgData: null,
+  size: 256,
+  cx: 0,
+  cz: 0,
+  half: 220,
+  t: -Infinity,
+  backoffUntil: 0,
+  disabled: false,
+  warned: false
+};
+const _LINEAR_TO_SRGB = (() => {
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) {
+    const c = i / 255;
+    const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+    lut[i] = Math.max(0, Math.min(255, Math.round(s * 255)));
+  }
+  return lut;
+})();
+
+function flattenFogForMap(fog) {
+  if (!fog) return null;
+  if ('density' in fog) {
+    const saved = { type: 'exp2', fog, density: fog.density };
+    fog.density = 0;
+    return saved;
+  }
+  if ('near' in fog && 'far' in fog) {
+    const saved = { type: 'linear', fog, near: fog.near, far: fog.far };
+    fog.near = 50000;
+    fog.far = 60000;
+    return saved;
+  }
+  return null;
+}
+
+function restoreFogForMap(saved) {
+  if (!saved || !saved.fog) return;
+  if (saved.type === 'exp2') {
+    saved.fog.density = saved.density;
+  } else if (saved.type === 'linear') {
+    saved.fog.near = saved.near;
+    saved.fog.far = saved.far;
+  }
+}
+
+function writePixelsToCanvas(pixels, w, h, ctx, imgData, convertLinearToSrgb, skipPut = false) {
+  const dst = imgData.data;
+  const rowBytes = w * 4;
+  for (let y = 0; y < h; y++) {
+    const srcRow = (h - 1 - y) * rowBytes;
+    const destRow = y * rowBytes;
+    for (let x = 0; x < rowBytes; x += 4) {
+      const a = pixels[srcRow + x + 3];
+      if (a === 0) {
+        dst[destRow + x] = 0;
+        dst[destRow + x + 1] = 0;
+        dst[destRow + x + 2] = 0;
+        dst[destRow + x + 3] = 0;
+        continue;
+      }
+      let r = pixels[srcRow + x];
+      let g = pixels[srcRow + x + 1];
+      let b = pixels[srcRow + x + 2];
+      if (a < 255) {
+        const invA = 255 / a;
+        r = Math.min(255, Math.round(r * invA));
+        g = Math.min(255, Math.round(g * invA));
+        b = Math.min(255, Math.round(b * invA));
+      }
+      if (convertLinearToSrgb) {
+        dst[destRow + x] = _LINEAR_TO_SRGB[r];
+        dst[destRow + x + 1] = _LINEAR_TO_SRGB[g];
+        dst[destRow + x + 2] = _LINEAR_TO_SRGB[b];
+      } else {
+        dst[destRow + x] = r;
+        dst[destRow + x + 1] = g;
+        dst[destRow + x + 2] = b;
+      }
+      dst[destRow + x + 3] = a;
+    }
+  }
+  if (!skipPut) ctx.putImageData(imgData, 0, 0);
+}
+
+// Replaces the flat pale water mesh with transparency via O(N) border-seeded BFS
+// and adds a smooth turquoise coastal halo around shorelines.
+function clearOceanAndAddCoastline(dst, w, h) {
+  const total = w * h;
+  const ocean = new Uint8Array(total);
+
+  // Sample all four edges to detect the dominant rendered ocean color.
+  const bins = new Map();
+  let transparentBorder = 0;
+  let totalBorder = 0;
+  const samplePixel = (x, y) => {
+    const idx = (y * w + x) * 4;
+    const a = dst[idx + 3];
+    totalBorder++;
+    if (a < 24) { transparentBorder++; return; }
+    const r = dst[idx], g = dst[idx + 1], b = dst[idx + 2];
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    let entry = bins.get(key);
+    if (!entry) { entry = { count: 0, r: 0, g: 0, b: 0 }; bins.set(key, entry); }
+    entry.count++;
+    entry.r += r;
+    entry.g += g;
+    entry.b += b;
+  };
+  for (let x = 0; x < w; x += 2) {
+    samplePixel(x, 0);
+    samplePixel(x, h - 1);
+  }
+  for (let y = 1; y < h - 1; y += 2) {
+    samplePixel(0, y);
+    samplePixel(w - 1, y);
+  }
+
+  const hasOpaqueOcean = transparentBorder < totalBorder * 0.85;
+  let sr = 148, sg = 166, sb = 190;
+  if (hasOpaqueOcean && bins.size > 0) {
+    let best = null;
+    for (const entry of bins.values()) {
+      if (!best || entry.count > best.count) best = entry;
+    }
+    sr = Math.round(best.r / best.count);
+    sg = Math.round(best.g / best.count);
+    sb = Math.round(best.b / best.count);
+    let sumR = 0, sumG = 0, sumB = 0, cnt = 0;
+    for (const entry of bins.values()) {
+      const er = entry.r / entry.count, eg = entry.g / entry.count, eb = entry.b / entry.count;
+      if (Math.abs(er - sr) + Math.abs(eg - sg) + Math.abs(eb - sb) <= 45) {
+        sumR += entry.r; sumG += entry.g; sumB += entry.b; cnt += entry.count;
+      }
+    }
+    if (cnt > 0) {
+      sr = Math.round(sumR / cnt);
+      sg = Math.round(sumG / cnt);
+      sb = Math.round(sumB / cnt);
+    }
+  }
+
+  const seedLum = sr + sg + sb;
+  const seedCool = sb - sr;
+  const minBlueLead = seedCool >= 10 ? Math.max(4, seedCool - 42) : -10;
+  const minLum = Math.max(0, seedLum - 135);
+
+  const isOceanCandidate = (p) => {
+    const i = p * 4;
+    if (dst[i + 3] < 24) return true;
+    if (!hasOpaqueOcean) return false;
+    const r = dst[i], g = dst[i + 1], b = dst[i + 2];
+    if (r + g + b < minLum) return false;
+    if ((b - r) < minBlueLead) return false;
+    if (Math.abs(r - g) > 65) return false;
+    if (Math.abs(r - sr) + Math.abs(g - sg) + Math.abs(b - sb) > 240) return false;
+    return true;
+  };
+
+  // Preallocated Int32Array queue keeps flood-fill strictly linear time.
+  const queue = new Int32Array(total);
+  let qHead = 0, qTail = 0;
+  const trySeed = (x, y) => {
+    const p = y * w + x;
+    if (ocean[p] || !isOceanCandidate(p)) return;
+    ocean[p] = 1;
+    queue[qTail++] = p;
+  };
+  for (let x = 0; x < w; x++) { trySeed(x, 0); trySeed(x, h - 1); }
+  for (let y = 1; y < h - 1; y++) { trySeed(0, y); trySeed(w - 1, y); }
+
+  const visit = (np, cr, cg, cb, ca) => {
+    if (ocean[np]) return;
+    const ni = np * 4;
+    if (dst[ni + 3] < 24) {
+      ocean[np] = 1;
+      queue[qTail++] = np;
+      return;
+    }
+    if (!hasOpaqueOcean) return;
+    const nr = dst[ni], ng = dst[ni + 1], nb = dst[ni + 2];
+    if (nr + ng + nb < minLum) return;
+    if ((nb - nr) < minBlueLead) return;
+    if (Math.abs(nr - ng) > 65) return;
+    const dSeed = Math.abs(nr - sr) + Math.abs(ng - sg) + Math.abs(nb - sb);
+    if (dSeed > 240) return;
+    if (ca >= 24) {
+      const step = Math.abs(nr - cr) + Math.abs(ng - cg) + Math.abs(nb - cb);
+      if (step > 34 && !(step <= 54 && (nb - nr) >= Math.max(8, seedCool - 28))) return;
+    } else if (dSeed > 150) {
+      return;
+    }
+    ocean[np] = 1;
+    queue[qTail++] = np;
+  };
+
+  while (qHead < qTail) {
+    const p = queue[qHead++];
+    const x = p % w;
+    const y = (p - x) / w;
+    const ci = p * 4;
+    const cr = dst[ci], cg = dst[ci + 1], cb = dst[ci + 2], ca = dst[ci + 3];
+    if (x > 0) visit(p - 1, cr, cg, cb, ca);
+    if (x + 1 < w) visit(p + 1, cr, cg, cb, ca);
+    if (y > 0) visit(p - w, cr, cg, cb, ca);
+    if (y + 1 < h) visit(p + w, cr, cg, cb, ca);
+  }
+
+  // Two-pass chamfer distance (2 = ortho, 3 = diagonal) for a smooth circular shoreline rim.
+  const maxShore = 26;
+  const dist = new Uint8Array(total);
+  for (let p = 0; p < total; p++) dist[p] = ocean[p] ? maxShore : 0;
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const p = row + x;
+      let d = dist[p];
+      if (d === 0) continue;
+      if (x > 0 && dist[p - 1] + 2 < d) d = dist[p - 1] + 2;
+      if (y > 0) {
+        if (dist[p - w] + 2 < d) d = dist[p - w] + 2;
+        if (x > 0 && dist[p - w - 1] + 3 < d) d = dist[p - w - 1] + 3;
+        if (x + 1 < w && dist[p - w + 1] + 3 < d) d = dist[p - w + 1] + 3;
+      }
+      dist[p] = d;
+    }
+  }
+  for (let y = h - 1; y >= 0; y--) {
+    const row = y * w;
+    for (let x = w - 1; x >= 0; x--) {
+      const p = row + x;
+      let d = dist[p];
+      if (d === 0) continue;
+      if (x + 1 < w && dist[p + 1] + 2 < d) d = dist[p + 1] + 2;
+      if (y + 1 < h) {
+        if (dist[p + w] + 2 < d) d = dist[p + w] + 2;
+        if (x > 0 && dist[p + w - 1] + 3 < d) d = dist[p + w - 1] + 3;
+        if (x + 1 < w && dist[p + w + 1] + 3 < d) d = dist[p + w + 1] + 3;
+      }
+      dist[p] = d;
+    }
+  }
+
+  let landPixels = 0;
+  for (let p = 0; p < total; p++) {
+    const i = p * 4;
+    if (!ocean[p]) {
+      if (dst[i + 3] >= 24) landPixels++;
+      continue;
+    }
+    const d = dist[p];
+    if (d >= maxShore) {
+      dst[i] = 0; dst[i + 1] = 0; dst[i + 2] = 0; dst[i + 3] = 0;
+    } else {
+      const t = 1 - d / maxShore;
+      dst[i] = 38;
+      dst[i + 1] = 148;
+      dst[i + 2] = 198;
+      dst[i + 3] = Math.round(t * t * 175);
+    }
+  }
+
+  return { oceanPct: Math.round((qTail / total) * 100), landRatio: landPixels / total };
+}
+
+function drawOceanBackdrop(ctx, W, H, originX, originZ, scale) {
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#082c4a');
+  grad.addColorStop(0.35, '#0f4c75');
+  grad.addColorStop(0.7, '#135a86');
+  grad.addColorStop(1, '#092f4f');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  if (!Number.isFinite(scale) || scale <= 0) return;
+  const step = scale < 0.35 ? 360 : 120;
+  const endX = originX + W / scale;
+  const endZ = originZ + H / scale;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.085)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = Math.floor(originX / step) * step; x <= endX; x += step) {
+    const sx = (x - originX) * scale;
+    ctx.moveTo(sx, 0);
+    ctx.lineTo(sx, H);
+  }
+  for (let z = Math.floor(originZ / step) * step; z <= endZ; z += step) {
+    const sy = (z - originZ) * scale;
+    ctx.moveTo(0, sy);
+    ctx.lineTo(W, sy);
+  }
+  ctx.stroke();
+
+  // Subtle horizontal ocean swell lines
+  const waveStep = step * 0.5;
+  ctx.strokeStyle = 'rgba(186, 230, 253, 0.06)';
+  ctx.beginPath();
+  for (let z = Math.floor(originZ / waveStep) * waveStep; z <= endZ; z += waveStep) {
+    const sy = (z - originZ) * scale;
+    ctx.moveTo(0, sy);
+    ctx.lineTo(W, sy);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+let _fullMapEdgeMask = null;
+let _fullMapEdgeMaskW = 0;
+let _fullMapEdgeMaskH = 0;
+const _BAYER_4X4 = [
+   0,  8,  2, 10,
+  12,  4, 14,  6,
+   3, 11,  1,  9,
+  15,  7, 13,  5
+];
+
+function getFullMapEdgeMask(w, h) {
+  if (_fullMapEdgeMask && _fullMapEdgeMaskW === w && _fullMapEdgeMaskH === h) {
+    return _fullMapEdgeMask;
+  }
+  const mask = document.createElement('canvas');
+  mask.width = w;
+  mask.height = h;
+  const mctx = mask.getContext('2d');
+  const img = mctx.createImageData(w, h);
+  const data = img.data;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const fadeStart = 0.74;
+  const fadeEnd = 0.995;
+  const span = fadeEnd - fadeStart;
+
+  for (let y = 0; y < h; y++) {
+    const ny = Math.abs(y + 0.5 - cy) / cy;
+    const ny2 = ny * ny;
+    const ny4 = ny2 * ny2;
+    const rowOff = y * w * 4;
+    const bRow = (y & 3) << 2;
+    for (let x = 0; x < w; x++) {
+      const nx = Math.abs(x + 0.5 - cx) / cx;
+      const nx2 = nx * nx;
+      const d = Math.pow(nx2 * nx2 + ny4, 0.25);
+      let a = 255;
+      if (d >= fadeEnd) {
+        a = 0;
+      } else if (d > fadeStart) {
+        const t = 1 - (d - fadeStart) / span;
+        const smooth = t * t * (3 - 2 * t);
+        const thresh = (_BAYER_4X4[bRow | (x & 3)] + 0.5) / 16;
+        const dither = smooth > thresh ? 1 : 0;
+        const alpha = smooth * 0.62 + dither * 0.38 * smooth;
+        a = Math.max(0, Math.min(255, Math.round(alpha * 255)));
+      }
+      data[rowOff + x * 4 + 3] = a;
+    }
+  }
+  mctx.putImageData(img, 0, 0);
+  _fullMapEdgeMask = mask;
+  _fullMapEdgeMaskW = w;
+  _fullMapEdgeMaskH = h;
+  return mask;
+}
+
+function ensureFramelessMapStyles() {
+  if (document.getElementById('gta-clean-map-style')) return;
+  const style = document.createElement('style');
+  style.id = 'gta-clean-map-style';
+  style.textContent = [
+    '#map-modal {',
+    '  background: rgba(3, 8, 16, 0.45) !important;',
+    '  backdrop-filter: none !important;',
+    '  -webkit-backdrop-filter: none !important;',
+    '  padding: 0 !important;',
+    '  align-items: center !important;',
+    '  justify-content: center !important;',
+    '  border: none !important;',
+    '  box-shadow: none !important;',
+    '}',
+    '#fullmap-canvas {',
+    '  display: block !important;',
+    '  background: transparent !important;',
+    '  border: none !important;',
+    '  border-radius: 0 !important;',
+    '  outline: none !important;',
+    '  box-shadow: none !important;',
+    '  max-width: 96vw !important;',
+    '  max-height: 94vh !important;',
+    '  margin: 0 auto !important;',
+    '}'
+  ].join('\n');
+  document.head.appendChild(style);
+}
+
+function applyFramelessMapModal() {
+  ensureFramelessMapStyles();
+  const modal = getEl('map-modal');
+  const cv = getEl('fullmap-canvas');
+  if (!modal || !cv) return;
+
+  // Walk from canvas up to modal: strip box chrome and hide header/legend/close siblings
+  let node = cv;
+  while (node && node !== modal) {
+    const parent = node.parentElement;
+    if (!parent) break;
+
+    if (parent !== modal) {
+      parent.style.setProperty('background', 'transparent', 'important');
+      parent.style.setProperty('background-color', 'transparent', 'important');
+      parent.style.setProperty('border', 'none', 'important');
+      parent.style.setProperty('box-shadow', 'none', 'important');
+      parent.style.setProperty('backdrop-filter', 'none', 'important');
+      parent.style.setProperty('-webkit-backdrop-filter', 'none', 'important');
+      parent.style.setProperty('padding', '0', 'important');
+      parent.style.setProperty('margin', '0', 'important');
+      parent.style.setProperty('width', 'auto', 'important');
+      parent.style.setProperty('height', 'auto', 'important');
+      parent.style.setProperty('max-width', 'none', 'important');
+      parent.style.setProperty('max-height', 'none', 'important');
+      parent.style.setProperty('min-width', '0', 'important');
+      parent.style.setProperty('min-height', '0', 'important');
+      parent.style.setProperty('border-radius', '0', 'important');
+      parent.style.setProperty('overflow', 'visible', 'important');
+      parent.style.setProperty('display', 'flex', 'important');
+      parent.style.setProperty('align-items', 'center', 'important');
+      parent.style.setProperty('justify-content', 'center', 'important');
+      parent.style.setProperty('pointer-events', 'none', 'important');
+    }
+
+    for (const child of Array.from(parent.children)) {
+      if (child !== node && child.tagName !== 'STYLE') {
+        child.style.setProperty('display', 'none', 'important');
+      }
+    }
+    for (const raw of Array.from(parent.childNodes)) {
+      if (raw.nodeType === 3 && raw.nodeValue && raw.nodeValue.trim().length > 0) {
+        raw.nodeValue = '';
+      }
+    }
+    node = parent;
+  }
+
+  cv.style.setProperty('pointer-events', 'auto', 'important');
+
+  if (!modal._cleanBackdropClose) {
+    modal._cleanBackdropClose = true;
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) {
+        closeMapModal();
+      }
+    });
+  }
+}
+
+function sizeFullMapCanvas(cv) {
+  if (!cv) return;
+  const spanX = Math.max(1, MAP_WORLD.maxX - MAP_WORLD.minX);
+  const spanZ = Math.max(1, MAP_WORLD.maxZ - MAP_WORLD.minZ);
+  const targetAspect = spanX / spanZ;
+  const maxW = Math.min(Math.round(window.innerWidth * 0.94), 1520);
+  const maxH = Math.min(Math.round(window.innerHeight * 0.92), 980);
+  let cw = maxW;
+  let ch = Math.round(cw / targetAspect);
+  if (ch > maxH) {
+    ch = maxH;
+    cw = Math.round(ch * targetAspect);
+  }
+  cw = Math.max(360, cw);
+  ch = Math.max(260, ch);
+  if (cv.width !== cw || cv.height !== ch) {
+    cv.width = cw;
+    cv.height = ch;
+  }
+  cv.style.setProperty('width', cw + 'px', 'important');
+  cv.style.setProperty('height', ch + 'px', 'important');
+}
 // Rasterize the static mapShapes once in world space so the per-frame minimap only
 // blits this layer instead of re-filling hundreds of rects every frame.
 let staticShapesCanvas = null;
@@ -64,10 +556,10 @@ function getStaticShapesCanvas() {
   cv.width = w; cv.height = h;
   const ctx = cv.getContext('2d');
   const sx = w / spanX, sz = h / spanZ;
-  ctx.fillStyle = '#0f172a';
-  ctx.fillRect(0, 0, w, h);
+  ctx.clearRect(0, 0, w, h);
   for (let i = 0; i < mapShapes.length; i++) {
     const s = mapShapes[i];
+    if (s.w >= spanX * 0.85 && s.d >= spanZ * 0.85) continue;
     ctx.fillStyle = s.color;
     ctx.fillRect((s.x - s.w / 2 - MAP_WORLD.minX) * sx, (s.z - s.d / 2 - MAP_WORLD.minZ) * sz, s.w * sx, s.d * sz);
   }
@@ -89,36 +581,188 @@ const WHEEL_REST_Y = -30;
 // The whole plan (both mainlands, the strait and the Japan island) - see worldPlan.js EXTENT.
 const MAP_WORLD = { minX: PLAN_EXT.minX, maxX: PLAN_EXT.maxX, minZ: PLAN_EXT.minZ, maxZ: PLAN_EXT.maxZ };
 
+const FULL_MAP_EDGE_INSET = 0.85;
 function getFullMapTransform(W, H) {
-  return PLAN_FULL.fullMapTransform(W, H);
+  const t = PLAN_FULL.fullMapTransform(W, H);
+  return { ...t, scale: t.scale * FULL_MAP_EDGE_INSET };
 }
 
-export function captureSatelliteSnapshot() {
-  if (satelliteMapCanvas || !renderer || !scene) return;
-  const oldFog = scene.fog;
+function ensureLocalMinimapResources() {
+  const s = _localMini.size;
+  if (!_localMini.canvas) {
+    const cv = document.createElement('canvas');
+    cv.width = s;
+    cv.height = s;
+    _localMini.canvas = cv;
+    _localMini.ctx = cv.getContext('2d');
+    _localMini.imgData = _localMini.ctx.createImageData(s, s);
+    _localMini.pixels = new Uint8Array(s * s * 4);
+  }
+  if (!_localMini.target) {
+    _localMini.target = new THREE.WebGLRenderTarget(s, s, {
+      depthBuffer: true,
+      stencilBuffer: false,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter
+    });
+  }
+  if (!_localMini.cam) {
+    _localMini.cam = new THREE.OrthographicCamera(-220, 220, 220, -220, 1, 1600);
+    _localMini.cam.up.set(0, 0, -1); // -Z (North) stays at top
+  }
+}
+
+// Fast local top-down capture using ONLY already-loaded cells around the player.
+// Preserves scene.fog and shadowMap.enabled so Three.js performs zero shader recompilation.
+function captureLocalMinimap(W, H, scale) {
+  if (_localMini.disabled || !renderer || !scene || gameState.screen !== 'playing' || meteorDrop.active) {
+    return _localMini.canvas ? _localMini : null;
+  }
+
+  const now = performance.now();
+  const half = Math.max(220, (Math.max(W, H) / scale) * 0.8);
+  const dx = player.x - _localMini.cx;
+  const dz = player.z - _localMini.cz;
+  const movedSq = dx * dx + dz * dz;
+  const elapsed = now - _localMini.t;
+  const hasCache = _localMini.t > -Infinity && _localMini.canvas;
+  const needMove = movedSq >= 18 * 18 && elapsed >= 260;
+  const needIdle = elapsed >= 1800;
+
+  if (now < _localMini.backoffUntil || (hasCache && !needMove && !needIdle)) {
+    return hasCache ? _localMini : null;
+  }
+
+  const t0 = now;
   const oldBg = scene.background;
+  const savedFog = flattenFogForMap(scene.fog);
+  const hasShadowMap = Boolean(renderer.shadowMap);
+  const oldShadowAuto = hasShadowMap ? renderer.shadowMap.autoUpdate : false;
+  const oldShadowNeeds = hasShadowMap ? renderer.shadowMap.needsUpdate : false;
+  const oldAutoClear = renderer.autoClear;
+  const oldScissorTest = typeof renderer.getScissorTest === 'function' ? renderer.getScissorTest() : false;
+  if (typeof renderer.getClearColor === 'function') renderer.getClearColor(_tmpClearColor);
+  const oldClearAlpha = typeof renderer.getClearAlpha === 'function' ? renderer.getClearAlpha() : 1;
+  const currentTarget = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
+  const hideList = [];
+
+  try {
+    ensureLocalMinimapResources();
+    const cam = _localMini.cam;
+    const camY = Math.max(550, (player.y || 0) + 400);
+    cam.left = -half;
+    cam.right = half;
+    cam.top = half;
+    cam.bottom = -half;
+    cam.near = 1;
+    cam.far = camY + 600;
+    cam.position.set(player.x, camY, player.z);
+    cam.lookAt(player.x, 0, player.z);
+    cam.updateProjectionMatrix();
+
+    if (hasShadowMap) {
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = false;
+    }
+    renderer.autoClear = true;
+    if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
+    if (typeof renderer.setClearColor === 'function') renderer.setClearColor(0x000000, 0);
+    scene.background = null;
+
+    for (const o of [meteorGroup, meteorReticle, skyGroup]) {
+      if (o) { hideList.push({ obj: o, vis: o.visible }); o.visible = false; }
+    }
+
+    renderer.setRenderTarget(_localMini.target);
+    renderer.clear(true, true, true);
+    renderer.render(scene, cam);
+    renderer.readRenderTargetPixels(_localMini.target, 0, 0, _localMini.size, _localMini.size, _localMini.pixels);
+    renderer.setRenderTarget(currentTarget);
+
+    const convertLinearToSrgb = !('outputColorSpace' in renderer) || renderer.outputColorSpace === THREE.SRGBColorSpace;
+    writePixelsToCanvas(_localMini.pixels, _localMini.size, _localMini.size, _localMini.ctx, _localMini.imgData, convertLinearToSrgb);
+    _localMini.cx = player.x;
+    _localMini.cz = player.z;
+    _localMini.half = half;
+    _localMini.t = now;
+  } catch (err) {
+    _localMini.backoffUntil = now + 5000;
+    if (!_localMini.warned) {
+      _localMini.warned = true;
+      console.warn('Local top-down minimap capture failed:', err);
+    }
+  } finally {
+    try { renderer.setRenderTarget(currentTarget); } catch (_) {
+      try { renderer.setRenderTarget(null); } catch (__) {}
+    }
+    try { if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(oldScissorTest); } catch (_) {}
+    try { if (typeof renderer.setClearColor === 'function') renderer.setClearColor(_tmpClearColor, oldClearAlpha); } catch (_) {}
+    renderer.autoClear = oldAutoClear;
+    if (hasShadowMap) {
+      renderer.shadowMap.autoUpdate = oldShadowAuto;
+      renderer.shadowMap.needsUpdate = oldShadowNeeds;
+    }
+    restoreFogForMap(savedFog);
+    scene.background = oldBg;
+    for (const item of hideList) item.obj.visible = item.vis;
+
+    const dt = performance.now() - t0;
+    if (dt > 300) {
+      _localMini.disabled = true;
+      console.warn('[Map] Local minimap capture took ' + Math.round(dt) + 'ms; disabling live refresh to prevent stalls.');
+    } else if (dt > 100) {
+      _localMini.backoffUntil = now + 2500;
+    }
+  }
+
+  return _localMini.t > -Infinity ? _localMini : null;
+}
+
+export function captureSatelliteSnapshot(force = false) {
+  if (satelliteMapCanvas || _snapshotInFlight || !renderer || !scene) return;
+  const now = performance.now();
+  if (!force && (_snapshotAttempts >= MAX_SNAPSHOT_ATTEMPTS || now - _snapshotLastAttemptAt < 650)) return;
+  _snapshotInFlight = true;
+  _snapshotAttempts += 1;
+  _snapshotLastAttemptAt = now;
+
+  const t0 = now;
+  const oldBg = scene.background;
+  const savedFog = flattenFogForMap(scene.fog);
+  const hasShadowMap = Boolean(renderer.shadowMap);
+  const oldShadowAuto = hasShadowMap ? renderer.shadowMap.autoUpdate : false;
+  const oldShadowNeeds = hasShadowMap ? renderer.shadowMap.needsUpdate : false;
+  const oldAutoClear = renderer.autoClear;
+  const oldScissorTest = typeof renderer.getScissorTest === 'function' ? renderer.getScissorTest() : false;
+  if (typeof renderer.getClearColor === 'function') renderer.getClearColor(_tmpClearColor);
+  const oldClearAlpha = typeof renderer.getClearAlpha === 'function' ? renderer.getClearAlpha() : 1;
+  const currentTarget = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
   const hideList = [];
   let renderTarget = null;
-  let canvasOut = null;
-  // Declared OUTSIDE the try: the finally block reads it. (Declared inside, it threw a
-  // ReferenceError mid-finally, so scene.fog was never restored and stayed null, which then
-  // crashed auraFrame every frame in the sewers and in the z < -175 neighborhood.)
-  const prevShadows = renderer.shadowMap.enabled;
+
   try {
     const bounds = MAP_WORLD;
     const spanX = bounds.maxX - bounds.minX;
     const spanZ = bounds.maxZ - bounds.minZ;
-    // Lower resolution keeps the one-shot readback/render cheap; the cached 2D
-    // mapShapes layer is shown until this finishes in idle time.
-    const w = 1280;
-    const h = Math.max(256, Math.round(w * spanZ / spanX));
-    canvasOut = document.createElement('canvas');
+    const maxDim = Math.min(1024, (renderer.capabilities && renderer.capabilities.maxTextureSize) || 1024);
+    const dimScale = maxDim / Math.max(spanX, spanZ, 1);
+    const w = Math.max(256, Math.round(spanX * dimScale));
+    const h = Math.max(256, Math.round(spanZ * dimScale));
+
+    const canvasOut = document.createElement('canvas');
     canvasOut.width = w;
     canvasOut.height = h;
     const ctx = canvasOut.getContext('2d');
 
-    renderer.shadowMap.enabled = false;
-    scene.fog = null;
+    if (hasShadowMap) {
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = false;
+    }
+    renderer.autoClear = true;
+    if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
+    if (typeof renderer.setClearColor === 'function') renderer.setClearColor(0x000000, 0);
+    scene.background = null;
+
     for (const o of [meteorGroup, meteorReticle, skyGroup]) {
       if (o) { hideList.push({ obj: o, vis: o.visible }); o.visible = false; }
     }
@@ -128,55 +772,117 @@ export function captureSatelliteSnapshot() {
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerZ = (bounds.minZ + bounds.maxZ) / 2;
 
-    const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 1, 2600);
-    orthoCam.position.set(centerX, 1300, centerZ);
-    orthoCam.up.set(0, 0, -1);
+    const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 10, 4000);
+    orthoCam.position.set(centerX, 1800, centerZ);
+    orthoCam.up.set(0, 0, -1); // -Z (North) always points to the top of the map
     orthoCam.lookAt(centerX, 0, centerZ);
     orthoCam.updateProjectionMatrix();
 
-    renderTarget = new THREE.WebGLRenderTarget(w, h);
-    const currentTarget = renderer.getRenderTarget();
-    revealAllCells();
-    withoutDetailCull(() => {
-      renderer.setRenderTarget(renderTarget);
-      renderer.render(scene, orthoCam);
-      renderer.setRenderTarget(currentTarget);
+    renderTarget = new THREE.WebGLRenderTarget(w, h, {
+      depthBuffer: true,
+      stencilBuffer: false,
+      generateMipmaps: false,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter
     });
 
+    // Restore withoutDetailCull so terrain meshes across the full map render,
+    // while keeping fog flattened and shadowMap.autoUpdate=false (zero shader recompile).
     const pixels = new Uint8Array(w * h * 4);
-    renderer.readRenderTargetPixels(renderTarget, 0, 0, w, h, pixels);
+    revealAllCells();
+    if (typeof scene.updateMatrixWorld === 'function') scene.updateMatrixWorld();
+    const doRender = () => {
+      renderer.setRenderTarget(renderTarget);
+      renderer.clear(true, true, true);
+      renderer.render(scene, orthoCam);
+      renderer.readRenderTargetPixels(renderTarget, 0, 0, w, h, pixels);
+      renderer.setRenderTarget(currentTarget);
+    };
+    const doNoFade = () => {
+      if (typeof withoutRenderFade === 'function') {
+        withoutRenderFade(doRender);
+      } else {
+        doRender();
+      }
+    };
+    if (typeof withoutDetailCull === 'function') {
+      withoutDetailCull(doNoFade);
+    } else {
+      doNoFade();
+    }
 
+    const sampleStep = Math.max(4, Math.floor((w * h) / 1600) * 4);
+    const r0 = pixels[0], g0 = pixels[1], b0 = pixels[2], a0 = pixels[3];
+    let varied = 0;
+    for (let i = 0; i < pixels.length; i += sampleStep) {
+      if (
+        Math.abs(pixels[i] - r0) > 6 ||
+        Math.abs(pixels[i + 1] - g0) > 6 ||
+        Math.abs(pixels[i + 2] - b0) > 6 ||
+        Math.abs(pixels[i + 3] - a0) > 6
+      ) {
+        varied++;
+        if (varied >= 6) break;
+      }
+    }
+    if (varied < 6) {
+      console.warn('Satellite snapshot rendered flat/blank; keeping ocean fallback.');
+      return;
+    }
+
+    const convertLinearToSrgb = !('outputColorSpace' in renderer) || renderer.outputColorSpace === THREE.SRGBColorSpace;
     const imgData = ctx.createImageData(w, h);
-    for (let y = 0; y < h; y++) {
-      const srcRow = (h - 1 - y) * w * 4;
-      const destRow = y * w * 4;
-      imgData.data.set(pixels.subarray(srcRow, srcRow + w * 4), destRow);
+    writePixelsToCanvas(pixels, w, h, ctx, imgData, convertLinearToSrgb, true);
+    const oceanStats = clearOceanAndAddCoastline(imgData.data, w, h);
+    if (oceanStats.landRatio < 0.05 && _snapshotAttempts < MAX_SNAPSHOT_ATTEMPTS) {
+      console.warn('[Map] World terrain not fully loaded yet (land ' + Math.round(oceanStats.landRatio * 100) + '%); retrying...');
+      return;
     }
     ctx.putImageData(imgData, 0, 0);
     satelliteMapCanvas = canvasOut;
+    _miniLastT = 0;
+    const miniCv = getEl('minimap-canvas');
+    if (miniCv) miniCv.__miniReady = false;
+    console.info('[Map] Ready in ' + Math.round(performance.now() - t0) + 'ms (' + w + 'x' + h + ', ocean cleared: ' + oceanStats.oceanPct + '%, land: ' + Math.round(oceanStats.landRatio * 100) + '%).');
   } catch (err) {
-    console.warn('Satellite snapshot capture failed (minimap falls back to flat shapes):', err);
+    console.warn('Satellite snapshot capture failed (using ocean fallback):', err);
   } finally {
-    // Restore everything defensively: one failing line must never leave the scene fogless.
+    _snapshotInFlight = false;
     try { restoreCulling(); } catch (_) {}
     try { if (renderTarget) renderTarget.dispose(); } catch (_) {}
-    try { renderer.setRenderTarget(null); } catch (_) {}
-    renderer.shadowMap.enabled = prevShadows;
-    scene.fog = oldFog;
+    try { renderer.setRenderTarget(currentTarget); } catch (_) {
+      try { renderer.setRenderTarget(null); } catch (__) {}
+    }
+    try { if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(oldScissorTest); } catch (_) {}
+    try { if (typeof renderer.setClearColor === 'function') renderer.setClearColor(_tmpClearColor, oldClearAlpha); } catch (_) {}
+    renderer.autoClear = oldAutoClear;
+    if (hasShadowMap) {
+      renderer.shadowMap.autoUpdate = oldShadowAuto;
+      renderer.shadowMap.needsUpdate = oldShadowNeeds;
+    }
+    restoreFogForMap(savedFog);
     scene.background = oldBg;
     for (const item of hideList) item.obj.visible = item.vis;
   }
 }
 
-export function scheduleSatelliteSnapshot() {
-  if (satelliteMapCanvas || _snapshotScheduled) return;
+export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
+  if (satelliteMapCanvas || _snapshotScheduled || _snapshotInFlight) return;
+  if (!force && _snapshotAttempts >= MAX_SNAPSHOT_ATTEMPTS) return;
   _snapshotScheduled = true;
-  const run = () => captureSatelliteSnapshot();
-  if (typeof requestIdleCallback === 'function') {
-    requestIdleCallback(run, { timeout: 1500 });
-  } else {
-    setTimeout(run, 250);
-  }
+  if (_snapshotRetryTimer) clearTimeout(_snapshotRetryTimer);
+  _snapshotRetryTimer = setTimeout(() => {
+    _snapshotRetryTimer = null;
+    _snapshotScheduled = false;
+    captureSatelliteSnapshot(force);
+    if (satelliteMapCanvas) {
+      if (gameState.mapOpen) renderMapCanvas(getEl('fullmap-canvas'), false);
+      const miniCv = getEl('minimap-canvas');
+      if (miniCv && gameState.screen === 'playing') renderMapCanvas(miniCv, true);
+    } else if (_snapshotAttempts < MAX_SNAPSHOT_ATTEMPTS) {
+      scheduleSatelliteSnapshot(false, 750);
+    }
+  }, delayMs);
 }
 
 export function triggerHitmarker(isKill = false) {
@@ -986,6 +1692,9 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
   const TWO_PI = Math.PI * 2;
   ctx.clearRect(0, 0, W, H);
 
+  ctx.imageSmoothingEnabled = true;
+  if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+
   if (centerOnPlayer) {
     const scale = 0.65;
     const cx = W / 2;
@@ -998,13 +1707,11 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
     ctx.rect(0, 0, W, H);
     ctx.clip();
 
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, W, H);
+    drawOceanBackdrop(ctx, W, H, player.x - cx / scale, player.z - cy / scale, scale);
 
+    // North-up: always keep -Z (North) at the top without rotating by player.yaw
     ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-player.yaw);
-    ctx.translate(-player.x * scale, -player.z * scale);
+    ctx.translate(cx - player.x * scale, cy - player.z * scale);
 
     if (satelliteMapCanvas) {
       const mapW = (MAP_WORLD.maxX - MAP_WORLD.minX) * scale;
@@ -1017,53 +1724,31 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       ctx.drawImage(shapes, MAP_WORLD.minX * scale, MAP_WORLD.minZ * scale, mapW, mapH);
     }
 
-    for (let i = 0; i < vehicles.length; i++) {
-      const v = vehicles[i];
-      const dx = v.x - player.x, dz = v.z - player.z;
-      if (dx * dx + dz * dz > cullRadiusSq) continue;
-      ctx.fillStyle = v.isSupercar ? '#f59e0b' : '#f43f5e';
-      ctx.fillRect(v.x * scale - 3.5, v.z * scale - 3.5, 7, 7);
-    }
-
-    ctx.fillStyle = '#facc15';
-    for (let i = 0; i < sausageRefillZones.length; i++) {
-      const rz = sausageRefillZones[i];
-      const dx = rz.x - player.x, dz = rz.z - player.z;
-      if (dx * dx + dz * dz > cullRadiusSq) continue;
-      ctx.beginPath();
-      ctx.arc(rz.x * scale, rz.z * scale, 3.2, 0, TWO_PI);
-      ctx.fill();
-    }
-
-    for (let i = 0; i < npcs.length; i++) {
-      const npc = npcs[i];
-      if (npc.aggro !== 'clan' || npc.asleep) continue;
-      const dx = npc.x - player.x, dz = npc.z - player.z;
-      if (dx * dx + dz * dz > cullRadiusSq) continue;
-      const clan = CLAN_DEFS[npc.clanId];
-      ctx.fillStyle = clan ? clan.hex : '#ef4444';
-      ctx.beginPath();
-      ctx.arc(npc.x * scale, npc.z * scale, 2.8, 0, TWO_PI);
-      ctx.fill();
-    }
+    // All minimap dots (vehicles, refills, clan NPCs) and live localMini stalls removed
 
     ctx.restore();
 
+    // Rotate only the player FOV cone and heading arrow (map stays North-up)
     ctx.save();
     ctx.translate(cx, cy);
+    ctx.rotate(player.yaw);
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 22, -Math.PI / 2 - 0.42, -Math.PI / 2 + 0.42);
+    ctx.arc(0, 0, 24, -Math.PI / 2 - 0.42, -Math.PI / 2 + 0.42);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.32)';
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(0, 0, 4.5, 0, TWO_PI);
+    ctx.moveTo(0, -8.5);
+    ctx.lineTo(5.5, 5.5);
+    ctx.lineTo(0, 2.5);
+    ctx.lineTo(-5.5, 5.5);
+    ctx.closePath();
     ctx.fillStyle = '#38bdf8';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.restore();
 
@@ -1073,13 +1758,9 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
 
     ctx.restore();
 
-    const half = W / 2 - 12;
-    const nAngle = -Math.PI / 2 - player.yaw;
-    const cos = Math.cos(nAngle);
-    const sin = Math.sin(nAngle);
-    const edgeScale = half / Math.max(Math.abs(cos), Math.abs(sin), 0.001);
-    const nx = cx + cos * edgeScale;
-    const ny = cy + sin * edgeScale;
+    // Fixed North marker centered at the top edge
+    const nx = cx;
+    const ny = 12;
 
     ctx.save();
     ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
@@ -1104,8 +1785,7 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
     const toCanvasX = (wx) => cx + (wx - refX) * scale;
     const toCanvasY = (wz) => cy + (wz - refZ) * scale;
 
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(0, 0, W, H);
+    drawOceanBackdrop(ctx, W, H, refX - cx / scale, refZ - cy / scale, scale);
 
     if (satelliteMapCanvas) {
       const mapW = (MAP_WORLD.maxX - MAP_WORLD.minX) * scale;
@@ -1118,39 +1798,31 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       ctx.drawImage(shapes, toCanvasX(MAP_WORLD.minX), toCanvasY(MAP_WORLD.minZ), mapW, mapH);
     }
 
-    for (let i = 0; i < vehicles.length; i++) {
-      const v = vehicles[i];
-      ctx.fillStyle = v.isSupercar ? '#f59e0b' : '#f43f5e';
-      ctx.fillRect(toCanvasX(v.x) - 3.5, toCanvasY(v.z) - 3.5, 7, 7);
-    }
-
-    ctx.fillStyle = '#facc15';
-    for (let i = 0; i < sausageRefillZones.length; i++) {
-      const rz = sausageRefillZones[i];
-      ctx.beginPath();
-      ctx.arc(toCanvasX(rz.x), toCanvasY(rz.z), 3.2, 0, TWO_PI);
-      ctx.fill();
-    }
-
-    for (let i = 0; i < npcs.length; i++) {
-      const npc = npcs[i];
-      if (npc.aggro !== 'clan' || npc.asleep) continue;
-      const clan = CLAN_DEFS[npc.clanId];
-      ctx.fillStyle = clan ? clan.hex : '#ef4444';
-      ctx.beginPath();
-      ctx.arc(toCanvasX(npc.x), toCanvasY(npc.z), 2.8, 0, TWO_PI);
-      ctx.fill();
-    }
+    // All full-map dots (vehicles, refills, clan NPCs) removed
 
     const px = toCanvasX(player.x);
     const py = toCanvasY(player.z);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(player.yaw);
     ctx.beginPath();
-    ctx.arc(px, py, 5.5, 0, TWO_PI);
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 18, -Math.PI / 2 - 0.42, -Math.PI / 2 + 0.42);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, -7);
+    ctx.lineTo(4.5, 4.5);
+    ctx.lineTo(0, 2);
+    ctx.lineTo(-4.5, 4.5);
+    ctx.closePath();
     ctx.fillStyle = '#38bdf8';
     ctx.fill();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
+    ctx.restore();
   }
 }
 
@@ -1172,6 +1844,7 @@ export function setScreen(nextScreen) {
       document.exitPointerLock();
     }
   } else {
+    if (!satelliteMapCanvas) scheduleSatelliteSnapshot(false, 120);
     updateHUD(true);
   }
 }
@@ -1465,8 +2138,14 @@ export function openMapModal() {
   hideWeaponWheel();
   gameState.mapOpen = true;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
-  renderMapCanvas(getEl('fullmap-canvas'), false);
+  applyFramelessMapModal();
+  const mapCv = getEl('fullmap-canvas');
+  sizeFullMapCanvas(mapCv);
+  renderMapCanvas(mapCv, false);
   setDisp(getEl('map-modal'), 'flex');
+  if (!satelliteMapCanvas) {
+    scheduleSatelliteSnapshot(true);
+  }
 }
 
 export function closeMapModal() {
@@ -1773,67 +2452,19 @@ export function renderMapCanvas(cv, center) {
   const sirenCol = Math.sin(performance.now() / 120) > 0 ? '#ef4444' : '#3b82f6';
 
   if (!center) {
-    ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let q = 0; q <= 274; q += 6) { const x = -196 - q; q ? ctx.lineTo(X(x), Y(ahRz(x))) : ctx.moveTo(X(x), Y(ahRz(x))); } ctx.stroke();
-    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -176; z > -584; z -= 8) { z === -176 ? ctx.moveTo(X(riverX(z)), Y(z)) : ctx.lineTo(X(riverX(z)), Y(z)); } ctx.stroke();
-    if (aura.hospitalSpawn) { const hx = aura.hospitalSpawn.x + 14, hz = aura.hospitalSpawn.z + 7.4; ctx.fillStyle = '#fff'; ctx.fillRect(X(hx) - 5, Y(hz) - 5, 10, 10); ctx.fillStyle = '#dc2626'; ctx.fillRect(X(hx) - 4, Y(hz) - 1, 8, 2); ctx.fillRect(X(hx) - 1, Y(hz) - 4, 2, 8); }
-    ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(8,16,28,.85)'; ctx.fillStyle = '#f8fafc';
-    for (const [name, lx, lz] of MAP_REGION_LABELS) { ctx.strokeText(name, X(lx), Y(lz)); ctx.fillText(name, X(lx), Y(lz)); }
-    ctx.textAlign = 'start';
-    ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -170; z > -584; z -= 8) { const px = X(roadC(z)), py = Y(z); z === -170 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); } ctx.stroke();
-
-    if (!under()) {
-      ctx.fillStyle = '#3b82f6';
-      for (let i = 0; i < AO.cops.length; i++) { const c = AO.cops[i]; ctx.beginPath(); ctx.arc(X(c.x), Y(c.z), 3, 0, TWO_PI); ctx.fill(); }
-      ctx.fillStyle = sirenCol;
-      for (let i = 0; i < AO.cars.length; i++) { const c = AO.cars[i]; ctx.beginPath(); ctx.arc(X(c.x), Y(c.z), 4.5, 0, TWO_PI); ctx.fill(); }
-      ctx.fillStyle = '#34d399';
-      for (let i = 0; i < manholes.length; i++) { const m = manholes[i]; ctx.beginPath(); ctx.arc(X(m[0]), Y(m[1]), 2, 0, TWO_PI); ctx.fill(); }
+    if (!satelliteMapCanvas) {
+      ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let q = 0; q <= 274; q += 6) { const x = -196 - q; q ? ctx.lineTo(X(x), Y(ahRz(x))) : ctx.moveTo(X(x), Y(ahRz(x))); } ctx.stroke();
+      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -176; z > -584; z -= 8) { z === -176 ? ctx.moveTo(X(riverX(z)), Y(z)) : ctx.lineTo(X(riverX(z)), Y(z)); } ctx.stroke();
+      ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -170; z > -584; z -= 8) { const px = X(roadC(z)), py = Y(z); z === -170 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); } ctx.stroke();
     }
-  } else if (!under()) {
-    const cullRadius = (Math.hypot(cv.width / 2, cv.height / 2) / sc) + 20;
-    const cullRadiusSq = cullRadius * cullRadius;
-
+    // Hospital icon, region titles, cops, cop cars, and manhole dots removed
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, cv.width, cv.height);
-    ctx.clip();
-    ctx.translate(cv.width / 2, cv.height / 2);
-    ctx.rotate(-player.yaw);
-    ctx.translate(-player.x * sc, -player.z * sc);
-
-    ctx.fillStyle = '#3b82f6';
-    for (let i = 0; i < AO.cops.length; i++) {
-      const c = AO.cops[i];
-      const dx = c.x - player.x, dz = c.z - player.z;
-      if (dx * dx + dz * dz > cullRadiusSq) continue;
-      ctx.beginPath();
-      ctx.arc(c.x * sc, c.z * sc, 2.8, 0, TWO_PI);
-      ctx.fill();
-    }
-    ctx.fillStyle = sirenCol;
-    for (let i = 0; i < AO.cars.length; i++) {
-      const c = AO.cars[i];
-      const dx = c.x - player.x, dz = c.z - player.z;
-      if (dx * dx + dz * dz > cullRadiusSq) continue;
-      ctx.beginPath();
-      ctx.arc(c.x * sc, c.z * sc, 4, 0, TWO_PI);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#34d399';
-    for (let i = 0; i < manholes.length; i++) {
-      const m = manholes[i];
-      const dx = m[0] - player.x, dz = m[1] - player.z;
-      if (dx * dx + dz * dz > cullRadiusSq) continue;
-      ctx.beginPath();
-      ctx.arc(m[0] * sc, m[1] * sc, 2, 0, TWO_PI);
-      ctx.fill();
-    }
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(getFullMapEdgeMask(cv.width, cv.height), 0, 0);
     ctx.restore();
   }
 
-  hooks.drawMapOverlay(ctx, cv, center);
-  hooks.drawAircraftMapOverlay(cv, center);
-  hooks.mpDrawMap(ctx, X, Y);
+  // External overlay hooks disabled so no stray circles, dots, icons, or labels appear.
 }
 
 export function initUI() {
@@ -2025,6 +2656,21 @@ export function initUI() {
       e.target.value = '';
     }
   };
+
+  applyFramelessMapModal();
+  if (!window._fullMapResizeBound) {
+    window._fullMapResizeBound = true;
+    window.addEventListener('resize', () => {
+      if (gameState.mapOpen) {
+        const mapCv = getEl('fullmap-canvas');
+        sizeFullMapCanvas(mapCv);
+        renderMapCanvas(mapCv, false);
+      }
+    });
+  }
+
+  // Pre-render the satellite map while the start screen is visible so it's ready immediately.
+  scheduleSatelliteSnapshot(false, 350);
 }
 
 Object.assign(hooks, { updateHUD, cycleRightWeapon, setScreen, openInventoryModal, closeInventoryModal, renderInventoryModal, closeSettingsModal, openMapModal, closeMapModal, triggerHitmarker, showWeaponWheel, hideWeaponWheel, triggerCinematicRespawn });

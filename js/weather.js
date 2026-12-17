@@ -1,3 +1,4 @@
+// WEATHER_ASSETS_OPT_V2
 // =============================================================================
 // weather.js — Volumetric-Style Flying Clouds & Physically-Based Rain / Soaking
 //
@@ -115,19 +116,19 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
   if (mat.userData?._wetnessHooked) return mat;
 
   const prof = getWetnessProfile(surfaceType, opts);
-  const bucketKey = `${prof.darken.toFixed(1)}_${prof.wetRough.toFixed(1)}_${prof.puddleScale.toFixed(1)}`;
   const prevCompile = mat.onBeforeCompile;
   const prevCacheKey = typeof mat.customProgramCacheKey === 'function'
     ? mat.customProgramCacheKey.bind(mat)
     : null;
+  // Snapshot prior hook key BEFORE onBeforeCompile overwrites _rdUser.
+  // All wetness profiles share ONE compiled shader program (uWetDarken/uWetRough/uWetPuddleScale are uniforms).
+  const prevKeyStr = prevCacheKey ? prevCacheKey() : '';
+  const wetCacheKey = `${prevKeyStr}|wet-v1`;
 
-  mat.customProgramCacheKey = () => {
-    const base = prevCacheKey ? prevCacheKey() : '';
-    return `${base}|wet-${bucketKey}`;
-  };
+  mat.customProgramCacheKey = () => wetCacheKey;
 
-  mat.onBeforeCompile = (shader, renderer) => {
-    if (prevCompile) prevCompile(shader, renderer);
+  mat.onBeforeCompile = function wetnessOnBeforeCompile(shader, renderer) {
+    if (prevCompile) prevCompile.call(this, shader, renderer);
 
     shader.uniforms.uWetness = weatherUniforms.uWetness;
     shader.uniforms.uPuddleLevel = weatherUniforms.uPuddleLevel;
@@ -143,16 +144,14 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
         varying vec3 vWetWorldPos;
         varying vec3 vWetWorldNorm;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vec4 wetWp4 = modelMatrix * vec4(transformed, 1.0);
+        vec4 wetLocal = vec4(transformed, 1.0);
+        vec3 wetLocalNorm = objectNormal;
         #ifdef USE_INSTANCING
-          wetWp4 = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+          wetLocal = instanceMatrix * wetLocal;
+          wetLocalNorm = mat3(instanceMatrix) * wetLocalNorm;
         #endif
-        vWetWorldPos = wetWp4.xyz;
-        mat3 wetNMat = mat3(modelMatrix);
-        #ifdef USE_INSTANCING
-          wetNMat = wetNMat * mat3(instanceMatrix);
-        #endif
-        vWetWorldNorm = normalize(wetNMat * objectNormal);`);
+        vWetWorldPos = (modelMatrix * wetLocal).xyz;
+        vWetWorldNorm = normalize(mat3(modelMatrix) * wetLocalNorm);`);
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -217,7 +216,7 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
           if (wetPuddle > 0.01) {
             vec3 wetViewDir = normalize(cameraPosition - vWetWorldPos);
             float wetNdotV = clamp(dot(vWetWorldNorm, wetViewDir), 0.0, 1.0);
-            float wetFresnel = pow(1.0 - wetNdotV, 4.0);
+            float wetOm = 1.0 - wetNdotV; float wetOm2 = wetOm * wetOm; float wetFresnel = wetOm2 * wetOm2;
             diffuseColor.rgb = mix(diffuseColor.rgb, uPuddleSkyCol, wetPuddle * wetFresnel * 0.65);
           }
         }`)
@@ -230,9 +229,11 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         if (wetPuddle > 0.03 && uRainIntensity > 0.03) {
-          float camDistW = length(cameraPosition - vWetWorldPos);
-          if (camDistW < 32.0) {
-            float rFade = smoothstep(32.0, 8.0, camDistW) * uRainIntensity;
+          vec3 camToWet = cameraPosition - vWetWorldPos;
+          float camDistWSq = dot(camToWet, camToWet);
+          if (camDistWSq < 1024.0) {
+            float camDistW = sqrt(camDistWSq);
+            float rFade = (1.0 - smoothstep(8.0, 32.0, camDistW)) * uRainIntensity;
             vec2 rippleGrad = wetRainRipples(vWetWorldPos.xz, uWetTime) * (0.16 * rFade);
             vec3 viewRippleNorm = normalize((viewMatrix * vec4(rippleGrad.x, 1.0, rippleGrad.y, 0.0)).xyz);
             normal = normalize(mix(normal, viewRippleNorm, wetPuddle * 0.88));
@@ -456,7 +457,7 @@ export function initWeather() {
         float billow = gyroidBillow(vWorldPos * 0.085);
         float NdotL = dot(N, L) * 0.5 + 0.5;
         float cosTheta = dot(-V, L);
-        float hg = 0.24 / pow(max(0.08, 1.34 - 1.16 * cosTheta), 1.5);
+        float hgDen = max(0.08, 1.34 - 1.16 * cosTheta); float hg = 0.24 / (hgDen * sqrt(hgDen));
         float viewDot = clamp(abs(dot(N, V)), 0.0, 1.0);
         float powder = 1.0 - exp(-viewDot * 2.6);
 
@@ -467,7 +468,7 @@ export function initWeather() {
         col += vec3(1.0, 0.90, 0.70) * min(hg, 1.6) * (1.0 - uRainIntensity * 0.85) * 0.24;
         col += vec3(0.75, 0.85, 1.0) * uLightning * (0.4 + vPuffH * 0.6);
 
-        float rim = pow(viewDot, 0.72);
+        float rim = pow(max(viewDot, 1e-4), 0.72);
         float alpha = clamp(rim * (0.52 + billow * 0.48) * vDistFade * (0.42 + vCoverBoost * 0.58), 0.0, 0.90);
         if (alpha < 0.015) discard;
 
@@ -512,6 +513,7 @@ export function initWeather() {
   if (legacyClouds && legacyClouds.isInstancedMesh) {
     skyGroup.remove(legacyClouds);
     legacyClouds.geometry?.dispose();
+    legacyClouds.material?.dispose?.();
     skyGroup.children.splice(2, 0, cumulusMesh);
     cumulusMesh.parent = skyGroup;
   } else {
@@ -565,17 +567,21 @@ export function initWeather() {
         return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
       }
 
-      float fbmOctaves(vec2 p, int octs) {
-        float v = 0.0;
-        float amp = 0.52;
+      float fbm2(vec2 p) {
         mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-        for (int i = 0; i < 4; i++) {
-          if (i >= octs) break;
-          v += amp * noise2D(p);
-          p = rot * p * 2.04 + vec2(1.7, 9.2);
-          amp *= 0.5;
-        }
-        return v;
+        float v = 0.52 * noise2D(p);
+        p = rot * p * 2.04 + vec2(1.7, 9.2);
+        return v + 0.26 * noise2D(p);
+      }
+      float fbm4(vec2 p) {
+        mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+        float v = 0.52 * noise2D(p);
+        p = rot * p * 2.04 + vec2(1.7, 9.2);
+        v += 0.26 * noise2D(p);
+        p = rot * p * 2.04 + vec2(1.7, 9.2);
+        v += 0.13 * noise2D(p);
+        p = rot * p * 2.04 + vec2(1.7, 9.2);
+        return v + 0.065 * noise2D(p);
       }
 
       void main() {
@@ -585,11 +591,11 @@ export function initWeather() {
         vec2 skyUV = dir.xz / (dir.y + 0.18);
         vec2 windOffset = uWindDir * (uTime * 0.022);
         vec2 warp = vec2(
-          fbmOctaves(skyUV * 1.15 + windOffset * 0.6, 2),
-          fbmOctaves(skyUV * 1.15 - windOffset * 0.4 + vec2(5.2, 1.3), 2)
+          fbm2(skyUV * 1.15 + windOffset * 0.6),
+          fbm2(skyUV * 1.15 - windOffset * 0.4 + vec2(5.2, 1.3))
         );
         vec2 baseUV = skyUV * 1.85 + windOffset + warp * 0.65;
-        float n = fbmOctaves(baseUV, 4);
+        float n = fbm4(baseUV);
 
         float threshold = mix(0.68, 0.22, clamp(uCloudCover, 0.0, 1.0));
         float density = smoothstep(threshold, threshold + 0.25, n);
@@ -598,10 +604,10 @@ export function initWeather() {
         if (alpha < 0.01) discard;
 
         vec3 sunD = normalize(uSunDir);
-        float nSun = fbmOctaves(baseUV + sunD.xz * 0.24, 1);
+        float nSun = 0.52 * noise2D(baseUV + sunD.xz * 0.24);
         float shadow = clamp((n - nSun) * 3.0 + 0.56, 0.0, 1.0);
-        float sunHalo = pow(max(dot(dir, sunD), 0.0), 8.0) * (1.0 - uRainIntensity * 0.85);
-        float silverEdge = smoothstep(0.45, 0.05, density) * sunHalo;
+        float sd = max(dot(dir, sunD), 0.0); float sd2 = sd * sd; float sd4 = sd2 * sd2; float sunHalo = sd4 * sd4 * (1.0 - uRainIntensity * 0.85);
+        float silverEdge = (1.0 - smoothstep(0.05, 0.45, density)) * sunHalo;
 
         vec3 brightCloud = mix(vec3(1.0, 0.96, 0.90), vec3(0.64, 0.70, 0.78), uRainIntensity * 0.8);
         vec3 darkCloud   = mix(vec3(0.56, 0.62, 0.72), vec3(0.20, 0.24, 0.31), uRainIntensity * 0.86);
