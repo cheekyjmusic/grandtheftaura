@@ -1,0 +1,14 @@
+if(file==='vendor/three.module.js')return res.end(fs.readFileSync(file,'utf8').replace('currentRenderList.finish();',`currentRenderList.finish();
+if(scene.isScene && scene.children.length>5){
+ let d=[...currentRenderList.opaque,...currentRenderList.transparent],a={},tri=0;
+ for(const {object:o,geometry:g} of d){
+ let p=o;while(p.parent && p.parent.name!=='WorldRoot' && p.parent!==scene)p=p.parent;
+ const k=p.userData.vehicleUid?'car':p._batchCache?'batch':p.userData.studioName||p.name||'other';
+ const n=(g.index?.count||g.attributes.position?.count||0)/3*(o.isInstancedMesh?o.count:1);
+ tri+=n;a[k]??=[0,0];a[k][0]++;a[k][1]+=n
+ }
+ log('drawstats',d.length,tri,currentRenderState.state.lightsArray.length,Object.entries(a).sort((a,b)=>b[1][0]-a[1][0]).slice(0,12));
+ currentRenderList.opaque.length=0;currentRenderList.transparent.length=0;
+ shadowMap.needsUpdate=false;
+}
+`))

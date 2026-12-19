@@ -41,7 +41,7 @@ scene.add(sunTarget);
 
 const SHADOW_CELL = 6;
 const sunAnchor = new THREE.Vector3();
-let lastShadowKey = '';
+let lastShadowTime = -Infinity;
 
 export function invalidateShadows() {
   if (renderer && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
@@ -84,42 +84,32 @@ export function applySmoothShading(root, tier, force = false) {
 const _tierListeners = [];
 export function onGraphicsTier(cb) { _tierListeners.push(cb); }
 
-let _shadowFrame = 0;
+const shadowRight = new THREE.Vector3(), shadowUp = new THREE.Vector3();
+const shadowCenter = new THREE.Vector3();
 let _tierNow = 'medium';
-let lastShadowCellKey = '';
-let lastShadowChildCount = -1;
-let lastChildShadowAt = 0;
 export function updateSunPosition(targetPos) {
-  if (targetPos) sunAnchor.set(targetPos.x || 0, targetPos.y || 0, targetPos.z || 0);
-  else sunAnchor.set(0, 0, 0);
-
-  // Snap to shadow-map texel increments so shadow edges stay rock-solid as the player moves
-  const mapRes = sunLight.shadow.mapSize.width || 1024;
-  const texelStep = Math.max(SHADOW_CELL, ((sb * 2) / mapRes) * 16);
-  const qx = Math.round(sunAnchor.x / texelStep) * texelStep;
-  const qy = Math.round(sunAnchor.y / texelStep) * texelStep;
-  const qz = Math.round(sunAnchor.z / texelStep) * texelStep;
-
-  sunTarget.position.set(qx, qy, qz);
-  sunTarget.updateMatrixWorld();
-  sunLight.position.set(qx, qy, qz).add(SUN_OFFSET);
-  sunLight.updateMatrixWorld();
-
-  const cellKey = `${qx}|${qy}|${qz}`;
-  const childCount = worldRoot.children.length;
-  const nowMs = performance.now();
-  const cellChanged = lastShadowKey === '' || cellKey !== lastShadowCellKey;
-  const childrenChanged = childCount !== lastShadowChildCount && (nowMs - lastChildShadowAt) > 250;
-  if (cellChanged || childrenChanged) {
-    lastShadowKey = `${cellKey}|${childCount}`;
-    lastShadowCellKey = cellKey;
-    lastShadowChildCount = childCount;
-    lastChildShadowAt = nowMs;
-    invalidateShadows();
-  } else if (_tierNow === 'high' && renderer && renderer.shadowMap.enabled && (++_shadowFrame & 3) === 0) {
-    // HIGH: refresh at 1/4 frame rate so moving cars, pedestrians and trees cast live shadows
-    renderer.shadowMap.needsUpdate = true;
+  sunAnchor.set(targetPos?.x || 0, Math.max(0, targetPos?.y || 0), targetPos?.z || 0);
+  const now = performance.now();
+  // Recenter after real displacement, not every time a player oscillates
+  // across a grid boundary. Spare frame time can refresh moving casters.
+  const moved = shadowCenter.distanceToSquared(sunAnchor) > SHADOW_CELL ** 2;
+  const live = _tierNow === 'high' && renderScale.dyn >= 0.88 && gameState.screen === 'playing';
+  if (moved || now - lastShadowTime > (live ? 125 : 1200)) invalidateShadows();
+  if (!Number.isFinite(lastShadowTime) || renderer?.shadowMap.needsUpdate) {
+    shadowCenter.copy(sunAnchor);
+    // Quantize in the shadow camera's actual image plane. Snapping world
+    // X/Z instead makes the sampling grid crawl at oblique sun angles.
+    const texel = (2 * sb) / sunLight.shadow.mapSize.width;
+    shadowRight.set(SUN_OFFSET.z, 0, -SUN_OFFSET.x).normalize();
+    shadowUp.crossVectors(SUN_OFFSET, shadowRight).normalize();
+    sunTarget.position.copy(shadowCenter);
+    for (const axis of [shadowRight, shadowUp]) {
+      const d = shadowCenter.dot(axis);
+      sunTarget.position.addScaledVector(axis, Math.round(d / texel) * texel - d);
+    }
+    lastShadowTime = now;
   }
+  sunLight.position.copy(sunTarget.position).add(SUN_OFFSET);
 }
 
 export function buildStudioEnvMap() {
@@ -1667,6 +1657,8 @@ export function applyGraphicsTier(tier) {
     } else {
       renderer.shadowMap.enabled = true;
       const targetSize = isHigh ? 2048 : 1024;
+      sunLight.shadow.normalBias = isHigh ? 0.022 : 0.042;
+      sunLight.shadow.bias = isHigh ? -0.00014 : -0.00024;
       if (sunLight.shadow.mapSize.width !== targetSize) {
         sunLight.shadow.mapSize.width = targetSize;
         sunLight.shadow.mapSize.height = targetSize;
@@ -1731,6 +1723,32 @@ export function onViewportResize(cb) {
 
 let contextHandlersBound = false;
 
+// Three expands the full PBR lighting function once per point light. Our
+// fixed light pools are mostly idle or out of range. Keep a compact loop
+// for unshadowed points, retaining Three's sampler-indexed shadow path.
+function optimizePointLighting() {
+  const source = THREE.ShaderChunk.lights_fragment_begin;
+  const loop = source.indexOf('for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ )');
+  const start = source.lastIndexOf('#pragma unroll_loop_start', loop);
+  const end = source.indexOf('#pragma unroll_loop_end', loop);
+  if (loop < 0 || start < 0 || end < 0 || source.includes('localDelta')) return;
+  const original = source.slice(start, end + '#pragma unroll_loop_end'.length);
+  THREE.ShaderChunk.lights_fragment_begin = source.replace(original, `
+    #if NUM_POINT_LIGHT_SHADOWS > 0
+      ${original}
+    #else
+      for (int i = 0; i < NUM_POINT_LIGHTS; ++i) {
+        pointLight = pointLights[i];
+        if (all(equal(pointLight.color, vec3(0.0)))) continue;
+        vec3 localDelta = pointLight.position - geometryPosition;
+        if (pointLight.distance > 0.0 && dot(localDelta, localDelta) >= pointLight.distance * pointLight.distance) continue;
+        getPointLightInfo(pointLight, geometryPosition, directLight);
+        RE_Direct(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+      }
+    #endif
+  `);
+}
+
 export async function initEngine({ canvas: providedCanvas } = {}) {
   const _init0 = performance.now();
   let el = providedCanvas || null;
@@ -1750,6 +1768,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
   }
 
   canvas = el;
+  optimizePointLighting();
   renderer = new THREE.WebGLRenderer({
     canvas: el,
     // EffectComposer post-processing renders to offscreen targets, so default framebuffer MSAA is unused overhead
@@ -1790,7 +1809,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
       ev.preventDefault();
     }, false);
     el.addEventListener('webglcontextrestored', () => {
-      lastShadowKey = '';
+      lastShadowTime = -Infinity;
       invalidateShadows();
       applyGraphicsTier(gameState.settings.graphics);
     }, false);
@@ -1809,7 +1828,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
     viewport.observer.observe(viewport.container);
   }
 
-  lastShadowKey = '';
+  lastShadowTime = -Infinity;
   updateSunPosition(null);
 
   _perfMetrics.initMs = performance.now() - _init0;

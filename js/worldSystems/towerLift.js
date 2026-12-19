@@ -343,7 +343,14 @@ function stepLift(lift, dt, scene) {
 
   const anchorPad = lift.pads[lift.currentIdx];
   lift.cabin.position.set(anchorPad.x, lift.currentY, anchorPad.z);
-  updateDoorVisuals(lift.cabin, lift.doorOpen);
+  // Cabins are inside opaque shafts. Cull the whole assembly beyond
+  // lobby viewing range without interrupting calls, travel or collision.
+  const near = dist2(player.x, player.z, anchorPad.x, anchorPad.z) < 68 ** 2;
+  lift.cabin.visible = lift.riding || (near && Math.abs(player.y - lift.currentY) < 28);
+  if (lift.cabin.visible && lift.cabin.userData.open !== lift.doorOpen) {
+    updateDoorVisuals(lift.cabin, lift.doorOpen);
+    lift.cabin.userData.open = lift.doorOpen;
+  }
 
   if (gameState.screen === 'playing' && !gameState.inCar) {
     if (lift.riding) {

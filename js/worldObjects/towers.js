@@ -2175,13 +2175,14 @@ export function buildTower(p) {
     }
   };
 
+  const lobbyFrame = [];
   const sideWinSpan = d - 2 * pierW;
   for (const s of [-1, 1]) {
     const wx = s * (w / 2 - T / 2);
-    tbx(g, fm, wx, sillH / 2, 0, T, sillH, d);
-    tbx(g, fm, wx, lobbyH - headH / 2, 0, T, headH, d);
+    xform(lobbyFrame, wx, sillH / 2, 0, T, sillH, d);
+    xform(lobbyFrame, wx, lobbyH - headH / 2, 0, T, headH, d);
     for (const sz of [-1, 1]) {
-      tbx(g, fm, wx, winCenterY, sz * (d / 2 - pierW / 2), T, winH, pierW);
+      xform(lobbyFrame, wx, winCenterY, sz * (d / 2 - pierW / 2), T, winH, pierW);
     }
     addLobbyWindow(wx, 0, 0, sideWinSpan);
   }
@@ -2189,11 +2190,11 @@ export function buildTower(p) {
   const backInnerW = w - 2 * T;
   const backWinSpan = w - 2 * pierW;
   const backZ = -d / 2 + T / 2;
-  tbx(g, fm, 0, sillH / 2, backZ, backInnerW, sillH, T);
-  tbx(g, fm, 0, lobbyH - headH / 2, backZ, backInnerW, headH, T);
+  xform(lobbyFrame, 0, sillH / 2, backZ, backInnerW, sillH, T);
+  xform(lobbyFrame, 0, lobbyH - headH / 2, backZ, backInnerW, headH, T);
   for (const sx of [-1, 1]) {
     const cornerExt = Math.max(0.05, pierW - T);
-    tbx(g, fm, sx * (w / 2 - T - cornerExt / 2), winCenterY, backZ, cornerExt, winH, T);
+    xform(lobbyFrame, sx * (w / 2 - T - cornerExt / 2), winCenterY, backZ, cornerExt, winH, T);
   }
   addLobbyWindow(0, backZ, backWinSpan, 0);
 
@@ -2202,20 +2203,21 @@ export function buildTower(p) {
   const frontWinSpan = Math.max(0, segW - pierW - jambW);
   for (const s of [-1, 1]) {
     const segCenterX = s * (DW / 2 + frontSegSpan / 2);
-    tbx(g, fm, segCenterX, sillH / 2, frontZ, frontSegSpan, sillH, T);
-    tbx(g, fm, segCenterX, lobbyH - headH / 2, frontZ, frontSegSpan, headH, T);
+    xform(lobbyFrame, segCenterX, sillH / 2, frontZ, frontSegSpan, sillH, T);
+    xform(lobbyFrame, segCenterX, lobbyH - headH / 2, frontZ, frontSegSpan, headH, T);
 
     const cornerExt = Math.max(0.05, pierW - T);
-    tbx(g, fm, s * (w / 2 - T - cornerExt / 2), winCenterY, frontZ, cornerExt, winH, T);
-    tbx(g, fm, s * (DW / 2 + jambW / 2), winCenterY, frontZ, jambW, winH, T);
+    xform(lobbyFrame, s * (w / 2 - T - cornerExt / 2), winCenterY, frontZ, cornerExt, winH, T);
+    xform(lobbyFrame, s * (DW / 2 + jambW / 2), winCenterY, frontZ, jambW, winH, T);
 
     if (frontWinSpan > 0.35) {
       const winCenterX = s * (DW / 2 + jambW + frontWinSpan / 2);
       addLobbyWindow(winCenterX, frontZ, frontWinSpan, 0);
     }
   }
-  tbx(g, fm, 0, lobbyH - headH / 2, frontZ, DW, headH, T);
+  xform(lobbyFrame, 0, lobbyH - headH / 2, frontZ, DW, headH, T);
 
+  flushInstances(g, UNIT_BOX, fm, lobbyFrame, { cast: true, recv: true });
   const lobbyGlassInst = flushInstances(g, UNIT_BOX, lGlass, lobbyGlassT, { cast: false });
   if (lobbyGlassInst) lobbyGlassInst.renderOrder = 2;
   flushInstances(g, UNIT_BOX, fm, lobbyMullions, { cast: false });

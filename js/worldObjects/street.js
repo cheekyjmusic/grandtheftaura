@@ -1,3 +1,4 @@
+import { plankMaterial } from './planks.js';
 // =============================================================================
 // worldObjects/street.js — STREET PROPS, KNOCKABLE LAMPPOSTS & PARKED VEHICLES
 //
@@ -454,7 +455,7 @@ export function buildPier(row, k) {
   g.userData.studioName = row.name || (big ? 'Santa Aura Pier' : 'Cove pier');
   P(row, k).add(g);
   makeBox(g, w, thick, d, 0, y - thick / 2, 0,
-    sm(big ? 0x926c44 : 0x92704a, { texType: 'wood', repeatX: big ? 40 : 1, repeatY: big ? 4 : 10 }),
+    plankMaterial(w, d),
     { recv: true });
   const boxes = [addSolidBox(x - w / 2, x + w / 2, y - (big ? 0.37 : 0.35), y,
     z - d / 2, z + d / 2, big ? 'santa_aura_pier' : 'pier', true)];

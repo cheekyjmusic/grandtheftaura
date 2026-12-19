@@ -377,6 +377,19 @@ function updatePhysicsChunks(extraFocusPoints, maxNewChunks = Infinity, sortX = 
   }
 }
 
+// Cover the initial player neighborhood incrementally before gameplay.
+// Avoid stepping Rapier or advancing timers during the loading screen.
+export async function prepareSpawnPhysics(slice) {
+  if (!world) return;
+  syncWorldBoundaries(false);
+  syncSewerFloors(false);
+  const total = (2 * STREAM_RADIUS_CHUNKS + 1) ** 2;
+  for (let i = 0; i < total; i += MAX_NEW_CHUNKS_PER_STEP) {
+    updatePhysicsChunks([], MAX_NEW_CHUNKS_PER_STEP);
+    await slice();
+  }
+}
+
 function loadChunk(cx, cz) {
   const chunk = {
     cx,
@@ -867,8 +880,9 @@ export function createVehicleBody({
       handle._interp.y = handle.prev.y + (handle.curr.y - handle.prev.y) * a;
       handle._interp.z = handle.prev.z + (handle.curr.z - handle.prev.z) * a;
       let dy = handle.curr.yaw - handle.prev.yaw;
-      while (dy > Math.PI) dy -= Math.PI * 2;
-      while (dy < -Math.PI) dy += Math.PI * 2;
+      dy = Number.isFinite(dy) ? dy % (2 * Math.PI) : 0;
+      if (dy > Math.PI) dy -= Math.PI * 2;
+      if (dy < -Math.PI) dy += Math.PI * 2;
       handle._interp.yaw = handle.prev.yaw + dy * a;
       return handle._interp;
     },

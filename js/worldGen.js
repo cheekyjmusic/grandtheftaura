@@ -95,7 +95,7 @@ export function compose(L) {
   // -- roads: drop the plate-era jungle ramp/bridge; keep the rest
   const dropRoad = new Set(['rd/jungle_ramp', 'br/jungle']);
   // Cove Boulevard used to run out over the cove; the cove is open water now, so it ends at the beach.
-  const trimRoad = (r) => (r.id === 'rd/cove' ? { ...r, at: [72, 120], d: 92, dash: { ...r.dash, from: 80, to: 164 } } : r);
+  const trimRoad = (r) => (r.id === 'rd/cove' ? { ...r, at: [72, 93], d: 38, dash: { ...r.dash, from: 80, to: 108 } } : r);
   const ROADS = [...L.ROADS.filter((r) => !dropRoad.has(r.id)).map(trimRoad), ...gen.cities.ROADS, ...gen.biomes.ROADS];
 
   // -- placements: translate jungle & Japan anchors to their new homes

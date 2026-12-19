@@ -9,10 +9,27 @@
 // Consumer:   expandScatters({ filter:{ avoid:'keepouts' } }).
 // =============================================================================
 const keepouts = [];
+const buckets = new Map();
+const cell = 32;
+function visitBounds(x, z, r, visit) {
+  const right = Math.floor((x + r) / cell), bottom = Math.floor((z + r) / cell);
+  for (let i = Math.floor((x - r) / cell); i <= right; i++) {
+    for (let j = Math.floor((z - r) / cell); j <= bottom; j++) {
+      if (visit(i * 65536 + j)) return true;
+    }
+  }
+  return false;
+}
 
 export function addKeepout(x, z, r, tag = '') {
   if (!Number.isFinite(x) || !Number.isFinite(z) || !(r > 0)) return keepouts.length;
-  keepouts.push({ x, z, r, tag });
+  if (!Number.isFinite(r)) return keepouts.length;
+  const entry = { x, z, r, tag };
+  keepouts.push(entry);
+  visitBounds(x, z, r, key => {
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(entry);
+  });
   return keepouts.length;
 }
 
@@ -23,14 +40,18 @@ export function addKeepoutPath(pts, r, tag = '', step = 1) {
   return keepouts.length;
 }
 
-export function clearKeepouts() { keepouts.length = 0; }
+export function clearKeepouts() { keepouts.length = 0; buckets.clear(); }
 
 export function keepoutClear(x, z, r = 0) {
-  for (let i = 0; i < keepouts.length; i++) {
-    const k = keepouts[i], dx = x - k.x, dz = z - k.z, rr = k.r + r;
-    if (dx * dx + dz * dz < rr * rr) return false;
-  }
-  return true;
+  return !visitBounds(x, z, r, key => {
+    const nearby = buckets.get(key);
+    if (!nearby) return false;
+    for (const k of nearby) {
+      const dx = x - k.x, dz = z - k.z, rr = k.r + r;
+      if (dx * dx + dz * dz < rr * rr) return true;
+    }
+    return false;
+  });
 }
 
 export function allKeepouts() { return keepouts; }

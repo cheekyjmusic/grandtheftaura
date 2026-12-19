@@ -1286,6 +1286,12 @@ function buildHotbar() {
       <div data-name class="text-[8px] font-tactical uppercase text-center truncate text-slate-200 leading-none"></div>
     `;
     div.onclick = () => { gameState.activeLeftSlot = i; syncEquippedMeshes(); updateHUD(true); };
+    div.oncontextmenu = event => {
+      event.preventDefault();
+      if (gameState.screen !== 'playing' || gameState.inCar || meteorDrop.active || !gameState.leftHotbar[i]) return;
+      gameState.activeLeftSlot = i;
+      useLeftHandItem(i);
+    };
     hb.appendChild(div);
     hotbarEls.push({
       root: div,
@@ -1365,7 +1371,7 @@ export function updateHUD(force) {
 
   const rw = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
   setSvgIcon(getEl('hud-rhand-icon'), rw.svg);
-  const detail=player.guard>0?'GUARD':player.counter>0?'COUNTER':player.combo>0&&player.combo<.48?'RETURN':weaponReadout(rw.id);
+  const detail=player.combo>0&&player.combo<.48?'RETURN':weaponReadout(rw.id);
   setText(getEl('hud-rhand-name'),detail?rw.name+' · '+detail:rw.name);
 
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
@@ -1386,7 +1392,7 @@ export function updateHUD(force) {
     setWidth(barEl, `${Math.round((gameState.hotdogAmmo / MAX_HOTDOG_AMMO) * 100)}%`);
     setHTML(hintEl, gameState.hotdogAmmo === 0
       ? '<span class="text-rose-400 font-bold">EMPTY! REFILL AT HOTDOG CART/STORE</span>'
-      : '<span>[RMB] AIM</span><span class="text-amber-400">[LMB] FIRE</span>');
+      : '<span>[T] AIM</span><span class="text-amber-400">[LMB] FIRE</span>');
   } else {
     setDisp(ammoCard, 'none');
   }
@@ -2205,6 +2211,10 @@ export function renderInventoryModal() {
       updateHUD(true);
       renderInventoryModal();
     };
+    btn.oncontextmenu = event => {
+      event.preventDefault();
+      if (!gameState.inCar && !meteorDrop.active && slot) useLeftHandItem(i);
+    };
     grid.appendChild(btn);
   }
 
@@ -2518,7 +2528,7 @@ export function importSaveFromFile(file) {
 
       const st = data.state;
       player.mantle.active=false;
-      player.attackTimer=player.slideTimer=player.stepCD=player.guardCD=player.combo=player.counter=player.pulseCharge=0;
+      player.attackTimer=player.slideTimer=player.stepCD=player.combo=player.pulseCharge=0;
       hooks.resetWeapons?.();hooks.releaseControls?.();hooks.restoreJobs?.(st.jobs);
       gameState.hp = Math.min(gameState.maxHp, Math.max(10, Number(st.hp) || gameState.maxHp));
       gameState.stamina = Math.min(100, Math.max(0, Number.isFinite(Number(st.stamina)) ? Number(st.stamina) : 100));

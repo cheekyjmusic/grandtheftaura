@@ -6,7 +6,7 @@ import {
 } from './state.js';
 import { makeMat, scene, sunLight, worldRoot } from './engine.js';
 import {
-  buildOceanSeabed, createWaterSurface, getOceanBedY, registerFloatingProp, waterBodies
+  OCEAN_HIGHLIGHT, buildOceanSeabed, createWaterSurface, getOceanBedY, registerFloatingProp, waterBodies
 } from './water.js';
 import {
   addSolidBox, addRamp, groundMat, groundTexture, makeBox, registerBuilder,
@@ -251,9 +251,10 @@ function raycastFallbackY(mesh, x, z) {
 }
 
 export function groundYForProp(x, z) {
-  let best = null;
-  for (let i = 0; i < sculptableTerrainMeshes.length; i++) {
-    const mesh = sculptableTerrainMeshes[i];
+  // Regular world tiles already have an exact triangle sampler. Avoid
+  // building duplicate triangle indices and scanning every tile per prop.
+  let best = sampleWorldTile(x, z);
+  for (const mesh of customTerrain) {
     const tb = mesh.userData.terrainBounds;
     if (tb && (x < tb.minX || x > tb.maxX || z < tb.minZ || z > tb.maxZ)) continue;
 
@@ -393,6 +394,7 @@ export const sculptableTerrainMeshes = [];
 // Sample the actual PlaneGeometry triangle, including studio sculpting.
 // Reuse the last tile for nearby feet, wheels, water queries and grass.
 const worldTiles = new Map();
+const customTerrain = new Set();
 let lastWorldTile = null;
 function indexWorldTile(mesh) {
   const b = mesh.userData.terrainBounds;
@@ -450,6 +452,17 @@ function worldGround(x, z) {
   return sampleWorldTile(x, z) ?? terrainHRaw(x, z);
 }
 
+export function unregisterTerrainMesh(mesh) {
+  const i = sculptableTerrainMeshes.indexOf(mesh);
+  if (i !== -1) sculptableTerrainMeshes.splice(i, 1);
+  if (customTerrain.delete(mesh)) return;
+  if (lastWorldTile === mesh) lastWorldTile = null;
+  for (const bucket of worldTiles.values()) {
+    const index = bucket.indexOf(mesh);
+    if (index !== -1) bucket.splice(index, 1);
+  }
+}
+
 export function registerSculptableTerrain(mesh) {
   const positions = mesh.geometry.attributes.position;
   const baseY = new Float32Array(positions.count);
@@ -469,7 +482,7 @@ export function registerSculptableTerrain(mesh) {
   if (mesh.userData.terrainMode === 'world') {
     indexWorldTile(mesh);
     hooks.sampleTerrainCached = worldGround;
-  }
+  } else customTerrain.add(mesh);
   const sb = sculptBounds();
   const tb = mesh.userData.terrainBounds;
   if (sb && tb && sb.x0 <= tb.maxX && sb.x1 >= tb.minX && sb.z0 <= tb.maxZ && sb.z1 >= tb.minZ) {
@@ -521,6 +534,366 @@ export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = In
   }
 }
 
+// ============================================================================
+// Auto-PBR Relief Maps, Strata LUT, Macro Normals & Instanced Cliff Rock Kits
+// ============================================================================
+const blendUniformsList = [];
+const terrainClutterMeshes = [];
+// Sample original full-res textures directly in GLSL (zero CPU readbacks/stalls)
+let _strataLutTex = null;
+let _macroNormalTex = null;
+let _cliffSlabGeo = null;
+let _boulderGeo = null;
+let _reedTuftGeo = null;
+let _cliffRockMat = null;
+let _reedMat = null;
+
+function setLinearDataTexParams(tex, repeat = true) {
+  tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = repeat ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  tex.generateMipmaps = repeat;
+  tex.anisotropy = repeat ? 4 : 1;
+  tex.flipY = false;
+  if ('colorSpace' in tex && THREE.NoColorSpace !== undefined) {
+    tex.colorSpace = THREE.NoColorSpace;
+  }
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function hash2Proc(x, y, mask, seed) {
+  let n = Math.imul(x & mask, 374761393) + Math.imul(y & mask, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function smoothProc(u, v, period, seed) {
+  const x = u * period;
+  const y = v * period;
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const mask = period - 1;
+  const x0 = ix & mask, x1 = (ix + 1) & mask;
+  const y0 = iy & mask, y1 = (iy + 1) & mask;
+  const a = hash2Proc(x0, y0, mask, seed);
+  const b = hash2Proc(x1, y0, mask, seed);
+  const c = hash2Proc(x0, y1, mask, seed);
+  const d = hash2Proc(x1, y1, mask, seed);
+  return (a + (b - a) * sx) + (((c + (d - c) * sx) - (a + (b - a) * sx)) * sy);
+}
+
+function writeFastMacroNHO(outData, lum, w, h, slopeStrength = 2.6) {
+  for (let y = 0; y < h; y++) {
+    const ym = (y - 1 + h) % h;
+    const yp = (y + 1) % h;
+    for (let x = 0; x < w; x++) {
+      const xm = (x - 1 + w) % w;
+      const xp = (x + 1) % w;
+      const idx = y * w + x;
+      const gx = ((lum[ym * w + xp] + 2 * lum[y * w + xp] + lum[yp * w + xp]) -
+                  (lum[ym * w + xm] + 2 * lum[y * w + xm] + lum[yp * w + xm])) * 0.25 * slopeStrength;
+      const gy = ((lum[yp * w + xm] + 2 * lum[yp * w + x] + lum[yp * w + xp]) -
+                  (lum[ym * w + xm] + 2 * lum[ym * w + x] + lum[ym * w + xp])) * 0.25 * slopeStrength;
+      const lap = (lum[y * w + xm] + lum[y * w + xp] + lum[ym * w + x] + lum[yp * w + x]) * 0.25 - lum[idx];
+      const ao = Math.max(0.32, Math.min(1.0, 0.72 + (lum[idx] - 0.5) * 0.72 - lap * 2.2));
+      const p = idx * 4;
+      outData[p] = Math.max(0, Math.min(255, Math.round(128 + Math.max(-1, Math.min(1, gx)) * 127)));
+      outData[p + 1] = Math.max(0, Math.min(255, Math.round(128 + Math.max(-1, Math.min(1, gy)) * 127)));
+      outData[p + 2] = Math.max(0, Math.min(255, Math.round(lum[idx] * 255)));
+      outData[p + 3] = Math.max(0, Math.min(255, Math.round(ao * 255)));
+    }
+  }
+}
+
+function getStrataLutTexture() {
+  if (_strataLutTex) return _strataLutTex;
+  const w = 256;
+  const data = new Uint8Array(w * 4);
+  const lum = new Float32Array(w);
+  const palette = [
+    [0.72, 0.68, 0.61],
+    [0.98, 0.90, 0.77],
+    [0.64, 0.59, 0.53],
+    [1.10, 0.97, 0.80],
+    [0.84, 0.74, 0.62],
+    [0.54, 0.51, 0.48]
+  ];
+  const bands = [0, 14, 42, 54, 91, 118, 129, 166, 188, 210, 232, 256];
+  const bandCol = [0, 1, 2, 3, 4, 5, 1, 0, 3, 5, 4];
+  const rgb = new Float32Array(w * 3);
+  for (let b = 0; b < bandCol.length; b++) {
+    const c = palette[bandCol[b]];
+    for (let x = bands[b]; x < bands[b + 1]; x++) {
+      const micro = 0.93 + 0.14 * smoothProc(x / w, 0.25, 32, 83);
+      const seam = (x === bands[b] || x === bands[b] + 1) ? 0.76 : 1.0;
+      const r = c[0] * micro * seam;
+      const g = c[1] * micro * seam;
+      const bl = c[2] * micro * seam;
+      rgb[x * 3] = r; rgb[x * 3 + 1] = g; rgb[x * 3 + 2] = bl;
+      lum[x] = r * 0.299 + g * 0.587 + bl * 0.114;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    const xm = (x - 1 + w) % w;
+    const xp = (x + 1) % w;
+    const dY = Math.max(-1, Math.min(1, (lum[xp] - lum[xm]) * 4.5));
+    const p = x * 4;
+    data[p] = Math.max(0, Math.min(255, Math.round((rgb[x * 3] / 1.4) * 255)));
+    data[p + 1] = Math.max(0, Math.min(255, Math.round((rgb[x * 3 + 1] / 1.4) * 255)));
+    data[p + 2] = Math.max(0, Math.min(255, Math.round((rgb[x * 3 + 2] / 1.4) * 255)));
+    data[p + 3] = Math.max(0, Math.min(255, Math.round(128 + dY * 127)));
+  }
+  _strataLutTex = new THREE.DataTexture(data, w, 1, THREE.RGBAFormat);
+  _strataLutTex.wrapS = THREE.RepeatWrapping;
+  _strataLutTex.wrapT = THREE.ClampToEdgeWrapping;
+  _strataLutTex.magFilter = THREE.LinearFilter;
+  _strataLutTex.minFilter = THREE.LinearFilter;
+  _strataLutTex.generateMipmaps = false;
+  _strataLutTex.flipY = false;
+  if ('colorSpace' in _strataLutTex && THREE.NoColorSpace !== undefined) {
+    _strataLutTex.colorSpace = THREE.NoColorSpace;
+  }
+  _strataLutTex.needsUpdate = true;
+  return _strataLutTex;
+}
+
+function getMacroDetailTexture() {
+  if (_macroNormalTex) return _macroNormalTex;
+  const w = 128, h = 128;
+  const lum = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const v = y / h;
+    for (let x = 0; x < w; x++) {
+      const u = x / w;
+      const r1 = 1.0 - Math.abs(smoothProc(u, v, 4, 211) * 2.0 - 1.0);
+      const r2 = 1.0 - Math.abs(smoothProc(u, v, 8, 223) * 2.0 - 1.0);
+      const f3 = smoothProc(u, v, 16, 239);
+      lum[y * w + x] = r1 * r1 * 0.48 + r2 * r2 * 0.34 + f3 * 0.18;
+    }
+  }
+  const data = new Uint8Array(w * h * 4);
+  writeFastMacroNHO(data, lum, w, h, 3.2);
+  _macroNormalTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  setLinearDataTexParams(_macroNormalTex, true);
+  return _macroNormalTex;
+}
+
+function getSculptedRockGeo(variant = 'slab') {
+  if (variant === 'slab' && _cliffSlabGeo) return _cliffSlabGeo;
+  if (variant === 'boulder' && _boulderGeo) return _boulderGeo;
+  const isSlab = variant === 'slab';
+  const rng = rngFor(isSlab ? 'aura_cliff_slab_geo' : 'aura_boulder_geo');
+  const geo = new THREE.IcosahedronGeometry(1.0, 1);
+  const pos = geo.attributes.position;
+  const planes = [];
+  const planeCount = isSlab ? 6 : 5;
+  for (let p = 0; p < planeCount; p++) {
+    const v = new THREE.Vector3(rng() * 2 - 1, (rng() * 2 - 1) * (isSlab ? 0.7 : 1.0), rng() * 2 - 1).normalize();
+    planes.push({ n: v, d: 0.62 + rng() * 0.28 });
+  }
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const len = Math.hypot(x, y, z) || 1;
+    x /= len; y /= len; z /= len;
+    if (isSlab) {
+      x *= 1.32;
+      y *= 0.56;
+      z *= 0.94;
+      y += Math.round(y * 3.0) * 0.04;
+    } else {
+      x *= 1.08;
+      y *= 0.72;
+      z *= 0.96;
+    }
+    const nWarp = Math.sin(x * 3.2 + z * 2.1) * 0.07 + Math.cos(z * 4.1 - y * 3.7) * 0.05;
+    x += x * nWarp; z += z * nWarp;
+    for (let p = 0; p < planes.length; p++) {
+      const pl = planes[p];
+      const dot = x * pl.n.x + y * pl.n.y + z * pl.n.z;
+      if (dot > pl.d) {
+        const push = (dot - pl.d) * 0.90;
+        x -= pl.n.x * push;
+        y -= pl.n.y * push;
+        z -= pl.n.z * push;
+      }
+    }
+    if (y < -0.45) y = -0.45 + (y + 0.45) * 0.25;
+    pos.setXYZ(i, x, y, z);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  if (isSlab) _cliffSlabGeo = geo;
+  else _boulderGeo = geo;
+  return geo;
+}
+
+function getReedTuftGeo() {
+  if (_reedTuftGeo) return _reedTuftGeo;
+  const positions = [];
+  const colors = [];
+  const rng = rngFor('aura_reed_tuft_geo');
+  const blades = 5;
+  for (let b = 0; b < blades; b++) {
+    const ang = (b / blades) * Math.PI * 2 + (rng() - 0.5) * 0.4;
+    const dx = Math.cos(ang), dz = Math.sin(ang);
+    const tx = -dz, tz = dx;
+    const h = 0.85 + rng() * 0.55;
+    const lean = 0.14 + rng() * 0.26;
+    const r0 = 0.05 + rng() * 0.08;
+    const w0 = 0.042;
+    const segs = 2;
+    for (let s = 0; s < segs; s++) {
+      const t0 = s / segs, t1 = (s + 1) / segs;
+      const bw0 = w0 * (1 - t0 * 0.78), bw1 = w0 * (1 - t1 * 0.92);
+      const x0 = dx * (r0 + lean * t0 * t0), y0 = h * t0, z0 = dz * (r0 + lean * t0 * t0);
+      const x1 = dx * (r0 + lean * t1 * t1), y1 = h * t1, z1 = dz * (r0 + lean * t1 * t1);
+      const c0 = 0.42 + t0 * 0.58;
+      const c1 = 0.42 + t1 * 0.58;
+      const v0 = [x0 - tx * bw0, y0, z0 - tz * bw0];
+      const v1 = [x0 + tx * bw0, y0, z0 + tz * bw0];
+      const v2 = [x1 + tx * bw1, y1, z1 + tz * bw1];
+      const v3 = [x1 - tx * bw1, y1, z1 - tz * bw1];
+      positions.push(...v0, ...v1, ...v2, ...v0, ...v2, ...v3);
+      colors.push(
+        0.22 * c0, 0.36 * c0, 0.09 * c0,
+        0.22 * c0, 0.36 * c0, 0.09 * c0,
+        0.38 * c1, 0.48 * c1, 0.15 * c1,
+        0.22 * c0, 0.36 * c0, 0.09 * c0,
+        0.38 * c1, 0.48 * c1, 0.15 * c1,
+        0.38 * c1, 0.48 * c1, 0.15 * c1
+      );
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  _reedTuftGeo = geo;
+  return geo;
+}
+
+function getCliffRockMaterial() {
+  if (_cliffRockMat) return _cliffRockMat;
+  const rockTex = groundTexture('rock');
+  _cliffRockMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: rockTex || null,
+    bumpMap: rockTex || null,
+    bumpScale: 0.16,
+    roughness: 0.96,
+    metalness: 0.0,
+    envMapIntensity: 0.14
+  });
+  _cliffRockMat.userData.shared = true;
+  _cliffRockMat.userData.noBump = true;
+  return _cliffRockMat;
+}
+
+function getReedMaterial() {
+  if (_reedMat) return _reedMat;
+  _reedMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.96,
+    metalness: 0.0,
+    envMapIntensity: 0.14,
+    side: THREE.DoubleSide
+  });
+  _reedMat.userData.shared = true;
+  return _reedMat;
+}
+
+function buildCliffRockKit(mesh, row, parent, suffix = '') {
+  const geo = mesh.geometry;
+  const gridInfo = geo.userData && geo.userData.gridInfo;
+  if (!gridInfo) return null;
+  const { sx, sz, dx, dz } = gridInfo;
+  const stride = sx + 1;
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const colAttr = geo.attributes.color;
+  const rng = rngFor((row.id || row.mode || 'cliff') + suffix + '_rockkit');
+  const maxSlabs = Math.min(48, row.maxRockSlabs || 28);
+  const stepX = Math.max(3, Math.round(10 / Math.max(0.5, dx)));
+  const stepZ = Math.max(3, Math.round(10 / Math.max(0.5, dz)));
+  const usedCells = new Set();
+  const cellSize = 20;
+  const mats = [];
+  const tints = [];
+  const dummy = new THREE.Object3D();
+  const tmpCol = new THREE.Color();
+
+  for (let gz = stepZ; gz < sz - stepZ && mats.length < maxSlabs; gz += stepZ) {
+    for (let gx = stepX; gx < sx - stepX && mats.length < maxSlabs; gx += stepX) {
+      const i = gz * stride + gx;
+      const ny = norm ? norm.getY(i) : 1;
+      const steep = 1 - ny;
+      if (steep < 0.20 || steep > 0.68) continue;
+      const wx = mesh.position.x + pos.getX(i);
+      const wy = mesh.position.y + pos.getY(i);
+      const wz = mesh.position.z + pos.getZ(i);
+      if (wy < 1.8) continue;
+      const cellKey = ((Math.floor(wx / cellSize) + 4096) * 8192) + (Math.floor(wz / cellSize) + 4096);
+      if (usedCells.has(cellKey)) continue;
+      if (wz >= -999 && wz <= -583 && Math.abs(wx - roadC(wz)) < 12) continue;
+      if (wz >= I88.southEnd && wz <= I88.northEnd && Math.abs(wx - I88.x) < 16) continue;
+      if (Math.abs(wx - riverX(wz)) < 11) continue;
+      if (rng() > 0.36) continue;
+      usedCells.add(cellKey);
+
+      const scaleBase = 1.6 + rng() * 3.4;
+      const sxS = scaleBase * (0.85 + rng() * 0.55);
+      const syS = scaleBase * (0.65 + rng() * 0.65);
+      const szS = scaleBase * (0.85 + rng() * 0.55);
+      dummy.position.set(wx, wy - syS * 0.34, wz);
+      const nx = norm ? norm.getX(i) : 0;
+      const nz = norm ? norm.getZ(i) : 0;
+      dummy.rotation.set(
+        (rng() - 0.5) * 0.35 + nz * 0.25,
+        Math.atan2(nx, nz) + (rng() - 0.5) * 1.4,
+        (rng() - 0.5) * 0.35 - nx * 0.25
+      );
+      dummy.scale.set(sxS, syS, szS);
+      dummy.updateMatrix();
+      mats.push(dummy.matrix.clone());
+
+      if (colAttr) {
+        tmpCol.setRGB(colAttr.getX(i), colAttr.getY(i), colAttr.getZ(i));
+        tmpCol.lerp(SCREE, 0.58);
+      } else {
+        tmpCol.copy(SCREE);
+      }
+      tmpCol.multiplyScalar(0.84 + rng() * 0.30);
+      tints.push(tmpCol.clone());
+    }
+  }
+
+  if (!mats.length) return null;
+  const inst = new THREE.InstancedMesh(getSculptedRockGeo('slab'), getCliffRockMaterial(), mats.length);
+  for (let i = 0; i < mats.length; i++) {
+    inst.setMatrixAt(i, mats[i]);
+    inst.setColorAt(i, tints[i]);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  if (typeof inst.computeBoundingSphere === 'function') inst.computeBoundingSphere();
+  inst.castShadow = !!row.castRockShadows;
+  inst.receiveShadow = true;
+  inst.userData.terrainClutter = true;
+  inst.userData.studioSelectable = false;
+  inst.userData.studioName = 'Cliff rock kit' + suffix;
+  parent.add(inst);
+  terrainClutterMeshes.push(inst);
+  return inst;
+}
+
 const blendCache = new Map();
 
 export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) {
@@ -528,15 +901,23 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
   if (blendCache.has(key)) return blendCache.get(key);
 
   const mat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, vertexColors: true, roughness, metalness
+    color: 0xffffff, vertexColors: true, roughness, metalness, envMapIntensity: 0.16
   });
 
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uGrass = { value: groundTexture('grass') };
-    shader.uniforms.uDirt = { value: groundTexture('dirt') };
-    shader.uniforms.uRock = { value: groundTexture('rock') };
-    shader.uniforms.uSand = { value: groundTexture('sand') };
-    shader.uniforms.uConcrete = { value: groundTexture('concrete') };
+    const gTex = groundTexture('grass');
+    const dTex = groundTexture('dirt');
+    const rTex = groundTexture('rock');
+    const sTex = groundTexture('sand');
+    const cTex = groundTexture('concrete');
+    shader.uniforms.uGrass = { value: gTex };
+    shader.uniforms.uDirt = { value: dTex };
+    shader.uniforms.uRock = { value: rTex };
+    shader.uniforms.uSand = { value: sTex };
+    shader.uniforms.uConcrete = { value: cTex };
+    // Using native full-resolution ground textures directly (faster load & sharper detail)
+    shader.uniforms.uStrataLUT = { value: getStrataLutTexture() };
+    shader.uniforms.uMacroDetail = { value: getMacroDetailTexture() };
     shader.uniforms.uGrassScale = { value: new THREE.Vector2(0.12, 0.12) };
     shader.uniforms.uDirtScale = { value: new THREE.Vector2(0.10, 0.10) };
     shader.uniforms.uRockScale = { value: new THREE.Vector2(0.055, 0.055) };
@@ -547,6 +928,11 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
     shader.uniforms.uPuddleLevel = weatherUniforms.uPuddleLevel;
     shader.uniforms.uRainIntensity = weatherUniforms.uRainIntensity;
     shader.uniforms.uWeatherTime = weatherUniforms.uTime;
+    shader.uniforms.uSunDir = { value: new THREE.Vector3(0.44, 0.66, -0.61) };
+    shader.uniforms.uSunColor = { value: new THREE.Color(1.0, 0.97, 0.90) };
+    shader.uniforms.uSkyColor = { value: new THREE.Color(0x64a0de) };
+    shader.uniforms.uHorizonColor = { value: new THREE.Color(0xb8d9ee) };
+    if (!blendUniformsList.includes(shader.uniforms)) blendUniformsList.push(shader.uniforms);
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -572,6 +958,9 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         uniform sampler2D uRock;
         uniform sampler2D uSand;
         uniform sampler2D uConcrete;
+        // Native samplers drive both albedo and crisp tangent-projected relief
+        uniform sampler2D uStrataLUT;
+        uniform sampler2D uMacroDetail;
         uniform vec2 uGrassScale;
         uniform vec2 uDirtScale;
         uniform vec2 uRockScale;
@@ -588,9 +977,12 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         uniform float uPuddleLevel;
         uniform float uRainIntensity;
         uniform float uWeatherTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyColor;
+        uniform vec3 uHorizonColor;
 
         const vec3 LUMA_W = vec3(0.299, 0.587, 0.114);
-        const vec2 SUN_XZ = vec2(0.585, -0.811); // matches normalize(0.44, -0.61)
 
         float hash21(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
@@ -613,37 +1005,56 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           return vnoise(p) * 0.65 + vnoise(p * 2.13 + vec2(11.7, 5.3)) * 0.35;
         }
 
-        vec3 sampleAntiTile(sampler2D tex, vec2 uv) {
+        vec3 sampleAntiTile(sampler2D tex, vec2 uv, float antiAmt) {
           vec3 colA = texture2D(tex, uv).rgb;
+          if (antiAmt <= 0.04) return colA;
           mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
           vec3 colB = texture2D(tex, rot * uv * 0.29 + vec2(0.37, 0.71)).rgb;
-          float m = smoothstep(0.28, 0.72, fbm2(uv * 0.14));
-          return mix(colA, colB, m * 0.55);
+          float m = smoothstep(0.28, 0.72, fbm2(uv * 0.14)) * 0.48 * antiAmt;
+          return mix(colA, colB, m);
         }
 
-        vec3 sampleTriplanarRock(sampler2D tex, vec3 worldPos, vec3 worldNorm, vec2 scale) {
+        vec3 sampleTriplanarRock(sampler2D tex, vec3 worldPos, vec3 worldNorm, vec2 scale, float antiAmt) {
           vec3 an = pow(max(abs(worldNorm), vec3(0.001)), vec3(4.0));
           an /= (an.x + an.y + an.z);
-          vec3 cx = sampleAntiTile(tex, worldPos.zy * scale);
-          vec3 cy = sampleAntiTile(tex, worldPos.xz * scale);
-          vec3 cz = sampleAntiTile(tex, worldPos.xy * scale);
-          return cx * an.x + cy * an.y + cz * an.z;
+          vec3 col = vec3(0.0);
+          float wSum = 0.0;
+          if (an.x > 0.06) { col += sampleAntiTile(tex, worldPos.zy * scale, antiAmt) * an.x; wSum += an.x; }
+          if (an.y > 0.06) { col += sampleAntiTile(tex, worldPos.xz * scale, antiAmt) * an.y; wSum += an.y; }
+          if (an.z > 0.06) { col += sampleAntiTile(tex, worldPos.xy * scale, antiAmt) * an.z; wSum += an.z; }
+          return col / max(wSum, 0.0001);
         }
 
-        // Fast luminance height sample using true triplanar rock axes on cliffs
+        // Direct full-res micro-height with fine rock fracture grain & dominant triplanar axis
         float evalMicroHeightFast(vec3 wp, vec3 wn, vec4 wSplat, float wConc) {
           float h = 0.0;
-          if (wSplat.x > 0.02) h += dot(texture2D(uGrass, wp.xz * uGrassScale).rgb, LUMA_W) * wSplat.x * 0.65;
-          if (wSplat.y > 0.02) h += dot(texture2D(uDirt, wp.xz * uDirtScale).rgb, LUMA_W) * wSplat.y * 0.85;
+          if (wSplat.x > 0.02) {
+            float gTex = dot(texture2D(uGrass, wp.xz * uGrassScale).rgb, LUMA_W);
+            float gFine = vnoise(wp.xz * 2.15);
+            h += (gTex * 0.74 + gFine * 0.26) * wSplat.x * 0.78;
+          }
+          if (wSplat.y > 0.02) {
+            float dTex = dot(texture2D(uDirt, wp.xz * uDirtScale).rgb, LUMA_W);
+            float dGrit = vnoise(wp.xz * 2.85);
+            h += (dTex * 0.72 + dGrit * 0.28) * wSplat.y * 0.96;
+          }
           if (wSplat.z > 0.02) {
             vec3 an = abs(wn);
             vec2 rUv = (an.y >= an.x && an.y >= an.z) ? wp.xz
                      : (an.x >= an.z ? wp.zy : wp.xy);
-            h += dot(texture2D(uRock, rUv * uRockScale).rgb, LUMA_W) * wSplat.z * 1.25;
+            float rBase = dot(texture2D(uRock, rUv * uRockScale).rgb, LUMA_W);
+            float rFine = dot(texture2D(uRock, rUv * uRockScale * 2.65 + vec2(0.17, 0.43)).rgb, LUMA_W);
+            h += (rBase * 0.65 + rFine * 0.35) * wSplat.z * 1.38;
           }
-          if (wSplat.w > 0.02) h += dot(texture2D(uSand, wp.xz * uSandScale).rgb, LUMA_W) * wSplat.w * 0.65;
-          if (wConc > 0.02)    h += dot(texture2D(uConcrete, wp.xz * uConcreteScale).rgb, LUMA_W) * wConc * 0.35;
-          return clamp(h, 0.0, 1.25);
+          if (wSplat.w > 0.02) {
+            float sTex = dot(texture2D(uSand, wp.xz * uSandScale).rgb, LUMA_W);
+            h += sTex * wSplat.w * 0.72;
+          }
+          if (wConc > 0.02) {
+            float cTex = dot(texture2D(uConcrete, wp.xz * uConcreteScale).rgb, LUMA_W);
+            h += cTex * wConc * 0.42;
+          }
+          return clamp(h, 0.0, 1.45);
         }
 
         vec2 wetTerrainRipples(vec2 xz, float t) {
@@ -670,46 +1081,55 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         vec3 wNormBase = normalize(vGroundNormW);
         float steepSlope = 1.0 - clamp(wNormBase.y, 0.0, 1.0);
         float camDist = length(vGroundToCam);
-        float microFade = smoothstep(65.0, 10.0, camDist);
-        float macroFade = smoothstep(950.0, 90.0, camDist);
+        vec3 V_w = vGroundToCam / max(camDist, 0.001);
+        float microFade = smoothstep(85.0, 12.0, camDist);
+        float parallaxFade = smoothstep(38.0, 6.0, camDist);
+        float antiTileAmt = smoothstep(180.0, 24.0, camDist);
+        float macroFade = smoothstep(950.0, 80.0, camDist);
+        float macroDetailFade = smoothstep(18.0, 90.0, camDist) * smoothstep(980.0, 260.0, camDist);
 
-        // Multi-scale world noise (eliminates distant tiling & drives rock break-up)
+        // Multi-scale world noise (breaks up vertex transitions & distant tiling)
         float macroN = fbm2(vGroundPosW.xz * 0.011);
         float detailN = vnoise(vGroundPosW.xz * 0.065);
+        float fineN = vnoise(vGroundPosW.xz * 0.24);
+        float edgeWarp = (detailN - 0.5) * 0.14 + (macroN - 0.5) * 0.08;
 
         float totalW = vSplat.x + vSplat.y + vSplat.z + vSplat.w + vConcrete + 0.0001;
-        vec4 wNormSplat = vSplat / totalW;
-        float wConc = vConcrete / totalW;
+        vec4 wNormSplat = max(vSplat / totalW, vec4(0.0));
+        float wConc = max(vConcrete / totalW, 0.0);
+
+        // Organic break-up along vertex-based biome & road edges
+        wNormSplat.y = max(wNormSplat.y, wNormSplat.x * smoothstep(0.56, 0.86, detailN) * 0.22);
+        if (wConc > 0.02) wConc = clamp(wConc + (detailN - 0.5) * 0.16, 0.0, 1.0);
 
         // Per-pixel angle-of-repose rock exposure (~33-52 deg), warped by noise
         float dryHeightMask = smoothstep(0.6, 3.0, vGroundPosW.y);
-        float cliffMask = smoothstep(0.14, 0.34, steepSlope + (macroN - 0.5) * 0.11)
+        float cliffMask = smoothstep(0.14, 0.34, steepSlope + edgeWarp * 0.72)
                           * (1.0 - wConc) * dryHeightMask;
         wNormSplat.z = max(wNormSplat.z, cliffMask * 1.45);
-        // Add dusty dirt scree collar around steep cliff transitions
-        float screeCollar = smoothstep(0.08, 0.18, steepSlope + (detailN - 0.5) * 0.06)
+        // Dusty dirt scree collar around cliff transitions
+        float screeCollar = smoothstep(0.08, 0.18, steepSlope + (detailN - 0.5) * 0.07)
                           * (1.0 - cliffMask) * dryHeightMask;
-        wNormSplat.y = max(wNormSplat.y, screeCollar * 0.72);
+        wNormSplat.y = max(wNormSplat.y, screeCollar * 0.75);
         float reSum = wNormSplat.x + wNormSplat.y + wNormSplat.z + wNormSplat.w + wConc + 0.0001;
         wNormSplat /= reSum;
         wConc /= reSum;
 
-        // View-angle parallax offset (gentle/flat surfaces close up)
+        // Lightweight 3-step view-angle parallax close up (flat/gentle surfaces)
         vec2 parallaxXZ = vec2(0.0);
-        if (microFade > 0.01) {
-          vec3 V_w = vGroundToCam / max(camDist, 0.001);
-          vec2 viewSlopeXZ = V_w.xz / max(abs(V_w.y), 0.28);
-          float maxParallax = uMicroDepth * microFade * (1.0 - steepSlope * 0.65);
-          vec2 stepUV = viewSlopeXZ * (maxParallax / 4.0);
+        if (parallaxFade > 0.02 && steepSlope < 0.45) {
+          vec2 viewSlopeXZ = V_w.xz / max(abs(V_w.y), 0.32);
+          float maxP = min(uMicroDepth, 0.055) * parallaxFade * (1.0 - steepSlope * 0.8);
+          vec2 stepUV = viewSlopeXZ * (maxP / 3.0);
           vec2 curUV = vGroundPosW.xz;
           float layerH = 1.0;
           float prevH = evalMicroHeightFast(vec3(curUV.x, vGroundPosW.y, curUV.y), wNormBase, wNormSplat, wConc);
-          for (int stepIdx = 0; stepIdx < 4; stepIdx++) {
-            layerH -= 0.25;
+          for (int stepIdx = 0; stepIdx < 3; stepIdx++) {
+            layerH -= 0.333;
             curUV -= stepUV;
             float curH = evalMicroHeightFast(vec3(curUV.x, vGroundPosW.y, curUV.y), wNormBase, wNormSplat, wConc);
             if (curH >= layerH) {
-              float denom = max((curH - prevH) + 0.25, 0.001);
+              float denom = max((curH - prevH) + 0.333, 0.001);
               curUV += stepUV * clamp((curH - layerH) / denom, 0.0, 1.0);
               break;
             }
@@ -721,47 +1141,73 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         vec3 shiftedPos = vec3(vGroundPosW.x + parallaxXZ.x, vGroundPosW.y, vGroundPosW.z + parallaxXZ.y);
         vec2 groundUV = shiftedPos.xz;
 
-        vec3 grassCol = sampleAntiTile(uGrass, groundUV * uGrassScale);
-        vec3 dirtCol  = sampleAntiTile(uDirt,  groundUV * uDirtScale);
-        vec3 rockCol  = sampleTriplanarRock(uRock, shiftedPos, wNormBase, uRockScale);
-        vec3 sandCol  = sampleAntiTile(uSand,  groundUV * uSandScale);
-        vec3 concCol  = sampleAntiTile(uConcrete, groundUV * uConcreteScale);
+        // Weight-gated native full-res texture fetches
+        vec3 grassCol = vec3(0.0), dirtCol = vec3(0.0), rockCol = vec3(0.0), sandCol = vec3(0.0), concCol = vec3(0.0);
+        if (wNormSplat.x > 0.015) {
+          grassCol = sampleAntiTile(uGrass, groundUV * uGrassScale, antiTileAmt);
+          // Crisp underfoot blade & clump micro-contrast
+          grassCol *= mix(0.86, 1.12, vnoise(groundUV * 2.15) * microFade + 0.5 * (1.0 - microFade));
+        }
+        if (wNormSplat.y > 0.015) {
+          dirtCol = sampleAntiTile(uDirt, groundUV * uDirtScale, antiTileAmt);
+          // Fine pebble/soil grit break-up
+          dirtCol *= mix(0.84, 1.14, vnoise(groundUV * 2.85) * microFade + 0.5 * (1.0 - microFade));
+        }
+        if (wNormSplat.z > 0.015) {
+          rockCol = sampleTriplanarRock(uRock, shiftedPos, wNormBase, uRockScale, antiTileAmt);
+          // Multi-octave rock fracture grain (crisp close up + broad blocks afar)
+          vec3 rBroad = sampleTriplanarRock(uRock, shiftedPos, wNormBase, uRockScale * 0.34, 0.0);
+          rockCol = mix(rockCol, rockCol * (0.68 + 0.64 * dot(rBroad, LUMA_W)), 0.42);
+          if (microFade > 0.02) {
+            vec3 rFine = sampleTriplanarRock(uRock, shiftedPos + vec3(3.1, 1.7, -2.3), wNormBase, uRockScale * 2.65, 0.0);
+            rockCol *= mix(1.0, mix(0.76, 1.20, dot(rFine, LUMA_W)), microFade * 0.62);
+          }
+        }
+        if (wNormSplat.w > 0.015) {
+          sandCol = sampleAntiTile(uSand, groundUV * uSandScale, antiTileAmt);
+          sandCol *= mix(0.90, 1.10, fineN);
+        }
+        if (wConc > 0.015) {
+          concCol = sampleAntiTile(uConcrete, groundUV * uConcreteScale, antiTileAmt) * mix(0.86, 1.08, detailN);
+        }
 
-        // Sun-facing dry golden grass vs shaded olive scrub (GTA 5 SoCal chaparral)
+        // Clumpy golden dry chaparral mixed with olive scrub (live sun direction)
+        vec2 sunXZ = normalize(uSunDir.xz + vec2(1e-5));
         vec2 xzDir = length(wNormBase.xz) > 1e-4 ? normalize(wNormBase.xz) : vec2(0.0, 1.0);
-        float sunFacing = clamp(dot(xzDir, SUN_XZ) * 0.5 + 0.5, 0.0, 1.0) * smoothstep(0.02, 0.16, steepSlope);
-        vec3 dryGrassTint = mix(vec3(0.76, 0.80, 0.68), vec3(1.16, 1.02, 0.72), sunFacing * 0.75 + macroN * 0.35);
+        float sunDotXZ = dot(xzDir, sunXZ);
+        float sunFacing = clamp(sunDotXZ * 0.5 + 0.5, 0.0, 1.0) * smoothstep(0.02, 0.16, steepSlope);
+        float dryPatch = smoothstep(0.32, 0.78, macroN * 0.65 + detailN * 0.35 + sunFacing * 0.35);
+        vec3 dryGrassTint = mix(vec3(0.74, 0.80, 0.66), vec3(1.12, 0.99, 0.70), dryPatch * 0.78);
         grassCol *= dryGrassTint;
 
-        // Horizontal warped sedimentary strata + vertical rain streaks on rock faces
-        float strataCoord = vGroundPosW.y * 0.30 + macroN * 4.8 + detailN * 0.7;
-        float sBand = sin(strataCoord * 3.14159) * 0.5 + 0.5;
-        float sFine = sin(strataCoord * 11.3 + macroN * 5.0) * 0.5 + 0.5;
-        float strataVal = mix(sBand, sFine, 0.35);
-        vec3 strataTint = mix(vec3(0.72, 0.69, 0.64), vec3(1.14, 1.00, 0.82), strataVal);
+        // Sedimentary rock strata (1D LUT + triplanar warp) + shaded moss/lichen + sunlit crests
+        float strataNoise = macroN * 0.55 + fbm2(vGroundPosW.xy * 0.020) * 0.30 + detailN * 0.15;
+        float strataU = fract(vGroundPosW.y * 0.095 + strataNoise * 0.42);
+        vec4 strataSample = texture2D(uStrataLUT, vec2(strataU, 0.5));
+        vec3 strataTint = strataSample.rgb * 1.40;
         float streak = fbm2(vec2((vGroundPosW.x + vGroundPosW.z) * 0.075, vGroundPosW.y * 0.022));
-        strataTint *= mix(0.78, 1.06, smoothstep(0.28, 0.76, streak));
-        rockCol *= mix(vec3(1.0), strataTint, clamp(cliffMask + wNormSplat.z * 0.5, 0.0, 1.0) * 0.90);
+        strataTint *= mix(0.76, 1.08, smoothstep(0.28, 0.76, streak));
+        float rockMask = clamp(cliffMask + wNormSplat.z * 0.55, 0.0, 1.0);
+        rockCol *= mix(vec3(1.0), strataTint, rockMask * 0.92);
+        float shadeFace = smoothstep(-0.05, 0.45, -sunDotXZ) * smoothstep(0.30, 0.78, macroN);
+        vec3 mossCol = vec3(0.34, 0.42, 0.25);
+        rockCol = mix(rockCol, mossCol * (0.7 + 0.5 * dot(rockCol, LUMA_W)), shadeFace * rockMask * 0.24 * (1.0 - smoothstep(0.42, 0.70, steepSlope)));
+        rockCol *= mix(vec3(1.0), vec3(1.08, 1.02, 0.92), sunFacing * rockMask * 0.38);
+        float dStrataY = (strataSample.a * 2.0 - 1.0) * 0.72;
 
-        // Analytical vertical strata slope for distant cliff lighting
-        float dStrataY = (
-          cos(strataCoord * 3.14159) * 3.14159 * 0.65 +
-          cos(strataCoord * 11.3 + macroN * 5.0) * 11.3 * 0.35
-        ) * 0.15;
+        // Crisp height-based blending using true full-res luminance + crevice contact AO
+        float hG = dot(grassCol, LUMA_W) * 0.92;
+        float hD = dot(dirtCol,  LUMA_W) * 0.88;
+        float hR = dot(rockCol,  LUMA_W) * 1.22;
+        float hS = dot(sandCol,  LUMA_W) * 0.82;
+        float hC = dot(concCol,  LUMA_W) * 0.72;
 
-        // Height-based blending (sharp crisp transitions instead of blurry linear mixes)
-        float hG = dot(grassCol, LUMA_W) * 0.90;
-        float hD = dot(dirtCol,  LUMA_W) * 0.85;
-        float hR = dot(rockCol,  LUMA_W) * 1.15;
-        float hS = dot(sandCol,  LUMA_W) * 0.80;
-        float hC = dot(concCol,  LUMA_W) * 0.70;
-
-        float blendDepth = 0.36;
-        float mG = wNormSplat.x > 0.001 ? (wNormSplat.x + hG * 0.65) : -10.0;
-        float mD = wNormSplat.y > 0.001 ? (wNormSplat.y + hD * 0.65) : -10.0;
-        float mR = wNormSplat.z > 0.001 ? (wNormSplat.z + hR * 0.75) : -10.0;
-        float mS = wNormSplat.w > 0.001 ? (wNormSplat.w + hS * 0.60) : -10.0;
-        float mC = wConc        > 0.001 ? (wConc        + hC * 0.55) : -10.0;
+        float blendDepth = 0.28;
+        float mG = wNormSplat.x > 0.015 ? (wNormSplat.x + hG * 0.72) : -10.0;
+        float mD = wNormSplat.y > 0.015 ? (wNormSplat.y + hD * 0.78) : -10.0;
+        float mR = wNormSplat.z > 0.015 ? (wNormSplat.z + hR * 0.90) : -10.0;
+        float mS = wNormSplat.w > 0.015 ? (wNormSplat.w + hS * 0.68) : -10.0;
+        float mC = wConc        > 0.015 ? (wConc        + hC * 0.58) : -10.0;
         float maxM = max(max(max(mG, mD), max(mR, mS)), mC);
         float bG = max(mG - (maxM - blendDepth), 0.0);
         float bD = max(mD - (maxM - blendDepth), 0.0);
@@ -772,22 +1218,37 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         bG /= bSum; bD /= bSum; bR /= bSum; bS /= bSum; bC /= bSum;
 
         vec3 blendedGround = grassCol * bG + dirtCol * bD + rockCol * bR + sandCol * bS + concCol * bC;
-        // Macro broad-patch tonal breakup across hillsides
-        blendedGround *= mix(0.84, 1.12, macroN);
+        // Multi-scale broad patch tonal break-up across hillsides
+        blendedGround *= mix(0.84, 1.13, macroN) * mix(0.93, 1.07, detailN);
+
+        // Darken contact seam slightly where rock cuts into grass/dirt/sand
+        float secondM = max(max(mG, mD), max(mS, mC));
+        float rockContactAO = 1.0 - smoothstep(0.0, 0.20, abs(mR - secondM)) * 0.14 * rockMask * step(0.05, bG + bD + bS);
+        blendedGround *= rockContactAO;
 
         float hCenter = hG * bG + hD * bD + hR * bR + hS * bS + hC * bC;
 
-        // Material-aware rain soaking: porous soils darken far more than waxy grass.
+        // Dual-scale macro rock/ridge normal & broad crevice AO beyond 18 m
+        vec3 macroGradW = vec3(0.0);
+        if (macroDetailFade > 0.01) {
+          vec4 md = texture2D(uMacroDetail, vGroundPosW.xz * 0.024);
+          vec2 mg = (md.rg * 2.0 - 1.0) * (1.25 * macroDetailFade);
+          macroGradW = vec3(mg.x, 0.0, mg.y);
+          macroGradW -= wNormBase * dot(macroGradW, wNormBase);
+          blendedGround *= mix(1.0, mix(0.76, 1.10, md.a), macroDetailFade * 0.65);
+        }
+
+        // Material-aware rain soaking (moderate darkening)
         float rainSoak = uWetness * (1.0 - steepSlope * 0.35);
-        float wetDarken = bG * 0.84 + bD * 0.44 + bR * 0.50 + bS * 0.42 + bC * 0.48;
+        float wetDarken = bG * 0.86 + bD * 0.56 + bR * 0.60 + bS * 0.54 + bC * 0.58;
         blendedGround *= mix(1.0, wetDarken, rainSoak);
 
-        // Standing puddles pool on flat, low, non-grass surfaces.
-        float rainPuddle = smoothstep(0.90, 0.98, wNormBase.y) * smoothstep(0.62, 0.25, hCenter)
+        // Standing puddles pool strictly on flat, low, non-grass surfaces during rain/puddle state
+        float rainPuddle = smoothstep(0.92, 0.98, wNormBase.y) * smoothstep(0.58, 0.24, hCenter)
                          * uPuddleLevel * clamp(bC + bR * 0.8 + bD * 0.6 + bS * 0.35, 0.0, 1.0);
         blendedGround *= mix(1.0, 0.80, rainPuddle);
 
-        // 3D tangent-projected micro-gradient (works on flat ground AND vertical cliffs)
+        // Strong crisp 3D tangent-projected micro-gradient (restores full pebble/grass/rock relief)
         vec3 microGradW = vec3(0.0);
         if (microFade > 0.01) {
           float eps = 0.045;
@@ -795,54 +1256,93 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           float hx = evalMicroHeightFast(shiftedPos + vec3(eps, 0.0, 0.0), wNormBase, wNormSplat, wConc);
           float hy = evalMicroHeightFast(shiftedPos + vec3(0.0, eps, 0.0), wNormBase, wNormSplat, wConc);
           float hz = evalMicroHeightFast(shiftedPos + vec3(0.0, 0.0, eps), wNormBase, wNormSplat, wConc);
-          float bumpGain = uMicroDepth * 14.0 * microFade;
+          float bumpGain = uMicroDepth * 16.5 * microFade;
           vec3 rawG = vec3((hx - hc) / eps, (hy - hc) / eps, (hz - hc) / eps) * bumpGain;
           microGradW = rawG - wNormBase * dot(rawG, wNormBase);
         }
 
-        // Micro-cavity AO + distant strata crevice darkening
-        float cavityAO = mix(1.0, mix(0.72, 1.08, clamp(hCenter, 0.0, 1.0)), microFade * 0.85);
-        blendedGround *= cavityAO * mix(1.0, mix(0.86, 1.05, strataVal), cliffMask * macroFade);
+        // Subtle wind-blown ripples on flat sandy beaches & dunes
+        if (bS > 0.15 && microFade > 0.02) {
+          float ripPhase = dot(groundUV, vec2(0.86, 0.50)) * 5.2 + macroN * 4.5 + fineN * 0.9;
+          float ripD = cos(ripPhase) * 0.22 * bS * microFade * smoothstep(0.80, 0.98, wNormBase.y);
+          microGradW += vec3(0.86, 0.0, 0.50) * ripD;
+          blendedGround *= mix(1.0, 0.95 + 0.09 * (sin(ripPhase) * 0.5 + 0.5), bS * microFade);
+        }
 
-        // Shoreline & riverbank wetness darkening
-        float shoreWetMask = (1.0 - smoothstep(0.14, 0.55, vGroundPosW.y)) * smoothstep(-1.2, 0.02, vGroundPosW.y);
+        // Micro-cavity AO + distant strata ledge darkening
+        float cavityAO = mix(1.0, mix(0.68, 1.08, clamp(hCenter, 0.0, 1.0)), microFade * 0.90);
+        blendedGround *= cavityAO * mix(1.0, mix(0.82, 1.06, dot(strataTint, LUMA_W)), cliffMask * macroFade);
+
+        // Tight shoreline wetness strictly at the waterline (keeps y >= 0.14 plateaus dry & matte)
+        float shoreWetMask = (1.0 - smoothstep(0.03, 0.14, vGroundPosW.y)) * smoothstep(-1.2, -0.02, vGroundPosW.y);
         float wetSurface = shoreWetMask * clamp(bS + bD * 0.75 + bR * 0.45, 0.0, 1.0);
-        blendedGround *= mix(1.0, 0.56, wetSurface);
+        blendedGround *= mix(1.0, 0.64, wetSurface);
 
+        // Preserve rich original biome vertex-color contrast (no sqrt washout)
         diffuseColor.rgb *= blendedGround;`)
       .replace('#include <roughnessmap_fragment>', `
         #include <roughnessmap_fragment>
-        float baseMatRough = bG * 0.92 + bD * 0.95 + bR * 0.80 + bS * 0.88 + bC * 0.78;
-        float ridgeRoughOffset = (0.5 - clamp(hCenter, 0.0, 1.0)) * 0.14 * microFade;
-        roughnessFactor = clamp(mix(roughnessFactor * baseMatRough + ridgeRoughOffset, 0.22, wetSurface), 0.16, 1.0);
-        float wetRough = bG * 0.28 + bD * 0.46 + bR * 0.20 + bS * 0.42 + bC * 0.18;
-        roughnessFactor = mix(roughnessFactor, wetRough, clamp(max(wetSurface, rainSoak), 0.0, 1.0));
-        if (rainPuddle > 0.0) {
-          roughnessFactor = mix(roughnessFactor, 0.04, rainPuddle);
+        float baseMatRough = bG * 0.96 + bD * 0.98 + bR * 0.93 + bS * 0.97 + bC * 0.91;
+        float ridgeRoughOffset = (0.5 - clamp(hCenter, 0.0, 1.0)) * 0.08 * microFade;
+        float distRoughLift = smoothstep(45.0, 260.0, camDist) * 0.06;
+        float dryRough = clamp(max(roughnessFactor, 0.92) * baseMatRough + ridgeRoughOffset + distRoughLift, 0.86, 1.0);
+        float wetRough = bG * 0.76 + bD * 0.64 + bR * 0.56 + bS * 0.60 + bC * 0.52;
+        float wetAmt = clamp(max(wetSurface * 0.85, rainSoak), 0.0, 1.0);
+        roughnessFactor = mix(dryRough, wetRough, wetAmt);
+        if (rainPuddle > 0.02) {
+          roughnessFactor = mix(roughnessFactor, 0.12, rainPuddle * 0.85);
         }`)
       .replace('#include <normal_fragment_maps>', `
         #include <normal_fragment_maps>
-        vec3 strataGradW = vec3(0.0, dStrataY * cliffMask * 0.42 * macroFade, 0.0);
+        vec3 strataGradW = vec3(0.0, dStrataY * cliffMask * 0.78 * macroFade, 0.0);
         strataGradW -= wNormBase * dot(strataGradW, wNormBase);
-        vec3 totalGradW = microGradW + strataGradW;
+        vec3 totalGradW = microGradW + macroGradW + strataGradW;
         if (dot(totalGradW, totalGradW) > 1e-6) {
           vec3 viewPerturb = (viewMatrix * vec4(-totalGradW, 0.0)).xyz;
           normal = normalize(normal + viewPerturb);
         }
-        if (rainPuddle > 0.01) {
+        if (rainPuddle > 0.02) {
           vec3 worldUpView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
           normal = normalize(mix(normal, worldUpView, rainPuddle * 0.85));
-          float puddleCamDist = length(cameraPosition - vGroundPosW);
-          if (uRainIntensity > 0.02 && puddleCamDist < 42.0) {
-            float puddleFade = smoothstep(42.0, 8.0, puddleCamDist) * uRainIntensity;
+          if (uRainIntensity > 0.02 && camDist < 42.0) {
+            float puddleFade = smoothstep(42.0, 8.0, camDist) * uRainIntensity;
             vec2 rGrad = wetTerrainRipples(vGroundPosW.xz, uWeatherTime) * (0.14 * puddleFade);
             vec3 viewRipple = normalize((viewMatrix * vec4(rGrad.x, 1.0, rGrad.y, 0.0)).xyz);
             normal = normalize(mix(normal, viewRipple, rainPuddle * 0.88));
           }
-        }`);
+        }`)
+      .replace('#include <lights_fragment_end>', `
+        #include <lights_fragment_end>
+        float drySpecKeep = mix(0.16, 1.0, clamp(rainPuddle * 0.85 + rainSoak * 0.22, 0.0, 1.0));
+        reflectedLight.directSpecular *= drySpecKeep;
+        reflectedLight.indirectSpecular *= mix(0.10, 0.85, clamp(rainPuddle * 0.85 + wetSurface * 0.12, 0.0, 1.0));
+        if (rainPuddle > 0.04) {
+          vec3 reflV = reflect(-normalize(vViewPosition), normal);
+          vec3 reflW = normalize(vec3(
+            dot(viewMatrix[0].xyz, reflV),
+            dot(viewMatrix[1].xyz, reflV),
+            dot(viewMatrix[2].xyz, reflV)
+          ));
+          float skyUp = clamp(reflW.y, 0.0, 1.0);
+          float dayIbl = smoothstep(-0.08, 0.16, normalize(uSunDir).y);
+          vec3 skyEnv = mix(uHorizonColor, uSkyColor, pow(max(skyUp, 0.0001), 0.65)) * (0.20 + 0.55 * dayIbl);
+          float wetF = pow(max(1.0 - max(dot(normalize(vViewPosition), normal), 0.0), 0.0001), 4.5);
+          reflectedLight.indirectSpecular += skyEnv * (rainPuddle * (0.04 + 0.20 * wetF));
+        }`)
+      .replace('#include <opaque_fragment>', `
+        if (camDist > 120.0) {
+          float aerialAmt = smoothstep(120.0, 980.0, camDist) * 0.22;
+          vec3 sDir = normalize(uSunDir);
+          float sunAlign = pow(max(dot(-V_w, sDir), 0.0), 3.0);
+          vec3 coolHaze = mix(uHorizonColor, vec3(0.46, 0.58, 0.76), 0.35);
+          vec3 warmHaze = mix(uHorizonColor, uSunColor * 1.05, 0.42);
+          float dayFade = smoothstep(-0.08, 0.18, sDir.y);
+          outgoingLight = mix(outgoingLight, mix(coolHaze, warmHaze, sunAlign), aerialAmt * (0.25 + 0.75 * dayFade));
+        }
+        #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'aura-terrain-blend-v5';
-  mat.userData.noBump = true;   // terrain splat already derives bump/parallax from texture brightness
+  mat.customProgramCacheKey = () => 'aura-terrain-blend-v7';
+  mat.userData.noBump = true;   // terrain splat computes full-res parallax & micro-relief
   mat.userData.shared = true;
   blendCache.set(key, mat);
   return mat;
@@ -852,13 +1352,16 @@ const singleTexMicroCache = new WeakMap();
 const singleTexMicroClones = new Set();
 
 function applyTextureMicrodepth(mat, depthScale = 0.045) {
-  if (!mat || !mat.map || mat.bumpMap || !mat.isMeshStandardMaterial) return mat;
+  if (!mat || !mat.map || mat.bumpMap || mat.normalMap || !mat.isMeshStandardMaterial) return mat;
   if (singleTexMicroCache.has(mat)) return singleTexMicroCache.get(mat);
 
   const m = mat.clone();
+  m.roughness = Math.max(m.roughness ?? 0.95, 0.95);
+  m.metalness = 0.0;
+  m.envMapIntensity = 0.16;
   m.userData.shared = false;
-  m.userData.noBump = true;   // has its own brightness micro-relief shader
-  m.customProgramCacheKey = () => `aura-single-microdepth-v1-${depthScale}`;
+  m.userData.noBump = true;   // crisp native-UV micro-relief shader
+  m.customProgramCacheKey = () => `aura-single-microdepth-v2-${depthScale}`;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uMicroDepth = { value: depthScale };
 
@@ -902,7 +1405,9 @@ function applyTextureMicrodepth(mat, depthScale = 0.045) {
             vec3 r2 = cross(normal, dPosX);
             float det = dot(dPosX, r1);
             vec3 surfGrad = sign(det) * (dHdx * r1 + dHdy * r2);
-            normal = normalize(abs(det) * normal - (uMicroDepth * 0.035 * sMicroFade) * surfGrad);
+            if (abs(det) > 1e-6) {
+              normal = normalize(abs(det) * normal - (uMicroDepth * 0.075 * sMicroFade) * surfGrad);
+            }
           }
         #endif`);
   };
@@ -1578,6 +2083,7 @@ varying vec3 vWorldPosO;
 varying vec3 vToCamO;
 varying float vShoreDistO;
 
+${OCEAN_HIGHLIGHT}
 void addFragWave(vec2 p, float t, vec2 dir, float k, float amp, float q, float spd, float w, inout float h, inout vec2 grad, inout float pinch) {
   float phase = dot(p, dir) * k - t * spd;
   float s = sin(phase);
@@ -1590,7 +2096,11 @@ void addFragWave(vec2 p, float t, vec2 dir, float k, float amp, float q, float s
 
 void main() {
   vec2 clampedXZ = clamp(vWorldPosO.xz, vec2(uMapBounds.x, uMapBounds.z), vec2(uMapBounds.y, uMapBounds.w));
-  float dShore = length(vWorldPosO.xz - clampedXZ);
+  float dShoreRaw = length(vWorldPosO.xz - clampedXZ);
+  float coastWarp = (sin(vWorldPosO.x * 0.017 + vWorldPosO.z * 0.011) * 0.55
+                   + sin(vWorldPosO.z * 0.023 - vWorldPosO.x * 0.013) * 0.45)
+                  * smoothstep(1.5, 42.0, dShoreRaw) * 8.5;
+  float dShore = max(0.0, dShoreRaw + coastWarp);
   float viewDistO = length(vToCamO);
   vec3 V_o = vToCamO / max(viewDistO, 1e-4);
 
@@ -1606,8 +2116,8 @@ void main() {
   float fragH = 0.0;
   vec2 waveGrad = vec2(0.0);
   float pinchSum = 0.0;
-  float w1Fade = smoothstep(950.0, 260.0, viewDistO) * 0.85;
-  float w2Fade = smoothstep(550.0, 150.0, viewDistO) * 0.85;
+  float w1Fade = (1.0 - smoothstep(260.0, 950.0, viewDistO)) * 1.15;
+  float w2Fade = (1.0 - smoothstep(150.0, 550.0, viewDistO)) * 1.15;
   float w3Fade = smoothstep(280.0, 80.0, viewDistO) * 0.85;
   addFragWave(vWorldPosO.xz, uTime, vec2(0.8384, 0.5450), 0.26, 0.210, 0.26, 1.45, w1Fade, fragH, waveGrad, pinchSum);
   addFragWave(vWorldPosO.xz, uTime, vec2(-0.4226, 0.9063), 0.39, 0.150, 0.20, 1.78, w2Fade, fragH, waveGrad, pinchSum);
@@ -1719,15 +2229,7 @@ void main() {
 
     finalCol = mix(waterCol, skyReflO, reflStrength);
 
-    vec3 H_o = normalize(activeLightDir + V_o);
-    float NdotH = max(dot(N_o, H_o), 0.0);
-    float RdotL = max(dot(R_o, activeLightDir), 0.0);
-    float distRelax = smoothstep(30.0, 280.0, viewDistO);
-    float sharpExp = mix(820.0, 260.0, distRelax);
-    float tightExp = mix(380.0, 140.0, distRelax);
-    float glintPin = pow(max(NdotH, 1e-5), sharpExp) * 1.9;
-    float glintTight = pow(max(RdotL, 1e-5), tightExp) * 0.90;
-    vec3 sunGlint = min(activeLightCol * (glintPin + glintTight), vec3(0.95));
+    vec3 sunGlint = activeLightCol * oceanHighlight(N_o, V_o, activeLightDir, NdotV, viewDistO);
     finalCol += sunGlint * (1.0 - totalFoamO * 0.90);
 
     float depthAlpha = mix(0.84, 0.98, smoothstep(0.0, 38.0, dShore));
@@ -1826,7 +2328,7 @@ function ensureOuterOceanObjects(parent = worldRoot) {
   const zones = [];
 
   for (let i = 0; i < 4; i++) {
-    const waterGeo = new THREE.PlaneGeometry(1, 1, 48, 48);
+    const waterGeo = new THREE.PlaneGeometry(1, 1, 24, 24);
     waterGeo.rotateX(-Math.PI / 2);
     const waterMesh = new THREE.Mesh(waterGeo, mat);
     waterMesh.renderOrder = 1;
@@ -2161,6 +2663,9 @@ function buildSingleHeightfieldTile({ row, mode, cx, cy, cz, w, d, sx, sz, paren
   else ensureVertexColors(geo);
 
   if (mode.sculpt) registerSculptableTerrain(mesh);
+  if (row.rockKit !== false && (row.mode === 'world' || row.mode === 'mountains' || row.mode === 'hills' || row.mode === 'alpine' || row.mode === 'desert')) {
+    buildCliffRockKit(mesh, row, parent, suffix);
+  }
   return mesh;
 }
 
@@ -2348,6 +2853,13 @@ export function updateRiverFlow(dt) {
   if (outerOceanState.uniforms) {
     outerOceanState.uniforms.uTime.value = riverElapsed;
     applyTerrainWaterAtmosphere(outerOceanState.uniforms);
+  }
+  for (let i = 0; i < blendUniformsList.length; i++) {
+    const bu = blendUniformsList[i];
+    bu.uSunDir.value.copy(_twSunDir);
+    bu.uSunColor.value.copy(_twSunColor);
+    bu.uSkyColor.value.copy(_twSkyColor);
+    bu.uHorizonColor.value.copy(_twHorizonColor);
   }
   for (const r of riverFlowMats) {
     if (r.map) r.map.offset.y = (r.map.offset.y - dt * r.speed) % 1;
@@ -2957,10 +3469,12 @@ export function scatterShorelineClutter({
   grp.userData.studioName = 'Shoreline clutter';
   parent.add(grp);
 
-  const rockMat = resolveMat('redrock');
-  const reedMat = makeMat(0x3f6212, { roughness: 0.85 });
-  const rockGeo = new THREE.DodecahedronGeometry(0.55, 0);
-  const reedGeo = new THREE.ConeGeometry(0.07, 1.15, 4);
+  const boulderMats = [];
+  const boulderColors = [];
+  const reedMats = [];
+  const reedColors = [];
+  const dummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
 
   for (let z = z0; z <= z1; z += step) {
     const cx = centerFn(z);
@@ -2973,31 +3487,61 @@ export function scatterShorelineClutter({
       if (gy < -0.4 || gy > 4.5) continue;
 
       if (rng() < 0.6) {
-        const boulder = new THREE.Mesh(rockGeo, rockMat);
-        const sx = 0.6 + rng() * 1.1;
-        const sy = 0.45 + rng() * 0.65;
-        const sz = 0.6 + rng() * 1.1;
-        boulder.scale.set(sx, sy, sz);
-        boulder.position.set(bx, gy + sy * 0.28, bz);
-        boulder.rotation.set(rng() * 0.4, rng() * Math.PI * 2, rng() * 0.4);
-        boulder.castShadow = true;
-        boulder.receiveShadow = true;
-        grp.add(boulder);
+        const sx = 0.52 + rng() * 0.95;
+        const sy = 0.38 + rng() * 0.58;
+        const sz = 0.52 + rng() * 0.95;
+        dummy.position.set(bx, gy + sy * 0.14, bz);
+        dummy.rotation.set((rng() - 0.5) * 0.35, rng() * Math.PI * 2, (rng() - 0.5) * 0.35);
+        dummy.scale.set(sx, sy, sz);
+        dummy.updateMatrix();
+        boulderMats.push(dummy.matrix.clone());
+        boulderColors.push(cTmp.copy(SCREE).multiplyScalar(0.80 + rng() * 0.34).clone());
         keepout(bx, bz, Math.max(sx, sz) * 0.75, 'shore_boulder');
       } else {
-        const count = 3 + Math.floor(rng() * 4);
+        const count = 2 + Math.floor(rng() * 3);
         for (let k = 0; k < count; k++) {
-          const rx = bx + (rng() - 0.5) * 0.75;
-          const rz = bz + (rng() - 0.5) * 0.75;
-          const reed = new THREE.Mesh(reedGeo, reedMat);
+          const rx = bx + (rng() - 0.5) * 0.85;
+          const rz = bz + (rng() - 0.5) * 0.85;
           const hScale = 0.75 + rng() * 0.65;
-          reed.scale.set(1, hScale, 1);
-          reed.position.set(rx, gy + 0.45 * hScale, rz);
-          reed.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI, (rng() - 0.5) * 0.25);
-          grp.add(reed);
+          dummy.position.set(rx, gy - 0.04, rz);
+          dummy.rotation.set((rng() - 0.5) * 0.18, rng() * Math.PI * 2, (rng() - 0.5) * 0.18);
+          dummy.scale.set(0.85 + rng() * 0.4, hScale, 0.85 + rng() * 0.4);
+          dummy.updateMatrix();
+          reedMats.push(dummy.matrix.clone());
+          reedColors.push(cTmp.setRGB(0.88 + rng() * 0.24, 0.90 + rng() * 0.20, 0.80 + rng() * 0.16).clone());
         }
       }
     }
+  }
+
+  if (boulderMats.length) {
+    const bInst = new THREE.InstancedMesh(getSculptedRockGeo('boulder'), getCliffRockMaterial(), boulderMats.length);
+    for (let i = 0; i < boulderMats.length; i++) {
+      bInst.setMatrixAt(i, boulderMats[i]);
+      bInst.setColorAt(i, boulderColors[i]);
+    }
+    bInst.instanceMatrix.needsUpdate = true;
+    if (bInst.instanceColor) bInst.instanceColor.needsUpdate = true;
+    if (typeof bInst.computeBoundingSphere === 'function') bInst.computeBoundingSphere();
+    bInst.receiveShadow = true;
+    bInst.userData.terrainClutter = true;
+    bInst.userData.studioSelectable = false;
+    grp.add(bInst);
+    terrainClutterMeshes.push(bInst);
+  }
+  if (reedMats.length) {
+    const rInst = new THREE.InstancedMesh(getReedTuftGeo(), getReedMaterial(), reedMats.length);
+    for (let i = 0; i < reedMats.length; i++) {
+      rInst.setMatrixAt(i, reedMats[i]);
+      rInst.setColorAt(i, reedColors[i]);
+    }
+    rInst.instanceMatrix.needsUpdate = true;
+    if (rInst.instanceColor) rInst.instanceColor.needsUpdate = true;
+    if (typeof rInst.computeBoundingSphere === 'function') rInst.computeBoundingSphere();
+    rInst.userData.terrainClutter = true;
+    rInst.userData.studioSelectable = false;
+    grp.add(rInst);
+    terrainClutterMeshes.push(rInst);
   }
   return grp;
 }
@@ -3152,6 +3696,7 @@ export function registerTerrainPrefabs() {
 }
 
 export function resetTerrain() {
+  customTerrain.clear();
   worldTiles.clear();
   lastWorldTile = null;
   if (hooks.sampleTerrainCached === worldGround) hooks.sampleTerrainCached = null;
@@ -3195,6 +3740,12 @@ export function resetTerrain() {
   outerOceanState.bodies.length = 0;
   outerOceanState.zones.length = 0;
 
+  for (let i = 0; i < terrainClutterMeshes.length; i++) {
+    const cm = terrainClutterMeshes[i];
+    if (cm && cm.parent) cm.parent.remove(cm);
+  }
+  terrainClutterMeshes.length = 0;
+
   sculptableTerrainMeshes.length = 0;
   surfaceGrid = null;
   sculptBoundsCache = null;
@@ -3208,10 +3759,19 @@ export function resetTerrain() {
 
 export function disposeTerrain() {
   resetTerrain();
+  blendUniformsList.length = 0;
   for (const m of blendCache.values()) m.dispose();
   blendCache.clear();
   for (const m of singleTexMicroClones) m.dispose();
   singleTexMicroClones.clear();
+  // No derived NHO/normal textures to dispose
+  if (_strataLutTex) { _strataLutTex.dispose(); _strataLutTex = null; }
+  if (_macroNormalTex) { _macroNormalTex.dispose(); _macroNormalTex = null; }
+  if (_cliffSlabGeo) { _cliffSlabGeo.dispose(); _cliffSlabGeo = null; }
+  if (_boulderGeo) { _boulderGeo.dispose(); _boulderGeo = null; }
+  if (_reedTuftGeo) { _reedTuftGeo.dispose(); _reedTuftGeo = null; }
+  if (_cliffRockMat) { _cliffRockMat.dispose(); _cliffRockMat = null; }
+  if (_reedMat) { _reedMat.dispose(); _reedMat = null; }
   if (plainVertexMat) { plainVertexMat.dispose(); plainVertexMat = null; }
   if (_terrainWaterDetailTex) { _terrainWaterDetailTex.dispose(); _terrainWaterDetailTex = null; }
 }

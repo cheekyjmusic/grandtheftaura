@@ -68,12 +68,12 @@ export const RIGHT_WEAPONS = {
     cooldown: 0.1,
     reach: 150.0,
     isRanged: true,
-    desc: '7.62×39 assault rifle. 600 RPM full-auto, 30-round curved magazine. Right-click to shoulder-aim, [R] to reload. Recoil climbs — fire in bursts.',
+    desc: '7.62×39 assault rifle. 600 RPM full-auto, 30-round curved magazine. Press [T] to shoulder-aim, [R] to reload. Recoil climbs — fire in bursts.',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M2 8h19v2.3h-2.5l-.6 1.6h-2.2l-.6-1.6h-3.2l-.5 3.5c-.1.9-.9 1.6-1.8 1.6H8.1l.5-3.3H6.3L4.8 15H2.5l1.2-3.1H2V8zm3.4 4.1-.5 1.6h1.6l.3-1.6H5.4zM16 5.6h4.4v1.7H16V5.6z"/></svg>`
   },
   switchback: {
     id:'switchback',name:'Switchback',isRanged:false,reach:2.12,damage:24,cooldown:.30,
-    desc:'Tap twice with a short delay for a return strike. Right-click just before contact to deflect.',
+    desc:'Tap twice with a short delay for a return strike.',
     svg:'<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M2 19L17 4l3 3L5 22zM16 2l2-2 6 6-2 2zM8 10l6 6-2 2-6-6z"/></svg>'
   },
   relay: {
@@ -106,17 +106,22 @@ export const RIGHT_WEAPONS = {
     cooldown: 0.095,
     reach: 85.0,
     isRanged: true,
-    desc: 'Rapid-fire pneumatic launcher firing high-velocity wieners. Right-click to toggle zoom aim; refill sausages at Aura Hotdogs or Plaza Cart.',
+    desc: 'Rapid-fire pneumatic launcher firing high-velocity wieners. Press [T] to toggle zoom aim; refill sausages at Aura Hotdogs or Plaza Cart.',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M4 13c0-3 3-6 8-6h4c3 0 5 2 5 4.5S19 16 16 16H9c-3 0-5-1.5-5-3zm3-1.5c1.5 1 3.5-1 5 0s3.5-1 5 0" stroke="#ef4444" stroke-width="1.6"/></svg>`
   }
 };
 
 export const LEFT_ITEMS = {
+  surfboard: {
+    id: 'surfboard', name: 'High Tide Surfboard', stat: 'SURF [RMB]', color: '#22d3ee',
+    desc: 'Ready on shore or mount in the water with right click. Right-click again to stow.',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 21C2 13 12 2 22 2c0 10-11 20-19 19ZM6 18 19 5 5 16Z"/></svg>'
+  },
   medkit: {
     id: 'medkit',
     name: 'Medkit',
     stat: '+40 HEALTH',
-    desc: 'Trauma field kit. Press [U] to restore 40 HP.',
+    desc: 'Trauma field kit. Right-click to restore 40 HP.',
     color: '#ef4444',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M9 3h6v3h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4V3zm2 2v1h2V5h-2zm0 5v3H8v2h3v3h2v-3h3v-2h-3v-3h-2z"/></svg>`
   },
@@ -124,7 +129,7 @@ export const LEFT_ITEMS = {
     id: 'soda',
     name: 'Energy Drink',
     stat: '+65 STAM & SPEED',
-    desc: 'Electrolyte boost. Press [U] to refill stamina and boost sprint speed.',
+    desc: 'Electrolyte boost. Right-click to refill stamina and boost sprint speed.',
     color: '#38bdf8',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M8 3h8l1 2v14l-1 2H8l-1-2V5l1-2zm1 5v6h6V8H9z"/></svg>`
   },
@@ -132,7 +137,7 @@ export const LEFT_ITEMS = {
     id: 'burger',
     name: 'Street Burger',
     stat: '+20 HP & +20 STAM',
-    desc: 'Double patty burger. Press [U] to restore health and stamina.',
+    desc: 'Double patty burger. Right-click to restore health and stamina.',
     color: '#f59e0b',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M4 10a8 6 0 0 1 16 0H4zm-1 2h18v2H3v-2zm1 4h16v1a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-1z"/></svg>`
   },
@@ -140,7 +145,7 @@ export const LEFT_ITEMS = {
     id: 'apple',
     name: 'Fresh Apple',
     stat: '+12 HP & +8 STAM',
-    desc: 'Crisp produce from the grocery. Press [U] to eat it.',
+    desc: 'Crisp produce from the grocery. Right-click to eat it.',
     color: '#ef4444',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 7c-2.2-2.1-6-1.6-7.5.8-2.8 4.6 1.1 12.2 4.7 12.2 1.2 0 1.7-.7 2.8-.7s1.6.7 2.8.7c3.6 0 7.5-7.6 4.7-12.2C18 5.4 14.2 4.9 12 7zm.4-1.1c.2-2 1.5-3.1 3.8-3.6-.4 2.1-1.6 3.3-3.8 3.6z"/></svg>`
   },
@@ -148,23 +153,23 @@ export const LEFT_ITEMS = {
     id: 'cereal',
     name: 'Cereal Box',
     stat: '+24 HP & +14 STAM',
-    desc: 'A box of crunchy breakfast cereal. Press [U] to eat it.',
+    desc: 'A box of crunchy breakfast cereal. Right-click to eat it.',
     color: '#facc15',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M5 3h14v18H5zM8 6h8v2H8zm1 5 3-2 3 2-1 4H9z"/></svg>`
   },
   flashlight: {
     id: 'flashlight',
     name: 'Flashlight',
-    stat: 'TOGGLE BEAM [U]',
-    desc: 'Tactical LED torch. Press [U] to toggle a 3D spotlight beam.',
+    stat: 'TOGGLE BEAM [RMB]',
+    desc: 'Tactical LED torch. Right-click to toggle a 3D spotlight beam.',
     color: '#facc15',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M14 3l7 7-3 3-2-2-8 8H4v-4l8-8-2-2 4-2z"/></svg>`
   },
   gas_can: {
     id: 'gas_can',
     name: 'Gas Can',
-    stat: 'REFILL VEHICLE [U]',
-    desc: 'Portable fuel can. Fill it at a gas station pump, then press [U] to top up your vehicle.',
+    stat: 'REFILL VEHICLE [RMB]',
+    desc: 'Portable fuel can. Fill it at a gas station pump, then press [RMB] to top up your vehicle.',
     color: '#f97316',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M6 2h9l3 3v2h2v4h-2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 3v5h7V6l-2-2H8v1H7zm-1 8v6h10v-6H6z"/></svg>`
   },
@@ -172,7 +177,7 @@ export const LEFT_ITEMS = {
     id: 'cash',
     name: 'Cash Stack',
     stat: 'DEPOSIT +$100',
-    desc: 'Strapped $100 bills. Press [U] to deposit into your cash wallet.',
+    desc: 'Strapped $100 bills. Right-click to deposit into your cash wallet.',
     color: '#10b981',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M3 6h18v12H3V6zm9 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>`
   },
@@ -180,7 +185,7 @@ export const LEFT_ITEMS = {
     id: 'bear_meat',
     name: 'Bear Meat',
     stat: '+35 HP & +15 STAM',
-    desc: 'Rich, dark meat from a bear. Press [U] to consume.',
+    desc: 'Rich, dark meat from a bear. Right-click to consume.',
     color: '#8b4513',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>`
   },
@@ -196,7 +201,7 @@ export const LEFT_ITEMS = {
     id: 'deer_meat',
     name: 'Venison',
     stat: '+25 HP & +10 STAM',
-    desc: 'Lean, tender deer meat. Press [U] to consume.',
+    desc: 'Lean, tender deer meat. Right-click to consume.',
     color: '#a0522d',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>`
   },
@@ -693,13 +698,14 @@ export function registerStoreFixtures(placements) {
   }
 }
 
-export function tryCollectStoreStock() {
+export function nearbyStock() {
   if (gameState.inCar || meteorDrop.active || hooks.mpIsGuest()) return false;
   const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
   let target = null, nearest = Infinity;
   for (const stock of storeStock) {
     if (stock.taken || (stock.fridge && !stock.fridge.open)) continue;
     const dx = stock.x - player.x, dz = stock.z - player.z;
+    if (dx*dx + dz*dz > 2.45*2.45) continue;
     const distance = Math.hypot(dx, dz);
     if (distance > 2.45 || Math.abs(stock.y - player.y) > 1.75) continue;
     const dot = distance > 0.01 ? (dx * fx + dz * fz) / distance : 1;
@@ -707,6 +713,11 @@ export function tryCollectStoreStock() {
     nearest = distance;
     target = stock;
   }
+  return target;
+}
+
+export function tryCollectStoreStock() {
+  const target = nearbyStock();
   if (!target) return false;
   if (!addLeftItemToBag(target.id, 1)) {
     pushFeed('INVENTORY FULL — MAKE ROOM FIRST', 'border-l-rose-400');
@@ -722,7 +733,7 @@ export function tryCollectStoreStock() {
   return true;
 }
 
-export function tryToggleNearbyFridge() {
+export function nearbyFridge() {
   if (gameState.inCar || meteorDrop.active || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return false;
   let target = null, nearest = 3.4;
   for (const fridge of storeFridges) {
@@ -732,6 +743,11 @@ export function tryToggleNearbyFridge() {
       nearest = distance;
     }
   }
+  return target;
+}
+
+export function tryToggleNearbyFridge() {
+  const target = nearbyFridge();
   if (!target) return false;
   target.open = !target.open;
   sfx.uiClick();
@@ -981,7 +997,41 @@ export function buildRightWeaponMesh(id) {
   return g;
 }
 
+export function buildSurfboard() {
+  const board = new THREE.Group();
+  const shape = new THREE.SphereGeometry(1, 24, 12);
+  for (const [width, height, color] of [[0.365, 0.066, 0x07a7ae], [0.295, 0.07, 0xffefd1], [0.048, 0.073, 0xff6542]]) {
+    const mesh = new THREE.Mesh(shape, new THREE.MeshStandardMaterial({ color, roughness: 0.52 }));
+    mesh.scale.set(width, height, 1.32);
+    board.add(mesh);
+  }
+  return board;
+}
+
+export function buySurfboard() {
+  let slot = gameState.leftHotbar.findIndex(item => item?.id === 'surfboard');
+  if (slot < 0) {
+    if (gameState.cash < 10) return pushFeed('SURFBOARD COSTS $10', 'border-l-amber-400');
+    if (!addLeftItemToBag('surfboard')) return pushFeed('FREE A LEFT-HAND SLOT FIRST', 'border-l-amber-400');
+    gameState.cash -= 10;
+    slot = gameState.leftHotbar.findIndex(item => item?.id === 'surfboard');
+    sfx.pickup();
+    pushFeed('HIGH TIDE SURFBOARD  -$10  |  [RMB] READY BOARD', 'border-l-cyan-400');
+  } else {
+    pushFeed('SURFBOARD EQUIPPED  |  [RMB] READY BOARD', 'border-l-cyan-400');
+  }
+  gameState.activeLeftSlot = slot;
+  hooks.syncEquippedMeshes();
+  hooks.updateHUD();
+}
+
 export function buildLeftItemMesh(id) {
+  if (id === 'surfboard') {
+    const board = buildSurfboard();
+    board.scale.setScalar(0.36);
+    board.rotation.z = Math.PI / 2;
+    return board;
+  }
   const g = new THREE.Group();
   if (id === 'medkit') {
     part(g, boxGeo(0.18, 0.14, 0.09), weaponMat('liWhite', 0xf8fafc), 0, 0, 0);
@@ -1202,7 +1252,7 @@ function ensureAkHud() {
     + '<div style="height:4px;margin-top:6px;background:#1e293b;border-radius:9px;overflow:hidden">'
     + '<div id="ak-fill" style="height:100%;width:100%;background:linear-gradient(90deg,#f59e0b,#fbbf24);transition:width .08s linear"></div>'
     + '</div>'
-    + '<div id="ak-hint" style="font-size:9px;color:#94a3b8;margin-top:5px;letter-spacing:.12em">[R] RELOAD · [RMB] AIM</div>';
+    + '<div id="ak-hint" style="font-size:9px;color:#94a3b8;margin-top:5px;letter-spacing:.12em">[R] RELOAD · [T] AIM</div>';
   document.body.appendChild(el);
   akHud.el = el;
   akHud.mag = el.querySelector('#ak-mag');
@@ -1232,7 +1282,7 @@ function updateAkHud() {
     akHud.fill.style.background = reloading
       ? 'linear-gradient(90deg,#38bdf8,#22d3ee)'
       : (state === 'empty' ? '#f43f5e' : (state === 'low' ? 'linear-gradient(90deg,#f43f5e,#fbbf24)' : 'linear-gradient(90deg,#f59e0b,#fbbf24)'));
-    akHud.hint.textContent = reloading ? 'RELOADING…' : (state === 'empty' ? (res > 0 ? '[R] RELOAD' : 'RESERVE EMPTY') : '[R] RELOAD · [RMB] AIM');
+    akHud.hint.textContent = reloading ? 'RELOADING…' : (state === 'empty' ? (res > 0 ? '[R] RELOAD' : 'RESERVE EMPTY') : '[R] RELOAD · [T] AIM');
     akHud.hint.style.color = reloading ? '#38bdf8' : (state === 'empty' ? '#f43f5e' : '#94a3b8');
   }
 }
@@ -1964,6 +2014,14 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
   const item = LEFT_ITEMS[slot.id];
   if (!item) return;
   player.leftUseTimer = 0.32;
+  if (item.id === 'surfboard') {
+    gameState.activeLeftSlot = slotIndex;
+    gameState.boardReady = !gameState.boardReady;
+    hooks.syncEquippedMeshes();
+    hooks.updateHUD();
+    pushFeed(gameState.boardReady ? 'BOARD READY  |  [WASD] SURF IN WATER' : 'BOARD STOWED', 'border-l-cyan-400');
+    return;
+  }
   if (item.id === 'flashlight') {
     gameState.flashlightOn = !gameState.flashlightOn;
     sfx.uiClick();

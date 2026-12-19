@@ -517,15 +517,25 @@ function createFlowerClusterGeometry() {
 function createFlowerMaterial() {
   const flwTex = buildFlowerAtlasTexture();
   const mat = makeMat(0xffffff, {
-    roughness: 0.92,
+    roughness: 1.0,
     metalness: 0.0,
     flatShading: false
   });
   mat.map = flwTex;
   mat.alphaTest = 0.38;
-  mat.envMapIntensity = 0.14;
+  mat.roughness = 1.0;
+  mat.metalness = 0.0;
+  mat.envMap = null;
+  mat.envMapIntensity = 0.0;
+  if ('roughnessMap' in mat) mat.roughnessMap = null;
+  if ('metalnessMap' in mat) mat.metalnessMap = null;
+  if ('specularIntensity' in mat) mat.specularIntensity = 0.0;
+  if ('reflectivity' in mat) mat.reflectivity = 0.0;
+  if ('clearcoat' in mat) mat.clearcoat = 0.0;
+  if ('sheen' in mat) mat.sheen = 0.0;
+  if (mat.emissive) mat.emissive.setHex(0x000000);
   mat.side = THREE.DoubleSide;
-  mat.customProgramCacheKey = () => 'rdr2_meadow_flowers_v3';
+  mat.customProgramCacheKey = () => 'rdr2_meadow_flowers_v4';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
@@ -622,6 +632,13 @@ function createFlowerMaterial() {
       float fLift = mix(0.42, 0.96, smoothstep(0.0, 0.72, clamp(vFlwH, 0.0, 1.0)));
       diffuseColor.rgb *= fLift;`
     );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      reflectedLight.directSpecular = vec3(0.0);
+      reflectedLight.indirectSpecular = vec3(0.0);`
+    );
   };
 
   return mat;
@@ -630,15 +647,25 @@ function createFlowerMaterial() {
 function createGrassMaterial() {
   const tuftTex = buildPs3GrassCardTexture();
   const mat = makeMat(0xffffff, {
-    roughness: 0.94,
+    roughness: 1.0,
     metalness: 0.0,
     flatShading: false
   });
   mat.map = tuftTex;
   mat.alphaTest = 0.36;
-  mat.envMapIntensity = 0.16;
+  mat.roughness = 1.0;
+  mat.metalness = 0.0;
+  mat.envMap = null;
+  mat.envMapIntensity = 0.0;
+  if ('roughnessMap' in mat) mat.roughnessMap = null;
+  if ('metalnessMap' in mat) mat.metalnessMap = null;
+  if ('specularIntensity' in mat) mat.specularIntensity = 0.0;
+  if ('reflectivity' in mat) mat.reflectivity = 0.0;
+  if ('clearcoat' in mat) mat.clearcoat = 0.0;
+  if ('sheen' in mat) mat.sheen = 0.0;
+  if (mat.emissive) mat.emissive.setHex(0x000000);
   mat.side = THREE.DoubleSide;
-  mat.customProgramCacheKey = () => 'rdr2_meadow_grass_v3';
+  mat.customProgramCacheKey = () => 'rdr2_meadow_grass_v4';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
@@ -756,6 +783,13 @@ function createGrassMaterial() {
         vec3 meadowTurfLinear = vec3(0.055, 0.062, 0.028);
         diffuseColor.rgb = mix(diffuseColor.rgb, meadowTurfLinear, vFarT * 0.24);
       }`
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_end>',
+      `#include <lights_fragment_end>
+      reflectedLight.directSpecular = vec3(0.0);
+      reflectedLight.indirectSpecular = vec3(0.0);`
     );
   };
 

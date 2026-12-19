@@ -11,7 +11,7 @@ import { coupleTrailerToTruck } from './vehicleModels.js';
 const trafficCars = [];
 const ejectedDrivers = [];
 
-import { yieldToMain as yieldFrame } from './yield.js';
+import { makeSlicer, yieldToMain as yieldFrame } from './yield.js';
 
 const TRAFFIC_LOD_DIST = 140;
 const TRAFFIC_LOD_DIST_SQ = TRAFFIC_LOD_DIST * TRAFFIC_LOD_DIST;
@@ -315,7 +315,7 @@ const EXTRA_ROUTES = [
   { name: 'TOKYO CORE',    n: 6, speed: 6.0, twoWay: true,  pts: [[1890, 490], [2190, 490], [2190, 790], [1890, 790]] }
 ];
 
-function buildExtraRegionTraffic() {
+function* extraRegionTraffic() {
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8], [0xb91c1c, 0xf8fafc], [0xf59e0b, 0x111827]];
   let id = 900, k = 0;
   for (const R of EXTRA_ROUTES) {
@@ -330,6 +330,7 @@ function buildExtraRegionTraffic() {
       const vehicle = buildSportsCar({ name: `${R.name} TRAFFIC ${i + 1}`, bodyHex: c[0], accentHex: c[1], x: point.x, z: point.z, yaw: point.yaw, isCoupe: (k + i) % 2 === 0 });
       attachTrafficDriver(vehicle, route, progress, R.speed + (i % 3) * 0.5, id++, k + i);
       trafficCars.push(vehicle);
+      yield;
     }
     k++;
   }
@@ -486,7 +487,7 @@ export function buildCityTraffic() {
     trafficCars.push(vehicle);
   });
 
-  buildExtraRegionTraffic();
+  for (const _ of extraRegionTraffic()) { /* synchronous build */ }
 
   const fwyRoute = createRoute([[146.5, -170], [146.5, 900], [157.5, 900], [157.5, -170]]);
   [60, 220, 380, 540, 700, 860].forEach((progress, index) => {
@@ -563,9 +564,13 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   if (initialized) return trafficCars;
   initialized = true;
 
+  const slice = makeSlicer(7);
+  const buildEach = async (rows, build) => {
+    for (let i = 0; i < rows.length; i++) { build(rows[i], i); await slice(); }
+  };
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8]];
 
-  [24, 96, 168, 240, 312, 384, 456, 528, 600, 672, 744, 816].forEach((progress, index) => {
+  await buildEach([24, 96, 168, 240, 312, 384, 456, 528, 600, 672, 744, 816], (progress, index) => {
     const laneRoute = index % 2 === 0 ? cityRoute : cityRouteRev;
     const laneProg = (progress * 1.15) % laneRoute.totalLength;
     const point = routePoint(laneRoute, laneProg);
@@ -581,7 +586,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   if (onProgress) await onProgress(1, 5);
   await yieldFrame();
 
-  [48, 160, 272, 384, 496, 608].forEach((progress, index) => {
+  await buildEach([48, 160, 272, 384, 496, 608], (progress, index) => {
     const laneRoute = index % 2 === 0 ? southRoute : southRouteRev;
     const laneProg = (progress * 1.15) % laneRoute.totalLength;
     const point = routePoint(laneRoute, laneProg);
@@ -611,7 +616,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
       parkBlocks.push([bx, bz]);
     }
   }
-  parkBlocks.forEach(([bx, bz], index) => {
+  await buildEach(parkBlocks, ([bx, bz], index) => {
     if (index % 2 !== 0) return;
     const vehicle = buildSportsCar({
       name: `PARKED RESIDENCE ${index + 1}`,
@@ -654,7 +659,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
     { type: 'bus',  name: 'LAX TERMINAL LINK', route: laxArrivalsRoute,   progress: 390, speed: 5.9, driverId: 714 }
   ];
 
-  airportFleet.forEach((spec, i) => {
+  await buildEach(airportFleet, (spec, i) => {
     const isBus = spec.type === 'bus';
     const point = routePoint(spec.route, spec.progress);
     const vehicle = buildSportsCar({
@@ -703,7 +708,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   const streamColors = [[0x0ea5e9, 0xf8fafc], [0xdc2626, 0x111827], [0x16a34a, 0xf8fafc], [0xf59e0b, 0x111827]];
 
   const [dtRoute, dtRouteRev] = createTwoWayRoutes([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
-  [40, 140, 240, 340, 440, 540].forEach((progress, index) => {
+  await buildEach([40, 140, 240, 340, 440, 540], (progress, index) => {
     const laneRoute = index % 2 === 0 ? dtRoute : dtRouteRev;
     const laneProg = progress % laneRoute.totalLength;
     const point = routePoint(laneRoute, laneProg);
@@ -717,10 +722,10 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
     trafficCars.push(vehicle);
   });
 
-  buildExtraRegionTraffic();
+  for (const _ of extraRegionTraffic()) await slice();
 
   const fwyRoute = createRoute([[146.5, -170], [146.5, 900], [157.5, 900], [157.5, -170]]);
-  [60, 220, 380, 540, 700, 860].forEach((progress, index) => {
+  await buildEach([60, 220, 380, 540, 700, 860], (progress, index) => {
     const point = routePoint(fwyRoute, progress);
     const vehicle = buildSportsCar({
       name: `I-88 TRAFFIC ${index + 1}`,
@@ -745,6 +750,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   });
   attachTrafficDriver(semiTruck, fwyRoute, 300, 8.6, 790, 0);
   trafficCars.push(semiTruck);
+  await slice();
 
   const svSemiPoint = routePoint(cityRouteRev, 200);
   const svSemi = buildVehicle({
@@ -759,6 +765,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   });
   attachTrafficDriver(svSemi, cityRouteRev, 200, 7.2, 792, 1);
   trafficCars.push(svSemi);
+  await slice();
 
   const svSouthSemiPoint = routePoint(southRouteRev, 320);
   const svSouthSemi = buildVehicle({
@@ -773,6 +780,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   });
   attachTrafficDriver(svSouthSemi, southRouteRev, 320, 6.8, 793, 2);
   trafficCars.push(svSouthSemi);
+  await slice();
 
   const parkedSemi = buildVehicle({
     type: 'semi', name: 'LAX FREIGHT TRACTOR',

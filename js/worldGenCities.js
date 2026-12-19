@@ -461,6 +461,8 @@ function losAura() {
 }
 
 export function genCities() {
+  addZone('SUNNYVALE BEACH', -126, 130, -72, 85, 3);
+  addZone('SUNSET STRAND', 0, 132, 85, 155, 3);
   const sv = sunnyvaleSouth();
   const eg = eastgate();
   const la = losAura();

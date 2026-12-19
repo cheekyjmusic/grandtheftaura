@@ -19,7 +19,7 @@ import { enterableZones, gameState, mapShapes, terrainH, under } from '../state.
 import { setBrightnessBumpEnabled, syncBrightnessBump } from '../assets.js';
 import { makeMat, realWindowGlassMat, worldRoot } from '../engine.js';
 import { registerDoor } from '../doors.js';
-import { addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
+import { UNIT_BOX, flushInstances, addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
 import { maxTerrainOver } from '../worldTerrain.js';
 import { makeSlicer } from '../yield.js';
 
@@ -112,6 +112,28 @@ export function gableRoof(parent, w, d, y, roofH, overhang, mat) {
   return m;
 }
 
+// Collapse the static frame pieces into building-local batches. Leave
+// breakable panes and doors as individual interactive objects.
+function batchShellWalls(root) {
+  const groups = new Map();
+  root.updateMatrixWorld(true);
+  const inverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  root.traverse(mesh => {
+    if (mesh.geometry !== UNIT_BOX || mesh.isInstancedMesh || Array.isArray(mesh.material) || mesh.material.transparent) return;
+    const key = mesh.material.id + ':' + Number(mesh.castShadow);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(mesh);
+  });
+  for (const meshes of groups.values()) {
+    if (meshes.length < 2) continue;
+    const transforms = meshes.map(mesh => new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld));
+    flushInstances(root, UNIT_BOX, meshes[0].material, transforms, {
+      cast: meshes[0].castShadow, recv: true
+    });
+    for (const mesh of meshes) mesh.removeFromParent();
+  }
+}
+
 /**
  * The shared shell. Returns the group, its five wall colliders, and a `solid()`
  * helper so callers add their own colliders to the SAME returned array.
@@ -187,6 +209,7 @@ export function shell(o) {
   }
   const hh = h - doorH;
   if (hh > 0.01) makeBox(g, doorW, hh, t, 0, doorH + hh / 2, fz, wallMat);
+  batchShellWalls(g);
   // Openable leaf (F). Very wide bays (showrooms) stay open on purpose.
   if (door && doorW <= 3.6) {
     registerDoor({
@@ -589,15 +612,8 @@ export function tuneBaseLighting(scene, sunLight, hemiLight) {
     // Slightly tighter shadow bounds for crisper shadows
     sunLight.shadow.camera.near = 8;
     sunLight.shadow.camera.far = 260;
+    sunLight.shadow.camera.updateProjectionMatrix();
   }
   
-  // Add a subtle directional fill light from opposite side for depth
-  // This mimics PS3-era "rim/fill" lighting setup without extra cost
-  let fillLight = scene.getObjectByName('fillLight');
-  if (!fillLight) {
-    fillLight = new THREE.DirectionalLight(0x88aacc, 0.18);
-    fillLight.name = 'fillLight';
-    fillLight.position.set(-60, 40, 60);
-    scene.add(fillLight);
-  }
+  // The time cycle already drives sky bounce and rim lighting.
 }

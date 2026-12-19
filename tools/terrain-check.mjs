@@ -6,9 +6,9 @@ import PLAN from '../js/worldPlan.js';
 // Exercise the game meshes in Node with only the browser services stubbed.
 const stubs = {
   'levelData.js': 'export const levelData={}, terrainHeightOffset=()=>0',
-  'worldkit.js': 'export const UNIT_BOX=0, dist2=0, geo=0, inst=0, reserveFootprint=0, signBoxMaterials=0, querySolidBoxes=()=>[], addSolidBox=0, addRamp=0, groundMat=0, groundTexture=0, makeBox=0, registerBuilder=0, resolveMat=()=>undefined, rngFor=0',
-  'engine.js': "import {Group,MeshStandardMaterial} from 'three';export const camera=null, procTextures={}, worldRoot=new Group(), makeMat=()=>new MeshStandardMaterial()",
-  'water.js': 'export const buildOceanSeabed=0, createWaterSurface=0, getOceanBedY=0, registerFloatingProp=0, waterBodies=[]',
+  'worldkit.js': 'export const UNIT_BOX=0, dist2=0, geo=0, inst=0, reserveFootprint=0, signBoxMaterials=0, querySolidBoxes=()=>[], addSolidBox=0, addRamp=0, groundMat=0, groundTexture=0, makeBox=0, registerBuilder=0, resolveMat=()=>undefined, rngFor=()=>()=>0.5',
+  'engine.js': "import {Group,MeshStandardMaterial} from 'three';export const scene=new Group(), sunLight=null, camera=null, procTextures={}, worldRoot=new Group(), makeMat=()=>new MeshStandardMaterial()",
+  'water.js': 'export const OCEAN_HIGHLIGHT=String(), buildOceanSeabed=0, createWaterSurface=0, getOceanBedY=0, registerFloatingProp=0, waterBodies=[]',
   'items.js': 'export const spawnParticles=0',
   'foliage.js': 'export const plantSpray=0, barkMaterial=0',
   'weather.js': 'export const weatherUniforms={}'

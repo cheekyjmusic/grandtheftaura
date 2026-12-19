@@ -118,7 +118,7 @@ export function getSpec(v, geo) {
     Iz: A.m * unscaledA * unscaledB * 1.15 * A.ig,
     Tpeak,
     Iw: 1.2 * (geo.wheelR / 0.38) ** 2 * (A.m / 1500) ** 0.5,
-    ratios: null, ratioCapKey: ''
+    ratios: null, ratioCaps: null, ratioScale: 0
   };
   v._dynSpec = spec;
   v._dynSpecKey = specKey;
@@ -127,8 +127,11 @@ export function getSpec(v, geo) {
 
 /** Overall engine-to-wheel ratio per gear, derived from the gear speed caps (mph array). */
 function ratiosFor(spec, capsMph, speedLimitScale) {
-  const key = capsMph.join(',') + '|' + speedLimitScale;
-  if (spec.ratioCapKey === key && spec.ratios) return spec.ratios;
+  if (spec.ratioScale === speedLimitScale && spec.ratioCaps?.length === capsMph.length) {
+    let i = 0;
+    while (i < capsMph.length && spec.ratioCaps[i] === capsMph[i]) i++;
+    if (i === capsMph.length) return spec.ratios;
+  }
   const wEngMax = RPM_LIMIT * Math.PI / 30;
   const out = new Array(capsMph.length).fill(0);
   for (let i = 0; i < capsMph.length; i++) {
@@ -138,7 +141,8 @@ function ratiosFor(spec, capsMph, speedLimitScale) {
     out[i] = (wEngMax / wWheel) * (i === 0 ? -1 : 1);
   }
   spec.ratios = out;
-  spec.ratioCapKey = key;
+  spec.ratioCaps = capsMph.slice();
+  spec.ratioScale = speedLimitScale;
   return out;
 }
 
@@ -211,7 +215,7 @@ function stepAxle(w, drive, brake, locked, vxw, an, mu, fz, I, R, kp, h, allowNe
   if ((w - wRoll) * (wn - wRoll) < 0) wn = wRoll;
   wn += h * drive / denom;
   if (brake > 0 && !locked) {
-    const dw = h * brake / I;
+    const dw = h * brake / denom;
     if (Math.abs(wn) <= dw) wn = 0; else wn -= sgn(wn) * dw;
     // a brake cannot spin the wheel faster than the road is turning it
     if (Math.abs(wn * R) > Math.abs(vxw) + 0.5 && Math.abs(w) < Math.abs(wn)) wn = w;
@@ -239,6 +243,8 @@ function stepAxle(w, drive, brake, locked, vxw, an, mu, fz, I, R, kp, h, allowNe
  * @param vx0,vy0  body-frame velocity at start of frame (m/s) ; r0 extra yaw impulse folded in
  */
 export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
+  // Discard excess time after stalls so each tyre solve stays stable.
+  dt = Number.isFinite(dt) ? clamp(dt, 0, SUB_DT * MAX_SUBSTEPS) : 0;
   const d = getDynState(v);
   const A = spec.A;
   const { L, a, b, R, m, Iz } = spec;
@@ -308,10 +314,16 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
   // Power & brake capacity
   const powerMul = inp.powerMul;
   const Tmax = spec.Tpeak * powerMul;
-  const brakeCap = inp.brakeMul * A.brake * m * G_TIRE * 1.45 * R;   // N·m total, beyond what grip allows
+  // Broad low/mid-range torque plateau for road cars, tapering before redline.
+  const roadCar = A === ARCHETYPES.car || A === ARCHETYPES.supercar;
+  const shiftFactor = smooth(0, 0.16, d.sinceShift) * 0.92 + 0.08;
+  const brakeCap = inp.brakeMul * A.brake * m * (roadCar ? 10.5 : G_TIRE * 1.45) * R; // Road cars target roughly 1.2 g.
 
-  let n = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(dt / SUB_DT)));
+  const n = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(dt / SUB_DT)));
   const h = dt / n;
+  const lagF = 1 - Math.exp(-h * (vAbs / 0.55 + 7));
+  const lagR = 1 - Math.exp(-h * (vAbs / 0.50 + 7));
+  const lowBlend = smooth(0.5, 3.2, vAbs);
   let yawAccum = 0;
   let axAvg = 0, ayAvg = 0;
   let slipFMax = 0, slipRMax = 0;
@@ -345,10 +357,11 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
       rpmEff = d.rpm;
     } else {
       // slipping clutch: launch rpm rises with the throttle, never below the wheel-driven rpm
-      const launch = RPM_IDLE + thr * 1500;
+      const launch = RPM_IDLE + thr * (roadCar && gear >= 2 ? 2000 : 1500);
       rpmEff = Math.max(derived, launch);
       let tq = Tmax * torqueShape(rpmEff) * thr;
       // lugging: very low revs cannot make full torque
+      if (roadCar && gear >= 2) tq *= 1 + 0.32 * (1 - smooth(2600, 6500, rpmEff));
       tq *= 0.55 + 0.45 * smooth(700, 1900, rpmEff);
       if (derived >= RPM_LIMIT) { tq = 0; limiter = true; }
       else if (derived > RPM_LIMIT - 180) tq *= (RPM_LIMIT - derived) / 180;
@@ -356,7 +369,7 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
       const ebDir = clamp(dw * sgn(ratio) * R / 2.0, 0, 1);
       const eb = -(0.05 + 0.20 * (rpmEff / RPM_MAX)) * Tmax * (1 - thr) * (inp.engineOn ? 1 : 0.35) * ebDir;
       tq += eb;
-      tq *= smooth(0, 0.16, d.sinceShift) * 0.92 + 0.08;
+      tq *= shiftFactor;
       driveT = tq * ratio * 0.9;
       d.rpm += (Math.min(RPM_MAX, rpmEff) - d.rpm) * Math.min(1, h * 16);
     }
@@ -413,11 +426,8 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
     }
 
     // tyre relaxation: lateral force builds over a short rolling distance
-    const lagF = 1 - Math.exp(-h * (vAbs / 0.55 + 7));
-    const lagR = 1 - Math.exp(-h * (vAbs / 0.50 + 7));
     d.fyF += (fF.fy - d.fyF) * lagF;
     d.fyR += (fR.fy - d.fyR) * lagR;
-    const lowBlend = smooth(0.5, 3.2, vAbs);
     const FyF = d.fyF * lowBlend, FyR = d.fyR * lowBlend;
 
     // -- body forces

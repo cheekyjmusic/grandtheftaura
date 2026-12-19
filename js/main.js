@@ -2,14 +2,14 @@ import './renderDistance.js';
 import { terrainReady } from './worldTerrain.js';
 import { timing, sample, skipFrame } from './sessionStats.js';
 import { worldBoxes, npcs } from './state.js';
-import { vehicles } from './vehicles.js';
+import { vehicles, updateMenuVehicles } from './vehicles.js';
 import { streamStats, cullRooms, restoreRooms } from './worldStream.js';
 import { registerPerfSources } from './engine.js';             
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
   initEngine, scene, camera, renderer, worldRoot, skyGroup, applyGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
-  animatedWaterTex, updateSunLensFlare, updateWorldWobble,
+  animatedWaterTex, updateSunPosition, updateSunLensFlare, updateWorldWobble,
   sunLight, hemiLight, uLight, fxFlashLight, AT, applySmoothShading } from './engine.js';
 import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures, hasTextureUpgrades } from './assets.js';
 import { updateDoors } from './doors.js';
@@ -25,12 +25,11 @@ import { initUI, updateHUD, renderMapCanvas } from './ui.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
 import { warmMuzzleRig } from './items.js';
 import { updateFoliage } from './worldObjects/foliage.js';
-import { buildGuatemalanFestival, updateGuatemalanFestival } from './guatemala.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist } from './perfCull.js';
 import { setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
-import { nextFrame, yieldToMain } from './yield.js';
+import { nextFrame, yieldToMain, makeSlicer } from './yield.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
 } from './worldObjects/shell.js';
@@ -43,7 +42,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
-import { initPhysics, stepPhysics } from './physics.js';
+import { initPhysics, stepPhysics, prepareSpawnPhysics } from './physics.js';
 
 let lastTime = performance.now();
 let minimapTimer = 0;
@@ -162,7 +161,7 @@ function diagnoseAndRecoverBlackFrame() {
       const outPass = outputPassRef || composer.passes.find((p) => p.isOutputPass || p.constructor?.name === 'OutputPass');
       let baseOutputWorks = false;
       if (rp && outPass) {
-        ensureComposerMsaaAligned();
+        alignSceneTarget();
         const writeBuf = composer.writeBuffer || composer.renderTarget1;
         const readBuf = composer.readBuffer || composer.renderTarget2;
         rp.render(renderer, writeBuf, readBuf, 0, false);
@@ -450,38 +449,31 @@ function buildGradedOutputPass() {
 }
 
 function applyComposerTier(tier) {
-  if (!composer || !outputPassRef) return;
+  if (!composer) return;
+  if (!outputPassRef) { composer._tier = tier; return; }
   const high = tier === 'high';
   const u = outputPassRef.uniforms;
   u.uSat.value = high ? .96 : .94;
   u.uContrast.value = high ? 1.045 : 1.02;
   u.uVigInt.value = high ? 0.22 : 0.18;
   if (bloomPass) {
-    bloomPass.strength = high ? .26 : .21;
+    const hdr = composer.renderTarget2.texture.type === THREE.HalfFloatType;
+    bloomPass.strength = hdr ? (high ? .16 : .12) : .21;
     bloomPass.radius = high ? 0.62 : 0.5;
-    bloomPass.threshold = high ? 0.88 : 0.92;
+    bloomPass.threshold = hdr ? 1.12 : 0.86;
   }
-  const isWebGL2 = Boolean(renderer?.capabilities?.isWebGL2);
-  const wantMsaa = high && isWebGL2 && composer._msaaOk !== false ? 4 : 0;
-  if (composer.renderTarget2.samples !== wantMsaa) {
-    composer.renderTarget2.samples = wantMsaa;
-    composer.renderTarget2.dispose();
-    composer._w = -1;
-  }
-  if (fxaaPass) fxaaPass.enabled = !(high && wantMsaa > 0);
+  if (fxaaPass) fxaaPass.enabled = true;
   composer._tier = tier;
 }
 
-function ensureComposerMsaaAligned() {
-  // Keep RenderPass targeting the MSAA buffer (renderTarget2) every frame;
-  // odd-count swaps from ShaderPass would otherwise alternate MSAA on/off.
-  if (composer && composer.renderTarget2.samples > 0 && composer.readBuffer !== composer.renderTarget2) {
-    composer.swapBuffers();
-  }
+function alignSceneTarget() {
+  // Render scene + bloom in linear HDR, then grade into the smaller RGBA8
+  // target for FXAA. Keep the targets aligned even if a pass is disabled.
+  if (composer && composer.readBuffer !== composer.renderTarget2) composer.swapBuffers();
 }
 
 function renderComposerAligned() {
-  ensureComposerMsaaAligned();
+  alignSceneTarget();
   composer.render();
 }
 
@@ -491,20 +483,23 @@ function initComposer() {
     const probe = buildGradedOutputPass();
     if (!probe) { console.warn('[boot] OutputPass layout changed; using legacy post chain.'); initComposerLegacy(); return; }
     composer = new EffectComposer(renderer, createComposerRenderTarget());
-    composer.renderTarget1.samples = 0;
+    if (renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float')) {
+      composer.renderTarget2.texture.type = THREE.HalfFloatType;
+    }
+    composer.renderTarget1.depthBuffer = false;
     composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new ShaderPass({
-      uniforms: { tDiffuse: { value: null } },
-      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
-        float sc(float x) { return (x >= 0.0 && x <= 10.0) ? x : (x > 10.0 ? 10.0 : 0.22); }
-        void main() { vec4 t = texture2D(tDiffuse, vUv); gl_FragColor = vec4(sc(t.r), sc(t.g), sc(t.b), 1.0); }`
-    }));
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(2, Math.round((window.innerWidth || 2) * 0.5)), Math.max(2, Math.round((window.innerHeight || 2) * 0.5))),
       0.28, 0.5, 0.92);
     const bloomSetSize = bloomPass.setSize.bind(bloomPass);
     bloomPass.setSize = (w, h) => bloomSetSize(Math.max(2, Math.round(w * 0.5)), Math.max(2, Math.round(h * 0.5)));
+    // Limit hot pixels before the blur, at bloom resolution. The output
+    // shader already sanitizes the full-resolution scene before tone mapping.
+    const filter = bloomPass.materialHighPassFilter;
+    filter.fragmentShader = filter.fragmentShader.replace('vec4 texel = texture2D( tDiffuse, vUv );',
+      `vec4 texel = texture2D( tDiffuse, vUv );
+       texel.rgb = mix(vec3(0.0), min(texel.rgb, vec3(6.0)), greaterThanEqual(texel.rgb, vec3(0.0)));`);
+    bloomPass.highPassUniforms.smoothWidth.value = 0.28;
     composer.addPass(bloomPass);
     outputPassRef = probe;
     composer.addPass(outputPassRef);
@@ -532,7 +527,7 @@ let dynSlowFrames = 0;
 function adaptResolution(now) {
   if (
     blackDiag.bypassDynRes ||
-    gameState.screen !== 'playing' ||
+    (gameState.screen !== 'playing' && gameState.screen !== 'start') ||
     (!windowFocused && multiplayer.mode === 'single')
   ) {
     dynLastNow = now;
@@ -596,8 +591,10 @@ function syncComposerSize() {
     const ok2 = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     renderer.setRenderTarget(null);
     composer._fboOk = ok1 && ok2;
-    if (!composer._fboOk && composer.renderTarget2.samples > 0) {
-      composer._msaaOk = false;
+    if (!composer._fboOk && composer.renderTarget2.texture.type === THREE.HalfFloatType) {
+      composer.renderTarget2.dispose();
+      composer.renderTarget2.texture.type = THREE.UnsignedByteType;
+      composer._w = -1;
       applyComposerTier(composer._tier || 'high');
       syncComposerSize();
     }
@@ -625,14 +622,13 @@ function updateEnvironment(dt) {
     const drift = Math.abs(bg.r - envLast.r) + Math.abs(bg.g - envLast.g) + Math.abs(bg.b - envLast.b);
     if (!envReady || drift > 0.05) {
       updateSunDirection();
-      skyEnv.refresh({
+      const refreshed = skyEnv.refresh({
         horizon: bg,
         sunDir: _sunDir,
         sunTint: sunLight ? sunLight.color : undefined,
         sunStrength: sunLight?.intensity || 1.45
       });
-      envLast.copy(bg);
-      envReady = true;
+      if (refreshed) { envLast.copy(bg); envReady = true; }
     }
   }
   if (scene.fog && biomeAt(player.x, player.z) === 'city') {
@@ -644,6 +640,102 @@ function refreshMaterials(root){
   applySurfacePBRDetail(root,{allowMaps:false});
   if(gameState.settings.graphics==='high')applySmoothShading(root,'high');
 }
+let orbitStart = 0;
+function positionMenuCamera(elapsed) {
+  const ang = elapsed * 0.16;
+  camera.position.set(Math.cos(ang) * 76, 36 + Math.sin(elapsed * 0.4) * 3, Math.sin(ang) * 76 - 24);
+  camera.lookAt(0, 6, -32);
+  updateMenuVehicles();
+}
+
+async function prepareFirstView() {
+  positionMenuCamera(0);
+  updateTimeCycle(0, 0);
+  skyGroup.position.copy(camera.position);
+  setCullMaxDist(updateRenderDistanceUniform(false) * 1.03);
+  updateDetailCull(camera, gameState.settings.graphics === 'low');
+  const frustum = new THREE.Frustum();
+  const materials = new Map(), textures = new Set(), objects = [];
+  // Snapshot only the opening view. Never keep the world hierarchy culled
+  // across a yield or compile hidden districts and vehicle interiors.
+  beginWorldView(worldRoot, camera, null);
+  try {
+    scene.updateMatrixWorld();
+    frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    scene.traverseVisible(o => {
+      if (!(o.isMesh || o.isLine || o.isPoints || o.isSprite)) return;
+      if (o.frustumCulled && !(o.isSprite ? frustum.intersectsSprite(o) : frustum.intersectsObject(o))) return;
+      const list = Array.isArray(o.material) ? o.material : [o.material];
+      let fresh = false;
+      for (const m of list) {
+        if (!m?.visible) continue;
+        const variant = o.isInstancedMesh ? (o.instanceColor ? 4 : 2) : o.isSkinnedMesh ? 8 : 1;
+        const seen = materials.get(m) || 0;
+        if (seen & variant) continue;
+        materials.set(m, seen | variant);
+        fresh = true;
+        for (const key of ['map', 'normalMap', 'bumpMap', 'roughnessMap', 'alphaMap', 'emissiveMap']) {
+          const tex = m[key];
+          if (tex?.image?.width && !tex.isRenderTargetTexture && !tex.isVideoTexture) textures.add(tex);
+        }
+      }
+      if (fresh) objects.push(o);
+    });
+  } finally { endWorldView(worldRoot); }
+
+  // compileAsync starts linking immediately. Match RenderPass's output
+  // color space and light set so opening the menu reuses the programs.
+  const pending = [];
+  const slice = makeSlicer(6);
+  for (const tex of textures) {
+    renderer.initTexture(tex);
+    await slice();
+  }
+  if (renderer.compileAsync) {
+    for (let i = 0; i < objects.length; i += 12) {
+      const batch = objects.slice(i, i + 12);
+      const selection = {
+        traverseVisible() {}, // target scene already supplies all lights
+        traverse(visit) { batch.forEach(visit); }
+      };
+      try {
+        if (composer?._fboOk) renderer.setRenderTarget(composer.renderTarget2);
+        pending.push(renderer.compileAsync(selection, camera, scene).catch(err => console.warn('[shader]', err)));
+      } finally { renderer.setRenderTarget(null); }
+      // Keep driver compilation bounded. Enqueuing the whole city at
+      // once can saturate the GPU process and stall unrelated tabs.
+      if (pending.length >= 3) {
+        await Promise.all(pending);
+        pending.length = 0;
+      }
+      await slice();
+    }
+  }
+  await updateLoadingProgress(98, 'Preparing nearby physics');
+  // Populate spawn colliders while the GPU links programs. No simulation
+  // time elapses during loading.
+  await prepareSpawnPhysics(slice);
+  await Promise.all(pending);
+  // Compile the post chain separately from the first scene submission.
+  // It reads a cleared target and never draws over the loading screen.
+  if (composer?._fboOk) {
+    const renderPass = composer.passes[0];
+    const wasScreen = composer.renderToScreen;
+    try {
+      renderer.setRenderTarget(composer.renderTarget2);
+      renderer.clear();
+      renderer.setRenderTarget(null);
+      renderPass.enabled = false;
+      composer.renderToScreen = false;
+      renderComposerAligned();
+    } finally {
+      renderPass.enabled = true;
+      composer.renderToScreen = wasScreen;
+      renderer.setRenderTarget(null);
+    }
+  }
+}
+
 function animate(now) {
   requestAnimationFrame(animate);
   if (document.hidden) {
@@ -667,16 +759,14 @@ function animate(now) {
     animatedWaterTex.offset.y = (elapsed * 0.05) % 1;
   }
   if (gameState.screen === 'start') {
-    const ang = elapsed * 0.16;
-    camera.position.set(Math.cos(ang) * 76, 36 + Math.sin(elapsed * 0.4) * 3, Math.sin(ang) * 76 - 24);
-    camera.lookAt(0, 6, -32);
+    if (!orbitStart) orbitStart = elapsed;
+    positionMenuCamera(elapsed - orbitStart);
     updateEnvironment(dt);
   } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
     stepPhysics(dt);
     updateAircraft(dt, elapsed);
     updateStreet(dt);
     updateCityTraffic(dt);
-    updateGuatemalanFestival(dt, elapsed);
     updateRemoteWorld(dt, elapsed);
     minimapTimer += dt;
     if (minimapTimer >= 0.05 && !meteorDrop.active) {
@@ -696,6 +786,7 @@ function animate(now) {
   sfx.updateMusic();
   skyGroup.position.copy(camera.position);
   updateTimeCycle(dt, elapsed);
+  if (!AT.on) updateSunPosition(gameState.screen === 'start' ? null : player);
   updateDoors(dt);
   updateWeather(dt, elapsed, { bio });
   if (!meteorDrop.active) updateGrass(elapsed);
@@ -716,7 +807,7 @@ function animate(now) {
   if (skyGroup && (_skyFlagTick = (_skyFlagTick + 1) % 90) === 1) {
     skyGroup.traverse((o) => { if (!o.userData.noDetailCull) o.userData.noDetailCull = true; });
   }
-  updateWorldWobble(elapsed, 1.0);
+  updateWorldWobble(elapsed, 0);
   updateDetailCull(camera, gameState.settings.graphics === 'low');
 
   if (scene.fog && scene.fog.isFogExp2) {
@@ -778,6 +869,7 @@ function animate(now) {
         animate._composerErrLogged = true;
         console.error('[render] EffectComposer aborted mid-frame; falling back to direct render:', err);
       }
+      blackDiag.bypassComposer = true;
       renderer.setRenderTarget(null);
       try {
         renderer.render(scene, camera);
@@ -863,7 +955,7 @@ async function boot() {
     onProgress: (done, total, step, frac) => updateLoadingProgress(30 + Math.round((frac ?? (done / Math.max(total, 1))) * 32), `Building world (${step})`)
   });
   await updateLoadingProgress(62, 'Finalizing physics');
-  await stepProgressiveTextures(5);
+  const texturesReady = stepProgressiveTextures(3);
   await physicsReady;
   if (physicsInitFailed) {
     const reason = physicsInitError?.message || String(physicsInitError);
@@ -871,10 +963,7 @@ async function boot() {
   }
   console.info(`[boot] Physics initialized in ${Math.round(performance.now() - physicsStartedAt)} ms`);
   await initGrassAsync({ onProgress: (done, total) => updateLoadingProgress(62 + Math.round((done / Math.max(total, 1)) * 10), 'Planting foliage') });
-  await updateLoadingProgress(72, 'Sunnyvale built');
-  await updateLoadingProgress(73, 'Building festival');
-  buildGuatemalanFestival();
-  await updateLoadingProgress(74, 'Setting up festival');
+  await updateLoadingProgress(74, 'Sunnyvale Beach built');
   await buildCityTrafficAsync({ onProgress: (done, total) => updateLoadingProgress(74 + Math.round((done / Math.max(total, 1)) * 7), 'Spawning city traffic') });
   initAircraft();
   await updateLoadingProgress(82, 'Preparing aircraft');
@@ -882,7 +971,8 @@ async function boot() {
   prewarmWildlife();
   await updateLoadingProgress(83, 'Warming up game systems');
   await updateLoadingProgress(84, 'Preparing game systems');
-  await stepProgressiveTextures(6);
+  await texturesReady;
+  const moreTextures = stepProgressiveTextures(3);
   syncEquippedMeshes();
   installStreet();
   initUI();
@@ -898,12 +988,15 @@ async function boot() {
   window.getTimeState = getTimeState;
   initWeather();
   window.setWeather = setWeather;
-  await stepProgressiveTextures(5);
+  await moreTextures;
+  const lastTextures = stepProgressiveTextures(3);
   await updateLoadingProgress(90, 'Baking sky reflections');
+  updateTimeCycle(0, 0);
+  updateSunPosition(null);
   skyEnv = makeSkyEnvironment(renderer, scene);
   scene.environmentIntensity = 0.45;
   {
-    const bg0 = (AT && AT.bg && AT.bg.isColor) ? AT.bg : new THREE.Color(0x1a3680);
+    const bg0 = scene.background?.isColor ? scene.background : AT.bg;
     updateSunDirection();
     skyEnv.refresh({
       horizon: bg0,
@@ -916,13 +1009,17 @@ async function boot() {
     if (scene.fog) scene.fog.color.lerp(bg0, 0.5);
   }
   await yieldToMain();
+  await lastTextures;
   await applySurfacePBRDetailAsync(scene, { allowMaps: true, onProgress: (done, total) => updateLoadingProgress(91 + Math.round((done / Math.max(total, 1)) * 4), 'Tuning surface materials') });
   if (gameState.settings?.graphics === 'high') applySmoothShading(scene, 'high');
   registerPerfSources({worldBoxes,npcs,vehicles,streamStats});
   watchMaterials();
   if (gameState.settings.graphics !== 'low') { animate._postTried = true; initComposer(); }
 
-  await updateLoadingProgress(98, 'Finishing setup');
+  await updateLoadingProgress(97, 'Preparing shaders and textures');
+  try { await prepareFirstView(); }
+  catch (err) { console.warn('[boot] Falling back to on-demand preparation', err); }
+  await updateLoadingProgress(99, 'Finishing setup');
 
   window.addEventListener('blur', () => {
     windowFocused = false;

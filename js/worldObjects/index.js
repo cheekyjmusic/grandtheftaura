@@ -1,3 +1,5 @@
+import { addKeepout, addKeepoutPath, clearKeepouts, allKeepouts, keepoutClear } from './keepouts.js';
+import { plankMaterial } from './planks.js';
 import {
   definePalette, definePrefab, definePrefabs, registerBuilder, getPrefab,
   makeBox, resolveMat, groundMat, signBoxMaterials,
@@ -946,7 +948,7 @@ prop_kapok: {
 registerBuilder('slab', (row, k) => {
   const w = row.w || 10, d = row.d || 10, h = row.h || 0.12, y = row.y ?? 0.18;
   const rep = row.repeat || [Math.max(1, Math.round(w / 3)), Math.max(1, Math.round(d / 3))];
-  const mat = row.surface
+  const mat = row.mat?.texType === 'planks' ? plankMaterial(w, d) : row.surface
     ? groundMat(row.surface, {
         color: row.color ?? 0xffffff, repeatX: rep[0], repeatY: rep[1],
         roughness: row.roughness ?? 0.9
@@ -1115,6 +1117,8 @@ export function registerLegacyBuilders(B = {}) {
     ...at(r), w: r.w, d: r.d, h: r.h, wallColor: r.wall, roofColor: r.roof, rotY: r.ry || 0
   }), { footprint: [8.4, 7.4], params: ['at', 'w', 'd', 'h', 'wall', 'roof', 'ry'] });
 
+  reg('penthouse', B.penthouse, { footprint: [24, 18], params: ['at', 'w', 'd', 'floors', 'accent', 'name'] });
+  reg('surf_shop', B.surf_shop, { footprint: [16, 10], params: ['at', 'w', 'd'] });
   reg('shop_hotdog', (r) => B.shop_hotdog(r.at[0], r.at[1]), { footprint: [11.4, 9.6], params: ['at'] });
   reg('shop_bank',   (r) => B.shop_bank(r.at[0], r.at[1]),   { footprint: [16.4, 13.6], params: ['at'] });
   reg('shop_dealer', (r) => B.shop_dealer(r.at[0], r.at[1]), { footprint: [15.6, 12.6], params: ['at'] });
@@ -1177,27 +1181,8 @@ export function registerLegacyBuilders(B = {}) {
   return LEGACY_SLOTS.filter((id) => B[id] && !TERRAIN_OWNED.has(id)).length;
 }
 
-const keepouts = [];
-
-export function addKeepout(x, z, r, tag = '') {
-  if (!Number.isFinite(x) || !Number.isFinite(z) || !(r > 0)) return keepouts.length;
-  keepouts.push({ x, z, r, tag });
-  return keepouts.length;
-}
-export function addKeepoutPath(pts, r, tag = '', step = 1) {
-  const n = Math.max(1, Math.round(step));
-  for (let i = 0; i < pts.length; i += n) addKeepout(pts[i].x, pts[i].z, r, tag);
-  return keepouts.length;
-}
-export function clearKeepouts() { keepouts.length = 0; }
-export function allKeepouts() { return keepouts; }
-export function keepoutClear(x, z, r = 0) {
-  for (let i = 0; i < keepouts.length; i++) {
-    const k = keepouts[i], dx = x - k.x, dz = z - k.z, rr = k.r + r;
-    if (dx * dx + dz * dz < rr * rr) return false;
-  }
-  return true;
-}
+// Scatter and grass must see the same road and landmark exclusions.
+export { addKeepout, addKeepoutPath, clearKeepouts, allKeepouts, keepoutClear };
 hooks.addScatterKeepout = addKeepout;
 
 const PATHS = {
@@ -1265,13 +1250,14 @@ function* scatterGen(spec, rows) {
   for (let i = 0; i < (spec.tries || spec.count * 8) && placed < spec.count; i++) {
     yield;
     const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
+    if (!avoidClear(x, z, spec, spec.pad || 0)) continue;
     const h = heightAt(x, z);
     if (f.hMin !== undefined && h < f.hMin) continue;
     if (f.hMax !== undefined && h > f.hMax) continue;
-    const slopeX = Math.abs(heightAt(x + 3, z) - heightAt(x - 3, z)) / 6;
-    if (f.slopeMax !== undefined && slopeX > f.slopeMax) continue;
-    let slope = slopeX;
+    let slope = 0;
     if (f.slopeMax !== undefined || f.slopeMin !== undefined) {
+      const slopeX = Math.abs(heightAt(x + 3, z) - heightAt(x - 3, z)) / 6;
+      if (f.slopeMax !== undefined && slopeX > f.slopeMax) continue;
       const slopeZ = Math.abs(heightAt(x, z + 3) - heightAt(x, z - 3)) / 6;
       slope = Math.hypot(slopeX, slopeZ);
     }
@@ -1279,7 +1265,6 @@ function* scatterGen(spec, rows) {
     if (f.slopeMin !== undefined && slope < f.slopeMin) continue;
     const grove = f.groveMin === undefined ? 1 : fbm(x * (f.groveFreq || 0.05), z * (f.groveFreq || 0.05), 2);
     if (grove < f.groveMin) continue;
-    if (!avoidClear(x, z, spec, spec.pad || 0)) continue;
 
     const patchGrowth = f.groveMin === undefined ? 1 : Math.max(0, Math.min(1, (grove - f.groveMin) / Math.max(0.001, 1 - f.groveMin)));
     const size = sMin + rng() * (sMax - sMin);

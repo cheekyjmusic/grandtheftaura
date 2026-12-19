@@ -473,7 +473,7 @@ function currentState() {
     moving,
     sprinting: !!(player.isSprinting || ((keys.ShiftLeft || keys.ShiftRight) && moving)),
     weapon: player.weapon || gameState.activeRightWeapon || 'fists',
-    guarding:player.guard>0, vault:!!(player.mantle.active&&player.mantle.vault),
+    vault:!!(player.mantle.active&&player.mantle.vault),
     attacking: (player.attackTimer || 0) > 0,
     inCar,
     inAircraft,
@@ -938,7 +938,6 @@ export function updateRemotePlayers(dt) {
       }
     }
     if(remote.weapon==='relay')limbs.tpArmR.rotation.x=1.42;
-    if(remote.guarding)limbs.tpArmR.rotation.x=1.1;
     if(remote.vault){limbs.tpLegR.rotation.x=1.15;limbs.tpKneeR.rotation.x=1.32;limbs.tpArmL.rotation.x=1.51;}
     if (remote.attacking) limbs.tpArmR.rotation.x = remote.weapon==='relay'?1.62:-1.3;
     else if (remote.weapon === 'hotdog_shooter') limbs.tpArmR.rotation.x = -1.48;

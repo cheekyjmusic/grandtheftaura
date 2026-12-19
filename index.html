@@ -848,15 +848,7 @@
                 CLICK VIEWPORT TO LOCK AIM &bull; OR DRAG TO LOOK
             </div>
 
-            <div id="interact-prompt" class="hidden glass-panel-glossy-amber px-3.5 py-2 flex items-center gap-2.5">
-                <span id="interact-key" class="glass-panel-glossy px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">E</span>
-                <span id="interact-text" class="font-tactical text-sm font-bold uppercase text-white">INTERACT</span>
-            </div>
 
-            <div id="mantle-prompt" class="hidden glass-panel-glossy px-3 py-1.5 flex items-center gap-2 border-l-2 border-l-sky-400">
-                <span class="glass-panel-glossy px-1.5 py-0.5 bg-sky-400 text-slate-950 font-display text-[11px] font-bold">SPACE</span>
-                <span class="font-tactical text-xs font-bold uppercase text-sky-200">MANTLE  /  SPRINT TO VAULT</span>
-            </div>
 
             <div id="feed-container" class="flex flex-col gap-1 mt-1"></div>
 
@@ -918,7 +910,7 @@
                     <div class="flex items-center gap-2 min-w-0">
                         <div id="hud-lhand-icon" class="w-6 h-6 bg-sky-500/15 border border-sky-400/40 flex items-center justify-center shrink-0 text-sky-300"></div>
                         <div class="min-w-0">
-                            <div class="text-[9px] font-tactical uppercase text-sky-400 leading-none">LEFT [U]</div>
+                            <div class="text-[9px] font-tactical uppercase text-sky-400 leading-none">LEFT [RMB]</div>
                             <div id="hud-lhand-name" class="text-xs font-bold uppercase text-white truncate mt-0.5">MEDKIT</div>
                         </div>
                     </div>
@@ -935,7 +927,7 @@
                     <div id="hud-sausage-bar" class="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-yellow-300 transition-all duration-75" style="width: 100%;"></div>
                 </div>
                 <div id="hud-ammo-hint" class="glass-panel-glossy text-[9px] font-tactical uppercase text-slate-300 flex justify-between p-1.5">
-                    <span>[RMB] AIM</span>
+                    <span>[T] AIM</span>
                     <span class="text-amber-400">[LMB] FIRE</span>
                 </div>
             </div>
@@ -965,7 +957,7 @@
                     <line x1="115" y1="184" x2="125" y2="184" stroke="#ef4444" stroke-width="1.4" />
                     <text x="131" y="187" fill="#fca5a5" font-size="8" font-family="Chakra Petch" font-weight="700">75M</text>
                     <circle cx="120" cy="120" r="2.5" fill="#ef4444" />
-                    <text x="120" y="228" text-anchor="middle" fill="#fcd34d" font-size="9" font-family="Chakra Petch" font-weight="700">BALLISTIC WIENER OPTIC [RMB TO EXIT AIM]</text>
+                    <text x="120" y="228" text-anchor="middle" fill="#fcd34d" font-size="9" font-family="Chakra Petch" font-weight="700">BALLISTIC WIENER OPTIC [T TO EXIT AIM]</text>
                 </svg>
             </div>
 
@@ -1002,6 +994,30 @@
                 <span>[V] POV</span>
                 <span class="text-white/25">&bull;</span>
                 <span>[TAB] PAUSE</span>
+            </div>
+        </div>
+
+        <div id="action-prompts" style="position:fixed;bottom:clamp(82px,15vh,150px);left:50%;transform:translateX(-50%);z-index:35;display:grid;justify-items:center;gap:6px;pointer-events:none;white-space:nowrap">
+            <div id="interact-prompt" class="hidden glass-panel-glossy-amber px-3.5 py-2 flex items-center gap-2.5">
+                <span id="interact-key" class="glass-panel-glossy px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">E</span>
+                <span id="interact-text" class="font-tactical text-sm font-bold uppercase text-white">INTERACT</span>
+            </div>
+            <div id="utility-prompt" class="hidden glass-panel-glossy-amber px-3.5 py-2 flex items-center gap-2.5">
+                <span id="utility-key" class="glass-panel-glossy px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">E</span>
+                <span id="utility-text" class="font-tactical text-sm font-bold uppercase text-white">INTERACT</span>
+            </div>
+            <div id="talk-prompt" class="hidden glass-panel-glossy-amber px-3.5 py-2 flex items-center gap-2.5">
+                <span id="talk-key" class="glass-panel-glossy px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">E</span>
+                <span id="talk-text" class="font-tactical text-sm font-bold uppercase text-white">INTERACT</span>
+            </div>
+            <div id="street-prompt" class="hidden glass-panel-glossy-amber px-3.5 py-2 flex items-center gap-2.5">
+                <span id="street-key" class="glass-panel-glossy px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">E</span>
+                <span id="street-text" class="font-tactical text-sm font-bold uppercase text-white">INTERACT</span>
+            </div>
+
+            <div id="mantle-prompt" class="hidden glass-panel-glossy px-3 py-1.5 flex items-center gap-2 border-l-2 border-l-sky-400">
+                <span class="glass-panel-glossy px-1.5 py-0.5 bg-sky-400 text-slate-950 font-display text-[11px] font-bold">SPACE</span>
+                <span class="font-tactical text-xs font-bold uppercase text-sky-200">MANTLE  /  SPRINT TO VAULT</span>
             </div>
         </div>
 
@@ -1273,8 +1289,8 @@
                     <div><span class="text-amber-300 font-bold">WASD</span> MOVE</div><div><span class="text-amber-300 font-bold">SHIFT</span> SPRINT</div>
                     <div><span class="text-amber-300 font-bold">SPACE / C</span> MANTLE / CROUCH</div><div><span class="text-amber-300 font-bold">G</span> PICKPOCKET</div>
                     <div><span class="text-amber-300 font-bold">SHIFT + SPACE</span> LOW VAULT</div><div><span class="text-amber-300 font-bold">X + MOVE</span> STEP</div>
-                    <div><span class="text-amber-300 font-bold">RMB</span> MELEE GUARD</div><div><span class="text-amber-300 font-bold">Z</span> STREET JOB / BUY</div>
-                    <div><span class="text-amber-300 font-bold">LMB / RMB</span> FIRE / AIM</div><div><span class="text-amber-300 font-bold">Q / SCROLL</span> WEAPON WHEEL</div>
+                    <div><span class="text-amber-300 font-bold">RMB</span> USE LEFT HAND</div><div><span class="text-amber-300 font-bold">Z</span> STREET JOB / BUY</div>
+                    <div><span class="text-amber-300 font-bold">LMB / T</span> FIRE / AIM</div><div><span class="text-amber-300 font-bold">Q / SCROLL</span> WEAPON WHEEL</div>
                     <div><span class="text-amber-300 font-bold">F / V</span> VEHICLE / POV</div><div><span class="text-amber-300 font-bold">J</span> AIR BUNKER</div>
                     <div><span class="text-amber-300 font-bold">TAB</span> PAUSE</div>
                 </div>
@@ -1308,14 +1324,14 @@
                 <!-- LEFT HAND / UTILITY -->
                 <div class="glass-panel-glossy p-5 flex flex-col">
                     <div class="flex items-center justify-between mb-4">
-                        <span class="font-tactical text-xs font-bold uppercase text-sky-400">LEFT HAND &bull; UTILITY BAG [U]</span>
+                        <span class="font-tactical text-xs font-bold uppercase text-sky-400">LEFT HAND &bull; UTILITY BAG [RMB]</span>
                         <span class="text-[10px] font-tactical text-slate-400">5 SLOTS</span>
                     </div>
                     <div id="inv-left-grid" class="grid grid-cols-5 gap-3 mb-5"></div>
                     <div id="inv-left-inspector" class="glass-panel-glossy border-t border-white/10 pt-4 min-h-[120px] flex-1"></div>
                     <div class="glass-panel-glossy grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-white/10 p-4">
                         <button id="btn-inv-use" class="menu-btn-primary py-3 px-4 font-tactical text-sm font-bold uppercase cursor-pointer w-full">
-                            USE / EQUIP [U]
+                            USE / EQUIP [RMB]
                         </button>
                         <button id="btn-inv-drop" class="menu-btn py-3 px-4 font-tactical text-sm font-bold uppercase text-rose-300 cursor-pointer w-full">
                             DROP ITEM

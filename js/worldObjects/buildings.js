@@ -1293,7 +1293,168 @@ export function buildATCTower(row) {
 // =============================================================================
 // REGISTRY — worldRuntime spreads this into registerLegacyBuilders({...}).
 // =============================================================================
+// Recessed rooftop suites leave a walkable terrace facing the water.
+function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
+  const y = 0.2, h = floors * 3.6;
+  const stone = M(0xfff4df, { texType: 'concrete', wallDetail: true, wallGrime: 0.22, wallBump: 0.32 });
+  const trim = M(accent), wood = M(0xa96339, { texType: 'wood', roughness: 0.86 });
+  const glass = M(0x86c9d4, { transparent: true, opacity: 0.3, depthWrite: false, roughness: 0.27 });
+  const suite = shell({ x, z: z - 2, y: y + h, w: w - 7, d: 9, h: 3.6,
+    name: name + ' PENTHOUSE', wallMat: stone, front: 'auto', side: [4, 2, 0.8],
+    door: false, floorMat: wood });
+  flatRoof(suite, stone, { over: 2 });
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.userData.studioName = name;
+  worldRoot.add(g);
+  const boxes = suite.boxes;
+  const batch = makeBoxBatcher();
+  const box = (...args) => batch.add(g, ...args);
+  const solid = (bw, bh, bd, cx, cy, cz, mat, tag = 'wall') => {
+    box(bw, bh, bd, cx, cy, cz, mat, { cast: mat === stone, recv: true });
+    boxes.push(addSolidBox(x+cx-bw/2, x+cx+bw/2, y+cy-bh/2, y+cy+bh/2,
+      z+cz-bd/2, z+cz+bd/2, tag, tag !== 'wall'));
+  };
+  const half = w / 2, stairX = -half + 1.75;
+  const upholstery = M(0xe7d5ba), floorMat = M(0xd2b693, { texType: 'wood', roughness: 0.92 });
+  const light = WARM_GLOW();
+  solid(w, 0.12, d, 0, -0.06, 0, floorMat, 'floor');
+  solid(0.3, h, d, -half+0.15, h/2, 0, stone);
+  solid(0.3, h, d, half-0.15, h/2, 0, stone);
+  solid(w, h, 0.3, 0, h/2, -8.85, stone);
+  for (let floor = 0; floor < floors; floor++) {
+    const base = floor * 3.6, top = base + 3.6;
+    // Leave the same opening in every slab, including the roof. The outer
+    // strip lands beside the suite, clear of its walls and front entrance.
+    solid(w-3.2, 0.24, d, 1.6, top-0.12, 0, floorMat, 'floor');
+    for (const side of [-1, 1]) {
+      solid(3.2, 0.24, 4.5, -half+1.6, top-0.12, side*6.75, floorMat, 'floor');
+      const gap = floor === 0 ? 1.65 : 0;
+      const span = half-gap, cx = side*(gap+span/2);
+      solid(span, 0.62, 0.28, cx, base+0.31, 8.86, stone);
+      solid(span, 2.74, 0.12, cx, base+1.99, 8.86, glass);
+      for (let u = gap; u < half; u += 2.6)
+        box(0.13, 2.78, 0.28, side*u, base+1.99, 8.86, trim);
+      box(0.32, 0.26, d, side*half, top-0.13, 0, stone);
+    }
+    box(w+0.6, 0.26, 0.9, 0, top-0.13, 9.18, stone);
+    // Thin treads allow headroom below the flight. Each 20 cm rise is
+    // below the character controller's step limit in both directions.
+    for (let i = 0; i < 18; i++) {
+      const rise = base + (i+1)*0.2, run = 4.25-i*0.5;
+      solid(2.9, 0.2, 0.5, stairX, rise-0.1, run, wood, 'stair');
+      if (i % 3 === 0) box(0.07, 0.9, 0.07, -half+3.12, rise+0.45, run, trim);
+    }
+    box(0.11, 0.1, Math.hypot(9,3.6), -half+3.12, base+2.8, 0, trim, { rx: Math.atan(0.4) });
+    // Lounge, kitchen, sleeping alcove and recessed lighting.
+    solid(0.18, 3.36, 5.6, 2, base+1.68, -6, stone);
+    solid(5, 0.9, 0.9, -2, base+0.45, -8.1, trim, 'counter');
+    box(5.1, 0.1, 1, -2, base+0.95, -8.1, stone);
+    solid(3.6, 0.52, 2.6, 5.5, base+0.26, -6, upholstery, 'bed');
+    box(1, 0.2, 2.4, 6.7, base+0.61, -6, stone);
+    solid(4, 0.5, 1.3, 3, base+0.25, 1, upholstery, 'sofa');
+    box(4, 0.55, 0.32, 3, base+0.76, 0.5, trim);
+    solid(2.4, 0.4, 1.1, 3, base+0.2, 3, wood, 'table');
+    box(5.6, 0.04, 4.8, 3, base+0.02, 2.5, trim);
+    box(4, 0.06, 0.22, 0, top-0.28, 3, light);
+    box(3, 0.06, 0.22, -3, top-0.28, -4, light);
+  }
+  // Furnish the setback suite as well as the lower apartments.
+  solid(3.6, 0.5, 2.6, 3.8, h+0.25, -3.6, upholstery, 'bed');
+  box(3.6, 0.12, 1.2, 3.8, h+0.56, -3, trim);
+  solid(2.8, 0.75, 0.9, -4, h+0.375, -4.9, wood, 'desk');
+  box(3, 0.08, 0.2, 0, h+3.52, -2, light);
+  for (const side of [-1, 1]) {
+    box(0.5, h, 5, side*w/2, h/2, -3, trim);
+    for (let j = 0; j < 5; j++)
+      box(0.24, h, 0.65, side*(w/2-1-j*0.55), h/2, d/2, wood);
+    box(2.5, 0.5, 1, side*4, h+0.25, 6, stone);
+    box(2.4, 0.18, 0.95, side*4, h+0.58, 6, trim);
+  }
+  box(8, 0.24, 3, 0, 3.15, d/2+1, trim);
+  for (const side of [-1, 1]) box(0.18, 3, 0.42, side*1.65, 1.5, 9, wood);
+  neon(g, name, 0, 3.5, d/2+2.53, '#124451', '#fff3cf', 7, 0.8);
+  batch.flush();
+  zone(name + ' RESIDENCES', x-half, x+half, z-9, z+9);
+  mapRect(x, z, w, d, '#70bbbf', '#fef3d6', true);
+  g.attach(suite.g);
+  // Stream the furnished shell only within walking distance. Static collision
+  // stays registered so crossings never depend on the streaming budget.
+  const proxy = new THREE.Group();
+  proxy.position.copy(g.position);
+  proxy.userData.studioSelectable = false;
+  worldRoot.add(proxy);
+  // Retain the silhouette and the actual window rhythm. Three opaque
+  // instance batches replace all stairs, furnishings and transparent panes.
+  const facade = M(0x426a75, { roughness: 0.19, metalness: 0.38, envMapIntensity: 1.45 });
+  facade.userData.authoredPBR = true;
+  const band = M(0xfff4df, { roughness: 0.84 });
+  const frame = M(accent, { roughness: 0.42, metalness: 0.28 });
+  const masonry = (bw, bh, bd, cx, cy, cz) =>
+    batch.add(proxy, bw, bh, bd, cx, cy, cz, band, { cast: true, recv: true });
+  const detail = (bw, bh, bd, cx, cy, cz) =>
+    batch.add(proxy, bw, bh, bd, cx, cy, cz, frame, { recv: true });
+  masonry(w, h, d - 0.4, 0, h/2, -0.2);
+  masonry(w-7, 3.6, 9, 0, h+1.8, -2);
+  masonry(w-5, 0.36, 11, 0, h+3.78, -2);
+  batch.add(proxy, w-10, 2.5, 0.1, 0, h+1.85, 2.51, facade, { recv: true });
+  for (let i = 0; i < floors; i++) {
+    const base = i * 3.6;
+    batch.add(proxy, w-0.6, 2.78, 0.18, 0, base+1.99, 8.8, facade, { recv: true });
+    masonry(w+0.6, 0.26, d+0.63, 0, base+3.47, 0.315);
+    masonry(w, 0.62, 0.4, 0, base+0.31, 8.8);
+  }
+  detail(0.13, h, 0.32, 0, h/2, 8.86);
+  for (const side of [-1, 1]) {
+    detail(0.5, h, 5, side*half, h/2, -3);
+    masonry(0.3, h, 0.4, side*(half-0.15), h/2, 8.8);
+    for (let u = 2.6; u < half; u += 2.6) detail(0.13, h, 0.32, side*u, h/2, 8.86);
+    for (let j = 0; j < 5; j++) detail(0.24, h, 0.65, side*(half-1-j*0.55), h/2, 9);
+    detail(0.18, 3, 0.42, side*1.65, 1.5, 9);
+  }
+  detail(8, 0.24, 3, 0, 3.15, 10);
+  batch.flush();
+  registerBuildingLod(x, z, g, 50, 62, proxy);
+  return { object: g, boxes };
+}
+
+function buildSurfShop({ at: [x, z], w, d }) {
+  const name = 'HIGH TIDE SURF SHOP', y = 0.2;
+  const timber = M(0xb97442), aqua = M(0x007e83, { texType: 'wood', wallDetail: true, wallGrime: 0.24, wallBump: 0.42 });
+  const S = shell({ x, z, y, w, d, h: 4.4, name, wallMat: aqua, front: 'auto',
+    side: [5, 2, 0.8], door: false, doorW: 3, floorMat: timber });
+  const { g, boxes, solid } = S;
+  flatRoof(S, M(0xfff2ce), { over: 1.6 });
+  for (let i = -7; i <= 7; i++)
+    makeBox(g, 1, 0.18, 2, i, 3.2, 5.85, M(i % 2 ? 0xff7053 : 0xfff3d2), { rx: 0.15 });
+  neon(g, name, 0, 3.99, 5.1, '#073d48', '#ffe396', 11, 1);
+  makeBox(g, 6, 1.05, 1.1, 0, 0.55, -2.4, timber);
+  solid(x-3, x+3, y, y+1.1, z-2.95, z-1.85, 'counter', true);
+  neon(g, 'BOARDS   /   REPAIRS   /   LESSONS', 0, 2.8, -4.55, '#fff3cf', '#045363', 7, 0.75);
+  const board = sharedGeo('surfboard', () => new THREE.SphereGeometry(1, 16, 12));
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 6; i++) {
+      const mesh = new THREE.Mesh(board, M([0xff7455, 0xffcd52, 0x68d8d4][i % 3]));
+      mesh.scale.set(0.39, 1.37, 0.11);
+      mesh.rotation.z = side * 0.16;
+      mesh.position.set(side * (i < 3 ? 4.6 : 2.9) + side * (i % 3), 1.47, i < 3 ? 5.4 : -4.35);
+      g.add(mesh);
+    }
+  }
+  const proxy = new THREE.Group();
+  proxy.position.copy(g.position);
+  worldRoot.add(proxy);
+  makeBox(proxy, w, 4.4, d, 0, 2.2, 0, M(0x007e83));
+  makeBox(proxy, w+1.6, 0.36, d+1.6, 0, 4.58, 0, M(0xfff2ce));
+  registerBuildingLod(x, z, g, 47, 58, proxy);
+  zone(name, S.minX, S.maxX, S.minZ, S.maxZ);
+  mapRect(x, z, w, d, '#ff8661', '#075665', true);
+  return { object: g, boxes };
+}
+
 export const BUILDING_BUILDERS = {
+  penthouse: buildPenthouse,
+  surf_shop: buildSurfShop,
   house_walkin: buildWalkInHouse,
   house_suburban: buildSuburbanHouse,
   shop_hotdog: buildHotdogStore,

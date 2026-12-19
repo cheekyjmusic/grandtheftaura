@@ -5,13 +5,17 @@ import {
   collidesHorizontally, computeSupportFloor, gameState, hooks, keys, player, pushFeed, waterZones, terrainH
 } from './state.js';
 import { sfx } from './audio.js';
-import { spawnParticles } from './items.js';
+import { buildSurfboard, spawnParticles } from './items.js';
+import { buildJetskiMesh } from './vehicleModels.js';
 import { vehicles } from './vehicles.js';
 
 export const waterBodies = [];
 export const floatingProps = [];
 
+let ridingBoard;
 export const swimState = {
+  surfing: false,
+  jet: false,
   active: false,
   submerged: false,
   wading: false,
@@ -119,10 +123,11 @@ export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 
   const shoreAtten = depth < 1.4 ? smoothstep(0.0, 1.4, Math.max(0, depth)) : 1.0;
   if (shoreAtten <= 0.0001) return 0;
 
+  const swell = 1 + 1.55 * smoothstep(1.6, 6.4, depth);
   let h = 0;
   for (let i = 0; i < OCEAN_WAVES.length; i++) {
     const w = OCEAN_WAVES[i];
-    h += Math.sin((x * w.dx + z * w.dz) * w.k - time * w.spd) * w.amp;
+    h += Math.sin((x * w.dx + z * w.dz) * w.k - time * w.spd) * w.amp * (i < 2 ? swell : 1);
   }
   return h * scale * shoreAtten;
 }
@@ -396,8 +401,9 @@ void main() {
   vec3 dPdz = vec3(0.0, 0.0, 1.0);
 
   if (s > 0.001) {
-    addGerstnerWave(baseWorld.xz, uTime, vec2(0.8384, 0.5450), 0.26, 0.210, 0.26, 1.45, s, disp, dPdx, dPdz);
-    addGerstnerWave(baseWorld.xz, uTime, vec2(-0.4226, 0.9063), 0.39, 0.150, 0.20, 1.78, s, disp, dPdx, dPdz);
+    float swell = s * (1.0 + 1.55 * smoothstep(1.6, 6.4, aDepth));
+    addGerstnerWave(baseWorld.xz, uTime, vec2(0.8384, 0.5450), 0.26, 0.210, 0.26, 1.45, swell, disp, dPdx, dPdz);
+    addGerstnerWave(baseWorld.xz, uTime, vec2(-0.4226, 0.9063), 0.39, 0.150, 0.20, 1.78, swell, disp, dPdx, dPdz);
     addGerstnerWave(baseWorld.xz, uTime, vec2(0.6820, -0.7314), 0.66, 0.088, 0.15, 2.28, s, disp, dPdx, dPdz);
     addGerstnerWave(baseWorld.xz, uTime, vec2(-0.8829, -0.4695), 1.12, 0.044, 0.10, 2.92, s * fineFade, disp, dPdx, dPdz);
     addGerstnerWave(baseWorld.xz, uTime, vec2(0.2756, -0.9613), 1.70, 0.022, 0.07, 3.55, s * fineFade, disp, dPdx, dPdz);
@@ -418,6 +424,23 @@ void main() {
   vToCam = cameraPosition - worldPos;
 
   gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+}
+`;
+
+export const OCEAN_HIGHLIGHT = `
+float oceanHighlight(vec3 normalDir, vec3 viewDir, vec3 activeLightDir, float NdotV, float distanceToEye) {
+    // GGX distribution with a grazing-angle visibility term. Broaden
+    // unresolved highlights in the distance to suppress pixel shimmer.
+    vec3 H_w = normalize(activeLightDir + viewDir);
+    float nh = clamp(dot(normalDir, H_w), 0.0, 1.0);
+    float nl = max(dot(normalDir, activeLightDir), 0.0);
+    float a2 = mix(0.0016, 0.009, smoothstep(24.0, 245.0, distanceToEye));
+    float denom = nh * nh * (a2 - 1.0) + 1.0;
+    float distribution = a2 / (3.141593 * denom * denom);
+    float visibility = nl / max(0.08, 2.0 * (NdotV + nl));
+    float vh = clamp(1.0 - dot(viewDir, H_w), 0.0, 1.0);
+    float reflectance = 0.0204 + 0.9796 * vh * vh * vh * vh * vh;
+    return min(1.65, distribution * visibility * reflectance * 2.5);
 }
 `;
 
@@ -454,6 +477,7 @@ varying vec3 vWorldPosW;
 varying vec3 vWorldMacroNormal;
 varying vec3 vToCam;
 
+${OCEAN_HIGHLIGHT}
 void main() {
   // Seamless clip between base ocean mesh and high-density camera-following near patch
   if (uClipBody > 0.5) {
@@ -724,17 +748,7 @@ void main() {
 
     finalCol = mix(waterCol, skyRefl, reflStrength);
 
-    // Crisp, tight ripple-broken sun sparkles (no wide halo lobes -> no vertical bloom smear)
-    vec3 H_w = normalize(activeLightDir + V_w);
-    float NdotH = max(dot(wNorm, H_w), 0.0);
-    float RdotL = max(dot(R_w, activeLightDir), 0.0);
-    float distRelax = smoothstep(30.0, 280.0, viewDistW);
-    float sharpExp = mix(mix(560.0, 960.0, step(1.5, uQuality)), 260.0, distRelax);
-    float tightExp = mix(mix(260.0, 440.0, step(1.5, uQuality)), 140.0, distRelax);
-
-    float glintPin = pow(max(NdotH, 1e-5), sharpExp) * mix(1.4, 2.2, step(1.5, uQuality));
-    float glintTight = pow(max(RdotL, 1e-5), tightExp) * 0.95;
-    vec3 sunGlint = min(activeLightCol * (glintPin + glintTight), vec3(0.95));
+    vec3 sunGlint = activeLightCol * oceanHighlight(wNorm, V_w, activeLightDir, NdotV, viewDistW);
     finalCol += sunGlint * (1.0 - totalFoam * 0.90) * smoothstep(0.05, 0.25, vDepthPos);
 
     float edgeAlpha = smoothstep(0.004, 0.20, effDepth);
@@ -1240,7 +1254,14 @@ function updateUnderwaterAtmosphere(dt, elapsed) {
   }
 }
 
+function stopSurfing() {
+  if (!swimState.surfing) return;
+  swimState.surfing = false;
+  if (ridingBoard) ridingBoard.visible = false;
+}
+
 function exitSwimmingState() {
+  stopSurfing();
   if (!swimState.active && !swimState.wading) return;
   swimState.active = false;
   swimState.submerged = false;
@@ -1253,7 +1274,129 @@ function exitSwimmingState() {
   swimState.drownWarned = false;
 }
 
+// Positive local Z is the bow. The jetty extends east from the cove pier.
+const ski = { model: null, x: 105, z: 163.8, yaw: 0, speed: 0, steer: 0 };
+export function jetPrompt() {
+  if (swimState.jet) return 'EXIT JET SKI';
+  if (!ski.model || gameState.inCar || player.mantle?.active) return null;
+  const dx = player.x - ski.x, dz = player.z - ski.z;
+  return dx*dx + dz*dz < 16 && Math.abs(player.y - ski.model.root.position.y) < 2.4
+    ? 'RIDE JET SKI' : null;
+}
+
+export function toggleJet() {
+  if (!jetPrompt()) return false;
+  if (swimState.jet) {
+    const docked = Math.hypot(ski.x-105, ski.z-163.8) < 2.6;
+    let x = 105, z = 160.75;
+    if (!docked) {
+      let clear = false;
+      for (const side of [1, -1]) {
+        x = ski.x + Math.cos(ski.yaw)*1.55*side;
+        z = ski.z - Math.sin(ski.yaw)*1.55*side;
+        if (getWaterBodyAt(x,z) && !collidesHorizontally(x,z,player.y-0.4,1.8,0.4,0)) {
+          clear = true;
+          break;
+        }
+      }
+      if (!clear) {
+        pushFeed('MOVE TO OPEN WATER TO DISMOUNT', 'border-l-amber-400');
+        return true;
+      }
+    }
+    if (docked) Object.assign(ski, { x: 105, z: 163.8, yaw: 0 });
+    swimState.jet = false;
+    exitSwimmingState();
+    ski.speed = ski.steer = 0;
+    player.x = x;
+    player.z = z;
+    player.y = docked ? 0.55 : (getWaterHeightAt(x,z) ?? 0) - 0.83;
+    player.grounded = docked;
+    player.vy = player.pvx = player.pvz = 0;
+    player.peakAirY = player.y;
+  } else {
+    stopSurfing();
+    gameState.boardReady = gameState.isAiming = false;
+    swimState.active = swimState.jet = true;
+    swimState.wading = swimState.submerged = false;
+    player.yaw = swimState.yaw = ski.yaw + Math.PI;
+    player.pitch = -0.12;
+    player.grounded = false;
+  }
+  sfx.uiClick();
+  return true;
+}
+
+function skiPassable(x,z) {
+  const wb = getWaterBodyAt(x,z);
+  if (!wb?.isOcean) return false;
+  const bed = wb.bedFn ? wb.bedFn(x,z) : wb.bedY;
+  return wb.surfaceY - bed > 0.48 && !collidesHorizontally(x,z,wb.surfaceY-0.16,1.65,0.74,0);
+}
+
+function updateJet(dt, elapsed) {
+  const dx = player.x-ski.x, dz = player.z-ski.z;
+  if (swimState.jet && (!swimState.active || gameState.inCar || dx*dx+dz*dz > 36)) {
+    swimState.jet = false;
+    ski.speed = 0;
+  }
+  if (dx*dx+dz*dz > 160*160) {
+    if (ski.model) ski.model.root.visible = false;
+    return;
+  }
+  if (!ski.model) {
+    ski.model = buildJetskiMesh({ name: 'HIGH TIDE' });
+    scene.add(ski.model.root);
+  }
+  const { root, steeringPivot, jetNozzlePivot } = ski.model;
+  root.visible = true;
+  if (swimState.jet) {
+    const throttle = Number(!!(keys.KeyW || keys.ArrowUp)) - Number(!!(keys.KeyS || keys.ArrowDown));
+    const input = Number(!!(keys.KeyA || keys.ArrowLeft)) - Number(!!(keys.KeyD || keys.ArrowRight));
+    const h = Math.min(dt, 0.06);
+    ski.steer += (input - ski.steer) * (1 - Math.exp(-8*h));
+    ski.speed += (throttle * (throttle < 0 && ski.speed > 0 ? 19 : 12)
+      - ski.speed * (0.32 + 0.009*Math.abs(ski.speed) + (throttle ? 0 : 0.42))) * h;
+    ski.speed = Math.max(-5, ski.speed);
+    const turn = ski.steer * Math.tanh(ski.speed*0.32) * h * 1.65;
+    ski.yaw += turn;
+    player.yaw += turn;
+    const sx = Math.sin(ski.yaw), sz = Math.cos(ski.yaw);
+    const n = Math.max(1, Math.ceil(Math.abs(ski.speed)*h/0.65));
+    for (let i = 0; i < n; i++) {
+      const step = ski.speed*h/n;
+      const x = ski.x + sx*step, z = ski.z + sz*step;
+      const lead = Math.sign(step)*1.32;
+      if (!skiPassable(x+sx*lead,z+sz*lead) || !skiPassable(x,z)) {
+        ski.speed = 0;
+        break;
+      }
+      ski.x = x;
+      ski.z = z;
+    }
+    swimState.vx = ski.speed*sx;
+    swimState.vz = ski.speed*sz;
+    swimState.yaw = ski.yaw + Math.PI;
+    swimState.oxygen = swimState.maxOxygen;
+    swimState.vy = player.vy = 0;
+    player.x = ski.x;
+    player.z = ski.z;
+  }
+  const surface = getWaterHeightAt(ski.x,ski.z,elapsed) ?? 0;
+  const bow = getWaterHeightAt(ski.x+Math.sin(ski.yaw)*1.6,ski.z+Math.cos(ski.yaw)*1.6,elapsed) ?? surface;
+  const bank = ski.steer * Math.min(1,Math.abs(ski.speed)/12);
+  root.position.set(ski.x, surface - ski.model.waterlineOffset*ski.model.carScale, ski.z);
+  root.rotation.set((surface-bow)/1.6 - Math.abs(ski.speed)*0.004, ski.yaw, -bank*0.27, 'YXZ');
+  steeringPivot.rotation.y = ski.steer*0.5;
+  jetNozzlePivot.rotation.y = -ski.steer*0.32;
+  if (swimState.jet) {
+    player.y = swimState.y = surface - 0.08;
+    player.peakAirY = player.y;
+  }
+}
+
 function updatePlayerSwimming(dt, elapsed) {
+  if (gameState.leftHotbar[gameState.activeLeftSlot]?.id !== 'surfboard') gameState.boardReady = false;
   if (gameState.inCar || player.mantle?.active) {
     exitSwimmingState();
     swimState.oxygen = Math.min(swimState.maxOxygen, swimState.oxygen + dt * 28);
@@ -1272,19 +1415,29 @@ function updatePlayerSwimming(dt, elapsed) {
   const surfaceY = waterLevel(wb, player.z) + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale, stillDepth);
 
   const totalWaterDepth = Math.max(0, surfaceY - bedY);
-  const submersion = surfaceY - player.y;
+  let submersion = surfaceY - player.y;
 
   swimState.depth = totalWaterDepth;
   swimState.submersion = submersion;
 
+  // Keep the board afloat across wave troughs. Stowing offshore returns
+  // directly to swimming instead of alternating between walking and swimming.
+  const riding = gameState.boardReady;
+  if (swimState.surfing && !riding) {
+    stopSurfing();
+    swimState.y = player.y = Math.max(bedY, surfaceY - 0.86);
+    swimState.submersion = submersion = surfaceY - player.y;
+  }
   const enterDepth = 0.85;
   const exitDepth = 0.55;
   const enterSubmersion = 0.72;
   const exitSubmersion = 0.42;
 
-  const shouldSwim = swimState.active
-    ? (totalWaterDepth >= exitDepth && submersion >= exitSubmersion)
-    : (totalWaterDepth >= enterDepth && submersion >= enterSubmersion);
+  const shouldSwim = riding
+    ? stillDepth > (swimState.surfing ? 0.15 : 0.3) && (swimState.active || submersion > -0.05)
+    : swimState.active
+      ? totalWaterDepth >= exitDepth && submersion >= exitSubmersion
+      : totalWaterDepth >= enterDepth && submersion >= enterSubmersion;
 
   if (!shouldSwim) {
     if (swimState.active) {
@@ -1312,10 +1465,20 @@ function updatePlayerSwimming(dt, elapsed) {
     swimState.yaw = player.yaw || 0;
     spawnParticles(player.x, surfaceY + 0.08, player.z, 0xe0f2fe, 10, 3.8);
     if (sfx && typeof sfx.hit === 'function') sfx.hit();
-    if (wb.isOcean && swimState.lastBodyId !== wb.id) {
+    if (!riding && wb.isOcean && swimState.lastBodyId !== wb.id) {
       swimState.lastBodyId = wb.id;
       pushFeed('SWIMMING — LOOK TO STEER • [WASD] MOVE • [SPACE] UP • [C] DOWN', 'border-l-cyan-400');
     }
+  }
+
+  if (riding && !swimState.surfing) {
+    if (!ridingBoard) {
+      ridingBoard = buildSurfboard();
+      scene.add(ridingBoard);
+    }
+    ridingBoard.visible = swimState.surfing = true;
+    swimState.y = surfaceY + 0.1;
+    pushFeed('SURFING  |  [WASD] STEER  |  [RMB] DISMOUNT', 'border-l-cyan-400');
   }
 
   let moveForward = 0;
@@ -1348,19 +1511,21 @@ function updatePlayerSwimming(dt, elapsed) {
   const divingByLook = moveForward > 0.05 && pitch < -0.08;
   const steering3D = isUnderSurface || divingByLook || (moveForward < -0.05 && pitch > 0.08);
 
-  const baseSpeed = sprinting ? 10.2 : 6.4;
+  const baseSpeed = riding ? (sprinting ? 17 : 12) : (sprinting ? 10.2 : 6.4);
 
-  const horizPitchScale = steering3D ? Math.max(0.28, cosPitch) : 1.0;
+  const horizPitchScale = !riding && steering3D ? Math.max(0.28, cosPitch) : 1.0;
   const targetVx = (flatFwdX * moveForward * horizPitchScale + rightX * moveRight) * baseSpeed + wb.currentX * 0.2;
   const targetVz = (flatFwdZ * moveForward * horizPitchScale + rightZ * moveRight) * baseSpeed + wb.currentZ * 0.2;
 
-  const horizAccel = Math.min(1, dt * 12.0);
+  const horizAccel = riding ? 1 - Math.exp(-dt * (inputLen ? 3.8 : 1.15)) : Math.min(1, dt * 12.0);
   swimState.vx += (targetVx - swimState.vx) * horizAccel;
   swimState.vz += (targetVz - swimState.vz) * horizAccel;
 
   let targetVy = 0;
 
-  if (swimUpHeld && !swimDownHeld) {
+  if (riding) {
+    swimState.vy = 0;
+  } else if (swimUpHeld && !swimDownHeld) {
     if (swimState.y >= surfaceY - 1.15) {
       const probeX = player.x + flatFwdX * 0.95;
       const probeZ = player.z + flatFwdZ * 0.95;
@@ -1406,15 +1571,16 @@ function updatePlayerSwimming(dt, elapsed) {
 
   const nextX = player.x + swimState.vx * dt;
   const nextZ = player.z + swimState.vz * dt;
-  const swimBodyH = 1.15;
+  const swimBodyH = riding ? 1.72 : 1.15;
+  const collisionY = riding ? swimState.y - 0.12 : swimState.y + 0.35;
   const r = player.radius || 0.35;
 
-  if (!collidesHorizontally(nextX, player.z, swimState.y + 0.35, swimBodyH, r)) {
+  if (!collidesHorizontally(nextX, player.z, collisionY, swimBodyH, r, riding ? 0.08 : 0.42)) {
     player.x = nextX;
   } else {
     swimState.vx = 0;
   }
-  if (!collidesHorizontally(player.x, nextZ, swimState.y + 0.35, swimBodyH, r)) {
+  if (!collidesHorizontally(player.x, nextZ, collisionY, swimBodyH, r, riding ? 0.08 : 0.42)) {
     player.z = nextZ;
   } else {
     swimState.vz = 0;
@@ -1431,7 +1597,9 @@ function updatePlayerSwimming(dt, elapsed) {
     swimState.vy = Math.max(0, swimState.vy);
   }
   const maxSurfaceY = newSurfaceY - 0.78;
-  if (swimState.y > maxSurfaceY) {
+  if (riding) {
+    swimState.y = newSurfaceY + 0.1;
+  } else if (swimState.y > maxSurfaceY) {
     swimState.y = maxSurfaceY;
     if (swimState.vy > 0) swimState.vy = 0;
   }
@@ -1455,6 +1623,13 @@ function updatePlayerSwimming(dt, elapsed) {
     swimState.yaw = yaw;
   }
 
+  if (riding) {
+    const angle = swimState.yaw;
+    const nose = sampleOceanWave(player.x - Math.sin(angle), player.z - Math.cos(angle), elapsed, wb.waveScale, newStillDepth);
+    const tilt = nose - (newSurfaceY - waterLevel(wb, player.z));
+    ridingBoard.position.set(player.x, newSurfaceY + 0.035, player.z);
+    ridingBoard.rotation.set(Math.max(-0.24, Math.min(0.24, tilt)), angle, -moveRight * 0.12, 'YXZ');
+  }
   swimState.submerged = (swimState.y + 1.18) < newSurfaceY - 0.04;
   if (swimState.submerged) {
     swimState.oxygen = Math.max(0, swimState.oxygen - dt * 6.5);
@@ -1691,11 +1866,17 @@ export function updateWater(dt, elapsed) {
     u.uQuality.value = quality;
   }
 
-  updatePlayerSwimming(dt, elapsed);
+  updateJet(dt, elapsed);
+  if (!swimState.jet) updatePlayerSwimming(dt, elapsed);
   updateUnderwaterAtmosphere(dt, elapsed);
 }
 
 export function resetWaterSystem() {
+  swimState.jet = false;
+  if (ski.model) ski.model.root.visible = false;
+  Object.assign(ski, { x: 105, z: 163.8, yaw: 0, speed: 0, steer: 0 });
+  gameState.boardReady = false;
+  stopSurfing();
   for (let i = 0; i < waterBodies.length; i++) {
     const wb = waterBodies[i];
     if (wb.mesh) {

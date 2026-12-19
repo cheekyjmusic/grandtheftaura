@@ -382,10 +382,6 @@ const L_SCATTERS = [
     count: 10, tries: 10, y: 0.17,
     filter: { avoid: [{ x: 268, r: 8 }, { z: 150, r: 4 }] } },
 
-  { id: 'sc/cove_palms', prefab: 'prop_palm', bounds: [32, 114, 132, 164],
-    count: 10, tries: 80, s: [0.9, 1.3], y: 0.17, keepout: 2,
-    filter: { avoid: [{ x: 72, r: 8 }] } },
-
   { id: 'sc/jungle_kapok', prefab: 'prop_kapok', bounds: [336, -174, 501, 234],
     count: 80, tries: 400, s: [0.9, 1.6], y: 1.5, pad: 3,
     filter: { avoid: 'jungleClear' } },
@@ -494,24 +490,20 @@ const L_PLACEMENTS = [
   { id: 'ew/tent_1', prefab: 'prop_tent', at: [297, 179], color: 0x2563eb, ry: 0.4 + PI / 4 },
   { id: 'ew/tent_2', prefab: 'prop_tent', at: [303, 180], color: 0xdc2626, ry: -0.5 + PI / 4 },
 
-  walk('sc/surf_shack', [118, 138], 10.4, 8.6, 0x67e8f9, 0xea580c, 'SUNSET COVE SURF SHACK'),
-  { id: 'sc/pier', prefab: 'prop_pier', at: [100, 172], w: 4, d: 40, y: 0.55,
-    piles: { from: 154, to: 190, step: 6, dx: 1.7 } },
-  { id: 'sc/pier_bench', prefab: 'prop_bench', at: [100, 186], w: 1.4, d: 0.5, y: 0.9 },
-  { id: 'sc/lifeguard', prefab: 'prop_lifeguard', at: [50, 150] },
-  umb('sc/umbrella_1', [52, 160], 0xef4444, 0xbfdbfe),
-  umb('sc/umbrella_2', [60, 158], 0x3b82f6, 0xfef3c7),
-  umb('sc/umbrella_3', [88, 162], 0xfacc15, 0xbfdbfe),
-  umb('sc/umbrella_4', [96, 150], 0x22c55e, 0xfef3c7),
-  umb('sc/umbrella_5', [112, 158], 0xec4899, 0xbfdbfe),
+  { id: 'sc/pier', prefab: 'prop_pier', at: [100, 153], w: 4, d: 56, y: 0.55,
+    piles: { from: 126, to: 180, step: 6, dx: 1.7 } },
+  { id: 'sc/jetty', prefab: 'slab', at: [104.5, 160], w: 5, d: 2.6, y: 0.55, h: 0.25,
+    mat: { texType: 'planks' }, solid: true, tag: 'pier', reserve: false },
+  { id: 'sc/pier_bench', prefab: 'prop_bench', at: [100, 175], w: 1.4, d: 0.5, y: 0.9 },
+  { id: 'sc/lifeguard', prefab: 'prop_lifeguard', at: [65, 124] },
+  ...[12, 21, 34, 44, 54, 79, 89, 110, 119].map((x, i) =>
+    umb('sc/shade_' + i, [x, 125 + (i % 3) * 2], [0xf56f53, 0x089eaa, 0xffbf47][i % 3], 0xfff4db)),
   { id: 'sc/sailboat_1', prefab: 'prop_sailboat', at: [60, 190], ry: 0.3 },
   { id: 'sc/sailboat_2', prefab: 'prop_sailboat', at: [126, 180], ry: -0.4 },
   { id: 'sc/rowboat', prefab: 'prop_rowboat', at: [107, 184], hull: 0xb45309 },
   { id: 'sc/buoy_1', prefab: 'prop_buoy', at: [36, 198], color: 0xdc2626 },
   { id: 'sc/buoy_2', prefab: 'prop_buoy', at: [124, 198], color: 0x22c55e },
-  { id: 'sc/foam_cove', prefab: 'slab', at: [83, 167.3], w: 110, d: 1.4, y: 0.21, h: 0.02,
-    mat: { hex: 0xffffff, transparent: true, opacity: 0.55, emissive: 0xffffff, emissiveIntensity: 0.4 },
-    solid: false, reserve: false },
+
 
   { id: 'jg/temple', prefab: 'temple', at: [424, -70], platW: 60, platD: 60, platH: 3,
     baseY: 1.5, ramp: { run: 12, w: 12 }, relic: true },
@@ -524,48 +516,44 @@ const L_PLACEMENTS = [
   { id: 'jg/river_rock_4', prefab: 'prop_boulder', at: [384.5, 150], y: 1.0, r: 0.9, mat: 'riverrock' },
   { id: 'jg/log', prefab: 'prop_log', at: [387.5, 120] },
 
-  { id: 'sv/plaza_ns', prefab: 'slab', at: [0, 0], w: 4.6, d: 36, y: 0.235, h: 0.05,
-    mat: { hex: 0xa8a29e, texType: 'cobblestone', repeatX: 3, repeatY: 18, roughness: 0.78, bumpScale: 0.025 },
-    solid: false, reserve: false },
-  { id: 'sv/plaza_ew', prefab: 'slab', at: [0, 0], w: 36, d: 4.6, y: 0.235, h: 0.05,
-    mat: { hex: 0xa8a29e, texType: 'cobblestone', repeatX: 3, repeatY: 18, roughness: 0.78, bumpScale: 0.025 },
-    solid: false, reserve: false },
-  { id: 'sv/fountain', prefab: 'prop_fountain', at: [0, 0], court: true },
-  { id: 'sv/bench_1', prefab: 'prop_bench', at: [0, 5.8], ry: PI },
-  { id: 'sv/bench_2', prefab: 'prop_bench', at: [0, -5.8], ry: 0 },
-  { id: 'sv/bench_3', prefab: 'prop_bench', at: [5.8, 0], ry: -PI / 2 },
-  { id: 'sv/bench_4', prefab: 'prop_bench', at: [-5.8, 0], ry: PI / 2 },
-  { id: 'sv/tree_1', prefab: 'prop_tree', variant: 'oak', at: [-10.5, -10.5], s: 1.1 },
-  { id: 'sv/tree_2', prefab: 'prop_tree', variant: 'birch', at: [10.5, -10.5], s: 1.1 },
-  { id: 'sv/tree_3', prefab: 'prop_tree', variant: 'birch', at: [-10.5, 10.5], s: 1.1 },
-  { id: 'sv/tree_4', prefab: 'prop_tree', variant: 'oak', at: [10.5, 10.5], s: 1.1 },
-  { id: 'sv/cart', prefab: 'prop_cart', at: [11.8, 12.2] },
-  { id: 'sv/hotdog', prefab: 'shop_hotdog', at: [-39.5, -39.5] },
   { id: 'sv/dealer', prefab: 'shop_dealer', at: [24, -48] },
-  { id: 'sv/dealer_plaza', prefab: 'slab', at: [-48, -48], w: 30.6, d: 30.6, y: 0.21, h: 0.21,
-    mat: { hex: 0x94a3b8, texType: 'cobblestone', repeatX: 12, repeatY: 12, bumpScale: 0.02 },
-    solid: false, reserve: false },
-  { id: 'sv/diner', prefab: 'shop_diner', at: [-54.5, -53.5], w: 9.6, d: 9.2, h: 4.4,
-    wall: 0xfde68a, name: 'SUNNYVALE DINER', sign: { bg: '#7f1d1d', fg: '#fef08a' } },
+  ...[
+    [-96, -48, 5, 'PALM COURT'], [-48, -48, 7, 'THE REEF'], [96, -48, 6, 'MARIS'],
+    [-96, 0, 8, 'CORAL HOUSE'], [-48, 0, 4, 'SOLANA'], [48, 0, 6, 'THE TIDES'],
+    [96, 0, 4, 'AZURE'], [-96, 48, 5, 'SANDPIPER'], [48, 48, 3, 'THE BREAKERS'],
+    [96, 48, 5, 'PACIFICA']
+  ].map(([x, z, floors, name], i) => ({
+    id: 'sv/penthouse_' + i, prefab: 'penthouse', at: [x, z], floors, name,
+    w: i % 2 ? 22 : 26, d: 18, accent: [0x1d8588, 0xce684c, 0xc49750][i % 3]
+  })),
+  { id: 'sv/surf', prefab: 'surf_shop', at: [49, 101], w: 16, d: 10 },
+  ...[
+    [0, 0, 34, 34], [0, 48, 9, 36], [-10.75, 48, 12.5, 5], [10.75, 48, 12.5, 5],
+    [67, 116, 124, 6], [100, 122, 4, 7], [49, 109.5, 18, 7]
+  ].map(([x,z,w,d], i) => ({
+    id: 'sv/esplanade_' + i, prefab: 'slab', at: [x,z], w, d,
+    y: i < 4 ? 0.245 : 0.22, h: 0.06, solid: false, reserve: false,
+    mat: { hex: i < 4 ? 0xf6e4c7 : 0xd5a574, texType: i < 4 ? 'concrete' : 'planks',
+      repeatX: w / 3, repeatY: d / 3 }
+  })),
+  ...[-1, 1].flatMap((side, i) => [
+    { id: 'sv/basin_' + i, prefab: 'slab', at: [side * 9, 0], w: 6, d: 18,
+      y: 0.38, h: 0.14, mat: { hex: 0xfffaf0 }, solid: true, tag: 'plaza', reserve: false },
+    { id: 'sv/pool_' + i, prefab: 'slab', at: [side * 9, 0], w: 5, d: 17,
+      y: 0.39, h: 0.02, mat: { hex: 0x36c6cb, roughness: 0.12 }, solid: false, reserve: false }
+  ]),
+  ...[-96, -48, 0, 48, 96].flatMap((x, i) =>
+    [-14, 14].flatMap((dx, j) => [-14, 14, 62].map((z, k) => ({
+      id: 'sv/palm_' + i + j + k, prefab: 'prop_palm', at: [x + dx, z], y: 0.2, s: 1.15
+    })))),
+  ...[9, 20, 31, 40, 58, 82, 93, 107, 119, 127].map((x, i) => ({
+    id: 'sv/strand_palm_' + i, prefab: 'prop_palm', at: [x, 112], y: 0.17, s: 1.2
+  })),
+  ...[[-4, 0], [4, 0], [-9, 42], [9, 42], [19, 118], [37, 118], [87, 118], [111, 118]]
+    .map((at, i) => ({ id: 'sv/seat_' + i, prefab: 'prop_bench', at, ry: i < 4 ? (i % 2 ? -PI/2 : PI/2) : 0 })),
   { id: 'sv/bank', prefab: 'shop_bank', at: [0, -96] },
   { id: 'sv/police_station', prefab: 'police_station', at: [-48, 48], y: 0.18,
     name: 'SUNNYVALE POLICE PRECINCT', zoneName: 'SUNNYVALE POLICE PRECINCT' },
-  { id: 'sv/containers', prefab: 'container_stack', at: [0, 0],
-    rows: [
-      [3.2, 2.3, 6.8, 44, 1.33, 45, 0xdc2626],
-      [3.2, 2.3, 6.8, 47.4, 1.33, 47, 0x2563eb],
-      [3.2, 2.2, 6.4, 47.4, 3.58, 47, 0xd97706],
-      [3.2, 2.3, 6.4, 37.5, 1.33, 45, 0x0d9488]],
-    catwalk: { w: 5.2, d: 1.8, at: [40.8, 45], y: 2.48 } },
-
-  { id: 'sv/gas_station', prefab: 'gas_station', at: [96, 48], yaw: 0,
-    name: 'SUNNYVALE FUEL', martColor: 0xf5f0e1, roofColor: 0x166534,
-    canopyColor: 0x16a34a, pumps: 2 },
-
-  { id: 'sv/gas_station_w', prefab: 'gas_station', at: [-96, 48], yaw: PI,
-    name: 'SUNNYVALE FUEL WEST', martColor: 0xf5f0e1, roofColor: 0x1e40af,
-    canopyColor: 0x2563eb, pumps: 2 },
-
   { id: 'sv/park_lawn', prefab: 'slab', at: [-48, -192], w: 40, d: 40, y: 0.21, h: 0.06,
     surface: 'grass', color: 0x5a9a4e, repeat: [12, 12], roughness: 0.94, solid: false, reserve: false },
   { id: 'sv/park_path_ns', prefab: 'slab', at: [-48, -192], w: 4.2, d: 40, y: 0.24, h: 0.04,
@@ -590,18 +578,9 @@ const L_PLACEMENTS = [
           [bx, bz], hood.walls[(xi + zi) % hood.walls.length],
           hood.roofs[(xi * 2 + zi) % hood.roofs.length], ry);
       })),
-  { id: 'sv/fence', prefab: 'prop_fence', at: [7.5, 43.5], y: 0.18, w: 8.5, h: 1.15 },
-  { id: 'sv/shelter_1', prefab: 'prop_shelter', at: [-16.2, -6.5], ry: PI / 2 },
-  { id: 'sv/shelter_2', prefab: 'prop_shelter', at: [16.2, 6.5], ry: -PI / 2 },
-  { id: 'sv/mailbox_1', prefab: 'prop_mailbox', at: [-16.5, 16.2], bin: true },
-  { id: 'sv/mailbox_2', prefab: 'prop_mailbox', at: [16.5, -16.2], bin: true },
-  { id: 'sv/mailbox_3', prefab: 'prop_mailbox', at: [-31.5, 16.5], bin: true },
-  { id: 'sv/mailbox_4', prefab: 'prop_mailbox', at: [-16.5, -64.5], bin: true },
   ...[[-16.8, 13.0], [16.8, 32.0], [-32.0, -16.8], [32.0, -32.0], [-16.8, -80.0]]
     .map(([x, z], i) => ({ id: `sv/hydrant_${i + 1}`, prefab: 'prop_hydrant', at: [x, z] })),
-  ...[[-13.5, 55.5], [13.5, 38.5], [-58.5, -11.5], [-36.5, 11.5],
-      [58.5, -11.5], [36.5, 11.5], [-36.5, 38.5], [58.5, 38.5],
-      [-82.0, -82.0], [82.0, -82.0], [-82.0, -130.0], [82.0, -130.0]]
+  ...[[-82.0, -82.0], [82.0, -82.0], [-82.0, -130.0], [82.0, -130.0]]
     .map(([x, z], i) => ({ id: `sv/sttree_${i + 1}`, prefab: 'prop_tree', at: [x, z], s: 0.95 })),
   ...[[-24, -24], [72, -24], [-24, 72], [72, 72], [-24, -192], [72, -192]]
     .map(([x, z], i) => ({ id: `sv/stoplight_${i + 1}`, prefab: 'prop_traffic_light',
@@ -657,7 +636,7 @@ const L_PLACEMENTS = [
   { id: 'bw/beach', prefab: 'slab', at: [-47, 394], w: 366, d: 28, y: 0.24, h: 0.08,
     surface: 'sand', repeat: [48, 12], roughness: 0.96, solid: true, tag: 'beach_sand', reserve: false },
   { id: 'bw/deck', prefab: 'slab', at: [-43, 413], w: 354, d: 14, y: 0.40, h: 0.22,
-    mat: { hex: 0x926c44, texType: 'wood', repeatX: 40, repeatY: 4, roughness: 0.82 },
+    mat: { texType: 'planks' },
     solid: true, tag: 'boardwalk_deck', reserve: false },
   { id: 'bw/pier', prefab: 'prop_pier', at: [-42, 365], w: 12, d: 82, y: 0.55,
     piles: { from: 328, to: 402, step: 10, dx: 5.2 },

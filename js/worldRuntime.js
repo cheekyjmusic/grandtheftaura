@@ -75,13 +75,14 @@ import { CATHEDRAL_BUILDERS } from './worldObjects/cathedral.js';
 import { NUCLEAR_BUILDERS } from './worldObjects/nuclearFacility.js';
 
 import { registerGasStationPrefab } from './worldObjects/gasStation.js';
+import { prepareCathedral } from './worldObjects/cathedral.js';
 import { makeSlicer, yieldToMain } from './yield.js';
 
 
 import {
   UNIT_BOX, addRamp, addSolidBox, allPlacements, anchor, beginBuild, buildCompound,
   defineGeo, definePalette, definePrefab, disposeKit, disposeTree, dist2,
-  flushInstances, flushWorld, footprintClear, generateCatalog, getPlacement,
+  flushInstances, flushWorld, flushWorldAsync, footprintClear, generateCatalog, getPlacement,
   groundMat, inst, instMatrix, installColliderIndex, kitStats, makeBox, makeMesh,
   place, placeAll, queryBoxes, registerBuilder, reindexAll, removeRamp, removeSolidBox,
   removeSolidBoxes, reserveFootprint, resetKitSession, resolveMat, rngFor,
@@ -96,7 +97,7 @@ import {
 } from './worldStream.js';
 
 import {
-  buildGroundIntegrity, coord, disposeTerrain, frostCreekX, maxTerrainOver,
+  buildGroundIntegrity, unregisterTerrainMesh, coord, disposeTerrain, frostCreekX, maxTerrainOver,
   refreshTerrainSculpt, registerTerrainPrefabs, resetTerrain, resolveRowXZ,
   riverSurfaceAt, sculptableTerrainMeshes, updateRiverFlow
 } from './worldTerrain.js';
@@ -265,14 +266,11 @@ function placeRows(rows, parent) {
   return built;
 }
 async function placeRowsAsync(rows, parent) {
-  // Time-sliced: yield to the browser only once ~10 ms of work has been done. The old code
-  // awaited a full animation frame (~16 ms+) after every 8 rows regardless of cost, which
-  // turned thousands of cheap placements into tens of seconds of idle waiting.
-  const slice = makeSlicer(10);
-  let built = 0, n = 0;
+  const slice = makeSlicer(7);
+  let built = 0;
   for (const row of rows || []) {
     if (placeRow(row, parent)) built++;
-    if ((++n & 7) === 0) await slice();
+    await slice();
   }
   return built;
 }
@@ -481,11 +479,13 @@ async function runStep(step, ctx) {
   const { data, register, afterStatic } = ctx;
 
   const first = STEP_FIRST[step];
+  const slice = ctx.async && makeSlicer(7);
   const placedIds = new Set();
   if (first) {
     for (const id of first) {
       const row = [...TERRAIN, ...WATER, ...ROADS, ...PLACEMENTS].find((r) => r.id === id);
       if (row && placeRow(row)) placedIds.add(id);
+      if (slice) await slice();
     }
   }
   const notYet = (r) => !placedIds.has(r.id);
@@ -494,22 +494,29 @@ async function runStep(step, ctx) {
     case 'terrain':
       if(ctx.async) await placeRowsAsync(rowsForStep(TERRAIN_STEP,TERRAIN,step).filter(notYet));
       else placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
-      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      else placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       break;
 
     case 'roads:city+desert':
-      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      else placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       break;
 
     case 'biome:redrock':
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      else placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       break;
 
     case 'biome:frostpine+woods+cove': {
-      placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
-      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
-      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      else placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      else placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      else placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      else placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       await placeScatters(step, ctx);
       mapShapes.unshift({ x: -12, z: 158, w: 80, d: 100, color: '#166534', border: '#14532d', enterable: false });
       mapShapes.unshift({ x: 83, z: 158, w: 110, d: 100, color: '#fcd34d', border: '#f59e0b', enterable: false });
@@ -518,21 +525,30 @@ async function runStep(step, ctx) {
     }
 
     case 'biome:jungle':
-      placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
-      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
-      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      else placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      else placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      else placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      else placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       await placeScatters(step, ctx);
       break;
 
     case 'district:sunnyvale':
       ctx.async ? await placeRowsAsync(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step))) : placeRows(expandDistricts(DISTRICTS.filter((d) => DISTRICT_STEP[d.id] === step)));
       ctx.async ? await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet)) : placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
-      mapShapes.push({ x: 0, z: 0, w: 30, d: 30, color: '#22c55e', border: '#15803d', enterable: false });
+      mapShapes.push({ x: 0, z: 0, w: 30, d: 30, color: '#f5dfbc', border: '#0d9488', enterable: false });
       break;
 
     case 'entities':
-      spawnLevelEntities(data, { register });
+      if (ctx.async) {
+        for (const entity of data.entities) {
+          createEntityObject(entity, { register });
+          await slice();
+        }
+      } else spawnLevelEntities(data, { register });
       break;
 
     case 'afterStatic':
@@ -540,9 +556,12 @@ async function runStep(step, ctx) {
       break;
 
     case 'terrain:mountains':
-      placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
-      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
-      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      else placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      else placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      else placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       await placeScatters(step, ctx);
       camera.far = Math.max(camera.far, 620);
       camera.updateProjectionMatrix();
@@ -554,20 +573,26 @@ async function runStep(step, ctx) {
       break;
 
     case 'district:aura_hills+estates':
-      placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
-      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      else placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      else placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      else placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       systems.estates?.install?.({ spec: SYSTEMS.estates });
       break;
 
     case 'district:westside':
-      placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      else placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      else placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       await placeScatters(step, ctx);
       break;
 
     case 'placement:hideout':
-      placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      else placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       systems.hideout?.install?.({ spec: SYSTEMS.hideout });
       break;
 
@@ -623,7 +648,8 @@ async function runStep(step, ctx) {
       break;
 
     case 'water:seabed':
-      placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
+      else placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       break;
 
     case 'recomputeBounds':
@@ -740,6 +766,7 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
   camera.updateProjectionMatrix();
 
   const ctx = { data, register, async: true, afterStatic: null /* applyGraphicsTier runs again in finalise; skipping the redundant mid-boot pass */ };
+  prepareCathedral();
   const perfEnabled = new URLSearchParams(location.search).has('perf');
   const stepTimings = [];
   let accMs = 0;
@@ -764,26 +791,41 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
 
   // ---- finalise ----------------------------------------------------------
   await yieldFrame();
-  const flushed = flushWorld(worldRoot);
+  const finalizeSlice = makeSlicer(7);
+  const flushed = await flushWorldAsync(worldRoot);
+  await finalizeSlice();
   indexWindows(worldRoot, vehicles);
+  await finalizeSlice();
   installColliderIndex();
+  await finalizeSlice();
   applyGraphicsTier(gameState.settings.graphics);
+  await finalizeSlice();
 
   adoptKitCells();
+  await finalizeSlice();
   adoptBuildingLods();
+  await finalizeSlice();
   adoptAuraCulls();
+  await finalizeSlice();
   adoptSkyscraperInteriors(makeTowerLobby);
+  await finalizeSlice();
 
   for (const rec of allPlacements().values()) {
     if (rec.data?.refill) sausageRefillPush(rec.data.refill);
   }
 
   systems.atmosphere?.install?.({ spec: SYSTEMS.atmosphere });
+  await finalizeSlice();
   recomputeWorldBounds();
+  await finalizeSlice();
   updateWorldStream();
+  await finalizeSlice();
   registerBuildingNPCs(allPlacements().values());
+  await finalizeSlice();
   registerStreetLifeNPCs(allPlacements().values());
+  await finalizeSlice();
   registerStoreFixtures(allPlacements().values());
+  await finalizeSlice();
 
   builtOnce = true;
   lastBootReport = {
@@ -1192,8 +1234,7 @@ export function removeEntityObject(id) {
   if (targetObj) {
     targetObj.updateMatrixWorld(true);
     targetObj.traverse((child) => {
-      const i = sculptableTerrainMeshes.indexOf(child);
-      if (i !== -1) sculptableTerrainMeshes.splice(i, 1);
+      if (child.userData.sculptableTerrain) unregisterTerrainMesh(child);
     });
   }
 

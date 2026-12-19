@@ -6,7 +6,7 @@ import {
   CAR_PTS, collidesHorizontally, computeSupportFloor, gameState, hooks, inputState,
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
-import { camera, renderer, scene, worldRoot } from './engine.js';
+import { camera, renderer, renderScale, scene, worldRoot } from './engine.js';
 import { stepDynamics, getSpec, getDynState, resetDynState, RPM_LIMIT, G_TIRE } from './vehicleDynamics.js';
 import { getWeatherState } from './weather.js';
 import { timeUniforms } from './timeCycle.js';
@@ -73,7 +73,7 @@ const ROOF_DOWN_FACTOR   = 0.30;
 const ROOF_SCRAPE_DRAG   = 3.6;
 const ROOF_RIGHT_SPEED   = 1.5;
 
-const VEHICLE_LOD_FULL_DISTANCE = 155;
+const VEHICLE_LOD_FULL_DISTANCE = 100;
 const VEHICLE_LOD_HYSTERESIS = 14;
 export const VEHICLE_LOD_FAR2 = 520 * 520;
 
@@ -235,6 +235,7 @@ function breakVehicleGlass(v, contact = null) {
 }
 
 function wrapPi(a) {
+  if (!Number.isFinite(a)) return 0;
   let x = a % (Math.PI * 2);
   if (x > Math.PI) x -= Math.PI * 2;
   if (x < -Math.PI) x += Math.PI * 2;
@@ -1299,6 +1300,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
   return carObj;
 }
 
+const vehicleColliders = new WeakSet();
 function ensureVehicleBody(v) {
   if (v._phys) return v._phys;
   if (!isPhysicsReady()) return null;
@@ -1316,6 +1318,7 @@ function ensureVehicleBody(v) {
     kinematic: !isDriven,
     streamColliders: isDriven
   });
+  if (body?.collider) vehicleColliders.add(body.collider);
   v._phys = body;
   v._physOwned = isDriven;
   return body;
@@ -2378,7 +2381,7 @@ function sampleVehicleGround(v, excludeCollider = null) {
     const px = v.x + sinY * lz + cosY * lx;
     const pz = v.z + cosY * lz - sinY * lx;
     const hit = raycastGround(px, probeOriginY, pz, maxProbeDist, excludeCollider);
-    const hitVehicle = hit && vehicles.some((other) => other._phys && other._phys.collider === hit.collider);
+    const hitVehicle = hit && vehicleColliders.has(hit.collider);
     if (hit && !hitVehicle && hit.distance <= maxWheelReach && hit.normal && hit.normal.y > 0.25) {
       contacts++;
       nxSum += hit.normal.x;
@@ -2468,10 +2471,7 @@ function stepPassengerRiding(v, dt, elapsed) {
   sfx.updateEngine(!dead, dead ? 0 : (v.rpm || 900), false, false);
 
   if (!gameState.thirdPerson) {
-    let yawStep = v.yaw - (v.lastCameraYaw === undefined ? v.yaw : v.lastCameraYaw);
-    while (yawStep > Math.PI) yawStep -= Math.PI * 2;
-    while (yawStep < -Math.PI) yawStep += Math.PI * 2;
-    player.yaw += yawStep;
+    player.yaw += wrapPi(v.yaw - (v.lastCameraYaw ?? v.yaw));
     v.lastCameraYaw = v.yaw;
     camera.position.copy(v.root.localToWorld(cameraSeatLocalPos(v, seat)));
     camera.rotation.y = player.yaw;
@@ -2781,30 +2781,32 @@ export function stepVehicleDriving(dt, elapsed) {
 
   const horizSpd = Math.hypot(vForward, vLateral);
   const slipRatio = horizSpd > 1.5 ? Math.abs(vLateral) / horizSpd : 0;
-  const isTipping = Math.abs(wrapPi(v.roll || 0)) > ROLL_TIP_START;
-  const baseLatGrip = water.active ? 0.45
-    : !grounded ? 0.08
-    : isTipping ? 0.75
-    : handbrake ? (v.isSupercar ? 0.95 : 1.25)
-    : (v.isBus ? 3.5 : v.isSupercar ? 4.8 : v.isMotorcycle ? 5.2 : 4.1);
+  if (!dynMode) {
+    const isTipping = Math.abs(wrapPi(v.roll || 0)) > ROLL_TIP_START;
+    const baseLatGrip = water.active ? 0.45
+      : !grounded ? 0.08
+      : isTipping ? 0.75
+      : handbrake ? (v.isSupercar ? 0.95 : 1.25)
+      : (v.isBus ? 3.5 : v.isSupercar ? 4.8 : v.isMotorcycle ? 5.2 : 4.1);
 
-  const slipFalloff = (!handbrake && grounded) ? (1 / (1 + slipRatio * 2.5)) : 1.0;
-  const rawGrip = water.active ? 0.22 : surfaceGrip(v.x, v.z);
-  const normGrip = rawGrip <= 2.0 ? rawGrip : rawGrip / 14;
-  const slopeTraction = grounded ? Math.pow(slopeCos, 0.7) : 0.1;
-  const tireGrip = 1 - Math.min(0.72, (v.poppedTires?.size || 0) * 0.24);
-  const gripMul = Math.min(1, normGrip + 0.14) * gripMulData * tireGrip * slopeTraction;
+    const slipFalloff = (!handbrake && grounded) ? (1 / (1 + slipRatio * 2.5)) : 1.0;
+    const rawGrip = water.active ? 0.22 : surfaceGrip(v.x, v.z);
+    const normGrip = rawGrip <= 2.0 ? rawGrip : rawGrip / 14;
+    const slopeTraction = grounded ? Math.pow(slopeCos, 0.7) : 0.1;
+    const tireGrip = 1 - Math.min(0.72, (v.poppedTires?.size || 0) * 0.24);
+    const gripMul = Math.min(1, normGrip + 0.14) * gripMulData * tireGrip * slopeTraction;
 
-  const latDecay = Math.exp(-baseLatGrip * slipFalloff * gripMul * dt);
-  const nextLateral = dynMode ? vLateral : vLateral * latDecay;
-  const scrubbedLateral = Math.abs(vLateral - nextLateral);
+    const latDecay = Math.exp(-baseLatGrip * slipFalloff * gripMul * dt);
+    const nextLateral = vLateral * latDecay;
+    const scrubbedLateral = Math.abs(vLateral - nextLateral);
 
-  if (grounded && !water.active && scrubbedLateral > 0.001) {
-    const scrubDrag = Math.min(Math.abs(vForward), scrubbedLateral * 0.22);
-    vForward -= Math.sign(vForward || 1) * scrubDrag;
-    v.speed = vForward;
+    if (grounded && !water.active && scrubbedLateral > 0.001) {
+      const scrubDrag = Math.min(Math.abs(vForward), scrubbedLateral * 0.22);
+      vForward -= Math.sign(vForward || 1) * scrubDrag;
+      v.speed = vForward;
+    }
+    vLateral = nextLateral;
   }
-  vLateral = nextLateral;
 
   if (v.isMotorcycle && !water.active) {
     const leanTarget = dyn
@@ -2857,8 +2859,8 @@ export function stepVehicleDriving(dt, elapsed) {
   const yawStep = dyn ? dyn.yawStep : (steerYawRate + (v.yawVel || 0)) * dt;
   const vHeadingX = Math.sin(v.yaw + yawStep);
   const vHeadingZ = Math.cos(v.yaw + yawStep);
-  const vSideX = Math.cos(v.yaw + yawStep);
-  const vSideZ = -Math.sin(v.yaw + yawStep);
+  const vSideX = vHeadingZ;
+  const vSideZ = -vHeadingX;
   v.velX = vHeadingX * vForward + vSideX * vLateral;
   v.velZ = vHeadingZ * vForward + vSideZ * vLateral;
 
@@ -3065,10 +3067,7 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   if (!gameState.thirdPerson) {
-    let yawStep = v.yaw - (v.lastCameraYaw === undefined ? v.yaw : v.lastCameraYaw);
-    while (yawStep > Math.PI) yawStep -= Math.PI * 2;
-    while (yawStep < -Math.PI) yawStep += Math.PI * 2;
-    player.yaw += yawStep;
+    player.yaw += wrapPi(v.yaw - (v.lastCameraYaw ?? v.yaw));
     v.lastCameraYaw = v.yaw;
     camera.position.copy(v.root.localToWorld(cameraSeatLocalPos(v, 0)));
     camera.rotation.y = player.yaw;
@@ -3357,6 +3356,7 @@ function ensureVehicleMirrorReflection(v, now) {
     worldRoot.add(cubeCamera);
     v._mirrorCubeCamera = cubeCamera;
 
+    v._mirrorMaterials = [];
     v.chassis.traverse((obj) => {
       if (!obj.isMesh || !obj.material) return;
       const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -3365,7 +3365,8 @@ function ensureVehicleMirrorReflection(v, now) {
         if (!material || !(obj.userData.vehicleMirrorGlass || material.userData?.vehicleMirrorGlass)) return material;
         const reflected = material.clone();
         reflected.userData.vehicleMirrorClone = true;
-        reflected.envMap = target.texture;
+        v._mirrorMaterials.push(reflected);
+        reflected.envMap = null;
         reflected.envMapIntensity = 1.25;
         reflected.metalness = 0.72;
         reflected.roughness = 0.22;
@@ -3378,12 +3379,15 @@ function ensureVehicleMirrorReflection(v, now) {
     v._mirrorReflectionAt = -Infinity;
   }
 
+  if (v._mirrorReady && !v._mirrorMaterials[0]?.envMap) {
+    for (const m of v._mirrorMaterials) m.envMap = v._mirrorCubeCamera.renderTarget.texture;
+  }
   // Spread a coherent cube capture over six frames. Keep the same
   // origin throughout and regenerate mipmaps/PMREM only on the last face.
   const face = v._mirrorFace || 0;
   const cube = v._mirrorCubeCamera;
   if (!face) {
-    if (now - v._mirrorReflectionAt < 0.45) return;
+    if (now - v._mirrorReflectionAt < 0.8) return;
     v._mirrorReflectionAt = now;
     cube.position.set(v.x, v.y + Math.min(1.8, roofHeight(v) * 0.7), v.z);
     if (cube.coordinateSystem !== renderer.coordinateSystem && cube.updateCoordinateSystem) {
@@ -3406,7 +3410,11 @@ function ensureVehicleMirrorReflection(v, now) {
     beginWorldView(worldRoot, lens, null);
     renderer.setRenderTarget(target, face);
     renderer.render(scene, lens);
-    if (face === 5) target.texture.needsPMREMUpdate = true;
+    if (face === 5) {
+      target.texture.needsPMREMUpdate = true;
+      v._mirrorReady = true;
+      for (const m of v._mirrorMaterials) m.envMap = target.texture;
+    }
     v._mirrorFace = (face + 1) % 6;
   } finally {
     endWorldView(worldRoot);
@@ -3456,11 +3464,10 @@ function updateVehicleLod(v, activeHere) {
   const plyD2 = (v.x - player.x) ** 2 + (v.y - player.y) ** 2 + (v.z - player.z) ** 2;
   const d2 = Math.min(camD2, plyD2);
 
-  const baseFullDist = gameState.settings.graphics === 'low'
-    ? 72
-    : Number.isFinite(v.lodFullDistance)
-    ? Math.max(VEHICLE_LOD_FULL_DISTANCE, v.lodFullDistance)
-    : VEHICLE_LOD_FULL_DISTANCE;
+  const tier = gameState.settings.graphics;
+  const limit = tier === 'high' ? 135 : tier === 'low' ? 62 : VEHICLE_LOD_FULL_DISTANCE;
+  const baseFullDist = Number.isFinite(v.lodFullDistance)
+    ? Math.min(limit, Math.max(48, v.lodFullDistance)) : limit;
   const effectiveDist = v._lodUsingProxy ? baseFullDist : (baseFullDist + VEHICLE_LOD_HYSTERESIS);
 
   if (activeHere || v.entryAnim || d2 < effectiveDist * effectiveDist) {
@@ -3485,6 +3492,11 @@ function updateVehicleLod(v, activeHere) {
   if (v._lodShadow !== false) setVehicleShadows(v, false);
 }
 
+// The menu camera orbits before suspension or physics starts.
+export function updateMenuVehicles() {
+  for (const v of vehicles) if (v.chassis) updateVehicleLod(v, false);
+}
+
 export function suspFrame(dt, t) {
   updateDriftMarks(dt);
   if (!gameState.inCar) {
@@ -3505,7 +3517,15 @@ export function suspFrame(dt, t) {
     if (v.headlightL) v.headlightL.visible = lightsOn;
     if (v.headlightR) v.headlightR.visible = lightsOn;
     const isActiveCar = gameState.inCar && gameState.activeCarIndex === vi;
-    if (isActiveCar) ensureVehicleMirrorReflection(v, t);
+    // Fall back to the scene's filtered sky on constrained hardware.
+    // A live capture costs six extra scene renders plus mip filtering.
+    if (isActiveCar && gameState.settings.graphics === 'high' && renderScale.dyn >= 0.88) {
+      ensureVehicleMirrorReflection(v, t);
+    } else if (v._mirrorMaterials?.[0]?.envMap || v._mirrorFace) {
+      for (const m of v._mirrorMaterials) m.envMap = null;
+      v._mirrorReady = false;
+      v._mirrorFace = 0;
+    }
     const beamsOn = lightsOn && isActiveCar;
     const beams = beamsOn ? ensureVehicleHeadlightBeams(v) : v._headlightBeams;
     if (beams) {
@@ -3551,6 +3571,7 @@ export function suspFrame(dt, t) {
 
     const S = v.sus || (v.sus = { hy: 0, hv: 0, p: 0, pv: 0, r: 0, rv: 0, pa: 0, ps: v.speed || 0, lat: 0 });
 
+    if (body && (driven || remoteDriven || v.water?.active)) body.sentX = undefined;
     if (!driven && v._dyn) resetDynState(v);
     if (!driven && body) {
       if (v._physOwned || body.body.bodyType() !== 2) {
@@ -3630,15 +3651,26 @@ export function suspFrame(dt, t) {
       v.pitch = v.pitch || 0;
       v.roll = v.roll || 0;
 
-      if (body) {
-        const gInfo = sampleVehicleGround(v, body.collider);
+      // Wheel probes only affect visual body roll here. Ground height,
+      // water, collisions and the driven vehicle still update every tick.
+      const distance2 = (v.x - player.x) ** 2 + (v.z - player.z) ** 2;
+      if (body && distance2 < 90 * 90) {
+        if (distance2 < 30 * 30 || !v._groundPose || t >= v._nextProbe) {
+          v._groundPose = sampleVehicleGround(v, body.collider);
+          v._nextProbe = t + 0.10 + (vi % 7) * 0.007;
+        }
+        const gInfo = v._groundPose;
         if (gInfo.grounded) {
           v.pitch += (gInfo.targetPitch - v.pitch) * Math.min(1, dt * 9);
           v.roll += (gInfo.targetRoll - v.roll) * Math.min(1, dt * 9);
         }
       }
 
-      if (body) {
+      if (body && (body.sentX !== v.x || body.sentY !== v.y || body.sentZ !== v.z || body.sentYaw !== v.yaw)) {
+        body.sentX = v.x;
+        body.sentY = v.y;
+        body.sentZ = v.z;
+        body.sentYaw = v.yaw;
         const halfExtents = computeVehicleHalfExtents(v);
         body.body.setNextKinematicTranslation({ x: v.x, y: v.y + halfExtents.y, z: v.z }, true);
         body.body.setNextKinematicRotation(yawToQuat(v.yaw), true);

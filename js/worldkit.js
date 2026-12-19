@@ -1,3 +1,4 @@
+import { makeSlicer } from './yield.js';
 // =============================================================================
 // worldkit.js — Grand Theft Aura · WORLD COMPILER
 //
@@ -754,7 +755,7 @@ export function flushInstances(parent, geometry, material, transforms, opts = {}
   im.receiveShadow = opts.receiveShadow !== undefined ? !!opts.receiveShadow : !!opts.recv;
   if (opts.name) im.userData.studioName = opts.name;
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-  if (im.computeBoundingSphere) im.computeBoundingSphere();
+  if (!opts.batchBounds && im.computeBoundingSphere) im.computeBoundingSphere();
   parent.add(im);
   return im;
 }
@@ -942,17 +943,35 @@ function scopeCtx(ctx) {
 
 /** Materialise every queued batch. Call once at the end of the static pass. */
 export function flushWorld(parent = worldRoot) {
+  const batches = flushBatches(parent);
+  let step;
+  do { step = batches.next(); } while (!step.done);
+  return step.value;
+}
+
+export async function flushWorldAsync(parent = worldRoot) {
+  const slice = makeSlicer(7);
+  const batches = flushBatches(parent);
+  for (;;) {
+    const step = batches.next();
+    if (step.done) return step.value;
+    await slice();
+  }
+}
+
+function* flushBatches(parent) {
   let meshes = 0, instances = 0;
   const tiered = new Map();
 
   for (const b of batches.values()) {
+    yield;
     if (!b.count) continue;
     const g = chunkGroup(b.cx, b.cz, b.tier);
     if (!g.parent) parent.add(g);
-    const im = flushInstances(g, b.geometry, b.material, b.elements, { cast: b.cast, recv: b.recv });
+    const im = flushInstances(g, b.geometry, b.material, b.elements, { cast: b.cast, recv: b.recv, batchBounds: true });
     if (im) {
       meshes++; instances += b.count;
-      if (im.boundingSphere && im.geometry.boundingSphere) {
+      if (im.geometry.boundingSphere) {
         // Tight bounds and largest member radius, independent of instance order.
         const box = new THREE.Box3();
         let radius = 0;
@@ -962,6 +981,7 @@ export function flushWorld(parent = worldRoot) {
           box.union(_instanceSphere.getBoundingBox(_batchBox));
           radius = Math.max(radius, _instanceSphere.radius);
         }
+        im.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
         im._batchBox = box;
         im._memberRadius = radius;
         g._batchCache.bounds.union(box);

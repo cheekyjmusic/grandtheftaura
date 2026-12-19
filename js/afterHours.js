@@ -178,7 +178,7 @@ export function updateStreet(dt,use=false){
   const sync=b.phase===2&&Math.sin(b.value*3)>.22;
   beacons[0].material.color.set(!active(b)||sync?mint:amber);
   beacons[1].material.color.set(b.phase===1?0x462524:mint);
-  if(hidden){hud.hidden=pin.hidden=true;return;}
+  if(hidden){g.streetAction=null;hud.hidden=pin.hidden=true;return;}
   let title='',line='',to=null;
   const live=rows.findIndex(active), atShop=distance(-13.4,15.1)<2.95;
   if(live>=0){
@@ -206,6 +206,7 @@ export function updateStreet(dt,use=false){
     }else if(distance(0,-10)<8&&!b.phase){title='Power cut';line='Check the west breaker';to=locations[1];}
   }
   hud.hidden=!title||g.inCar;
+  g.streetAction = !hud.hidden && line.startsWith('[Z]') ? line.slice(3).trim() : null;
   if(!hud.hidden){put(hud.firstElementChild,title);put(hud.lastElementChild,line);}
   if(to&&!g.inCar)marker(...to,distance(...to));else pin.hidden=true;
 }

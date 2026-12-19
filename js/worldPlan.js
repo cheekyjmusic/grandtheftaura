@@ -54,7 +54,7 @@ const smoothPts = (pts, x) => {
   return pts[pts.length - 1][1];
 };
 
-const ZS_PTS = [[-420, 345], [-60, 345], [-8, 208], [28, 208], [150, 214], [330, 222], [640, 222], [900, 300], [1100, 330], [1600, 330]];
+const ZS_PTS = [[-420, 345], [-60, 345], [-18, 224], [4, 151], [46, 137], [100, 145], [126, 151], [145, 214], [330, 222], [640, 222], [900, 300], [1100, 330], [1600, 330]];
 const ZN_PTS = [[-420, 345], [-330, 346], [-190, 382], [820, 382], [900, 382]];
 export const zSouthShore = (x) => smoothPts(ZS_PTS, x) + (fbm(x * 0.012 + 3, 5) - 0.5) * 14 * sstep(-100, 40, x) * (1 - sstep(100, 170, x) * 0.0);
 export const zNorthShore = (x) => smoothPts(ZN_PTS, x) + (fbm(x * 0.011, 11) - 0.5) * 12 * sstep(-300, -120, x) * (1 - sstep(-20, 60, x) * sstep(260, 120, x));
@@ -69,11 +69,8 @@ function sdSouth(x, z) {
   const south = z - S_SOUTH + 180 * Math.sin(x * .0038 + 1)
     + 94 * Math.sin(x * .008 - .4) + wob;
   const cape = sdEllipse(x, z, -1180, -1090, 590, 805);
-  let d = Math.max(cape, Math.min(west, east, north, south,
+  return Math.max(cape, Math.min(west, east, north, south,
     south + west - 310, south + east - 390, north + east - 145));
-  const cove = -sdBox(x, z, 83, 200, 55, 32, 18);
-  d = Math.min(d, cove);
-  return d;
 }
 const N_WEST = -1450, N_EAST = 1000, N_NORTH = 1940;
 function sdNorth(x, z) {
@@ -397,8 +394,15 @@ export function regionWeights(x, z, h = Infinity) {
     bank = (1 - sstep(width * .7, width + 5, Math.abs(x - river.x(z))))
       * (1 - sstep(.28, .92, h - river.level(z)));
   }
-  const shore = h < -.15 ? 1 : h >= 1.6 ? 0
+  let shore = h < -.15 ? 1 : h >= 1.6 ? 0
     : (1 - sstep(.18, 1.6, h)) * (1 - sstep(8, 37, landSDF(x, z)));
+  // A broad dry berm below the last city street, feathered into the dunes.
+  if (x > -20 && x < 150 && z > 76 && z < 200) {
+    const edge = 80 + 4 * Math.sin(x * 0.085) + 2 * Math.sin(x * 0.24);
+    const beach = sstep(-20, 8, x) * (1 - sstep(126, 150, x))
+      * sstep(edge, edge + 17, z) * (1 - sstep(180, 200, z));
+    shore = Math.max(shore, beach);
+  }
   return { jp, north, south, jungle, mountains, hills, desert, alpine, shore, bank, drift: climateX - x };
 }
 

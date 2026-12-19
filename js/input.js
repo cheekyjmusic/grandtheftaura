@@ -2,10 +2,11 @@ import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, aura, climb, flashEdge, gameState, hooks, inputState, keys, manholeOpen, meteorDrop, npcs, player, pushFeed, sausageRefillZones, under } from './state.js';
 import { canvas } from './engine.js';
 import { sfx } from './audio.js';
-import { RIGHT_WEAPONS, tryToggleNearbyFridge, useLeftHandItem } from './items.js';
+import { RIGHT_WEAPONS, buySurfboard, tryToggleNearbyFridge, useLeftHandItem } from './items.js';
 import { tryToggleNearbyDoor } from './doors.js';
 import { enterVehicle, exitCurrentCar, getNearestVehicle, shiftVehicleGear, vehicles } from './vehicles.js';
 import { tryStep, tryVault, findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack } from './player.js';
+import { swimState, toggleJet } from './water.js';
 import { savePrefs } from './prefs.js';
 
 export function applyLookDelta(dx, dy) {
@@ -40,17 +41,10 @@ canvas.addEventListener('mousedown', (e) => {
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
   sfx.unlock();
 
-    if (e.button === 2) {
+  if (swimState.jet) return;
+  if (e.button === 2) {
     e.preventDefault();
-    if(!gameState.inCar && !meteorDrop.active && !climb.on && !player.mantle.active && !player.ragdoll &&
-       !RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && !(player.guardCD>0) &&
-       !player.attackTimer && !player.stepTime && gameState.stamina>=12){
-      player.guard=.46;player.guardCD=.93;gameState.stamina-=12;sfx.tone(220,355,.09,'triangle',.045);
-    }else if (!gameState.inCar && !meteorDrop.active && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
-      gameState.isAiming = !gameState.isAiming;
-      sfx.uiClick();
-      hooks.updateHUD();
-    }
+    if (!gameState.inCar && !meteorDrop.active) useLeftHandItem(gameState.activeLeftSlot);
     return;
   }
 
@@ -66,7 +60,7 @@ canvas.addEventListener('mousedown', (e) => {
   inputState.lastMouseY = e.clientY;
 
   if (e.button === 0 && !meteorDrop.active) {
-    if(player.stepTime>0||player.guard>0||player.mantle.active||climb.on||player.ragdoll)return;
+    if(player.stepTime>0||player.mantle.active||climb.on||player.ragdoll)return;
     inputState.fireTap=gameState.activeRightWeapon;
     inputState.isPrimaryFireHeld = true;
     if (gameState.inCar) sfx.horn();
@@ -124,6 +118,10 @@ window.addEventListener('keydown', (e) => {
   if (gameState.screen !== 'playing') return;
   sfx.unlock();
 
+  if (swimState.jet && code !== 'KeyV' && code !== 'KeyM') {
+    if (code === 'KeyF' && !e.repeat && !gameState.mapOpen && !gameState.settingsOpen) toggleJet();
+    return;
+  }
   if (code === 'KeyE') {
     if (gameState.mapOpen || gameState.settingsOpen) return;
 
@@ -148,7 +146,11 @@ window.addEventListener('keydown', (e) => {
     if (!gameState.inventoryOpen && !gameState.inCar && !meteorDrop.active) {
       for (const npc of npcs) {
         if (!npc.spawned || npc.asleep) continue;
-        if (Math.hypot(player.x - npc.x, player.z - npc.z) < 2.5 && Math.abs(player.y - 0.18) < 1.8) {
+        if (Math.hypot(player.x - npc.x, player.z - npc.z) < 2.5 && Math.abs(player.y - (npc.y ?? 0.18)) < 1.8) {
+          if (npc.surfVendor) {
+            if (!e.repeat) buySurfboard();
+            return;
+          }
           const dlg = document.getElementById('npc-dialogue');
           document.getElementById('npc-dialogue-name').textContent = npc.name;
           document.getElementById('npc-dialogue-text').textContent = npc.line;
@@ -185,8 +187,12 @@ window.addEventListener('keydown', (e) => {
     savePrefs({ thirdPerson: gameState.thirdPerson });
   } else if (code === 'KeyQ') {
     hooks.cycleRightWeapon(1);
-  } else if (code === 'KeyU') {
-    if (!gameState.inCar && !meteorDrop.active) useLeftHandItem(gameState.activeLeftSlot);
+  } else if (code === 'KeyT') {
+    if (!e.repeat && !gameState.inCar && !meteorDrop.active && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
+      gameState.isAiming = !gameState.isAiming;
+      sfx.uiClick();
+      hooks.updateHUD();
+    }
   } else if (code === 'KeyC') {
     if (!gameState.inCar && !meteorDrop.active) {
       player.crouching = !player.crouching;
@@ -227,6 +233,7 @@ window.addEventListener('keydown', (e) => {
     shiftVehicleGear(-1);
   } else if (code === 'KeyF') {
     if (e.repeat) return;
+    if (!gameState.inCar && !climb.on && !meteorDrop.active && toggleJet()) return;
     if (!gameState.inCar && !climb.on && tryToggleNearbyDoor()) {
       e.preventDefault();
       return;
@@ -287,7 +294,7 @@ window.addEventListener('keyup', (e) => {
 });
 
 hooks.releaseControls=()=>{
-  player.jumpBuffer=player.guard=player.stepTime=0;
+  player.jumpBuffer=player.stepTime=0;
   inputState.fireTap=null;player.pulseCharge=0;
   for (const code of Object.keys(keys)) keys[code] = false;
   inputState.isDraggingLook = false;

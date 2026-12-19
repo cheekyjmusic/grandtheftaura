@@ -445,7 +445,7 @@ const buildingNPCs = [];
 const BUILDING_NPC_PREFABS = new Set([
   'bld_house', 'bld_block', 'bld_warehouse', 'bld_strip', 'bld_adobe', 'bld_stilt_hut',
   'house_walkin', 'house_suburban', 'gas_station', 'shop_hotdog', 'shop_bank', 'shop_dealer',
-  'shop_armory', 'shop_diner', 'apartment_block'
+  'shop_armory', 'shop_diner', 'apartment_block', 'surf_shop'
 ]);
 
 import { makeStreetLifeDefs, makeCoreLifeDefs, extraOccupants, extraStripStaff } from './npcLife.js';
@@ -486,7 +486,11 @@ export function registerBuildingNPCs(placements) {
     const shopWorker = (name, lx, lz) => occupants.push({ name, role: 'worker', shirt: 0x16a34a, pants: 0x1e293b, topStyle: 'tshirt', ...at(lx, lz) });
     const shopper = (name, lx, lz, radius = 3.2) => occupants.push({ name, role: 'shopper', homeRadius: radius, shirt: 0xd97706, pants: 0x334155, ...at(lx, lz) });
 
-    if (row.prefab === 'bld_warehouse' && row.store) {
+    if (row.prefab === 'surf_shop') {
+      occupants.push({ name: 'KAI THE SURFER', role: 'worker', shirt: 0x06b6b8, pants: 0xff714d,
+        topStyle: 'tshirt', bottomStyle: 'shorts', hair: 0xe4b765, homeRadius: 0.05,
+        line: 'Boards are $10. Right-click to ride when you hit the water.', ...at(0, -3.5) });
+    } else if (row.prefab === 'bld_warehouse' && row.store) {
       shopWorker('SUPERMARKET CASHIER', w * 0.31, d * 0.5 - 1.4);
       shopper('SUPERMARKET SHOPPER', -w * 0.28, d * 0.5 - 2.8, 3.8);
       shopper('GROCERY SHOPPER', -w * 0.12, 0, 4.0);
@@ -536,6 +540,7 @@ export function registerBuildingNPCs(placements) {
       def.yaw = Math.atan2(xf.x - def.x, xf.z - def.z);
       def.buildingId = placement.id;
       const npc = makeNpcRecord(def, 100000 + buildingNPCs.length);
+      npc.surfVendor = row.prefab === 'surf_shop' && def.role === 'worker';
       npcs.push(npc);
       buildingNPCs.push(npc);
     }
@@ -798,18 +803,6 @@ function landStrike(n,t){
     if(n.aggro==='thug'&&Math.random()<.35){
       const stolen=10+Math.floor(Math.random()*30);n.wallet=(n.wallet||0)+stolen;
       hooks.mpWorldEvent({t:'mugged',targetId:t.id,amount:stolen,npcName:n.name});
-    }
-    return;
-  }
-  const facing=dx*Math.sin(player.yaw)+dz*Math.cos(player.yaw)>d*.25;
-  if(player.guard>0 && facing){
-    const parry=player.guard>.29 && gameState.activeRightWeapon==='switchback';
-    if(parry){
-      n.stunTimer=.89;n.punchTimer=0;player.counter=.72;player.guard=0;
-      sfx.tone(1040,440,.14,'triangle',.09);pushFeed('DEFLECT  /  LEFT CLICK TO COUNTER','border-l-emerald-400');
-    }else{
-      hooks.applyPlayerDamage(hit.amount*.23,n.name);sfx.tone(170,75,.09,'square',.028);
-      player.guard=0;
     }
     return;
   }
@@ -1371,7 +1364,7 @@ export function updateNPCs(dt, elapsed) {
       if (npc.turnTimer <= 0) {
         if (Math.random() < 0.45) {
           const ang = Math.random() * Math.PI * 2;
-          const rad = 0.5 + Math.random() * postRad;
+          const rad = npc.surfVendor ? 0 : 0.5 + Math.random() * postRad;
           npc.postGoalX = npc.homeX + Math.cos(ang) * rad;
           npc.postGoalZ = npc.homeZ + Math.sin(ang) * rad;
         } else {

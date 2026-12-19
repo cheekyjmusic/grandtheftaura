@@ -102,6 +102,7 @@ export const gameState = {
   stamina: 100,
   speedBoostTimer: 0,
   cash: 150,
+  boardReady: false,
   hotdogAmmo: MAX_HOTDOG_AMMO,
   grenadeAmmo: 0,
   weaponAmmo: {},
