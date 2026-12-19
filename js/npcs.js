@@ -674,6 +674,23 @@ export function damageNpcBase(npc, amount, knockYaw) {
 
 export let activeClanAlertText = '';
 const npcSpawnQueue = [];
+const preparedRigs = new WeakMap();
+
+// Build a few real spawn candidates without activating AI or adding them
+// to the menu scene. Their materials can link alongside the player's.
+export async function prepareNearbyRigs(visit, slice) {
+  let remaining = 4;
+  for (const npc of npcs) {
+    if (npc.sewer || npc.spawned || npc._removed) continue;
+    const radius = npc.buildingId ? 52 : 82;
+    if ((npc.x - player.x) ** 2 + (npc.z - player.z) ** 2 >= radius ** 2) continue;
+    const rig = buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
+    preparedRigs.set(npc, rig);
+    rig.traverseVisible(visit);
+    await slice();
+    if (--remaining === 0) break;
+  }
+}
 
 // Distance-based NPC LOD: full detail + shadows up close, shadows dropped in the
 // mid band, and hidden once past the fog (they despawn shortly after anyway).
@@ -1948,7 +1965,8 @@ export function updateNPCs(dt, elapsed) {
       ? SFY + 0.02
       : rapierGroundY(npc.x, npc.z, terrainH(npc.x, npc.z) + 1.5, () => computeSupportFloor(npc.x, npc.z, terrainH(npc.x, npc.z) + 3.0, 0.4));
     if (!Number.isFinite(npc.y)) npc.y = 0.18;
-    npc.mesh = buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
+    npc.mesh = preparedRigs.get(npc) || buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
+    preparedRigs.delete(npc);
     npc.mesh._viewRadius = 8; // Includes accessories and animated limbs.
     npc.mesh.position.set(npc.x, npc.y, npc.z);
     npc.visYaw = npc.yaw + Math.PI;

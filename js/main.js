@@ -8,7 +8,7 @@ import { registerPerfSources } from './engine.js';
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
-  initEngine, scene, camera, renderer, worldRoot, skyGroup, applyGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
+  initEngine, scene, camera, renderer, worldRoot, skyGroup, skyDome, applyGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
   animatedWaterTex, updateSunPosition, updateSunLensFlare, updateWorldWobble,
   sunLight, hemiLight, uLight, fxFlashLight, AT, applySmoothShading } from './engine.js';
 import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures, hasTextureUpgrades } from './assets.js';
@@ -17,8 +17,8 @@ import { sfx } from './audio.js';
 import { gameState, player, sewerLights, biomeAt, meteorDrop } from './state.js';
 import { buildWorldAsync } from './world.js';
 import { initGrassAsync, updateGrass } from './grass.js';
-import { buildSewerRats, prewarmWildlife } from './npcs.js';
-import { syncEquippedMeshes, applyLevelParams } from './player.js';
+import { buildSewerRats, prewarmWildlife, prepareNearbyRigs } from './npcs.js';
+import { syncEquippedMeshes, applyLevelParams, tpRig, fpRoot } from './player.js';
 import { installStreet, updateStreet } from './afterHours.js';
 import { initInput } from './input.js';
 import { initUI, updateHUD, renderMapCanvas } from './ui.js';
@@ -43,6 +43,12 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { initPhysics, stepPhysics, prepareSpawnPhysics } from './physics.js';
+import {
+  renderWaterPrePasses,
+  syncWaterAtmosphere,
+  warmupWater,
+  disposeWaterSystem
+} from './water.js';
 
 let lastTime = performance.now();
 let minimapTimer = 0;
@@ -638,7 +644,7 @@ function updateEnvironment(dt) {
 
 function refreshMaterials(root){
   applySurfacePBRDetail(root,{allowMaps:false});
-  if(gameState.settings.graphics==='high')applySmoothShading(root,'high');
+  if (gameState.settings.graphics !== 'low') applySmoothShading(root, gameState.settings.graphics);
 }
 let orbitStart = 0;
 function positionMenuCamera(elapsed) {
@@ -656,6 +662,24 @@ async function prepareFirstView() {
   updateDetailCull(camera, gameState.settings.graphics === 'low');
   const frustum = new THREE.Frustum();
   const materials = new Map(), textures = new Set(), objects = [];
+  function collect(o) {
+    if (!(o.isMesh || o.isLine || o.isPoints || o.isSprite)) return;
+    const list = Array.isArray(o.material) ? o.material : [o.material];
+    let fresh = false;
+    for (const m of list) {
+      if (!m?.visible) continue;
+      const variant = o.isInstancedMesh ? (o.instanceColor ? 4 : 2) : o.isSkinnedMesh ? 8 : 1;
+      const seen = materials.get(m) || 0;
+      if (seen & variant) continue;
+      materials.set(m, seen | variant);
+      fresh = true;
+      for (const key of ['map', 'normalMap', 'bumpMap', 'roughnessMap', 'alphaMap', 'emissiveMap']) {
+        const tex = m[key];
+        if (tex?.image?.width && !tex.isRenderTargetTexture && !tex.isVideoTexture) textures.add(tex);
+      }
+    }
+    if (fresh) objects.push(o);
+  }
   // Snapshot only the opening view. Never keep the world hierarchy culled
   // across a yield or compile hidden districts and vehicle interiors.
   beginWorldView(worldRoot, camera, null);
@@ -665,21 +689,7 @@ async function prepareFirstView() {
     scene.traverseVisible(o => {
       if (!(o.isMesh || o.isLine || o.isPoints || o.isSprite)) return;
       if (o.frustumCulled && !(o.isSprite ? frustum.intersectsSprite(o) : frustum.intersectsObject(o))) return;
-      const list = Array.isArray(o.material) ? o.material : [o.material];
-      let fresh = false;
-      for (const m of list) {
-        if (!m?.visible) continue;
-        const variant = o.isInstancedMesh ? (o.instanceColor ? 4 : 2) : o.isSkinnedMesh ? 8 : 1;
-        const seen = materials.get(m) || 0;
-        if (seen & variant) continue;
-        materials.set(m, seen | variant);
-        fresh = true;
-        for (const key of ['map', 'normalMap', 'bumpMap', 'roughnessMap', 'alphaMap', 'emissiveMap']) {
-          const tex = m[key];
-          if (tex?.image?.width && !tex.isRenderTargetTexture && !tex.isVideoTexture) textures.add(tex);
-        }
-      }
-      if (fresh) objects.push(o);
+      collect(o);
     });
   } finally { endWorldView(worldRoot); }
 
@@ -687,6 +697,10 @@ async function prepareFirstView() {
   // color space and light set so opening the menu reuses the programs.
   const pending = [];
   const slice = makeSlicer(6);
+  // Both player cameras start hidden on the menu.
+  tpRig.traverse(collect);
+  fpRoot.traverse(collect);
+  await prepareNearbyRigs(collect, slice);
   for (const tex of textures) {
     renderer.initTexture(tex);
     await slice();
@@ -707,6 +721,8 @@ async function prepareFirstView() {
       if (pending.length >= 3) {
         await Promise.all(pending);
         pending.length = 0;
+        const percent = Math.round(100 * Math.min(1, (i + 12) / objects.length));
+        await updateLoadingProgress(95 + percent * 0.03, `Preparing shaders and textures (${percent}%)`);
       }
       await slice();
     }
@@ -734,6 +750,7 @@ async function prepareFirstView() {
       renderer.setRenderTarget(null);
     }
   }
+  await warmupWater(renderer, camera, scene);
 }
 
 function animate(now) {
@@ -820,6 +837,8 @@ function animate(now) {
       scene.fog.color.setHex(0xd6a374);
     }
   }
+  syncWaterAtmosphere(elapsed);
+  if (scene.fog) skyDome.material.uniforms.seaHaze.value.copy(scene.fog.color);
   if (vignettePass) {
     const camY = Number.isFinite(camera.position.y) ? camera.position.y : 0;
     vignettePass.uniforms.uAltitude.value =
@@ -849,6 +868,20 @@ function animate(now) {
   try {
   updateIndoorLights(timeUniforms.uNightFactor.value);
   beginWorldView(worldRoot, camera, shadows ? sunLight : null);
+  try {
+    renderWaterPrePasses(renderer, scene, camera, {
+      waterLayerOnly: false,
+      allowReflection: !blackDiag.bypassComposer,
+      beginWorldView,
+      endWorldView,
+      shadowLight: shadows ? sunLight : null
+    });
+  } catch (waterErr) {
+    if (!animate._waterErrLogged) {
+      animate._waterErrLogged = true;
+      console.error('[water] Pre-pass failed; continuing without water pre-pass:', waterErr);
+    }
+  }
   if (!composer && !animate._postTried && gameState.settings.graphics !== 'low') {
     animate._postTried = true;
     initComposer();
@@ -1011,12 +1044,12 @@ async function boot() {
   await yieldToMain();
   await lastTextures;
   await applySurfacePBRDetailAsync(scene, { allowMaps: true, onProgress: (done, total) => updateLoadingProgress(91 + Math.round((done / Math.max(total, 1)) * 4), 'Tuning surface materials') });
-  if (gameState.settings?.graphics === 'high') applySmoothShading(scene, 'high');
+  if (gameState.settings?.graphics !== 'low') applySmoothShading(scene, gameState.settings.graphics);
   registerPerfSources({worldBoxes,npcs,vehicles,streamStats});
   watchMaterials();
   if (gameState.settings.graphics !== 'low') { animate._postTried = true; initComposer(); }
 
-  await updateLoadingProgress(97, 'Preparing shaders and textures');
+  await updateLoadingProgress(95, 'Preparing shaders and textures');
   try { await prepareFirstView(); }
   catch (err) { console.warn('[boot] Falling back to on-demand preparation', err); }
   await updateLoadingProgress(99, 'Finishing setup');
@@ -1048,6 +1081,7 @@ async function boot() {
     if (e.persisted) return;
     composer?.dispose?.();
     skyEnv?.dispose?.();
+    disposeWaterSystem();
     composer = null;
     bloomPass = null;
     fxaaPass = null;

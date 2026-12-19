@@ -231,6 +231,14 @@ export function syncEquippedMeshes() {
     player.actionWeapon=gameState.activeRightWeapon;
     player.combo=player.pulseCharge=player.attackTimer=0;
     inputState.fireTap=null;inputState.isPrimaryFireHeld=false;
+    cancelPunchCharge();
+    _punch.swingActive = false;
+    _punch.swingStartWindup = 0;
+    _punch.swingPower = 0;
+    _punch.guardTimer = 0;
+    _punch.guardBlend = 0;
+    _punch.hipDrop = 0;
+    player._punchChargePower = 0;
   }
   if(heldThird){heldThird.removeFromParent();freeGeo(heldThird);heldThird=null;}
   if(['relay','switchback'].includes(gameState.activeRightWeapon)){
@@ -291,6 +299,74 @@ function triggerLegBreak(fallDist) {
 function clearLegBreak() {
   legBreak.active = false;
   legBreak.t = 0;
+}
+
+// STEEP_SLOPE_RAGDOLL_V1
+const RAG_SLOPE_START = 0.466;   // ~25 deg: fast fall / ragdoll cannot plant feet
+const RAG_SLOPE_CLIFF = 0.72;    // ~36 deg: even shorter drops tumble downhill
+const RAG_SLOPE_KEEP = 0.34;     // ~19 deg: hysteresis threshold to keep rolling
+const _terrainNormOut = { nx: 0, ny: 1, nz: 0, slope: 0, isTerrain: false };
+const _ragRoll = {
+  active: false,
+  onSlope: false,
+  vx: 0, vy: 0, vz: 0,
+  spin: 0,
+  spinRate: 0,
+  yawDir: 0,
+  totalFallStartY: 0,
+  lastImpactDmgT: 0,
+  stuckT: 0,
+  age: 0,
+  dustT: 0,
+  camRoll: 0,
+  camPitch: 0,
+  nx: 0, ny: 1, nz: 0
+};
+
+function resetRagdollRoll() {
+  _ragRoll.active = false;
+  _ragRoll.onSlope = false;
+  _ragRoll.vx = 0;
+  _ragRoll.vy = 0;
+  _ragRoll.vz = 0;
+  _ragRoll.spin = 0;
+  _ragRoll.spinRate = 0;
+  _ragRoll.totalFallStartY = 0;
+  _ragRoll.lastImpactDmgT = 0;
+  _ragRoll.stuckT = 0;
+  _ragRoll.age = 0;
+  _ragRoll.dustT = 0;
+  _ragRoll.camRoll = 0;
+  _ragRoll.camPitch = 0;
+  _ragRoll.nx = 0;
+  _ragRoll.ny = 1;
+  _ragRoll.nz = 0;
+}
+
+function sampleTerrainNormal(x, z, supportY, out = _terrainNormOut) {
+  const th = terrainH(x, z);
+  if (!Number.isFinite(th) || th <= -90 || Math.abs(supportY - th) > 0.48) {
+    out.nx = 0; out.ny = 1; out.nz = 0; out.slope = 0; out.isTerrain = false;
+    return out;
+  }
+  const eps = 0.55;
+  const hL0 = terrainH(x - eps, z);
+  const hR0 = terrainH(x + eps, z);
+  const hD0 = terrainH(x, z - eps);
+  const hU0 = terrainH(x, z + eps);
+  const hL = (Number.isFinite(hL0) && hL0 > -90) ? hL0 : th;
+  const hR = (Number.isFinite(hR0) && hR0 > -90) ? hR0 : th;
+  const hD = (Number.isFinite(hD0) && hD0 > -90) ? hD0 : th;
+  const hU = (Number.isFinite(hU0) && hU0 > -90) ? hU0 : th;
+  const dhdx = (hR - hL) / (2 * eps);
+  const dhdz = (hU - hD) / (2 * eps);
+  const invLen = 1 / Math.hypot(-dhdx, 1, -dhdz);
+  out.nx = -dhdx * invLen;
+  out.ny = invLen;
+  out.nz = -dhdz * invLen;
+  out.slope = Math.hypot(dhdx, dhdz);
+  out.isTerrain = true;
+  return out;
 }
 
 function legBreakPose(out = _legPoseOut) {
@@ -669,7 +745,7 @@ const actionTimers=['stepCD','combo'];
 export function tryStep(){
   if(gameState.inCar || climb.on || meteorDrop.active || swimState.active || player.ragdoll || legBreak.active ||
      player.mantle.active || player.slideTimer>0 || player.stepCD>0 || !player.grounded ||
-     player.crouching || player.attackTimer>0 || _bat.charging) return false;
+     player.crouching || player.attackTimer>0 || _bat.charging || _punch.charging) return false;
   if(gameState.stamina<18){pushFeed('STEP  /  NEED 18 STAMINA','border-l-amber-400');return false;}
   const h=+!!(keys.KeyD||keys.ArrowRight)-+!!(keys.KeyA||keys.ArrowLeft);
   const v=+!!(keys.KeyW||keys.ArrowUp)-+!!(keys.KeyS||keys.ArrowDown);
@@ -999,6 +1075,492 @@ function updateBatChargeState(dt) {
   updateBatChargeHud();
 }
 
+// REALISTIC_CHARGE_PUNCH_V1
+const PUNCH_CHARGE_MIN = 0.14;
+const PUNCH_CHARGE_MAX = 0.85;
+const PUNCH_QUICK_DUR = 0.34;
+const PUNCH_MAX_DUR = 0.56;
+const _punch = {
+  charging: false,
+  chargeTime: 0,
+  charge: 0,
+  windup: 0,
+  sawHeld: false,
+  grace: 0,
+  hand: 0, // 0 = right cross/haymaker, 1 = left jab/power hook
+  swingActive: false,
+  swingHand: 0,
+  swingStartWindup: 0,
+  swingPower: 0,
+  fullPulse: 0,
+  guardTimer: 0,
+  guardBlend: 0,
+  hipDrop: 0,
+  camRoll: 0,
+  camPitch: 0,
+  kickApplied: false,
+  hudWrap: null,
+  hudFill: null,
+  listenersBound: false
+};
+const _punchFpOut = {
+  rdx: 0, rdy: 0, rdz: 0, rrx: 0, rry: 0, rrz: 0,
+  ldx: 0, ldy: 0, ldz: 0, lrx: 0, lry: 0, lrz: 0,
+  camRoll: 0
+};
+const _punchPoseA = {
+  rdx: 0, rdy: 0, rdz: 0, rrx: 0, rry: 0, rrz: 0,
+  ldx: 0, ldy: 0, ldz: 0, lrx: 0, lry: 0, lrz: 0,
+  camRoll: 0
+};
+const _punchPoseB = {
+  rdx: 0, rdy: 0, rdz: 0, rrx: 0, rry: 0, rrz: 0,
+  ldx: 0, ldy: 0, ldz: 0, lrx: 0, lry: 0, lrz: 0,
+  camRoll: 0
+};
+const _punchTpA = {
+  ty: 0, tx: 0, hy: 0, hipDrop: 0,
+  arx: 0, ary: 0, arz: 0, erx: 0,
+  alx: 0, aly: 0, alz: 0, elx: 0
+};
+const _punchTpB = {
+  ty: 0, tx: 0, hy: 0, hipDrop: 0,
+  arx: 0, ary: 0, arz: 0, erx: 0,
+  alx: 0, aly: 0, alz: 0, elx: 0
+};
+const _punchTpOut = {
+  ty: 0, tx: 0, hy: 0, hipDrop: 0,
+  arx: 0, ary: 0, arz: 0, erx: 0,
+  alx: 0, aly: 0, alz: 0, elx: 0
+};
+
+function _punchMix(a, b, u) { return a + (b - a) * u; }
+function _punchSmooth(t) {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * (3 - 2 * u);
+}
+function _punchEaseIn(t) {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * u;
+}
+function _punchEaseOut(t) {
+  const u = 1 - Math.max(0, Math.min(1, t));
+  return 1 - u * u * u;
+}
+function _punchEaseOutBack(t) {
+  const u = Math.max(0, Math.min(1, t));
+  const c1 = 1.45, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+}
+
+function _punchFpSetGuard(o, g = 1) {
+  o.rdx = -0.055 * g; o.rdy = 0.045 * g; o.rdz = -0.02 * g;
+  o.rrx = 0.22 * g; o.rry = 0.14 * g; o.rrz = 0.16 * g;
+  o.ldx = 0.065 * g; o.ldy = 0.055 * g; o.ldz = -0.075 * g;
+  o.lrx = 0.24 * g; o.lry = -0.14 * g; o.lrz = -0.18 * g;
+  o.camRoll = 0;
+}
+function _punchFpSetWindup(o, hand, w) {
+  if (hand === 0) {
+    // Right power cross/haymaker coil + left lead guard raises to chin
+    o.rdx = 0.095 * w; o.rdy = -0.025 * w; o.rdz = 0.18 * w;
+    o.rrx = 0.12 * w; o.rry = -0.34 * w; o.rrz = -0.28 * w;
+    o.ldx = 0.10 * w; o.ldy = 0.085 * w; o.ldz = -0.09 * w;
+    o.lrx = 0.30 * w; o.lry = -0.20 * w; o.lrz = -0.26 * w;
+    o.camRoll = -0.028 * w;
+  } else {
+    // Left jab/shovel hook coil + right temple guard
+    o.ldx = -0.095 * w; o.ldy = -0.015 * w; o.ldz = 0.16 * w;
+    o.lrx = 0.12 * w; o.lry = 0.36 * w; o.lrz = 0.28 * w;
+    o.rdx = -0.10 * w; o.rdy = 0.09 * w; o.rdz = -0.04 * w;
+    o.rrx = 0.32 * w; o.rry = 0.20 * w; o.rrz = 0.24 * w;
+    o.camRoll = 0.028 * w;
+  }
+}
+function _punchFpSetImpact(o, hand, p) {
+  if (hand === 0) {
+    // Straight cross at low charge blending into sweeping right hook/haymaker at high charge
+    o.rdx = -0.22 - 0.09 * p; o.rdy = 0.068 + 0.028 * p; o.rdz = -0.45 - 0.09 * p;
+    o.rrx = 0.18 + 0.05 * p; o.rry = 0.56 + 0.34 * p; o.rrz = 0.80 + 0.38 * p;
+    // Left off-hand snaps back/tight to jaw and ribs for torque
+    o.ldx = 0.11; o.ldy = 0.045 - 0.035 * p; o.ldz = 0.09 + 0.07 * p;
+    o.lrx = 0.24; o.lry = -0.20; o.lrz = -0.26;
+    o.camRoll = 0.024 + 0.022 * p;
+  } else {
+    // Snappy straight jab at low charge blending into whipping left power hook
+    o.ldx = 0.21 + 0.09 * p; o.ldy = 0.064 + 0.026 * p; o.ldz = -0.46 - 0.07 * p;
+    o.lrx = 0.16 + 0.05 * p; o.lry = -0.50 - 0.36 * p; o.lrz = -0.74 - 0.42 * p;
+    // Right off-hand glued tightly beside jaw
+    o.rdx = -0.10; o.rdy = 0.08; o.rdz = 0.05 + 0.05 * p;
+    o.rrx = 0.30; o.rry = 0.22; o.rrz = 0.28;
+    o.camRoll = -(0.020 + 0.022 * p);
+  }
+}
+function _punchFpSetFollow(o, hand, p) {
+  _punchFpSetImpact(o, hand, p);
+  const k = 0.65 + 0.55 * p;
+  if (hand === 0) {
+    o.rdx -= 0.055 * k;
+    o.rdy += 0.015;
+    o.rdz += 0.06 * k;
+    o.rry += 0.18 * k;
+    o.rrz += 0.14 * k;
+    o.ldz += 0.04 * k;
+    o.camRoll += 0.014 * k;
+  } else {
+    o.ldx += 0.055 * k;
+    o.ldy += 0.015;
+    o.ldz += 0.06 * k;
+    o.lry -= 0.18 * k;
+    o.lrz -= 0.14 * k;
+    o.rdz += 0.03 * k;
+    o.camRoll -= 0.014 * k;
+  }
+}
+function _punchFpLerp(out, a, b, u) {
+  out.rdx = _punchMix(a.rdx, b.rdx, u); out.rdy = _punchMix(a.rdy, b.rdy, u); out.rdz = _punchMix(a.rdz, b.rdz, u);
+  out.rrx = _punchMix(a.rrx, b.rrx, u); out.rry = _punchMix(a.rry, b.rry, u); out.rrz = _punchMix(a.rrz, b.rrz, u);
+  out.ldx = _punchMix(a.ldx, b.ldx, u); out.ldy = _punchMix(a.ldy, b.ldy, u); out.ldz = _punchMix(a.ldz, b.ldz, u);
+  out.lrx = _punchMix(a.lrx, b.lrx, u); out.lry = _punchMix(a.lry, b.lry, u); out.lrz = _punchMix(a.lrz, b.lrz, u);
+  out.camRoll = _punchMix(a.camRoll, b.camRoll, u);
+}
+
+function _evalPunchFpPose(out, elapsed) {
+  const g = _punch.guardBlend;
+  if (_punch.charging) {
+    _punchFpSetGuard(_punchPoseA, Math.max(g, 0.35));
+    _punchFpSetWindup(_punchPoseB, _punch.hand, _punch.windup);
+    _punchFpLerp(out, _punchPoseA, _punchPoseB, _punchEaseOut(Math.min(1, _punch.windup * 1.15)));
+    if (_punch.charge > 0.28) {
+      const trem = (_punch.charge - 0.28) / 0.72;
+      const sx = Math.sin(elapsed * 51) * 0.0045 * trem;
+      const sy = Math.cos(elapsed * 57) * 0.0042 * trem;
+      const sr = Math.sin(elapsed * 43) * 0.018 * trem;
+      if (_punch.hand === 0) { out.rdx += sx; out.rdy += sy; out.rrz += sr; }
+      else { out.ldx += sx; out.ldy += sy; out.lrz += sr; }
+    }
+    return true;
+  }
+  if (_punch.swingActive && player.attackTimer > 0) {
+    const t = Math.max(0, Math.min(1, 1 - player.attackTimer / Math.max(0.001, player.attackDuration)));
+    const h = _punch.swingHand;
+    const p = _punch.swingPower;
+    const sw = _punch.swingStartWindup;
+    if (sw > 0.14) {
+      if (t < 0.16) {
+        _punchFpSetWindup(_punchPoseA, h, sw);
+        _punchFpSetImpact(_punchPoseB, h, p);
+        _punchFpLerp(out, _punchPoseA, _punchPoseB, _punchEaseIn(t / 0.16));
+      } else if (t < 0.28) {
+        _punchFpSetImpact(_punchPoseA, h, p);
+        _punchFpSetFollow(_punchPoseB, h, p);
+        _punchFpLerp(out, _punchPoseA, _punchPoseB, _punchEaseOut((t - 0.16) / 0.12));
+      } else if (t < 0.40) {
+        _punchFpSetFollow(out, h, p);
+      } else {
+        _punchFpSetFollow(_punchPoseA, h, p);
+        _punchFpSetGuard(_punchPoseB, 1);
+        _punchFpLerp(out, _punchPoseA, _punchPoseB, _punchSmooth((t - 0.40) / 0.60));
+        const arc = Math.sin(((t - 0.40) / 0.60) * Math.PI);
+        if (h === 0) out.rdy -= 0.03 * arc;
+        else out.ldy -= 0.03 * arc;
+      }
+    } else {
+      if (t < 0.16) {
+        _punchFpSetGuard(_punchPoseA, Math.max(0.4, g));
+        _punchFpSetWindup(_punchPoseB, h, 0.44);
+        _punchFpLerp(out, _punchPoseA, _punchPoseB, _punchEaseOut(t / 0.16));
+      } else if (t < 0.30) {
+        _punchFpSetWindup(_punchPoseA, h, 0.44);
+        _punchFpSetImpact(_punchPoseB, h, 0);
+        _punchFpLerp(out, _punchPoseA, _punchPoseB, _punchEaseIn((t - 0.16) / 0.14));
+      } else if (t < 0.41) {
+        _punchFpSetImpact(_punchPoseA, h, 0);
+        _punchFpSetFollow(_punchPoseB, h, 0);
+        _punchFpLerp(out, _punchPoseA, _punchPoseB, _punchEaseOut((t - 0.30) / 0.11));
+      } else {
+        _punchFpSetFollow(_punchPoseA, h, 0);
+        _punchFpSetGuard(_punchPoseB, 1);
+        _punchFpLerp(out, _punchPoseA, _punchPoseB, _punchEaseOutBack((t - 0.41) / 0.59));
+        const arc = Math.sin(((t - 0.41) / 0.59) * Math.PI);
+        if (h === 0) out.rdy -= 0.025 * arc;
+        else out.ldy -= 0.025 * arc;
+      }
+    }
+    return true;
+  }
+  if (g > 0.005) {
+    _punchFpSetGuard(out, g);
+    return true;
+  }
+  return false;
+}
+
+function _punchTpSetGuard(o, g = 1) {
+  o.ty = -0.10 * g; o.tx = -0.05 * g; o.hy = 0.08 * g; o.hipDrop = 0.025 * g;
+  o.arx = 1.02 * g; o.ary = 0.12 * g; o.arz = -0.18 * g; o.erx = 1.28 * g;
+  o.alx = 1.12 * g; o.aly = -0.12 * g; o.alz = 0.18 * g; o.elx = 1.16 * g;
+}
+function _punchTpSetWindup(o, hand, w) {
+  if (hand === 0) {
+    o.ty = -0.58 * w; o.tx = 0.05 * w; o.hy = 0.48 * w; o.hipDrop = 0.065 * w;
+    o.arx = -0.18 * w; o.ary = -0.26 * w; o.arz = 0.42 * w; o.erx = 1.52 * w;
+    o.alx = 1.12 * w; o.aly = -0.10 * w; o.alz = 0.26 * w; o.elx = 1.28 * w;
+  } else {
+    o.ty = 0.54 * w; o.tx = 0.04 * w; o.hy = -0.44 * w; o.hipDrop = 0.06 * w;
+    o.alx = -0.16 * w; o.aly = 0.26 * w; o.alz = -0.42 * w; o.elx = 1.50 * w;
+    o.arx = 1.10 * w; o.ary = 0.10 * w; o.arz = -0.26 * w; o.erx = 1.32 * w;
+  }
+}
+function _punchTpSetImpact(o, hand, p) {
+  if (hand === 0) {
+    o.ty = 0.52 + 0.26 * p; o.tx = -0.10 - 0.09 * p; o.hy = -0.42 - 0.20 * p; o.hipDrop = 0.05 + 0.03 * p;
+    o.arx = 1.56; o.ary = 0.12 + 0.14 * p; o.arz = _punchMix(-0.14, -0.52, p); o.erx = _punchMix(0.08, 0.72, p);
+    o.alx = _punchMix(0.88, 0.22, p); o.aly = 0; o.alz = 0.30; o.elx = 1.44;
+  } else {
+    o.ty = -(0.46 + 0.28 * p); o.tx = -0.09 - 0.08 * p; o.hy = 0.38 + 0.22 * p; o.hipDrop = 0.045 + 0.03 * p;
+    o.alx = 1.58; o.aly = -0.12 - 0.14 * p; o.alz = _punchMix(0.14, 0.54, p); o.elx = _punchMix(0.08, 0.76, p);
+    o.arx = _punchMix(0.95, 0.32, p); o.ary = 0; o.arz = -0.28; o.erx = 1.40;
+  }
+}
+function _punchTpSetFollow(o, hand, p) {
+  _punchTpSetImpact(o, hand, p);
+  const k = 0.4 + 0.6 * p;
+  if (hand === 0) {
+    o.ty += 0.16 * k; o.hy -= 0.12 * k; o.arz -= 0.22 * k; o.erx += 0.20 * k;
+  } else {
+    o.ty -= 0.16 * k; o.hy += 0.12 * k; o.alz += 0.22 * k; o.elx += 0.20 * k;
+  }
+}
+function _punchTpLerp(out, a, b, u) {
+  out.ty = _punchMix(a.ty, b.ty, u); out.tx = _punchMix(a.tx, b.tx, u); out.hy = _punchMix(a.hy, b.hy, u);
+  out.hipDrop = _punchMix(a.hipDrop, b.hipDrop, u);
+  out.arx = _punchMix(a.arx, b.arx, u); out.ary = _punchMix(a.ary, b.ary, u); out.arz = _punchMix(a.arz, b.arz, u);
+  out.erx = _punchMix(a.erx, b.erx, u);
+  out.alx = _punchMix(a.alx, b.alx, u); out.aly = _punchMix(a.aly, b.aly, u); out.alz = _punchMix(a.alz, b.alz, u);
+  out.elx = _punchMix(a.elx, b.elx, u);
+}
+
+function _evalPunchTpPose(elapsed) {
+  const o = _punchTpOut;
+  const g = _punch.guardBlend;
+  if (_punch.charging) {
+    _punchTpSetGuard(_punchTpA, Math.max(g, 0.3));
+    _punchTpSetWindup(_punchTpB, _punch.hand, _punch.windup);
+    _punchTpLerp(o, _punchTpA, _punchTpB, _punchEaseOut(Math.min(1, _punch.windup * 1.15)));
+    if (_punch.charge > 0.3) {
+      const tr = ((_punch.charge - 0.3) / 0.7) * Math.sin(elapsed * 46) * 0.04;
+      o.ty += tr;
+      if (_punch.hand === 0) o.arx += tr;
+      else o.alx += tr;
+    }
+    return o;
+  }
+  if (_punch.swingActive && player.attackTimer > 0) {
+    const t = Math.max(0, Math.min(1, 1 - player.attackTimer / Math.max(0.001, player.attackDuration)));
+    const h = _punch.swingHand;
+    const p = _punch.swingPower;
+    const sw = _punch.swingStartWindup;
+    if (sw > 0.14) {
+      if (t < 0.16) {
+        _punchTpSetWindup(_punchTpA, h, sw);
+        _punchTpSetImpact(_punchTpB, h, p);
+        _punchTpLerp(o, _punchTpA, _punchTpB, _punchEaseIn(t / 0.16));
+      } else if (t < 0.28) {
+        _punchTpSetImpact(_punchTpA, h, p);
+        _punchTpSetFollow(_punchTpB, h, p);
+        _punchTpLerp(o, _punchTpA, _punchTpB, _punchEaseOut((t - 0.16) / 0.12));
+      } else if (t < 0.40) {
+        _punchTpSetFollow(o, h, p);
+      } else {
+        _punchTpSetFollow(_punchTpA, h, p);
+        _punchTpSetGuard(_punchTpB, 1);
+        _punchTpLerp(o, _punchTpA, _punchTpB, _punchSmooth((t - 0.40) / 0.60));
+      }
+    } else {
+      if (t < 0.16) {
+        _punchTpSetGuard(_punchTpA, Math.max(0.4, g));
+        _punchTpSetWindup(_punchTpB, h, 0.45);
+        _punchTpLerp(o, _punchTpA, _punchTpB, _punchEaseOut(t / 0.16));
+      } else if (t < 0.30) {
+        _punchTpSetWindup(_punchTpA, h, 0.45);
+        _punchTpSetImpact(_punchTpB, h, 0);
+        _punchTpLerp(o, _punchTpA, _punchTpB, _punchEaseIn((t - 0.16) / 0.14));
+      } else if (t < 0.41) {
+        _punchTpSetImpact(_punchTpA, h, 0);
+        _punchTpSetFollow(_punchTpB, h, 0);
+        _punchTpLerp(o, _punchTpA, _punchTpB, _punchEaseOut((t - 0.30) / 0.11));
+      } else {
+        _punchTpSetFollow(_punchTpA, h, 0);
+        _punchTpSetGuard(_punchTpB, 1);
+        _punchTpLerp(o, _punchTpA, _punchTpB, _punchSmooth((t - 0.41) / 0.59));
+      }
+    }
+    return o;
+  }
+  _punchTpSetGuard(o, g);
+  return o;
+}
+
+function ensurePunchChargeHud() {
+  if (_punch.hudWrap || typeof document === 'undefined') return;
+  const wrap = document.createElement('div');
+  wrap.id = 'punch-charge-hud';
+  wrap.style.cssText = 'position:fixed;left:50%;top:calc(50% + 26px);transform:translateX(-50%);width:84px;height:6px;background:rgba(15,23,42,0.72);border:1px solid rgba(255,255,255,0.28);border-radius:999px;overflow:hidden;pointer-events:none;z-index:60;display:none;box-shadow:0 2px 6px rgba(0,0,0,0.45);';
+  const fill = document.createElement('div');
+  fill.style.cssText = 'height:100%;width:0%;background:#facc15;border-radius:999px;';
+  wrap.appendChild(fill);
+  (document.body || document.documentElement).appendChild(wrap);
+  _punch.hudWrap = wrap;
+  _punch.hudFill = fill;
+}
+
+function updatePunchChargeHud() {
+  if (!_punch.charging) {
+    if (_punch.hudWrap && _punch.hudWrap.style.display !== 'none') _punch.hudWrap.style.display = 'none';
+    return;
+  }
+  ensurePunchChargeHud();
+  if (!_punch.hudWrap || !_punch.hudFill) return;
+  if (_punch.chargeTime < 0.07) {
+    if (_punch.hudWrap.style.display !== 'none') _punch.hudWrap.style.display = 'none';
+    return;
+  }
+  _punch.hudWrap.style.display = 'block';
+  const pct = Math.max(4, Math.min(100, Math.round((_punch.charge > 0 ? _punch.charge : _punch.windup * 0.22) * 100)));
+  _punch.hudFill.style.width = pct + '%';
+  const c = _punch.charge;
+  _punch.hudFill.style.background = c >= 0.99 ? 'linear-gradient(90deg,#f97316,#ef4444,#fef08a)' : c > 0.5 ? '#f97316' : '#facc15';
+  _punch.hudWrap.style.boxShadow = c >= 0.99 ? '0 0 12px rgba(249,115,22,0.85)' : '0 2px 6px rgba(0,0,0,0.45)';
+}
+
+function cancelPunchCharge() {
+  _punch.charging = false;
+  _punch.chargeTime = 0;
+  _punch.charge = 0;
+  _punch.windup = 0;
+  _punch.sawHeld = false;
+  _punch.grace = 0;
+  _punch.fullPulse = 0;
+  updatePunchChargeHud();
+}
+
+function releasePunchSwing() {
+  if (!_punch.charging) return;
+  const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
+  if (w.id !== 'fists' || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || climb.on) {
+    cancelPunchCharge();
+    return;
+  }
+  const hadWindup = _punch.sawHeld && _punch.chargeTime >= PUNCH_CHARGE_MIN;
+  const power = hadWindup ? _punch.charge : 0;
+  const startWindup = _punch.sawHeld ? _punch.windup : 0;
+  const hand = _punch.hand;
+  const baseCd = Number.isFinite(w.cooldown) ? w.cooldown : 0.38;
+  const dur = Math.max(baseCd * (hadWindup ? (0.95 + power * 0.32) : 0.88), hadWindup ? (PUNCH_QUICK_DUR + (PUNCH_MAX_DUR - PUNCH_QUICK_DUR) * power) : PUNCH_QUICK_DUR);
+  cancelPunchCharge();
+  _punch.swingActive = true;
+  _punch.swingHand = hand;
+  _punch.swingStartWindup = startWindup;
+  _punch.swingPower = power;
+  _punch.kickApplied = false;
+  _punch.guardTimer = 1.65;
+  player.punchCombo = hand;
+  player.attackDuration = dur;
+  player.attackTimer = dur;
+  player.hitApplied = false;
+  player._copHit = false;
+  player._punchChargePower = power;
+  if (player.grounded && !player.crouching && !legBreak.active) {
+    const fwdX = -Math.sin(player.yaw);
+    const fwdZ = -Math.cos(player.yaw);
+    const lunge = 1.0 + power * 2.5;
+    player.pvx = (player.pvx || 0) + fwdX * lunge;
+    player.pvz = (player.pvz || 0) + fwdZ * lunge;
+  }
+  playPunchSfx();
+  if (power > 0.45) sfx.swing();
+}
+
+function bindPunchListeners() {
+  if (_punch.listenersBound || typeof window === 'undefined') return;
+  _punch.listenersBound = true;
+  const onUp = (e) => {
+    if (e.button === 0 && _punch.charging) releasePunchSwing();
+  };
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('mouseup', onUp);
+  window.addEventListener('blur', () => { if (_punch.charging) cancelPunchCharge(); });
+}
+
+function updatePunchChargeState(dt) {
+  const w = RIGHT_WEAPONS[gameState.activeRightWeapon];
+  const isFists = !w || w.id === 'fists';
+  if (!isFists) {
+    if (_punch.charging) cancelPunchCharge();
+    if (_punch.swingActive) {
+      _punch.swingActive = false;
+      _punch.swingStartWindup = 0;
+      _punch.swingPower = 0;
+      player._punchChargePower = 0;
+    }
+    _punch.guardTimer = 0;
+    _punch.guardBlend = 0;
+    _punch.hipDrop = 0;
+    _punch.camRoll *= Math.exp(-14 * Math.min(0.1, dt || 0.016));
+    _punch.camPitch *= Math.exp(-14 * Math.min(0.1, dt || 0.016));
+    if (Math.abs(_punch.camRoll) < 0.0005) _punch.camRoll = 0;
+    if (Math.abs(_punch.camPitch) < 0.0005) _punch.camPitch = 0;
+    return;
+  }
+  const blocked = gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || climb.on || gameState.isAiming;
+  if (_punch.charging) {
+    if (blocked) {
+      cancelPunchCharge();
+    } else if (inputState.isPrimaryFireHeld) {
+      _punch.sawHeld = true;
+      _punch.chargeTime = Math.min(PUNCH_CHARGE_MAX, _punch.chargeTime + dt);
+      _punch.charge = Math.max(0, Math.min(1, (_punch.chargeTime - PUNCH_CHARGE_MIN) / (PUNCH_CHARGE_MAX - PUNCH_CHARGE_MIN)));
+      _punch.windup = _punch.chargeTime <= PUNCH_CHARGE_MIN
+        ? (_punch.chargeTime / PUNCH_CHARGE_MIN) * 0.42
+        : (0.42 + 0.58 * _punch.charge);
+      _punch.guardTimer = Math.max(_punch.guardTimer, 0.8);
+      if (_punch.charge >= 1 && _punch.fullPulse === 0) {
+        _punch.fullPulse = 1;
+        flashEdge('rgba(250, 204, 21, 0.22)');
+        if (typeof sfx.tone === 'function') sfx.tone(180, 310, 0.12, 'triangle', 0.04);
+      }
+    } else if (_punch.sawHeld) {
+      releasePunchSwing();
+    } else {
+      _punch.grace -= dt;
+      if (_punch.grace <= 0) releasePunchSwing();
+    }
+    updatePunchChargeHud();
+  } else {
+    updatePunchChargeHud();
+    if (blocked) {
+      _punch.guardTimer = 0;
+    } else if (_punch.guardTimer > 0 && !_punch.swingActive) {
+      _punch.guardTimer = Math.max(0, _punch.guardTimer - dt);
+    }
+  }
+  const targetGuard = (!blocked && (_punch.charging || _punch.swingActive || _punch.guardTimer > 0.35)) ? 1
+    : (!blocked && _punch.guardTimer > 0) ? (_punch.guardTimer / 0.35) : 0;
+  _punch.guardBlend += (targetGuard - _punch.guardBlend) * Math.min(1, (dt || 0.016) * (targetGuard > _punch.guardBlend ? 16 : 6.5));
+  if (_punch.guardBlend < 0.002 && targetGuard === 0) _punch.guardBlend = 0;
+  const decay = Math.exp(-13 * Math.min(0.1, dt || 0.016));
+  if (!_punch.charging && !_punch.swingActive) {
+    _punch.camRoll *= decay;
+    if (Math.abs(_punch.camRoll) < 0.0005) _punch.camRoll = 0;
+  }
+  _punch.camPitch *= decay;
+  if (Math.abs(_punch.camPitch) < 0.0005) _punch.camPitch = 0;
+  if (!_punch.charging && !_punch.swingActive) {
+    _punch.hipDrop = _punch.guardBlend * 0.02;
+  }
+}
+
 export function triggerRightHandAttack() {
   if (gameState.inCar || player.attackTimer > 0 || meteorDrop.active || legBreak.active || player.mantle.active || player.ragdoll || climb.on) return;
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
@@ -1017,6 +1579,22 @@ export function triggerRightHandAttack() {
     updateBatChargeHud();
     return;
   }
+  if (w.id === 'fists') {
+    if (swimState.active || player.mantle.active || player.ragdoll) return;
+    bindPunchListeners();
+    if (_punch.charging) return;
+    _punch.charging = true;
+    _punch.chargeTime = 0;
+    _punch.charge = 0;
+    _punch.windup = 0;
+    _punch.sawHeld = Boolean(inputState.isPrimaryFireHeld);
+    _punch.grace = 0.10;
+    _punch.fullPulse = 0;
+    _punch.hand = ((player.punchCombo ?? 1) + 1) % 2;
+    _punch.guardTimer = Math.max(_punch.guardTimer, 0.8);
+    updatePunchChargeHud();
+    return;
+  }
   if(w.id==='relay')return;
   const follow=w.id==='switchback' && player.combo>0 && player.combo<.48;
   player.follow=follow;
@@ -1032,12 +1610,7 @@ export function triggerRightHandAttack() {
     if (w.id === 'hotdog_shooter') fireBallisticWiener();
     player.hitApplied = true;
   } else {
-    if (w.id === 'fists') {
-      player.punchCombo = (player.punchCombo + 1) % 2;
-      playPunchSfx();
-    } else {
-      sfx.swing();
-    }
+    sfx.swing();
   }
 }
 
@@ -1047,10 +1620,12 @@ export function evaluateMeleeHit() {
   const fwdX = -Math.sin(player.yaw);
   const fwdZ = -Math.cos(player.yaw);
   const batPow = isBatWeapon(w) ? (player._batChargePower || 0) : 0;
-  const reach = w.reach + batPow * 0.45;
-  const hitDamage = Math.round(w.damage * (1 + batPow * 1.35));
+  const punchPow = w.id === 'fists' ? (player._punchChargePower || 0) : 0;
+  const chargePow = Math.max(batPow, punchPow);
+  const reach = w.reach + batPow * 0.45 + punchPow * 0.35;
+  const hitDamage = Math.round(w.damage * (1 + batPow * 1.35 + punchPow * 1.25));
   if (strikeWindow(reach,isBatWeapon(w))) return;
-  const minDot = batPow > 0.25 ? 0.30 : 0.45;
+  const minDot = chargePow > 0.25 ? 0.30 : 0.45;
   const guest = hooks.mpIsGuest();
 
   for (let i = smashableCrates.length - 1; i >= 0; i--) {
@@ -1062,21 +1637,22 @@ export function evaluateMeleeHit() {
       const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
       if (dot > minDot) {
         sfx.hit();
-        spawnParticles(c.x, c.y + 0.55, c.z, 0xd97706, batPow > 0.5 ? 14 : 8, batPow > 0.5 ? 7.5 : 4.5);
-        if (batPow > 0.5) flashEdge('rgba(250, 204, 21, 0.26)');
+        spawnParticles(c.x, c.y + 0.55, c.z, 0xd97706, chargePow > 0.5 ? 14 : 8, chargePow > 0.5 ? 7.5 : 4.5);
+        if (chargePow > 0.5) flashEdge('rgba(250, 204, 21, 0.26)');
         if (guest) {
           hooks.mpWorldEvent({ t: 'crate_hit', netId: c.netId, a: hitDamage });
         } else {
           c.hp -= hitDamage;
           if (c.hp <= 0) {
             sfx.smash();
-            spawnParticles(c.x, c.y + 0.55, c.z, 0x92400e, batPow > 0.5 ? 20 : 14, batPow > 0.5 ? 9.0 : 6.5);
+            spawnParticles(c.x, c.y + 0.55, c.z, 0x92400e, chargePow > 0.5 ? 20 : 14, chargePow > 0.5 ? 9.0 : 6.5);
             const lootRec = destroyCrate(c, true);
             hooks.mpWorldEvent({
               t: 'crate_dead', netId: c.netId, x: c.x, y: c.y, z: c.z,
               loot: lootRec ? { netId: lootRec.netId, type: lootRec.type, id: lootRec.id, x: lootRec.x, y: lootRec.y, z: lootRec.z } : null
             });
-            pushFeed(batPow > 0.75 ? 'POWER SWING — CRATE OBLITERATED!' : 'CRATE SMASHED!', 'border-l-amber-400');
+            const msg = batPow > 0.75 ? 'POWER SWING — CRATE OBLITERATED!' : punchPow > 0.75 ? 'POWER PUNCH — CRATE SMASHED!' : 'CRATE SMASHED!';
+            pushFeed(msg, 'border-l-amber-400');
           }
         }
         return;
@@ -1093,7 +1669,7 @@ export function evaluateMeleeHit() {
       const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
       if (dot > minDot) {
         sfx.hit();
-        if (batPow > 0.5) flashEdge('rgba(250, 204, 21, 0.26)');
+        if (chargePow > 0.5) flashEdge('rgba(250, 204, 21, 0.26)');
         destroyBarrel(b);
         return;
       }
@@ -1120,6 +1696,8 @@ export function applyPlayerDamage(amount, sourceLabel) {
       climb.on = false;
       clearSwimPosture();
       clearLegBreak();
+      resetRagdollRoll();
+      cancelPunchCharge();
       player.ragdoll = false;
       player.x = aura.hospitalSpawn ? aura.hospitalSpawn.x : -11.5;
       player.y = 0.18;
@@ -1173,6 +1751,8 @@ export function triggerMeteorLanding(targetX, targetZ, startAlt = 260) {
   player.crouching = false;
   player.coyote = 0;
   player.ragdoll = false;
+  resetRagdollRoll();
+  cancelPunchCharge();
   inputState.isPrimaryFireHeld = false;
   gameState.isAiming = false;
   clearLegBreak();
@@ -1249,6 +1829,8 @@ export function triggerCinematicRespawn() {
   player.crouching = false;
   player.coyote = 0;
   player.ragdoll = false;
+  resetRagdollRoll();
+  cancelPunchCharge();
   clearLegBreak();
   clearSwimPosture();
 
@@ -1500,7 +2082,7 @@ export function updateZoneAndPrompts(force = false) {
           (swimState.active || swimState.wading || zone === 'SUNSET STRAND')) {
         utility = swimState.surfing ? 'DISMOUNT SURFBOARD' : gameState.boardReady ? 'STOW SURFBOARD' : 'USE SURFBOARD';
       } else if (!swimState.active && !RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged &&
-                 !legBreak.active && !player.ragdoll && !player.attackTimer) {
+                 !legBreak.active && !player.ragdoll && !player.attackTimer && !_bat.charging && !_punch.charging) {
         const stock = nearbyStock();
         if (stock) {
           utilityKey = 'LMB';
@@ -2240,10 +2822,19 @@ export function stepSimulation(dt, elapsed) {
     }
   }
   updateBatChargeState(dt);
+  updatePunchChargeState(dt);
   if (player.attackTimer > 0) {
     player.attackTimer = Math.max(0, player.attackTimer - dt);
     const progress = 1 - player.attackTimer / Math.max(0.001, player.attackDuration);
-    const hitAt = _bat.swingActive ? (_bat.swingStartWindup > 0.12 ? 0.22 : 0.34) : 0.42;
+    const hitAt = _bat.swingActive
+      ? (_bat.swingStartWindup > 0.12 ? 0.22 : 0.34)
+      : _punch.swingActive
+      ? (_punch.swingStartWindup > 0.14 ? 0.19 : 0.30)
+      : 0.42;
+    if (_punch.swingActive && !_punch.kickApplied && progress >= hitAt - 0.04) {
+      _punch.kickApplied = true;
+      _punch.camPitch = 0.022 + _punch.swingPower * 0.032;
+    }
     if (!player.hitApplied && progress >= hitAt) {
       player.hitApplied = true;
       evaluateMeleeHit();
@@ -2254,15 +2845,22 @@ export function stepSimulation(dt, elapsed) {
       _bat.swingPower = 0;
       player._batChargePower = 0;
     }
+    if (player.attackTimer <= 0 && _punch.swingActive) {
+      _punch.swingActive = false;
+      _punch.swingStartWindup = 0;
+      _punch.swingPower = 0;
+      player._punchChargePower = 0;
+    }
   }
   if (player.leftUseTimer > 0) {
     player.leftUseTimer = Math.max(0, player.leftUseTimer - dt);
   }
   const aimingWeapon = RIGHT_WEAPONS[gameState.activeRightWeapon];
   const batFovPull = _bat.charging ? (_bat.windup * 4.5 + _bat.charge * 1.5) : 0;
+  const punchFovPull = _punch.charging ? (_punch.windup * 3.8 + _punch.charge * 2.0) : 0;
   const targetFov = (!gameState.inCar && gameState.isAiming && aimingWeapon?.isRanged)
     ? (gameState.activeRightWeapon === 'hotdog_shooter' ? 34 : gameState.activeRightWeapon === 'ak47' ? 46 : 52)
-    : ((gameState.inCar ? 76 : 72) - batFovPull);
+    : ((gameState.inCar ? 76 : 72) - batFovPull - punchFovPull);
   if (Math.abs(camera.fov - targetFov) > 0.15) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
     camera.updateProjectionMatrix();
@@ -2309,6 +2907,7 @@ export function stepSimulation(dt, elapsed) {
         player.peakAirY = player.y;
       }
     } else if (swimState.active) {
+      resetRagdollRoll();
       player.crouching = false;
       player.slideTimer = 0;
       player.airSlideReady = false;
@@ -2319,6 +2918,168 @@ export function stepSimulation(dt, elapsed) {
       player.pvz = swimState.vz;
       player.peakAirY = player.y;
       player.walkCycle = swimState.strokePhase;
+    } else if (_ragRoll.active) {
+      player.ragdoll = true;
+      player.grounded = false;
+      player.crouching = false;
+      player.slideTimer = 0;
+      player.airSlideReady = false;
+      player.coyote = 0;
+      player._airTime = (player._airTime || 0) + dt;
+      _ragRoll.age += dt;
+      _ragRoll.lastImpactDmgT = Math.max(0, _ragRoll.lastImpactDmgT - dt);
+
+      const prevX = player.x;
+      const prevY = player.y;
+      const prevZ = player.z;
+      const wbRoll = getWaterBodyAt(player.x, player.z);
+      const surfRoll = wbRoll ? getWaterHeightAt(player.x, player.z, elapsed) : null;
+      const bedRoll = wbRoll ? getWaterBedAt(player.x, player.z) : null;
+      const inWaterRoll = wbRoll !== null && surfRoll !== null && bedRoll !== null && (surfRoll - bedRoll) > 0.22;
+
+      if (_ragRoll.onSlope) {
+        const gSlope = 21.5;
+        const nx = _ragRoll.nx, ny = _ragRoll.ny, nz = _ragRoll.nz;
+        _ragRoll.vx += gSlope * ny * nx * dt;
+        _ragRoll.vy -= gSlope * (1 - ny * ny) * dt;
+        _ragRoll.vz += gSlope * ny * nz * dt;
+        const slopeTan = Math.hypot(nx, nz) / Math.max(0.05, ny);
+        const dragRate = slopeTan >= RAG_SLOPE_KEEP ? 0.38 : 2.35;
+        const drag = Math.exp(-dragRate * dt);
+        _ragRoll.vx *= drag;
+        _ragRoll.vy *= drag;
+        _ragRoll.vz *= drag;
+      } else {
+        _ragRoll.vy -= 21.0 * dt;
+        const airDrag = Math.exp(-0.18 * dt);
+        _ragRoll.vx *= airDrag;
+        _ragRoll.vz *= airDrag;
+      }
+
+      const maxRollHoriz = 22.0;
+      const hSpdPre = Math.hypot(_ragRoll.vx, _ragRoll.vz);
+      if (hSpdPre > maxRollHoriz) {
+        const sc = maxRollHoriz / hSpdPre;
+        _ragRoll.vx *= sc;
+        _ragRoll.vz *= sc;
+      }
+
+      resolvePlayerOverlap(player, 1.0, player.radius);
+      const nextX = player.x + _ragRoll.vx * dt;
+      const nextZ = player.z + _ragRoll.vz * dt;
+      if (!collidesHorizontally(nextX, player.z, player.y + 0.25, 0.90, player.radius)
+        && !collidesWithVehicle(nextX, player.z, player.y + 0.25, 0.90, player.radius)) {
+        player.x = nextX;
+      } else {
+        _ragRoll.vx *= -0.35;
+      }
+      if (!collidesHorizontally(player.x, nextZ, player.y + 0.25, 0.90, player.radius)
+        && !collidesWithVehicle(player.x, nextZ, player.y + 0.25, 0.90, player.radius)) {
+        player.z = nextZ;
+      } else {
+        _ragRoll.vz *= -0.35;
+      }
+      player.y += _ragRoll.vy * dt;
+
+      if (inWaterRoll && player.y <= surfRoll - 0.15) {
+        spawnParticles(player.x, surfRoll + 0.1, player.z, 0xe0f2fe, 12, 6.0);
+        resetRagdollRoll();
+        player.vy = -1.8;
+        player.pvx = 0;
+        player.pvz = 0;
+        player.ragdoll = false;
+        player.grounded = false;
+        player.peakAirY = player.y;
+      } else {
+        const wasOnSlope = _ragRoll.onSlope;
+        const supY = computeSupportFloor(player.x, player.z, prevY + 0.45, player.radius);
+        const tn = sampleTerrainNormal(player.x, player.z, supY);
+        const stickPad = wasOnSlope ? 0.38 : 0.04;
+        if (player.y <= supY + stickPad && _ragRoll.vy <= 0.8) {
+          const vn = _ragRoll.vx * tn.nx + _ragRoll.vy * tn.ny + _ragRoll.vz * tn.nz;
+          if (vn < -7.5 && _ragRoll.lastImpactDmgT <= 0) {
+            const bumpDmg = Math.min(24, Math.max(4, (-vn - 5.5) * 2.0));
+            _ragRoll.lastImpactDmgT = 0.55;
+            sfx.hit();
+            spawnParticles(player.x, supY + 0.18, player.z, 0x9ca3af, 10, 5.5);
+            applyPlayerDamage(bumpDmg, 'TUMBLE IMPACT');
+          }
+          if (_ragRoll.active) {
+            const bounce = (-vn > 10.5) ? 0.25 : (-vn > 5.5 ? 0.14 : 0.0);
+            if (vn < 0) {
+              _ragRoll.vx -= (1 + bounce) * vn * tn.nx;
+              _ragRoll.vy -= (1 + bounce) * vn * tn.ny;
+              _ragRoll.vz -= (1 + bounce) * vn * tn.nz;
+            }
+            const vnAfter = _ragRoll.vx * tn.nx + _ragRoll.vy * tn.ny + _ragRoll.vz * tn.nz;
+            if (vnAfter > 1.75 && !wasOnSlope) {
+              _ragRoll.onSlope = false;
+              player.y = supY + 0.06;
+            } else {
+              _ragRoll.onSlope = true;
+              player.y = supY + 0.02;
+              const proj = _ragRoll.vx * tn.nx + _ragRoll.vy * tn.ny + _ragRoll.vz * tn.nz;
+              _ragRoll.vx -= proj * tn.nx;
+              _ragRoll.vy -= proj * tn.ny;
+              _ragRoll.vz -= proj * tn.nz;
+            }
+            _ragRoll.nx = tn.nx;
+            _ragRoll.ny = tn.ny;
+            _ragRoll.nz = tn.nz;
+          }
+        } else {
+          _ragRoll.onSlope = false;
+        }
+
+        if (_ragRoll.active) {
+          const movedSpd = Math.hypot(player.x - prevX, player.y - prevY, player.z - prevZ) / Math.max(0.001, dt);
+          const horizSpd = Math.hypot(_ragRoll.vx, _ragRoll.vz);
+          if (horizSpd > 0.6) {
+            const targetYaw = Math.atan2(-_ragRoll.vx, -_ragRoll.vz);
+            _ragRoll.yawDir += wrapAngleDiff(targetYaw, _ragRoll.yawDir) * Math.min(1, dt * 8);
+          }
+          _ragRoll.spinRate = Math.max(1.8, Math.min(13.5, Math.hypot(horizSpd, _ragRoll.vy * 0.45) * 1.15));
+          _ragRoll.spin += _ragRoll.spinRate * dt;
+          _ragRoll.camRoll = Math.sin(_ragRoll.spin * 0.72) * Math.min(0.65, 0.20 + horizSpd * 0.04);
+          _ragRoll.camPitch = Math.sin(_ragRoll.spin) * Math.min(0.32, 0.12 + horizSpd * 0.018);
+
+          if (_ragRoll.onSlope && horizSpd > 1.8) {
+            _ragRoll.dustT -= dt;
+            if (_ragRoll.dustT <= 0) {
+              _ragRoll.dustT = 0.08;
+              spawnParticles(player.x, player.y + 0.15, player.z, 0x9ca3af, 3, 2.5 + horizSpd * 0.2);
+            }
+          }
+
+          if (movedSpd < 0.55) _ragRoll.stuckT += dt;
+          else _ragRoll.stuckT = 0;
+
+          const flatEnough = !tn.isTerrain || tn.slope < RAG_SLOPE_KEEP;
+          const canStop = (flatEnough && _ragRoll.onSlope && horizSpd < 1.65 && _ragRoll.age > 0.30)
+            || (_ragRoll.stuckT > 0.90)
+            || (_ragRoll.age > 14.0 && flatEnough);
+          if (canStop) {
+            const totalDrop = _ragRoll.totalFallStartY - supY;
+            resetRagdollRoll();
+            player.y = supY;
+            player.vy = 0;
+            player.pvx = 0;
+            player.pvz = 0;
+            player.grounded = true;
+            player.peakAirY = supY;
+            player.ragdoll = false;
+            player._airTime = 0;
+            player.landingDip = Math.min(0.24, Math.max(0.10, totalDrop * 0.03));
+            if (totalDrop > LEG_BREAK_FALL && !inWaterRoll && gameState.hp > 0) {
+              triggerLegBreak(Math.min(totalDrop, LEG_BREAK_FALL + 6));
+            }
+          } else {
+            player.pvx = _ragRoll.vx;
+            player.pvz = _ragRoll.vz;
+            player.vy = _ragRoll.vy;
+          }
+        }
+      }
     } else {
       if (player.grounded) player._airTime = 0;
       else player._airTime = (player._airTime || 0) + dt;
@@ -2386,7 +3147,13 @@ export function stepSimulation(dt, elapsed) {
       const gripAlpha = 1-Math.exp(-grip*dt*1.15);
       player.pvx = (player.pvx || 0) + (tvx - (player.pvx || 0)) * gripAlpha;
       player.pvz = (player.pvz || 0) + (tvz - (player.pvz || 0)) * gripAlpha;
-      if (locked) { player.pvx = 0; player.pvz = 0; }
+      if (legBreak.active) {
+        player.pvx = 0; player.pvz = 0;
+      } else if (player.ragdoll) {
+        const ragAirDrag = Math.exp(-0.35 * dt);
+        player.pvx = (player.pvx || 0) * ragAirDrag;
+        player.pvz = (player.pvz || 0) * ragAirDrag;
+      }
       const horizSpeed = Math.hypot(player.pvx || 0, player.pvz || 0);
       if (!player.grounded) {
         if (!locked && player.crouching && horizSpeed > 1.8) {
@@ -2494,31 +3261,77 @@ export function stepSimulation(dt, elapsed) {
         supportY = bedHere;
       }
       if (player.y <= supportY && player.vy <= 0) {
-        if (!player.grounded) {
-          const fallDist = player.peakAirY - supportY;
-          if (fallDist > 3.6 && !inWaterColumn && realFall) {
-            const fallDmg = Math.min(65, (fallDist - 3.6) * 8.5);
-            const survived = gameState.hp > fallDmg;
-            applyPlayerDamage(fallDmg, 'FALL IMPACT');
-            if (survived && gameState.hp > 0 && fallDist > LEG_BREAK_FALL && realFall) {
-              triggerLegBreak(fallDist);
+        const fallDist = player.peakAirY - supportY;
+        const impactSpeed = -player.vy;
+        const tn = (!player.grounded && !inWaterColumn) ? sampleTerrainNormal(player.x, player.z, supportY) : null;
+        const steepImpact = tn && tn.isTerrain && (
+          (tn.slope >= RAG_SLOPE_START && (player.ragdoll || (impactSpeed >= 9.5 && fallDist >= 2.6) || fallDist >= 3.6)) ||
+          (tn.slope >= RAG_SLOPE_CLIFF && (impactSpeed >= 6.2 || fallDist >= 1.6))
+        );
+        if (steepImpact) {
+          cancelPunchCharge();
+          cancelBatCharge();
+          _ragRoll.active = true;
+          _ragRoll.age = 0;
+          _ragRoll.stuckT = 0;
+          _ragRoll.totalFallStartY = Math.max(player.peakAirY, player.y);
+          _ragRoll.nx = tn.nx; _ragRoll.ny = tn.ny; _ragRoll.nz = tn.nz;
+          const vn = (player.pvx || 0) * tn.nx + player.vy * tn.ny + (player.pvz || 0) * tn.nz;
+          const bounce = (-vn > 10.5) ? 0.25 : (-vn > 5.5 ? 0.14 : 0.04);
+          let rvx = (player.pvx || 0) - (1 + bounce) * Math.min(0, vn) * tn.nx;
+          let rvy = player.vy - (1 + bounce) * Math.min(0, vn) * tn.ny;
+          let rvz = (player.pvz || 0) - (1 + bounce) * Math.min(0, vn) * tn.nz;
+          const vnAfter = rvx * tn.nx + rvy * tn.ny + rvz * tn.nz;
+          if (vnAfter > 1.75) {
+            _ragRoll.onSlope = false;
+            player.y = supportY + 0.08;
+          } else {
+            _ragRoll.onSlope = true;
+            player.y = supportY + 0.02;
+            rvx -= vnAfter * tn.nx;
+            rvy -= vnAfter * tn.ny;
+            rvz -= vnAfter * tn.nz;
+          }
+          _ragRoll.vx = rvx; _ragRoll.vy = rvy; _ragRoll.vz = rvz;
+          _ragRoll.yawDir = Math.hypot(rvx, rvz) > 0.35 ? Math.atan2(-rvx, -rvz) : Math.atan2(-tn.nx, -tn.nz);
+          _ragRoll.spin = 0;
+          _ragRoll.spinRate = Math.max(3.5, Math.hypot(rvx, rvz) * 1.15);
+          _ragRoll.lastImpactDmgT = 0.55;
+          player.pvx = rvx; player.pvz = rvz; player.vy = rvy;
+          player.grounded = false;
+          player.ragdoll = true;
+          sfx.hit();
+          spawnParticles(player.x, supportY + 0.2, player.z, 0x9ca3af, 12, 6.0);
+          pushFeed('STEEP SLOPE — LOST FOOTING & TUMBLING!', 'border-l-amber-400');
+          if (impactSpeed > 7.5 && realFall) {
+            applyPlayerDamage(Math.min(26, Math.max(4, (impactSpeed - 6.0) * 2.1)), 'CLIFF IMPACT');
+          }
+        } else {
+          if (!player.grounded) {
+            if (fallDist > 3.6 && !inWaterColumn && realFall) {
+              const fallDmg = Math.min(65, (fallDist - 3.6) * 8.5);
+              const survived = gameState.hp > fallDmg;
+              applyPlayerDamage(fallDmg, 'FALL IMPACT');
+              if (survived && gameState.hp > 0 && fallDist > LEG_BREAK_FALL && realFall) {
+                triggerLegBreak(fallDist);
+              }
+            }
+            player.landingDip = Math.min(0.24, Math.max(0.06, fallDist * 0.04));
+            if (inWaterColumn) {
+              spawnParticles(player.x, waterSurf + 0.08, player.z, 0xe0f2fe, 10, 4.5);
             }
           }
-          player.landingDip = Math.min(0.24, Math.max(0.06, fallDist * 0.04));
-          if (inWaterColumn) {
-            spawnParticles(player.x, waterSurf + 0.08, player.z, 0xe0f2fe, 10, 4.5);
-          }
+          player.y = supportY;
+          player.vy = 0;
+          player.grounded = true;
+          player.peakAirY = supportY;
+          player.ragdoll = false;
+          player._airTime = 0;
         }
-        player.y = supportY;
-        player.vy = 0;
-        player.grounded = true;
-        player.peakAirY = supportY;
-        player.ragdoll = false;
-        player._airTime = 0;
       } else {
         player.grounded = false;
       }
-      if (wasGrounded && !keys['Space'] && player.vy <= 0 && player.y > supportY && player.y - supportY <= 0.35) {
+      if (!_ragRoll.active && wasGrounded && !keys['Space'] && player.vy <= 0 && player.y > supportY && player.y - supportY <= 0.35) {
         player.y = supportY;
         player.vy = 0;
         player.grounded = true;
@@ -2548,6 +3361,8 @@ export function stepSimulation(dt, elapsed) {
         player.grounded = true; player.peakAirY = player.y;
         player.slideTimer = 0; player.airSlideReady = false;
         player.ragdoll = false;
+        resetRagdollRoll();
+        cancelPunchCharge();
         clearLegBreak();
         pushFeed('RECOVERED FROM THE VOID — RETURNED TO SAFE GROUND', 'border-l-amber-400');
       }
@@ -2555,6 +3370,8 @@ export function stepSimulation(dt, elapsed) {
     const lbPose = legBreak.active ? legBreakPose() : null;
     const targetEye = legBreak.active
       ? (0.42 + (1 - lbPose.k) * 1.2)
+      : _ragRoll.active
+      ? 0.78
       : swimState.active
       ? (swimState.submerged ? 1.12 : 1.28)
       : (player.crouching ? 1.12 : 1.62);
@@ -2624,11 +3441,12 @@ export function stepSimulation(dt, elapsed) {
     } else if (player.ragdoll) {
       fpRight.pivot.visible = true;
       fpLeft.pivot.visible = true;
-      const tumble = elapsed * 6.5;
-      fpRight.pivot.position.set(0.30 + Math.sin(tumble) * 0.05, -0.20 + Math.cos(tumble) * 0.06, -0.30);
-      fpRight.pivot.rotation.set(1.2 + Math.sin(tumble) * 0.7, 0, 0.3 + Math.cos(tumble) * 0.3);
-      fpLeft.pivot.position.set(-0.30 + Math.cos(tumble) * 0.05, -0.20 + Math.sin(tumble) * 0.06, -0.30);
-      fpLeft.pivot.rotation.set(1.2 + Math.cos(tumble) * 0.7, 0, -0.3 - Math.sin(tumble) * 0.3);
+      const tumble = _ragRoll.active ? _ragRoll.spin : elapsed * 7.8;
+      const amp = _ragRoll.active ? 1.15 : 0.72;
+      fpRight.pivot.position.set(0.28 + Math.sin(tumble) * 0.07, -0.20 + Math.cos(tumble) * 0.09, -0.28 + Math.sin(tumble * 0.7) * 0.05);
+      fpRight.pivot.rotation.set(1.05 + Math.sin(tumble) * amp, Math.cos(tumble * 0.8) * 0.25, 0.35 + Math.cos(tumble) * 0.45);
+      fpLeft.pivot.position.set(-0.28 + Math.cos(tumble) * 0.07, -0.20 + Math.sin(tumble) * 0.09, -0.28 - Math.cos(tumble * 0.7) * 0.05);
+      fpLeft.pivot.rotation.set(1.05 + Math.cos(tumble) * amp, -Math.sin(tumble * 0.8) * 0.25, -0.35 - Math.sin(tumble) * 0.45);
     } else {
       fpRight.pivot.visible = true;
       fpLeft.pivot.visible = true;
@@ -2656,13 +3474,13 @@ export function stepSimulation(dt, elapsed) {
       const rWeaponDef = RIGHT_WEAPONS[rWeaponId];
       const hasRightItem = rWeaponId !== 'fists' && Boolean(rWeaponDef);
       const isRangedRight = Boolean(rWeaponDef?.isRanged);
-      const rAttackEase = (player.attackTimer > 0 || _bat.charging) ? 0.15 : 1.0;
+      const rAttackEase = (player.attackTimer > 0 || _bat.charging || _punch.charging || _punch.guardBlend > 0.2) ? 0.15 : 1.0;
       const rScale = (isRangedRight ? 0.26 : hasRightItem ? 0.48 : 1.0) * rAttackEase;
 
       const lSlot = gameState.leftHotbar?.[gameState.activeLeftSlot];
       const hasLeftItem = Boolean(lSlot && LEFT_ITEMS[lSlot.id]);
       const isActiveFlashlight = Boolean(hasLeftItem && lSlot.id === 'flashlight' && gameState.flashlightOn);
-      const lBusyEase = (player.leftUseTimer > 0 || isLeftHook) ? 0.15 : 1.0;
+      const lBusyEase = (player.leftUseTimer > 0 || isLeftHook || (rWeaponId === 'fists' && (player.attackTimer > 0 || _punch.charging || _punch.guardBlend > 0.2))) ? 0.15 : 1.0;
       const lScale = (isActiveFlashlight ? 0.22 : hasLeftItem ? 0.42 : 1.0) * lBusyEase;
 
       const rFwd = Math.max(0, rWave);
@@ -2691,6 +3509,7 @@ export function stepSimulation(dt, elapsed) {
       const lCarryPitch = isActiveFlashlight ? (0.03 * g) : hasLeftItem ? (0.06 * g) : 0;
       const lCarryRoll = isActiveFlashlight ? 0 : hasLeftItem ? (-0.05 * g) : 0;
 
+      let usedPunchFp = false;
       if (isBatWeapon(rWeaponDef) && _evalBatFpPose(_batFpOut, elapsed)) {
         fpRight.pivot.position.set(
           0.32 - rSwingX + _batFpOut.dx,
@@ -2703,6 +3522,29 @@ export function stepSimulation(dt, elapsed) {
           rSwingRoll + rCarryRoll + _batFpOut.rz
         );
         _bat.camRoll = _batFpOut.camRoll;
+      } else if (rWeaponId === 'fists' && _evalPunchFpPose(_punchFpOut, elapsed)) {
+        usedPunchFp = true;
+        fpRight.pivot.position.set(
+          0.32 - rSwingX + _punchFpOut.rdx,
+          -0.26 + rSwingY + rCarryY + _punchFpOut.rdy,
+          -0.34 + rSwingZ + rCarryZ + _punchFpOut.rdz
+        );
+        fpRight.pivot.rotation.set(
+          rSwingPitch + rCarryPitch + _punchFpOut.rrx,
+          rSwingYaw + _punchFpOut.rry,
+          rSwingRoll + rCarryRoll + _punchFpOut.rrz
+        );
+        fpLeft.pivot.position.set(
+          -0.32 + lSwingX + _punchFpOut.ldx,
+          -0.26 + lSwingY + lCarryY + leftRaise + _punchFpOut.ldy,
+          -0.34 + lSwingZ + lCarryZ + _punchFpOut.ldz
+        );
+        fpLeft.pivot.rotation.set(
+          lSwingPitch + lCarryPitch + _punchFpOut.lrx,
+          lSwingYaw + _punchFpOut.lry,
+          lSwingRoll + lCarryRoll + _punchFpOut.lrz
+        );
+        _punch.camRoll = _punchFpOut.camRoll;
       } else {
         fpRight.pivot.position.set(
           0.32 - rSwingX - (isRightHook ? punchSwingX : 0),
@@ -2717,16 +3559,18 @@ export function stepSimulation(dt, elapsed) {
       }
       if(player.pulseCharge>0)fpRight.pivot.rotation.x+=player.pulseCharge*1.1;
       else if(player.follow && player.attackTimer>0)fpRight.pivot.rotation.z-=Math.sin(Math.PI*player.attackTimer/player.attackDuration)*1.22;
-      fpLeft.pivot.position.set(
-        -0.32 + lSwingX + (isLeftHook ? punchSwingX : 0),
-        -0.26 + lSwingY + lCarryY + leftRaise + (isLeftHook ? 0.05 : 0),
-        -0.34 + lSwingZ + lCarryZ - (isLeftHook ? punchZ : 0)
-      );
-      fpLeft.pivot.rotation.set(
-        lSwingPitch + lCarryPitch + (isLeftHook ? swingPitch : 0),
-        lSwingYaw + (isLeftHook ? -punchYaw : 0),
-        lSwingRoll + lCarryRoll + (isLeftHook ? -punchRoll : 0)
-      );
+      if (!usedPunchFp) {
+        fpLeft.pivot.position.set(
+          -0.32 + lSwingX + (isLeftHook ? punchSwingX : 0),
+          -0.26 + lSwingY + lCarryY + leftRaise + (isLeftHook ? 0.05 : 0),
+          -0.34 + lSwingZ + lCarryZ - (isLeftHook ? punchZ : 0)
+        );
+        fpLeft.pivot.rotation.set(
+          lSwingPitch + lCarryPitch + (isLeftHook ? swingPitch : 0),
+          lSwingYaw + (isLeftHook ? -punchYaw : 0),
+          lSwingRoll + lCarryRoll + (isLeftHook ? -punchRoll : 0)
+        );
+      }
     }
 
     if (gameState.screen === 'start') {
@@ -2741,7 +3585,7 @@ export function stepSimulation(dt, elapsed) {
       tpRig.position.set(player.x, player.y + bobY - player.landingDip, player.z);
 
       if (typeof player.bodyYaw !== 'number') player.bodyYaw = player.yaw;
-      const isMoving = movingSpeed || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || player.mantle.active || player.slideTimer > 0;
+      const isMoving = movingSpeed || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || _punch.charging || player.mantle.active || player.slideTimer > 0;
       if (isMoving || !gameState.thirdPerson) {
         player.bodyYaw += wrapAngleDiff(player.yaw, player.bodyYaw) * Math.min(1, dt * 18);
       } else {
@@ -2833,19 +3677,36 @@ export function stepSimulation(dt, elapsed) {
         tpArmR.rotation.x = -0.45;
         tpElbowR.rotation.x = 0.22;
       } else if (player.ragdoll) {
-        const tumble = elapsed * 6.5;
-        tpHip.rotation.x = -0.5 + Math.sin(tumble) * 0.4;
-        tpHip.rotation.z = Math.cos(tumble * 0.8) * 0.3;
-        tpTorso.rotation.y = Math.sin(tumble * 1.1) * 0.25;
-        tpHead.rotation.x = 0.3 + Math.sin(tumble * 1.3) * 0.25;
-        tpArmL.rotation.set(1.4 + Math.sin(tumble) * 0.9, 0, -0.9 - Math.cos(tumble) * 0.4);
-        tpArmR.rotation.set(1.4 + Math.sin(tumble + 2.1) * 0.9, 0, 0.9 + Math.cos(tumble + 2.1) * 0.4);
-        tpElbowL.rotation.x = 0.7 + Math.abs(Math.sin(tumble)) * 0.6;
-        tpElbowR.rotation.x = 0.7 + Math.abs(Math.cos(tumble)) * 0.6;
-        tpLegL.rotation.x = Math.sin(tumble * 1.2) * 0.8;
-        tpLegR.rotation.x = Math.sin(tumble * 1.2 + Math.PI) * 0.8;
-        tpKneeL.rotation.x = 0.6 + Math.max(0, Math.sin(tumble)) * 0.7;
-        tpKneeR.rotation.x = 0.6 + Math.max(0, -Math.sin(tumble)) * 0.7;
+        if (_ragRoll.active) {
+          tpRig.rotation.y = _ragRoll.yawDir;
+          const sp = _ragRoll.spin;
+          tpHip.rotation.x = -sp;
+          tpHip.rotation.z = Math.sin(sp * 0.63) * 0.68;
+          tpTorso.rotation.set(Math.sin(sp * 1.15) * 0.28, Math.cos(sp * 0.9) * 0.34, Math.sin(sp * 0.75) * 0.22);
+          tpHead.rotation.set(0.32 + Math.sin(sp * 1.4) * 0.36, 0, Math.cos(sp * 1.1) * 0.28);
+          tpArmL.rotation.set(0.9 + Math.sin(sp * 1.3) * 1.25, 0, -0.75 - Math.abs(Math.cos(sp * 0.95)) * 0.85);
+          tpArmR.rotation.set(0.9 + Math.sin(sp * 1.3 + 2.0) * 1.25, 0, 0.75 + Math.abs(Math.sin(sp * 0.95)) * 0.85);
+          tpElbowL.rotation.x = 0.45 + Math.abs(Math.sin(sp * 1.6)) * 1.05;
+          tpElbowR.rotation.x = 0.45 + Math.abs(Math.cos(sp * 1.5)) * 1.05;
+          tpLegL.rotation.x = 0.25 + Math.sin(sp * 1.25) * 0.95;
+          tpLegR.rotation.x = 0.25 + Math.sin(sp * 1.25 + Math.PI) * 0.95;
+          tpKneeL.rotation.x = 0.55 + Math.max(0, Math.sin(sp * 1.35)) * 0.95;
+          tpKneeR.rotation.x = 0.55 + Math.max(0, -Math.sin(sp * 1.35)) * 0.95;
+        } else {
+          const tumble = elapsed * 7.8;
+          tpHip.rotation.x = -0.68 + Math.sin(tumble) * 0.48;
+          tpHip.rotation.z = Math.cos(tumble * 0.82) * 0.36;
+          tpTorso.rotation.y = Math.sin(tumble * 1.1) * 0.30;
+          tpHead.rotation.x = 0.35 + Math.sin(tumble * 1.3) * 0.28;
+          tpArmL.rotation.set(1.55 + Math.sin(tumble) * 0.95, 0, -0.95 - Math.cos(tumble) * 0.45);
+          tpArmR.rotation.set(1.55 + Math.sin(tumble + 2.1) * 0.95, 0, 0.95 + Math.cos(tumble + 2.1) * 0.45);
+          tpElbowL.rotation.x = 0.65 + Math.abs(Math.sin(tumble)) * 0.65;
+          tpElbowR.rotation.x = 0.65 + Math.abs(Math.cos(tumble)) * 0.65;
+          tpLegL.rotation.x = Math.sin(tumble * 1.25) * 0.92;
+          tpLegR.rotation.x = Math.sin(tumble * 1.25 + Math.PI) * 0.92;
+          tpKneeL.rotation.x = 0.55 + Math.max(0, Math.sin(tumble)) * 0.82;
+          tpKneeR.rotation.x = 0.55 + Math.max(0, -Math.sin(tumble)) * 0.82;
+        }
       } else if (!player.grounded) {
         const airBlend = Math.max(-1, Math.min(1, player.vy / 6.5));
         if (airBlend > 0.1) {
@@ -2995,23 +3856,35 @@ export function stepSimulation(dt, elapsed) {
               tpHead.rotation.y += fHY * u;
             }
           }
-        } else if (player.attackTimer > 0) {
-          const t = 1 - player.attackTimer / player.attackDuration;
-          const hookArc = Math.sin(t * Math.PI);
-          if (gameState.activeRightWeapon === 'fists') {
-            if (player.punchCombo === 0) {
-              tpArmR.rotation.set(1.35 * hookArc, 0, -0.78 * hookArc);
-              tpElbowR.rotation.x = 0.85 * hookArc;
-              tpTorso.rotation.y = 0.48 * hookArc;
-            } else {
-              tpArmL.rotation.set(1.35 * hookArc, 0, 0.78 * hookArc);
-              tpElbowL.rotation.x = 0.85 * hookArc;
-              tpTorso.rotation.y = -0.48 * hookArc;
-            }
-          } else {
-            tpArmR.rotation.x = -swingPitch * 1.4;
-            tpElbowR.rotation.x = 0.35;
+        } else if (!player.ragdoll && (!curW || curW.id === 'fists') && (_punch.charging || (_punch.swingActive && player.attackTimer > 0) || _punch.guardBlend > 0.02)) {
+          const po = _evalPunchTpPose(elapsed);
+          const blend = (_punch.charging || (_punch.swingActive && player.attackTimer > 0)) ? 1 : _punch.guardBlend;
+          tpTorso.rotation.y = _punchMix(tpTorso.rotation.y, po.ty, blend);
+          tpTorso.rotation.x = _punchMix(tpTorso.rotation.x, po.tx, blend);
+          tpHead.rotation.y += po.hy * blend;
+          _punch.hipDrop = po.hipDrop * blend;
+          tpArmR.rotation.set(
+            _punchMix(tpArmR.rotation.x, po.arx, blend),
+            _punchMix(tpArmR.rotation.y, po.ary, blend),
+            _punchMix(tpArmR.rotation.z, po.arz, blend)
+          );
+          tpElbowR.rotation.x = _punchMix(tpElbowR.rotation.x, po.erx, blend);
+          tpArmL.rotation.set(
+            _punchMix(tpArmL.rotation.x, po.alx, blend),
+            _punchMix(tpArmL.rotation.y, po.aly, blend),
+            _punchMix(tpArmL.rotation.z, po.alz, blend)
+          );
+          tpElbowL.rotation.x = _punchMix(tpElbowL.rotation.x, po.elx, blend);
+          if (!movingSpeed && player.grounded && (_punch.charging || _punch.swingActive)) {
+            const st = Math.min(1, _punch.charging ? _punch.windup : 0.75);
+            tpLegL.rotation.x += 0.20 * st;
+            tpLegR.rotation.x += -0.16 * st;
+            tpKneeL.rotation.x += 0.28 * st;
+            tpKneeR.rotation.x += 0.24 * st;
           }
+        } else if (player.attackTimer > 0) {
+          tpArmR.rotation.x = -swingPitch * 1.4;
+          tpElbowR.rotation.x = 0.35;
         }
       }
       if (!legBreak.active && !player.mantle.active) {
@@ -3020,17 +3893,21 @@ export function stepSimulation(dt, elapsed) {
           + (targetCrouch - (player.crouchBlend || 0)) * Math.min(1, dt * 12);
         const cb = player.crouchBlend;
         tpHip.scale.y = 1;
-        tpHip.position.y = 0.90 - 0.30 * cb;
-        tpHip.rotation.x += -0.28 * cb;
-        tpTorso.rotation.x += 0.16 * cb;
-        tpHead.rotation.x += -0.08 * cb;
-        tpLegL.rotation.x += 0.5 * cb;
-        tpLegR.rotation.x += 0.5 * cb;
-        tpKneeL.rotation.x += 1.15 * cb;
-        tpKneeR.rotation.x += 1.15 * cb;
+        if (_ragRoll.active) {
+          tpHip.position.y = 0.44;
+        } else {
+          tpHip.position.y = 0.90 - 0.30 * cb - _punch.hipDrop;
+          tpHip.rotation.x += -0.28 * cb;
+          tpTorso.rotation.x += 0.16 * cb;
+          tpHead.rotation.x += -0.08 * cb;
+          tpLegL.rotation.x += 0.5 * cb;
+          tpLegR.rotation.x += 0.5 * cb;
+          tpKneeL.rotation.x += 1.15 * cb;
+          tpKneeR.rotation.x += 1.15 * cb;
+        }
 
         if (!movingSpeed && player.grounded && !player.crouching && !swimState.active
-          && player.attackTimer <= 0 && !_bat.charging && player.slideTimer <= 0 && !player.ragdoll
+          && player.attackTimer <= 0 && !_bat.charging && !_punch.charging && _punch.guardBlend <= 0.05 && player.slideTimer <= 0 && !player.ragdoll
           && !(gameState.isAiming && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged)) {
           const ip = idlePoseTargets(elapsed);
           tpArmL.rotation.x += ip.armLx;
@@ -3100,12 +3977,14 @@ export function stepSimulation(dt, elapsed) {
       _camLastAnchor.x = player.x; _camLastAnchor.y = fpAnchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
       camera.position.set(safeFp.x, safeFp.y, safeFp.z);
       camera.rotation.y = player.yaw;
-      camera.rotation.x = player.pitch;
+      camera.rotation.x = player.pitch + (_ragRoll.active ? _ragRoll.camPitch : _punch.camPitch);
       camera.rotation.z = swimState.active
         ? Math.sin(swimState.strokePhase) * 0.045 + (swimState.submerged ? Math.sin(elapsed * 1.3) * 0.015 : 0)
         : legBreak.active
         ? Math.sin(elapsed * 2.2) * 0.03 + lbPose.k * 0.14
-        : _bat.camRoll;
+        : _ragRoll.active
+        ? _ragRoll.camRoll
+        : (_bat.camRoll + _punch.camRoll);
       updateFirstPersonWallTuck(dt);
     }
   }

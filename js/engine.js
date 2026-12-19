@@ -47,17 +47,15 @@ export function invalidateShadows() {
   if (renderer && renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
 }
 
-// ---- REALISM UPDATE: HIGH-tier smooth shading + live shadows -----------------------------------
-// LOW/MEDIUM keep the faceted look. HIGH switches every standard material whose meshes all carry vertex
-// normals to smooth shading (cylinders, wheels, canopies and car bodies stop looking like polygons;
-// boxes are unaffected because their normals are per-face anyway). Meshes without normals rely on
-// derivative-based flat normals, so their materials are left alone.
+// Both textured tiers share normal-based shading. Switching between them
+// should not invalidate every building and vehicle program. Derivative
+// normals remain necessary for batches with missing normal attributes.
 let _smoothSeen = new WeakSet();
 const _smoothUnsafe = new WeakSet();
 const _smoothTracked = new Set();
 export function applySmoothShading(root, tier, force = false) {
   if (!root) return;
-  if (tier !== 'high') {
+  if (tier === 'low') {
     for (const m of _smoothTracked) { if (m.flatShading === false) { m.flatShading = true; m.needsUpdate = true; } }
     _smoothTracked.clear();
     _smoothSeen = new WeakSet();
@@ -213,6 +211,7 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
     topColor: { value: new THREE.Color(0x1a3680) },
     horizonColor: { value: new THREE.Color(0xf57c1a) },
     hazeColor: { value: new THREE.Color(0xfde68a) },
+    seaHaze: { value: new THREE.Color(0xb8d9ee) },
     sunPosition: { value: SUN_SKY_DIR.clone() }
   },
   vertexShader: `
@@ -233,6 +232,7 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
     uniform vec3 topColor;
     uniform vec3 horizonColor;
     uniform vec3 hazeColor;
+    uniform vec3 seaHaze;
     void main() {
       vec3 dir = normalize(vWorldPosition);
       float h = max(-0.12, dir.y);
@@ -260,6 +260,13 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
       float sunHalo = (s48 * 0.75 + s12 * 0.30 + s6 * 0.14) * sunAbove;
       vec3 haloColor = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.93, 0.76), clamp(vSunDir.y * 2.2, 0.0, 1.0));
       skyCol += haloColor * sunHalo;
+
+      // Extend the fogged ocean behind the far clip plane without drawing
+      // distant terrain or pushing out the depth range of the main camera.
+      if (cameraPosition.y > 0.2) {
+        float ocean = 1.0 - smoothstep(-0.003, 0.0, dir.y);
+        skyCol = mix(skyCol, seaHaze, ocean);
+      }
 
       // Break up dark gradient bands before the linear RGBA8 target quantizes them.
       float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.005837))));
@@ -1597,8 +1604,9 @@ export function applyGraphicsTier(tier) {
     const assetBacked = isAssetTexType(entry.texType);
     // Asset-backed textures get their bump from the brightness pass below (like dirt), not from
     // the colour map itself.
-    const wantBump = !assetBacked && isHigh && entry.bumpScale > 0 ? wantMap : null;
-    const wantFlat = entry.keepSmooth ? false : true;
+    // Keep shader defines stable between textured tiers. Strength is a uniform.
+    const wantBump = !assetBacked && useTextures && entry.bumpScale > 0 ? wantMap : null;
+    const wantFlat = !entry.keepSmooth && !(useTextures && _smoothTracked.has(mat));
 
     let changed = false;
     if (assetBacked) {
@@ -1613,9 +1621,9 @@ export function applyGraphicsTier(tier) {
     if (mat.map !== wantMap) { mat.map = wantMap; changed = true; }
     if (mat.bumpMap !== wantBump) {
       mat.bumpMap = wantBump;
-      mat.bumpScale = wantBump ? entry.bumpScale : 0;
       changed = true;
     }
+    if (!assetBacked) mat.bumpScale = wantBump ? entry.bumpScale * (isHigh ? 1 : 0.72) : 0;
     if (mat.flatShading !== wantFlat) { mat.flatShading = wantFlat; changed = true; }
     if (wantMap && entry.texType === 'water') animatedWaterTex = wantMap;
     if (changed) mat.needsUpdate = true;
@@ -1636,7 +1644,7 @@ export function applyGraphicsTier(tier) {
   // texture that was just assigned. Cheap + idempotent; also strips it again on the low tier.
   for (let i = 0; i < assetEntries.length; i++) syncBrightnessBump(assetEntries[i]);
 
-  const wantGlassClearcoat = isHigh ? 1.0 : 0.0;
+  const wantGlassClearcoat = isHigh ? 1.0 : (useTextures ? 0.45 : 0.0);
   if (realWindowGlassMat.clearcoat !== wantGlassClearcoat) {
     realWindowGlassMat.clearcoat = wantGlassClearcoat;
     realWindowGlassMat.needsUpdate = true;

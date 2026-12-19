@@ -15,6 +15,7 @@ const state = {
   kShadowSq: K_SHADOW * K_SHADOW,
   cx: 0, cy: 0, cz: 0,
   inShadow: false,
+  waterCeiling: Infinity,
   maxDist: Infinity,
   maxDistSq: Infinity,
   suspended: 0,
@@ -48,6 +49,10 @@ export function installDetailCull(renderer) {
       bounds.copy(object._batchBox);
       if (!object.matrixWorld.equals(identity)) bounds.applyMatrix4(object.matrixWorld);
       if (!this.intersectsBox(bounds)) return false;
+      if (!state.inShadow && state.waterCeiling !== Infinity &&
+          (bounds.min.y > state.waterCeiling ||
+           bounds.min.x > state.cx + 110 || bounds.max.x < state.cx - 110 ||
+           bounds.min.z > state.cz + 110 || bounds.max.z < state.cz - 110)) return false;
       if (!state.inShadow && !object.userData.noDetailCull) {
         const dx = Math.max(bounds.min.x - state.cx, 0, state.cx - bounds.max.x);
         const dz = Math.max(bounds.min.z - state.cz, 0, state.cz - bounds.max.z);
@@ -93,6 +98,10 @@ export function installDetailCull(renderer) {
     let r = -1;
 
     if (!state.inShadow) {
+      if (state.waterCeiling !== Infinity) {
+        r = Math.sqrt(r2);
+        if (wy - r > state.waterCeiling || d2h > (110 + r) ** 2) return false;
+      }
       if (state.maxDist < 1e8) {
         const d2Max = r2 >= HORIZ_MAXDIST_MIN_R2 ? d2h : d2;
         if (d2Max > state.maxDistSq) {
@@ -133,6 +142,14 @@ export function setCullMaxDist(d) {
   const valid = Number.isFinite(d) && d > 0;
   state.maxDist = valid ? d : Infinity;
   state.maxDistSq = valid ? d * d : Infinity;
+}
+
+// Only submerged geometry contributes to short-range refraction. Keep
+// shadow casters in the sun pass and leave unbounded meshes alone.
+export function withRefractionCull(surfaceY, draw) {
+  const previous = state.waterCeiling;
+  state.waterCeiling = surfaceY + 1;
+  try { return draw(); } finally { state.waterCeiling = previous; }
 }
 
 export function withoutDetailCull(fn) {
