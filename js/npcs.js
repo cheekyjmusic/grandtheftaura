@@ -102,7 +102,7 @@ function checkVehicleStrike(x, y, z, radius, cooldownObj, dt, onHit) {
 import { camera, worldRoot } from './engine.js';
 import { querySolidBoxes } from './worldkit.js';
 import { sfx } from './audio.js';
-import { RIGHT_WEAPONS, addLeftItemToBag, freeGeo, spawnParticles } from './items.js';
+import { traceSolid, RIGHT_WEAPONS, addLeftItemToBag, freeGeo, spawnParticles } from './items.js';
 import { enterVehicle, vehicles } from './vehicles.js';
 import {
   SKINS,
@@ -417,6 +417,8 @@ function makeNpcRecord(def, idx) {
     topStyle: def.topStyle, bottomStyle: def.bottomStyle, shoeStyle: def.shoeStyle,
     hat: def.hat, glasses: def.glasses, height: def.height, build: def.build,
     sewer: !!def.sewer, crackhead: !!def.crackhead, homeRadius: def.homeRadius || 0,
+    homeless: !!def.homeless, barks: def.barks || null, wakeBarks: def.wakeBarks || null, barkTimer: 3 + hash01(idx * 8.3) * 12,
+    buildingId: def.buildingId || null, lifeId: def.lifeId || 0,
     begTimer: 2 + hash01(idx) * 4, snatchTimer: 0,
     wallet: 0, picked: false, pickCool: 0, fleeTimer: 0, kvx: 0, kvz: 0,
     mesh: null, spawned: false, walkCycle: Math.random() * 6,
@@ -445,6 +447,9 @@ const BUILDING_NPC_PREFABS = new Set([
   'house_walkin', 'house_suburban', 'gas_station', 'shop_hotdog', 'shop_bank', 'shop_dealer',
   'shop_armory', 'shop_diner', 'apartment_block'
 ]);
+
+import { makeStreetLifeDefs, makeCoreLifeDefs, extraOccupants, extraStripStaff } from './npcLife.js';
+import { stripShopKinds } from './worldObjects/interiors.js';
 
 export function resetBuildingNPCs() {
   for (const npc of buildingNPCs) {
@@ -511,8 +516,9 @@ export function registerBuildingNPCs(placements) {
     } else if (row.prefab === 'house_walkin' || row.prefab === 'house_suburban') {
       resident('HOMEOWNER', 0, -d * 0.12);
     } else if (row.prefab === 'bld_strip') {
-      shopWorker('SHOP WORKER', -w * 0.25, -d * 0.28);
-      shopper('SHOPPER', w * 0.12, -d * 0.05, 2.8);
+      // one employee per unit, behind that unit's counter (layout: worldObjects/interiors.js furnishStrip)
+      const nUnits = Math.max(2, Math.floor(w / 8));
+      extraStripStaff(row, w, d, nUnits, stripShopKinds(w, d, nUnits), at, (def) => occupants.push({ shirt: 0x16a34a, pants: 0x1e293b, ...def }));
     } else if (row.prefab === 'bld_block' && row.ground !== 'lobby') {
       shopWorker('SHOP WORKER', w * 0.28, -d * 0.12);
       shopper('CUSTOMER', -w * 0.12, d * 0.18, 3.5);
@@ -521,6 +527,8 @@ export function registerBuildingNPCs(placements) {
     } else {
       resident(row.prefab === 'bld_stilt_hut' ? 'ISLAND RESIDENT' : 'LOCAL RESIDENT');
     }
+
+    extraOccupants(row, w, d, at, (def) => occupants.push({ pants: 0x1e293b, shirt: 0x2563eb, ...def }));
 
     for (const def of occupants) {
       const floorOffset = row.prefab === 'gas_station' ? 0.42 : row.prefab === 'bld_stilt_hut' ? 1.92 : 0.12;
@@ -532,6 +540,28 @@ export function registerBuildingNPCs(placements) {
       buildingNPCs.push(npc);
     }
   }
+}
+
+/**
+ * Street life: bus-stop passengers, food-cart vendors, shop staff outside the buildings, camp
+ * residents ("homeless"), construction crews, picnickers... See npcLife.js for the rules.
+ * They live in `buildingNPCs` so resetBuildingNPCs() (called on every world rebuild) removes them.
+ */
+export function registerStreetLifeNPCs(placements) {
+  const defs = [...makeStreetLifeDefs(placements), ...makeCoreLifeDefs()];
+  for (const def of defs) {
+    def.y = def.y ?? 0.18;
+    const npc = makeNpcRecord(def, 200000 + def.lifeId);
+    if (def.sleeper) {
+      npc.asleep = true;
+      npc.permaSleep = true;          // wakes when the player walks up (see updateNPCs)
+      npc.sleepTimer = 1e9;
+      npc.hostile = false;
+    }
+    npcs.push(npc);
+    buildingNPCs.push(npc);
+  }
+  return defs.length;
 }
 
 export function damageNpcBase(npc, amount, knockYaw) {
@@ -754,11 +784,59 @@ function smoothFacing(npc, dt) {
   return npc.visYaw;
 }
 
+function clearReach(a,b) {
+  return !traceSolid(a.x,(a.y??.18)+1.03,a.z,b.x,(b.y??.18)+1.03,b.z).nearestBox;
+}
+function landStrike(n,t){
+  const hit=n.commit;
+  n.commit=null;
+  if(!t || t.inCar || meteorDrop.active || n.asleep || n.stunTimer>0 || !n.hostile && n.alertState!=='chasing')return;
+  const dx=t.x-n.x,dz=t.z-n.z,d=Math.hypot(dx,dz);
+  if(d>2.18 || Math.abs(t.y-n.y)>1.38 || dx*Math.sin(hit.yaw)+dz*Math.cos(hit.yaw)<d*.48 || !clearReach(n,t))return;
+  if(!t.local){
+    hooks.mpHitPlayer(t.id,hit.amount,n.name);
+    if(n.aggro==='thug'&&Math.random()<.35){
+      const stolen=10+Math.floor(Math.random()*30);n.wallet=(n.wallet||0)+stolen;
+      hooks.mpWorldEvent({t:'mugged',targetId:t.id,amount:stolen,npcName:n.name});
+    }
+    return;
+  }
+  const facing=dx*Math.sin(player.yaw)+dz*Math.cos(player.yaw)>d*.25;
+  if(player.guard>0 && facing){
+    const parry=player.guard>.29 && gameState.activeRightWeapon==='switchback';
+    if(parry){
+      n.stunTimer=.89;n.punchTimer=0;player.counter=.72;player.guard=0;
+      sfx.tone(1040,440,.14,'triangle',.09);pushFeed('DEFLECT  /  LEFT CLICK TO COUNTER','border-l-emerald-400');
+    }else{
+      hooks.applyPlayerDamage(hit.amount*.23,n.name);sfx.tone(170,75,.09,'square',.028);
+      player.guard=0;
+    }
+    return;
+  }
+  hooks.applyPlayerDamage(hit.amount,n.name);
+  if(n.aggro==='thug' && gameState.cash>0 && Math.random()<.35){
+    const stolen=Math.min(gameState.cash,10+Math.floor(Math.random()*30));
+    gameState.cash-=stolen;n.wallet=(n.wallet||0)+stolen;
+    pushFeed(n.name+' MUGGED YOU  /  -$'+stolen,'border-l-rose-500');
+  }
+}
+const activeRoster = [];
 export function updateNPCs(dt, elapsed) {
-  if (hooks.mpIsGuest()) { hooks.mpGuestNpcFrame(dt, elapsed); return; }
   const SPAWN_DIST = 82, DESPAWN_DIST = 130;
+  const INTERIOR_SPAWN_DIST = 52, INTERIOR_DESPAWN_DIST = 78;
+  const MAX_LIVE_NPCS = 120;
   const SEWER_SPAWN = 46, SEWER_DESPAWN = 62;
   const targets = getAllTargets(elapsed);
+  let committed=0;
+  // Spawning is queued until after movement. Preserve roster order and
+  // recheck despawns in the loop, including NPCs removed earlier this tick.
+  activeRoster.length = 0;
+  for (let i = 0; i < npcs.length; i++) {
+    const n = npcs[i];
+    if (!n.spawned) continue;
+    activeRoster.push(i);
+    if (n.commit && !n.asleep) committed++;
+  }
   const playerUnderground = under();
 
   if (player.attackTimer <= 0) {
@@ -767,19 +845,23 @@ export function updateNPCs(dt, elapsed) {
     player._npcHit = true;
     const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
     const wDef = RIGHT_WEAPONS[gameState.activeRightWeapon] || { damage: 18 };
-    for (let i = 0; i < npcs.length; i++) {
+    if(!wDef.isRanged && wDef.id!=='machete') for (let i = 0; i < npcs.length; i++) {
       const npc = npcs[i];
       if (!npc.spawned || npc.asleep) continue;
       const dx = npc.x - player.x, dz = npc.z - player.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 < 6.25 && Math.abs(player.y - (npc.y || 0.18)) < 2.2
+      if (d2 < (wDef.reach+(player._batChargePower||0)*.45)**2 && Math.abs(player.y - (npc.y || 0.18)) < 2.2
         && (dx * fx + dz * fz) / Math.max(0.1, Math.sqrt(d2)) > 0.2) {
-        damageNpc(npc, wDef.damage, player.yaw + Math.PI);
+        if(!clearReach(player,npc))continue;
+        const damage=wDef.id==='switchback' && player.follow?44:Math.round(wDef.damage*(1+1.35*(player._batChargePower||0)));
+        damageNpc(npc,damage,player.yaw+Math.PI);
+        if(wDef.id==='switchback')sfx.tone(490,105,.08,'square',.034);
         break;
       }
     }
   }
 
+  if (hooks.mpIsGuest()) { hooks.mpGuestNpcFrame(dt, elapsed); return; }
   let currentClanAlert = '';
   for (const clan of CLAN_LIST) {
     if (clan.inTurf(player.x, player.z)) {
@@ -788,9 +870,17 @@ export function updateNPCs(dt, elapsed) {
     }
   }
 
+  let liveNpcs = 0;
   for (let i = 0; i < npcs.length; i++) {
     const npc = npcs[i];
+    // Far, not-yet-spawned NPCs only need re-checking every few frames (nobody crosses 60m in 8 frames).
+    if (npc._skip > 0 && !npc.spawned) { npc._skip--; continue; }
     const { tgt, dist: distToPlayer, distSq: distSqToPlayer } = nearestTo(npc.x, npc.z, targets);
+    // Interior occupants are only ever seen through windows/doors: spawn them late, drop them early.
+    const spawnD = npc.buildingId ? INTERIOR_SPAWN_DIST : SPAWN_DIST;
+    const despawnD = npc.buildingId ? INTERIOR_DESPAWN_DIST : DESPAWN_DIST;
+    if (!npc.spawned && !npc.sewer && distSqToPlayer > (spawnD + 60) * (spawnD + 60)) npc._skip = npc._skip === undefined ? 8 - (i & 7) : 8;
+    if (npc.spawned) liveNpcs++;
 
     if (npc.sewer) {
       if (!npc.spawned && playerUnderground && distSqToPlayer < SEWER_SPAWN * SEWER_SPAWN) {
@@ -802,10 +892,10 @@ export function updateNPCs(dt, elapsed) {
         continue;
       }
     } else {
-      if (!npc.spawned && distSqToPlayer < SPAWN_DIST * SPAWN_DIST) {
+      if (!npc.spawned && distSqToPlayer < spawnD * spawnD) {
         if (!npc.queued) { npc.queued = true; npcSpawnQueue.push(npc); }
         continue;
-      } else if (npc.spawned && distSqToPlayer > DESPAWN_DIST * DESPAWN_DIST) {
+      } else if (npc.spawned && distSqToPlayer > despawnD * despawnD) {
         despawnNpc(npc);
         continue;
       }
@@ -813,6 +903,15 @@ export function updateNPCs(dt, elapsed) {
     if (!npc.spawned || !npc.mesh) continue;
 
     updateNpcLod(npc);
+
+    // Ambient chatter: vendors, beggars, clerks call out to a player who walks past.
+    if (npc.barks && !npc.asleep && !npc.hostile && npc.fleeTimer <= 0) {
+      npc.barkTimer -= dt;
+      if (npc.barkTimer <= 0) {
+        npc.barkTimer = 14 + Math.random() * 18;
+        if (distToPlayer < 7.5) pushFeed(`${npc.name}: "${npc.barks[(Math.random() * npc.barks.length) | 0]}"`, 'border-l-slate-300');
+      }
+    }
 
     if (Math.abs(npc.kvx) + Math.abs(npc.kvz) > 0.05) {
       const kx = npc.x + npc.kvx * dt, kz = npc.z + npc.kvz * dt;
@@ -827,6 +926,13 @@ export function updateNPCs(dt, elapsed) {
     npc.y = groundY;
 
     if (npc.asleep) {
+      // Camp sleepers stay down until somebody walks right up to them.
+      if (npc.permaSleep && distToPlayer < 1.9) {
+        npc.permaSleep = false;
+        npc.sleepTimer = 0.01;
+        if (npc.wakeBarks) npc.barks = npc.wakeBarks;
+        pushFeed(`${npc.name} WAKES UP...`, 'border-l-slate-400');
+      }
       npc.sleepTimer -= dt;
       npc.mesh.position.set(npc.x, groundY + 0.06, npc.z);
       npc.mesh.rotation.order = 'YXZ';
@@ -878,6 +984,11 @@ export function updateNPCs(dt, elapsed) {
     npc.mesh.rotation.x = 0;
     if (npc.attackCooldown > 0) npc.attackCooldown -= dt;
     if (npc.punchTimer > 0) npc.punchTimer -= dt;
+    if(npc.relayLock>0)npc.relayLock-=dt;
+    if(npc.commit){
+      if(npc.stunTimer>0 || npc.asleep)npc.commit=null;
+      else if(npc.punchTimer<=npc.punchDuration*.46)landStrike(npc,targets.find(t=>t.id===npc.commit.id));
+    }
     if (npc.snatchTimer > 0) npc.snatchTimer -= dt;
     if (npc.waveTimer > 0) npc.waveTimer -= dt;
     if (npc.chatCooldown > 0) npc.chatCooldown -= dt;
@@ -998,7 +1109,7 @@ export function updateNPCs(dt, elapsed) {
           npc.brawlCooldown = 14 + Math.random() * 12;
         }
       } else if (npc.brawlCooldown <= 0 && !npc.chatTarget) {
-        for (let j = 0; j < npcs.length; j++) {
+        for (const j of activeRoster) {
           if (j === i) continue;
           const o = npcs[j];
           if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.brawlCooldown > 0) continue;
@@ -1114,7 +1225,7 @@ export function updateNPCs(dt, elapsed) {
           combatSway = npc.combatStrafeDir;
         }
 
-        if (d <= optDist + 0.42 && npc.attackCooldown <= 0 && (!fightingPlayer || !tgt.inCar)) {
+        if (d <= optDist + 0.42 && npc.attackCooldown <= 0 && (!fightingPlayer || (!tgt.inCar && committed<2 && clearReach(npc,tgt)))) {
           const canKick = npc.age !== 'elder' && npc.age !== 'child';
           const roll = Math.random();
           if (roll < 0.32) {
@@ -1154,20 +1265,9 @@ export function updateNPCs(dt, elapsed) {
             * (npc.age === 'elder' ? 0.5 : npc.age === 'child' ? 0.3 : npc.age === 'teen' ? 0.8 : 1);
 
           if (fightingPlayer) {
-            if (tgt.local) hooks.applyPlayerDamage(baseDmg, npc.name);
-            else hooks.mpHitPlayer(tgt.id, baseDmg, npc.name);
-            if (npc.aggro === 'thug' && Math.random() < 0.35) {
-              if (tgt.local && gameState.cash > 0) {
-                const stolen = Math.min(gameState.cash, 10 + Math.floor(Math.random() * 30));
-                gameState.cash -= stolen;
-                npc.wallet = (npc.wallet || 0) + stolen;
-                pushFeed(`${npc.name} MUGGED YOU: -$${stolen} (KNOCK THEM OUT TO GET IT BACK)`, 'border-l-rose-500');
-              } else if (!tgt.local) {
-                const stolen = 10 + Math.floor(Math.random() * 30);
-                npc.wallet = (npc.wallet || 0) + stolen;
-                hooks.mpWorldEvent({ t: 'mugged', targetId: tgt.id, amount: stolen, npcName: npc.name });
-              }
-            }
+            committed++;
+            npc.punchDuration+=.115; npc.punchTimer=npc.punchDuration;
+            npc.commit={amount:baseDmg,id:tgt.id,yaw:npc.yaw};
           } else if (foe) {
             // NPC-vs-NPC brawl exchange
             const brawlDmg = Math.max(4, Math.round(baseDmg * 0.85));
@@ -1313,7 +1413,7 @@ export function updateNPCs(dt, elapsed) {
 
       // Passing pedestrians wave/nod to each other without stopping
       if (!isInCombat && !npc.chatTarget && npc.waveTimer <= 0 && npc.chatCooldown <= 0 && Math.random() < dt * 0.45) {
-        for (let j = 0; j < npcs.length; j++) {
+        for (const j of activeRoster) {
           if (j === i) continue;
           const o = npcs[j];
           if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.waveTimer > 0) continue;
@@ -1332,7 +1432,7 @@ export function updateNPCs(dt, elapsed) {
 
       // Walking NPCs can also stop to strike up a conversation with nearby pedestrians
       if (!isInCombat && !npc.chatTarget && npc.chatCooldown <= 0 && npc.fleeTimer <= 0 && Math.random() < dt * 0.35) {
-        for (let j = 0; j < npcs.length; j++) {
+        for (const j of activeRoster) {
           if (j === i) continue;
           const o = npcs[j];
           if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || o.chatTarget || o.chatCooldown > 0) continue;
@@ -1590,7 +1690,7 @@ export function updateNPCs(dt, elapsed) {
 
           // React to nearby street brawls
           let brawlNear = null;
-          for (let j = 0; j < npcs.length; j++) {
+          for (const j of activeRoster) {
             if (j === i) continue;
             const o = npcs[j];
             if (!o.spawned || o.asleep || (!o.hostile && !o.npcTarget)) continue;
@@ -1695,7 +1795,7 @@ export function updateNPCs(dt, elapsed) {
             }
           } else if (npc.chatCooldown <= 0) {
             let partner = null, bestD = 6.2 * 6.2;
-            for (let j = 0; j < npcs.length; j++) {
+            for (const j of activeRoster) {
               if (j === i) continue;
               const o = npcs[j];
               if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || o.chatTarget || o.chatCooldown > 0) continue;
@@ -1843,6 +1943,7 @@ export function updateNPCs(dt, elapsed) {
   const _spawnT0 = performance.now();
   for (let k = 0; k < 2 && npcSpawnQueue.length; k++) {
     if (k > 0 && performance.now() - _spawnT0 > 3) break;
+    if (liveNpcs + k >= MAX_LIVE_NPCS) break;               // keeps crowded districts from building 100+ rigs
     const npc = npcSpawnQueue.shift();
     npc.queued = false;
     if (npc._removed || npc.spawned) continue;
@@ -1855,6 +1956,7 @@ export function updateNPCs(dt, elapsed) {
       : rapierGroundY(npc.x, npc.z, terrainH(npc.x, npc.z) + 1.5, () => computeSupportFloor(npc.x, npc.z, terrainH(npc.x, npc.z) + 3.0, 0.4));
     if (!Number.isFinite(npc.y)) npc.y = 0.18;
     npc.mesh = buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
+    npc.mesh._viewRadius = 8; // Includes accessories and animated limbs.
     npc.mesh.position.set(npc.x, npc.y, npc.z);
     npc.visYaw = npc.yaw + Math.PI;
     npc.mesh.rotation.y = npc.visYaw;
@@ -1873,6 +1975,7 @@ export function updateNPCs(dt, elapsed) {
 }
 
 function despawnNpc(npc) {
+  npc.commit=null;
   removeRapierEntity(npc);
   if (npc.mesh) {
     worldRoot.remove(npc.mesh);
@@ -1908,7 +2011,7 @@ function snapNpcGround(npc) {
 }
 function npcMoveBlocked(npc, nx, nz, selfIdx) {
   if (npc.sewer) return !sewerOK(nx, nz, 0.32);
-  return npcBlocked(nx, nz, selfIdx);
+  return npcBlocked(nx, nz, selfIdx, activeRoster);
 }
 
 export function npcHpFor(def, clan) {
@@ -1966,7 +2069,7 @@ function npcWallCandidates(x, z, radius = 0.4) {
   return querySolidBoxes(x - radius, x + radius, z - radius, z + radius);
 }
 
-export function npcBlocked(nx, nz, selfIdx = -1) {
+export function npcBlocked(nx, nz, selfIdx = -1, roster = null) {
   const B = WORLD_BOUNDS;
   if (B && Number.isFinite(B.minX) && B.maxX > B.minX) {
     if (nx < B.minX + 1 || nx > B.maxX - 1 || nz < B.minZ + 1 || nz > B.maxZ - 1) return true;
@@ -1979,7 +2082,8 @@ export function npcBlocked(nx, nz, selfIdx = -1) {
     if (wb.maxY <= 0.45 || wb.minY >= 1.8) continue;
     if (nx + 0.4 > wb.minX && nx - 0.4 < wb.maxX && nz + 0.4 > wb.minZ && nz - 0.4 < wb.maxZ) return true;
   }
-  for (let j = 0; j < npcs.length; j++) {
+  for (let k = 0, len = (roster || npcs).length; k < len; k++) {
+    const j = roster ? roster[k] : k;
     if (j === selfIdx) continue;
     const other = npcs[j];
     if (!other.spawned || other.asleep) continue;
@@ -2609,7 +2713,7 @@ export function copFrame(dt, t) {
   if (pu) AO.heat = Math.max(0, AO.heat - dt * 0.25);
 
   if (player.attackTimer <= 0) player._copHit = false;
-  if (player.attackTimer > 0 && !player._copHit && (1 - player.attackTimer / player.attackDuration) >= 0.42) {
+  if (!RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && player.attackTimer > 0 && !player._copHit && (1 - player.attackTimer / player.attackDuration) >= 0.42) {
     player._copHit = true;
     const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
     const dmg = (RIGHT_WEAPONS[gameState.activeRightWeapon] || { damage: 18 }).damage;
@@ -2727,11 +2831,21 @@ export function copFrame(dt, t) {
     const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
     const sl = (terrainH(c.x + fx * 2, c.z + fz * 2) - terrainH(c.x, c.z)) / 2;
     if (sl > 0 && sl < 5) c.sp -= 9.8 * sl * dt * 0.8;
-    const nx = c.x + fx * c.sp * dt, nz = c.z + fz * c.sp * dt;
-    if (collidesHorizontally(nx, nz, 0.3, 1.2, 1.5)) {
+    const moveX = fx * c.sp * dt, moveZ = fz * c.sp * dt;
+    const moveDistance = Math.hypot(moveX, moveZ);
+    const moveSteps = Math.max(1, Math.ceil(moveDistance / 0.4));
+    let blocked = false;
+    for (let step = 1; step <= moveSteps; step++) {
+      const fraction = step / moveSteps;
+      if (collidesHorizontally(c.x + moveX * fraction, c.z + moveZ * fraction, 0.3, 1.2, 1.5)) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) {
       c.sp *= -0.3; c.yaw += 0.6; c.stuck += dt;
     } else {
-      c.x = nx; c.z = nz; c.stuck = Math.max(0, c.stuck - dt);
+      c.x += moveX; c.z += moveZ; c.stuck = Math.max(0, c.stuck - dt);
     }
     const carRefY = Number.isFinite(c.mesh.position.y) ? c.mesh.position.y : (terrainH(c.x, c.z) || 0);
     const gy = rapierGroundY(
@@ -2818,7 +2932,7 @@ export function ratFrame(dt, t) {
   if (hooks.mpIsGuest()) { hooks.mpGuestRatFrame(dt, t); return; }
   if (!under() || climb.on) return;
   if (Math.random() < dt * 0.5) sfx.tone(1500 + Math.random() * 500, 800, 0.06, 'sine', 0.025);
-  const swing = player.attackTimer > 0 && ratHit <= 0;
+  const swing = !RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && player.attackTimer > 0 && ratHit <= 0;
   if (swing) ratHit = 0.4;
   ratHit -= dt;
   const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
@@ -3353,7 +3467,7 @@ export function updateWildlife(dt, elapsed) {
 
   updatePigeons(dt, elapsed);
 
-  const meleeActive = player.attackTimer > 0 && !player._wildlifeHit
+  const meleeActive = !RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && player.attackTimer > 0 && !player._wildlifeHit
     && (1 - player.attackTimer / player.attackDuration) >= 0.35;
   const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
   const wDef = RIGHT_WEAPONS[gameState.activeRightWeapon] || { damage: 18 };

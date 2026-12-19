@@ -1,14 +1,16 @@
+// BAT_CHARGE_SWING_V1
 import * as THREE from 'three';
+import { doorPromptText } from './doors.js';
 import PLAN from './worldPlan.js';
 import { levelData } from './levelData.js';
-import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
+import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, driveableRamps, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
 import { AT, SUN_OFFSET, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, renderer, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
-import { LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, tryCollectStoreStock, updateProjectileWieners } from './items.js';
-import { GEAR_CAPS_MPH, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame } from './vehicles.js';
+import { strikeWindow, LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, tryCollectStoreStock, updateProjectileWieners } from './items.js';
+import { GEAR_CAPS_MPH, collidesWithVehicle, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame } from './vehicles.js';
 import { forceChunkUpdateAt } from './physics.js';
-import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateLampposts, updateSkyscraperInteriors } from './world.js';
+import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateSkyscraperInteriors } from './world.js';
 import { clearWantedLevel, copFrame, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
 import { getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
 import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
@@ -180,7 +182,9 @@ function stepSkydiveFlameTrail(dt) {
 
 const initialPlayerParams = levelData?.params?.player || {};
 export const fpRoot = new THREE.Group();
+fpRoot.visible = false;
 camera.add(fpRoot);
+let hasPlayerLanded = false;
 export const skinMat = makeSkinMat(initialPlayerParams.skinColor ?? 0xe2a87e);
 export const sleeveMat = makeClothMat(initialPlayerParams.bodyColor ?? 0x1e293b);
 
@@ -202,11 +206,37 @@ function refreshFlashlightBeam() {
   if (spotLight.intensity !== target) spotLight.intensity = target;
 }
 
+function syncFpVisibility(nextScreen = gameState.screen) {
+  if (nextScreen === 'start') {
+    hasPlayerLanded = false;
+    fpRoot.visible = false;
+    resetFpWallTuck();
+    refreshFlashlightBeam();
+    return;
+  }
+  if (nextScreen === 'playing' && !meteorDrop.active && !cinematicRespawnActive && !gameState.inCar) {
+    if (player.grounded || swimState.active) hasPlayerLanded = true;
+    fpRoot.visible = hasPlayerLanded && !gameState.thirdPerson;
+    refreshFlashlightBeam();
+  }
+}
+
 export const playerRig = buildPlayerRigMesh(initialPlayerParams);
 export const { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = playerRig;
 worldRoot.add(tpRig);
 
+let heldThird=null;
 export function syncEquippedMeshes() {
+  if(player.actionWeapon!==gameState.activeRightWeapon){
+    player.actionWeapon=gameState.activeRightWeapon;
+    player.guard=player.combo=player.counter=player.pulseCharge=player.attackTimer=0;
+    inputState.fireTap=null;inputState.isPrimaryFireHeld=false;
+  }
+  if(heldThird){heldThird.removeFromParent();freeGeo(heldThird);heldThird=null;}
+  if(['relay','switchback'].includes(gameState.activeRightWeapon)){
+    heldThird=buildRightWeaponMesh(gameState.activeRightWeapon);
+    heldThird.position.set(0,-.26,.05);heldThird.rotation.x=Math.PI/2;tpElbowR.add(heldThird);
+  }
   while (fpRight.itemMount.children.length > 0) {
     const child = fpRight.itemMount.children[0];
     fpRight.itemMount.remove(child);
@@ -586,6 +616,71 @@ function updateSwimFeedback(dt) {
   }
 }
 
+// A vault is a committed arc over a thin obstacle. The original mantle
+// remains the fallback for deep obstacles, stationary jumps and higher lips.
+function vaultPose(m,t) {
+  const s=t*t*(3-2*t);
+  const lift=Math.min(1,t*4.5,(1-t)*4.5);
+  return [m.startX+(m.endX-m.startX)*s,m.startY+(m.endY-m.startY)*s+m.arc*lift*(2-lift),m.startZ+(m.endZ-m.startZ)*s];
+}
+function roomAt(x,y,z,h=player.height){
+  return !collidesHorizontally(x,z,y,h,player.radius,.08) && !collidesWithVehicle(x,z,y,h,player.radius);
+}
+export function tryVault(){
+  if(!player.grounded || gameState.inCar || meteorDrop.active || climb.on || swimState.active ||
+     player.crouching || player.slideTimer>0 || player.mantle.active || player.stepTime>0 ||
+     legBreak.active || player.ragdoll || gameState.stamina<9 || player.attackTimer>0 ||
+     !(keys.ShiftLeft || keys.ShiftRight) || !(keys.KeyW || keys.ArrowUp))return false;
+  const {x,y,z,yaw,pvx,pvz,radius}=player, dx=-Math.sin(yaw),dz=-Math.cos(yaw);
+  const speed=dx*pvx+dz*pvz;
+  if(speed<2.6)return false;
+  const candidates=hooks.queryWorldBoxes?.(x,z,2.9) || worldBoxes;
+  let near=Infinity,far=0,top=0;
+  for(const b of candidates){
+    const rise=b.maxY-y;
+    if(b.dead || rise<.43 || rise>1.18 || !b.climbable || b.ramp) continue;
+    // Slab intersection along the forward ray, ignoring glancing corners.
+    let a=0,c=3;
+    for(const [o,d,min,max] of [[x,dx,b.minX,b.maxX],[z,dz,b.minZ,b.maxZ]]){
+      if(Math.abs(d)<.001){if(o<min||o>max)c=-1;continue;}
+      const u=(min-o)/d,v=(max-o)/d;
+      a=Math.max(a,Math.min(u,v));c=Math.min(c,Math.max(u,v));
+    }
+    if(a>c || a>1.3 || a>=near || c-a>1.12)continue;
+    near=a;far=c;top=rise;
+  }
+  if(!top)return false;
+  const travel=far+radius+.34, endX=x+dx*travel,endZ=z+dz*travel;
+  const endY=computeSupportFloor(endX,endZ,y,.18);
+  if(Math.abs(y-endY)>.36 || !roomAt(endX,endY,endZ) || getWaterBodyAt(endX,endZ))return false;
+  const m={startX:x,startY:y,startZ:z,endX,endY,endZ,arc:top+.16+Math.max(0,y-endY),
+    active:true,vault:true,timer:0,duration:Math.max(.35,travel/6.6),carryX:dx*speed*.84,carryZ:dz*speed*.84};
+  for(let i=1;i<25;i++){
+    const [X,Y,Z]=vaultPose(m,i/25);
+    if(!roomAt(X,Y,Z,1.55))return false;
+  }
+  Object.assign(player.mantle,m);
+  player.vy=0;player.grounded=false;gameState.stamina-=9;
+  sfx.mantle();
+  return true;
+}
+const actionTimers=['stepCD','guard','guardCD','combo','counter'];
+export function tryStep(){
+  if(gameState.inCar || climb.on || meteorDrop.active || swimState.active || player.ragdoll || legBreak.active ||
+     player.mantle.active || player.slideTimer>0 || player.stepCD>0 || !player.grounded ||
+     player.crouching || player.attackTimer>0 || player.guard>0 || _bat.charging) return false;
+  if(gameState.stamina<18){pushFeed('STEP  /  NEED 18 STAMINA','border-l-amber-400');return false;}
+  const h=+!!(keys.KeyD||keys.ArrowRight)-+!!(keys.KeyA||keys.ArrowLeft);
+  const v=+!!(keys.KeyW||keys.ArrowUp)-+!!(keys.KeyS||keys.ArrowDown);
+  const n=Math.hypot(h,v);
+  if(!n)return false;
+  const s=Math.sin(player.yaw),c=Math.cos(player.yaw);
+  player.stepX=(h*c-v*s)/n; player.stepZ=(-h*s-v*c)/n;
+  player.stepTime=.205; player.stepCD=.82;
+  gameState.stamina-=18;
+  sfx.tone(165,62,.12,'triangle',.045);
+  return true;
+}
 export function findMantleTarget() {
   if (gameState.inCar || player.mantle.active || meteorDrop.active || legBreak.active || player.ragdoll) return null;
   if (swimState.active && swimState.submerged) return null;
@@ -599,7 +694,7 @@ export function findMantleTarget() {
   const landMinZ = landZ - 0.3, landMaxZ = landZ + 0.3;
   const query = hooks.queryWorldBoxes;
   let bestTop = null;
-  const probeCands = query ? query(probeX, probeZ, 1.0) : worldBoxes;
+  const probeCands = query ? query(probeX, probeZ, 1.0).slice() : worldBoxes;
   for (let i = 0; i < probeCands.length; i++) {
     const b = probeCands[i];
     if (!b.climbable) continue;
@@ -641,12 +736,295 @@ export function getNearestElevatorPad() {
   return null;
 }
 
+const BAT_CHARGE_MIN = 0.14;
+const BAT_CHARGE_MAX = 0.90;
+const BAT_QUICK_DUR = 0.42;
+const BAT_MAX_DUR = 0.56;
+const _bat = {
+  charging: false,
+  chargeTime: 0,
+  charge: 0,
+  windup: 0,
+  sawHeld: false,
+  grace: 0,
+  swingActive: false,
+  swingStartWindup: 0,
+  swingPower: 0,
+  camRoll: 0,
+  fullPulse: 0,
+  hudWrap: null,
+  hudFill: null,
+  listenersBound: false
+};
+const _batFpOut = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0, camRoll: 0 };
+const _batPoseTmp = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0, camRoll: 0 };
+const _batPoseA = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0, camRoll: 0 };
+const _batPoseB = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0, camRoll: 0 };
+
+function isBatWeapon(w) {
+  if (!w || w.isRanged) return false;
+  const id = String(w.id || gameState.activeRightWeapon || '');
+  const name = String(w.name || '');
+  return /(?:^|[^a-z])bat(?:[^a-z]|$)|baseball/i.test(id) || /(?:^|[^a-z])bat(?:[^a-z]|$)|baseball/i.test(name);
+}
+
+function _batSmooth(t) {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * (3 - 2 * u);
+}
+function _batEaseOut(t) {
+  const u = 1 - Math.max(0, Math.min(1, t));
+  return 1 - u * u * u;
+}
+function _batEaseIn(t) {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * u;
+}
+function _batEaseInQuad(t) {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u;
+}
+function _batLerpPose(out, a, b, u) {
+  out.dx = a.dx + (b.dx - a.dx) * u;
+  out.dy = a.dy + (b.dy - a.dy) * u;
+  out.dz = a.dz + (b.dz - a.dz) * u;
+  out.rx = a.rx + (b.rx - a.rx) * u;
+  out.ry = a.ry + (b.ry - a.ry) * u;
+  out.rz = a.rz + (b.rz - a.rz) * u;
+  out.camRoll = a.camRoll + (b.camRoll - a.camRoll) * u;
+}
+function _batSetRestPose(out) {
+  out.dx = 0; out.dy = 0; out.dz = 0;
+  out.rx = 0; out.ry = 0; out.rz = 0; out.camRoll = 0;
+}
+function _batSetWindupPose(out, w) {
+  out.dx = -0.06 * w;
+  out.dy = 0.07 * w;
+  out.dz = -0.08 * w;
+  out.rx = 0.20 * w;
+  out.ry = -0.22 * w;
+  out.rz = -0.48 * w;
+  out.camRoll = -0.025 * w;
+}
+function _batSetMidStrikePose(out, power) {
+  out.dx = -0.18;
+  out.dy = 0.06;
+  out.dz = -0.12;
+  out.rx = -0.58;
+  out.ry = 0.10;
+  out.rz = 0.88;
+  out.camRoll = 0.022 * (0.5 + 0.5 * power);
+}
+function _batSetFollowPose(out, power) {
+  const k = Math.min(1.15, 0.85 + 0.30 * power);
+  const kr = Math.min(1.08, 0.85 + 0.25 * power);
+  out.dx = -0.34 * k;
+  out.dy = 0.04;
+  out.dz = -0.08;
+  out.rx = -0.42;
+  out.ry = 0.34 * k;
+  out.rz = 1.36 * kr;
+  out.camRoll = 0.036 * (0.45 + 0.55 * power);
+}
+
+function _evalBatFpPose(out, elapsed) {
+  if (_bat.charging) {
+    _batSetWindupPose(out, _bat.windup);
+    if (_bat.charge > 0.35) {
+      const trem = (_bat.charge - 0.35) / 0.65;
+      out.dx += Math.sin(elapsed * 47) * 0.004 * trem;
+      out.dy += Math.cos(elapsed * 53) * 0.004 * trem;
+      out.rz += Math.sin(elapsed * 41) * 0.015 * trem;
+    }
+    return true;
+  }
+  if (!_bat.swingActive || player.attackTimer <= 0) return false;
+  const t = Math.max(0, Math.min(1, 1 - player.attackTimer / Math.max(0.001, player.attackDuration)));
+  const p = _bat.swingPower;
+  const sw = _bat.swingStartWindup;
+  if (sw > 0.12) {
+    if (t < 0.15) {
+      _batSetWindupPose(_batPoseA, sw);
+      _batSetMidStrikePose(_batPoseB, p);
+      _batLerpPose(out, _batPoseA, _batPoseB, _batEaseIn(t / 0.15));
+    } else if (t < 0.30) {
+      _batSetMidStrikePose(_batPoseA, p);
+      _batSetFollowPose(_batPoseB, p);
+      _batLerpPose(out, _batPoseA, _batPoseB, _batEaseOut((t - 0.15) / 0.15));
+    } else if (t < 0.44) {
+      _batSetFollowPose(out, p);
+    } else {
+      _batSetFollowPose(_batPoseA, p);
+      _batSetRestPose(_batPoseB);
+      _batLerpPose(out, _batPoseA, _batPoseB, _batSmooth((t - 0.44) / 0.56));
+    }
+  } else {
+    if (t < 0.18) {
+      _batSetRestPose(_batPoseA);
+      _batSetWindupPose(_batPoseB, 0.58);
+      _batLerpPose(out, _batPoseA, _batPoseB, _batEaseOut(t / 0.18));
+    } else if (t < 0.33) {
+      _batSetWindupPose(_batPoseA, 0.58);
+      _batSetMidStrikePose(_batPoseB, 0);
+      _batLerpPose(out, _batPoseA, _batPoseB, _batEaseInQuad((t - 0.18) / 0.15));
+    } else if (t < 0.47) {
+      _batSetMidStrikePose(_batPoseA, 0);
+      _batSetFollowPose(_batPoseB, 0);
+      _batLerpPose(out, _batPoseA, _batPoseB, _batEaseOut((t - 0.33) / 0.14));
+    } else if (t < 0.56) {
+      _batSetFollowPose(out, 0);
+    } else {
+      _batSetFollowPose(_batPoseA, 0);
+      _batSetRestPose(_batPoseB);
+      _batLerpPose(out, _batPoseA, _batPoseB, _batSmooth((t - 0.56) / 0.44));
+    }
+  }
+  return true;
+}
+
+function ensureBatChargeHud() {
+  if (_bat.hudWrap || typeof document === 'undefined') return;
+  const wrap = document.createElement('div');
+  wrap.id = 'bat-charge-hud';
+  wrap.style.cssText = 'position:fixed;left:50%;top:calc(50% + 26px);transform:translateX(-50%);width:88px;height:6px;background:rgba(15,23,42,0.72);border:1px solid rgba(255,255,255,0.28);border-radius:999px;overflow:hidden;pointer-events:none;z-index:60;display:none;box-shadow:0 2px 6px rgba(0,0,0,0.45);';
+  const fill = document.createElement('div');
+  fill.style.cssText = 'height:100%;width:0%;background:#facc15;border-radius:999px;';
+  wrap.appendChild(fill);
+  (document.body || document.documentElement).appendChild(wrap);
+  _bat.hudWrap = wrap;
+  _bat.hudFill = fill;
+}
+
+function updateBatChargeHud() {
+  if (!_bat.charging) {
+    if (_bat.hudWrap && _bat.hudWrap.style.display !== 'none') _bat.hudWrap.style.display = 'none';
+    return;
+  }
+  ensureBatChargeHud();
+  if (!_bat.hudWrap || !_bat.hudFill) return;
+  if (_bat.chargeTime < 0.08) {
+    if (_bat.hudWrap.style.display !== 'none') _bat.hudWrap.style.display = 'none';
+    return;
+  }
+  _bat.hudWrap.style.display = 'block';
+  const pct = Math.max(4, Math.min(100, Math.round((_bat.charge > 0 ? _bat.charge : _bat.windup * 0.22) * 100)));
+  _bat.hudFill.style.width = pct + '%';
+  const c = _bat.charge;
+  _bat.hudFill.style.background = c >= 0.99 ? 'linear-gradient(90deg,#f97316,#ef4444,#fef08a)' : c > 0.5 ? '#f97316' : '#facc15';
+  _bat.hudWrap.style.boxShadow = c >= 0.99 ? '0 0 12px rgba(249,115,22,0.85)' : '0 2px 6px rgba(0,0,0,0.45)';
+}
+
+function cancelBatCharge() {
+  _bat.charging = false;
+  _bat.chargeTime = 0;
+  _bat.charge = 0;
+  _bat.windup = 0;
+  _bat.sawHeld = false;
+  _bat.grace = 0;
+  _bat.fullPulse = 0;
+  updateBatChargeHud();
+}
+
+function releaseBatSwing() {
+  if (!_bat.charging) return;
+  const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
+  if (!isBatWeapon(w) || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll) {
+    cancelBatCharge();
+    return;
+  }
+  const hadWindup = _bat.sawHeld && _bat.chargeTime >= BAT_CHARGE_MIN;
+  const power = hadWindup ? _bat.charge : 0;
+  const startWindup = _bat.sawHeld ? _bat.windup : 0;
+  const baseCd = Number.isFinite(w.cooldown) ? w.cooldown : 0.45;
+  const dur = Math.max(baseCd * (hadWindup ? (1 + power * 0.25) : 1), hadWindup ? (BAT_QUICK_DUR + (BAT_MAX_DUR - BAT_QUICK_DUR) * power) : BAT_QUICK_DUR);
+  cancelBatCharge();
+  _bat.swingActive = true;
+  _bat.swingStartWindup = startWindup;
+  _bat.swingPower = power;
+  player.attackDuration = dur;
+  player.attackTimer = dur;
+  player.hitApplied = false;
+  player._copHit = false;
+  player._batChargePower = power;
+  sfx.swing();
+}
+
+function bindBatListeners() {
+  if (_bat.listenersBound || typeof window === 'undefined') return;
+  _bat.listenersBound = true;
+  const onUp = (e) => {
+    if (e.button === 0 && _bat.charging) releaseBatSwing();
+  };
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('mouseup', onUp);
+  window.addEventListener('blur', () => { if (_bat.charging) cancelBatCharge(); });
+}
+
+function updateBatChargeState(dt) {
+  const w = RIGHT_WEAPONS[gameState.activeRightWeapon];
+  if (_bat.swingActive && !isBatWeapon(w)) {
+    _bat.swingActive = false;
+    _bat.swingStartWindup = 0;
+    _bat.swingPower = 0;
+    player._batChargePower = 0;
+  }
+  if (!_bat.charging) {
+    if (!_bat.swingActive) {
+      _bat.camRoll *= Math.exp(-12 * Math.min(0.1, dt || 0.016));
+      if (Math.abs(_bat.camRoll) < 0.0005) _bat.camRoll = 0;
+    }
+    updateBatChargeHud();
+    return;
+  }
+  if (!isBatWeapon(w) || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || gameState.isAiming) {
+    cancelBatCharge();
+    return;
+  }
+  if (inputState.isPrimaryFireHeld) {
+    _bat.sawHeld = true;
+    _bat.chargeTime = Math.min(BAT_CHARGE_MAX, _bat.chargeTime + dt);
+    _bat.charge = Math.max(0, Math.min(1, (_bat.chargeTime - BAT_CHARGE_MIN) / (BAT_CHARGE_MAX - BAT_CHARGE_MIN)));
+    _bat.windup = _bat.chargeTime <= BAT_CHARGE_MIN ? (_bat.chargeTime / BAT_CHARGE_MIN) * 0.45 : (0.45 + 0.55 * _bat.charge);
+    if (_bat.charge >= 1 && _bat.fullPulse === 0) {
+      _bat.fullPulse = 1;
+      flashEdge('rgba(250, 204, 21, 0.20)');
+    }
+  } else if (_bat.sawHeld) {
+    releaseBatSwing();
+  } else {
+    _bat.grace -= dt;
+    if (_bat.grace <= 0) releaseBatSwing();
+  }
+  updateBatChargeHud();
+}
+
 export function triggerRightHandAttack() {
-  if (gameState.inCar || player.attackTimer > 0 || meteorDrop.active || legBreak.active) return;
+  if (gameState.inCar || player.attackTimer > 0 || meteorDrop.active || legBreak.active || player.mantle.active || player.ragdoll || climb.on) return;
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
   if (!w.isRanged && tryCollectStoreStock()) return;
-  player.attackDuration = w.cooldown;
-  player.attackTimer = w.cooldown;
+  if (isBatWeapon(w)) {
+    if (swimState.active || player.mantle.active || player.ragdoll) return;
+    bindBatListeners();
+    if (_bat.charging) return;
+    _bat.charging = true;
+    _bat.chargeTime = 0;
+    _bat.charge = 0;
+    _bat.windup = 0;
+    _bat.sawHeld = Boolean(inputState.isPrimaryFireHeld);
+    _bat.grace = 0.08;
+    _bat.fullPulse = 0;
+    updateBatChargeHud();
+    return;
+  }
+  if(w.id==='relay')return;
+  const follow=w.id==='switchback' && (player.counter>0 || (player.combo>0 && player.combo<.48));
+  player.follow=follow;
+  if(w.id==='switchback'){
+    player.combo=follow?0:.86;player.counter=0;
+    sfx.tone(follow?480:330,112,.11,'triangle',.065);
+  }
+  player.attackDuration=player.attackTimer=follow?.49:w.cooldown;
+  player._npcHit=false;player._propStrike=false;
   player.hitApplied = false;
   player._copHit = false;
   if (w.isRanged) {
@@ -667,7 +1045,11 @@ export function evaluateMeleeHit() {
   if (w.isRanged) return;
   const fwdX = -Math.sin(player.yaw);
   const fwdZ = -Math.cos(player.yaw);
-  const reach = w.reach;
+  const batPow = isBatWeapon(w) ? (player._batChargePower || 0) : 0;
+  const reach = w.reach + batPow * 0.45;
+  const hitDamage = Math.round(w.damage * (1 + batPow * 1.35));
+  if (strikeWindow(reach,isBatWeapon(w))) return;
+  const minDot = batPow > 0.25 ? 0.30 : 0.45;
   const guest = hooks.mpIsGuest();
 
   for (let i = smashableCrates.length - 1; i >= 0; i--) {
@@ -677,22 +1059,23 @@ export function evaluateMeleeHit() {
     const dist = Math.hypot(dx, dz);
     if (dist <= reach && Math.abs(c.y - player.y) < 1.6) {
       const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
-      if (dot > 0.45) {
+      if (dot > minDot) {
         sfx.hit();
-        spawnParticles(c.x, c.y + 0.55, c.z, 0xd97706, 8, 4.5);
+        spawnParticles(c.x, c.y + 0.55, c.z, 0xd97706, batPow > 0.5 ? 14 : 8, batPow > 0.5 ? 7.5 : 4.5);
+        if (batPow > 0.5) flashEdge('rgba(250, 204, 21, 0.26)');
         if (guest) {
-          hooks.mpWorldEvent({ t: 'crate_hit', netId: c.netId, a: w.damage });
+          hooks.mpWorldEvent({ t: 'crate_hit', netId: c.netId, a: hitDamage });
         } else {
-          c.hp -= w.damage;
+          c.hp -= hitDamage;
           if (c.hp <= 0) {
             sfx.smash();
-            spawnParticles(c.x, c.y + 0.55, c.z, 0x92400e, 14, 6.5);
+            spawnParticles(c.x, c.y + 0.55, c.z, 0x92400e, batPow > 0.5 ? 20 : 14, batPow > 0.5 ? 9.0 : 6.5);
             const lootRec = destroyCrate(c, true);
             hooks.mpWorldEvent({
               t: 'crate_dead', netId: c.netId, x: c.x, y: c.y, z: c.z,
               loot: lootRec ? { netId: lootRec.netId, type: lootRec.type, id: lootRec.id, x: lootRec.x, y: lootRec.y, z: lootRec.z } : null
             });
-            pushFeed('CRATE SMASHED!', 'border-l-amber-400');
+            pushFeed(batPow > 0.75 ? 'POWER SWING — CRATE OBLITERATED!' : 'CRATE SMASHED!', 'border-l-amber-400');
           }
         }
         return;
@@ -707,8 +1090,9 @@ export function evaluateMeleeHit() {
     const dist = Math.hypot(dx, dz);
     if (dist <= reach && Math.abs(b.y - player.y) < 1.6) {
       const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
-      if (dot > 0.45) {
+      if (dot > minDot) {
         sfx.hit();
+        if (batPow > 0.5) flashEdge('rgba(250, 204, 21, 0.26)');
         destroyBarrel(b);
         return;
       }
@@ -817,7 +1201,9 @@ export function triggerMeteorLanding(targetX, targetZ, startAlt = 260) {
   player.peakAirY = spawnY;
 
   resetSkydiveFlameTrail();
+  hasPlayerLanded = false;
   fpRoot.visible = false;
+  refreshFlashlightBeam();
   tpRig.visible = true;
   tpRig.position.set(player.x, player.y, player.z);
   tpRig.rotation.set(0, player.yaw, 0);
@@ -914,12 +1300,16 @@ function updateCinematicRespawn(dt) {
 
     const camDist = 3.65 - 2.55 * clutchEase + 1.1 * fall;
     const faceY = player.y + 1.42 - 0.9 * fall;
+    const anchorY = Math.max(player.y + 0.45, faceY);
     const cosP = Math.cos(player.pitch);
     const camX = player.x + Math.sin(player.yaw) * cosP * camDist;
     const camY = player.y + 1.56 + 0.25 * clutchEase - 0.5 * fall;
     const camZ = player.z + Math.cos(player.yaw) * cosP * camDist;
-    camera.position.set(camX, camY, camZ);
+    const safeRespawn0 = resolveCameraPosition(player.x, anchorY, player.z, camX, camY, camZ);
+    _camLastAnchor.x = player.x; _camLastAnchor.y = anchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
+    camera.position.set(safeRespawn0.x, safeRespawn0.y, safeRespawn0.z);
     camera.lookAt(player.x, faceY, player.z);
+    enforceCameraClearance();
 
     if (clutchEase > 0.25 && scene.fog) {
       const bwFactor = (clutchEase - 0.25) / 0.75;
@@ -941,11 +1331,15 @@ function updateCinematicRespawn(dt) {
     const zoomFactor = 1 + t * 6;
     const camDist = 3.65 * zoomFactor;
     const cosP = Math.cos(player.pitch);
+    const anchorY = player.y + 1.0;
     const camX = player.x + Math.sin(player.yaw) * cosP * camDist;
     const camY = player.y + 1.0 + camDist * 0.6;
     const camZ = player.z + Math.cos(player.yaw) * cosP * camDist;
-    camera.position.set(camX, camY, camZ);
+    const safeRespawn1 = resolveCameraPosition(player.x, anchorY, player.z, camX, camY, camZ);
+    _camLastAnchor.x = player.x; _camLastAnchor.y = anchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
+    camera.position.set(safeRespawn1.x, safeRespawn1.y, safeRespawn1.z);
     camera.lookAt(player.x, player.y + 0.5, player.z);
+    enforceCameraClearance();
     if (scene.fog) {
       if (scene.fog.color) scene.fog.color.setRGB(0.5, 0.5, 0.5);
       if ('density' in scene.fog) scene.fog.density = 0.03;
@@ -1077,7 +1471,9 @@ export function updateZoneAndPrompts(force = false) {
           if (ndx * ndx + ndz * ndz < 6.25 && Math.abs(player.y - (npc.y ?? 0.18)) < 1.8) { nearNpc = npc; break; }
         }
       }
-      if (nearCar) { pShow(promptEl, true); pText(keyEl, 'F'); pText(textEl, `DRIVE ${nearCar.v.name}`); }
+      const doorText = swimState.active ? null : doorPromptText();
+      if (doorText) { pShow(promptEl, true); pText(keyEl, 'F'); pText(textEl, doorText); }
+      else if (nearCar) { pShow(promptEl, true); pText(keyEl, 'F'); pText(textEl, `DRIVE ${nearCar.v.name}`); }
       else if (nearNpc) { pShow(promptEl, true); pText(keyEl, 'E'); pText(textEl, `TALK TO ${nearNpc.name}`); }
       else { pShow(promptEl, false); }
     }
@@ -1112,7 +1508,8 @@ let meteorReticleSurfaceX = NaN;
 let meteorReticleSurfaceZ = NaN;
 let meteorReticleSurfaceY = 0;
 
-const CAM_NONOPAQUE_TAG = /water|trigger|zone|non.?solid|nosolid|decor|foliage|grass|canopy|cloud|smoke|glass|window/i;
+// CAM_NO_CLIP_V1
+const CAM_NONOPAQUE_TAG = /water|trigger|zone|non.?solid|nosolid|decor|foliage|grass|canopy|cloud|smoke/i;
 function cameraSolidBlocks(b) {
   if (!b || b.dead) return false;
   if (b.noCameraClip || b.trigger || b.water || b.nonOpaque || b.opaque === false) return false;
@@ -1126,36 +1523,373 @@ function isPlayerUnderground() {
   return true;
 }
 
-function enforceCameraClearance() {
-  const cam = camera.position;
-  if (!isPlayerUnderground()) {
-    const th = terrainH(cam.x, cam.z);
-    if (th > -90 && cam.y < th + 0.25) cam.y = th + 0.25;
-  }
+const _camOut = { x: 0, y: 0, z: 0 };
+const _camLastAnchor = { x: 0, y: 1.5, z: 0, valid: false };
+const _camCandArr = [];
+const _camCandSet = new Set();
+const _camFwd = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _camUp = new THREE.Vector3();
+let _fpWallTuck = 0;
+
+function getCameraNearPad(extra = 0.05) {
+  const near = Math.max(0.02, camera.near || 0.1);
+  const halfH = Math.tan(THREE.MathUtils.degToRad((camera.fov || 72) * 0.5)) * near;
+  const halfW = halfH * (camera.aspect || (16 / 9));
+  const halfDiag = Math.hypot(halfW, halfH);
+  return Math.max(0.20, Math.min(0.42, halfDiag + extra));
+}
+
+function collectCameraCandidates(x0, z0, x1, z1, pad) {
   const query = hooks.queryWorldBoxes;
-  if (!query) return;
-  const px = player.x;
-  const py = player.y + (player.eyeHeight || 1.62);
-  const pz = player.z;
-  let cx = cam.x, cy = cam.y, cz = cam.z;
-  for (let guard = 0; guard < 12; guard++) {
-    const cands = query(cx, cz, 0.3);
-    let inside = null;
-    for (let i = 0; i < cands.length; i++) {
-      const b = cands[i];
-      if (!cameraSolidBlocks(b)) continue;
-      if (cx > b.minX - 0.2 && cx < b.maxX + 0.2 &&
-          cy > b.minY - 0.2 && cy < b.maxY + 0.2 &&
-          cz > b.minZ - 0.2 && cz < b.maxZ + 0.2) {
-        inside = b;
-        break;
+  if (!query) return worldBoxes;
+  const horizLen = Math.hypot(x1 - x0, z1 - z0);
+  if (horizLen <= 14) {
+    return query((x0 + x1) * 0.5, (z0 + z1) * 0.5, horizLen * 0.5 + pad + 0.5);
+  }
+  _camCandArr.length = 0;
+  _camCandSet.clear();
+  const steps = Math.max(2, Math.ceil(horizLen / 10));
+  const r = (horizLen / steps) * 0.5 + pad + 0.75;
+  for (let s = 0; s < steps; s++) {
+    const t = (s + 0.5) / steps;
+    const chunk = query(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, r);
+    for (let i = 0; i < chunk.length; i++) {
+      const b = chunk[i];
+      if (!_camCandSet.has(b)) {
+        _camCandSet.add(b);
+        _camCandArr.push(b);
       }
     }
-    if (!inside) break;
-    const dx = px - cx, dy = py - cy, dz = pz - cz;
+  }
+  return _camCandArr;
+}
+
+// Returns entry t in [0, 1], -1 if origin starts inside AABB, or -2 on miss.
+function slabHitAABB(ox, oy, oz, dx, dy, dz, minX, maxX, minY, maxY, minZ, maxZ) {
+  let tMin = -Infinity;
+  let tMax = Infinity;
+
+  if (Math.abs(dx) < 1e-8) {
+    if (ox < minX || ox > maxX) return -2;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (minX - ox) * inv;
+    let t2 = (maxX - ox) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return -2;
+  }
+
+  if (Math.abs(dy) < 1e-8) {
+    if (oy < minY || oy > maxY) return -2;
+  } else {
+    const inv = 1 / dy;
+    let t1 = (minY - oy) * inv;
+    let t2 = (maxY - oy) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return -2;
+  }
+
+  if (Math.abs(dz) < 1e-8) {
+    if (oz < minZ || oz > maxZ) return -2;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (minZ - oz) * inv;
+    let t2 = (maxZ - oz) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    if (t1 > tMin) tMin = t1;
+    if (t2 < tMax) tMax = t2;
+    if (tMin > tMax) return -2;
+  }
+
+  if (tMax < 0 || tMin > 1) return -2;
+  if (tMin < 0) return -1;
+  return tMin;
+}
+
+function slabExitT(x, y, z, dx, dy, dz, loX, hiX, loY, hiY, loZ, hiZ) {
+  let tExit = Infinity;
+  if (dx > 1e-8) tExit = Math.min(tExit, (hiX - x) / dx);
+  else if (dx < -1e-8) tExit = Math.min(tExit, (loX - x) / dx);
+  if (dy > 1e-8) tExit = Math.min(tExit, (hiY - y) / dy);
+  else if (dy < -1e-8) tExit = Math.min(tExit, (loY - y) / dy);
+  if (dz > 1e-8) tExit = Math.min(tExit, (hiZ - z) / dz);
+  else if (dz < -1e-8) tExit = Math.min(tExit, (loZ - z) / dz);
+  return Number.isFinite(tExit) ? tExit : -1;
+}
+
+function pointHitsRamp(b, x, y, z, pad, deckThickness) {
+  if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) return false;
+  const sy = b.heightAt(x, z);
+  return y <= sy + pad && y >= sy - deckThickness - pad;
+}
+
+function sweepCameraRamp(b, ox, oy, oz, dx, dy, dz, maxT, segLen, pad) {
+  const boxH = (Number.isFinite(b.maxY) && Number.isFinite(b.minY)) ? (b.maxY - b.minY) : 0.45;
+  const deckThickness = Math.min(0.65, Math.max(0.35, boxH));
+  const samples = Math.max(2, Math.ceil((segLen * maxT) / 0.16));
+  let prevT = 0;
+  for (let s = 1; s <= samples; s++) {
+    const t = (s / samples) * maxT;
+    const sx = ox + dx * t;
+    const sy = oy + dy * t;
+    const sz = oz + dz * t;
+    if (pointHitsRamp(b, sx, sy, sz, pad, deckThickness)) {
+      let lo = prevT;
+      let hi = t;
+      for (let it = 0; it < 6; it++) {
+        const mid = (lo + hi) * 0.5;
+        if (pointHitsRamp(b, ox + dx * mid, oy + dy * mid, oz + dz * mid, pad, deckThickness)) hi = mid;
+        else lo = mid;
+      }
+      return lo;
+    }
+    prevT = t;
+  }
+  return maxT;
+}
+
+function raycastCameraSolids(ox, oy, oz, tx, ty, tz, pad) {
+  const dx = tx - ox, dy = ty - oy, dz = tz - oz;
+  const segLen = Math.hypot(dx, dy, dz);
+  if (segLen < 1e-4) return 1;
+  const skin = Math.min(0.015, 0.02 / segLen);
+  let bestT = 1;
+
+  const cands = collectCameraCandidates(ox, oz, tx, tz, pad);
+  for (let i = 0; i < cands.length; i++) {
+    const b = cands[i];
+    if (!cameraSolidBlocks(b)) continue;
+    if (b.ramp && typeof b.heightAt === 'function') {
+      const rampT = sweepCameraRamp(b, ox, oy, oz, dx, dy, dz, bestT, segLen, pad);
+      if (rampT < bestT) bestT = Math.max(0, rampT - skin);
+      continue;
+    }
+    const hit = slabHitAABB(
+      ox, oy, oz, dx, dy, dz,
+      b.minX - pad, b.maxX + pad,
+      b.minY - pad, b.maxY + pad,
+      b.minZ - pad, b.maxZ + pad
+    );
+    if (hit === -2) continue;
+    if (hit === -1) {
+      // Origin lies inside the padded shell: only block if heading into the raw solid box.
+      const rawHit = slabHitAABB(ox, oy, oz, dx, dy, dz, b.minX, b.maxX, b.minY, b.maxY, b.minZ, b.maxZ);
+      if (rawHit >= 0) bestT = 0;
+    } else if (hit < bestT) {
+      bestT = Math.max(0, hit - skin);
+    }
+  }
+
+  for (let r = 0; r < driveableRamps.length; r++) {
+    const rm = driveableRamps[r];
+    if (!rm || typeof rm.heightAt !== 'function') continue;
+    const rampT = sweepCameraRamp(rm, ox, oy, oz, dx, dy, dz, bestT, segLen, pad);
+    if (rampT < bestT) bestT = Math.max(0, rampT - skin);
+  }
+
+  return bestT;
+}
+
+function depenetrateCameraPoint(ox, oy, oz, cx, cy, cz, pad) {
+  let x = cx, y = cy, z = cz;
+  for (let iter = 0; iter < 10; iter++) {
+    x = Math.max(WORLD_BOUNDS.minX + pad, Math.min(WORLD_BOUNDS.maxX - pad, x));
+    z = Math.max(WORLD_BOUNDS.minZ + pad, Math.min(WORLD_BOUNDS.maxZ - pad, z));
+    if (swimState.active) {
+      const bed = getWaterBedAt(x, z);
+      if (bed !== null && y < bed + pad) y = bed + pad;
+    } else if (!isPlayerUnderground()) {
+      const th = terrainH(x, z);
+      if (th > -90 && y < th + pad) y = th + pad;
+    }
+    const cands = collectCameraCandidates(x, z, x, z, pad);
+    let moved = false;
+    for (let i = 0; i < cands.length; i++) {
+      const b = cands[i];
+      if (!cameraSolidBlocks(b) || (b.ramp && typeof b.heightAt === 'function')) continue;
+      const loX = b.minX - pad, hiX = b.maxX + pad;
+      const loY = b.minY - pad, hiY = b.maxY + pad;
+      const loZ = b.minZ - pad, hiZ = b.maxZ + pad;
+      if (x <= loX || x >= hiX || y <= loY || y >= hiY || z <= loZ || z >= hiZ) continue;
+      const adx = ox - x, ady = oy - y, adz = oz - z;
+      const adist = Math.hypot(adx, ady, adz);
+      const anchorInsideRaw = ox > b.minX && ox < b.maxX && oy > b.minY && oy < b.maxY && oz > b.minZ && oz < b.maxZ;
+      if (adist > 0.02 && !anchorInsideRaw) {
+        const tExit = slabExitT(x, y, z, adx, ady, adz, loX, hiX, loY, hiY, loZ, hiZ);
+        if (tExit > 0 && tExit <= 1) {
+          const pull = Math.min(1, tExit + Math.min(0.02, 0.01 / adist));
+          x += adx * pull;
+          y += ady * pull;
+          z += adz * pull;
+          moved = true;
+          continue;
+        }
+      }
+      const dMinX = x - loX, dMaxX = hiX - x;
+      const dMinY = y - loY, dMaxY = hiY - y;
+      const dMinZ = z - loZ, dMaxZ = hiZ - z;
+      const m = Math.min(dMinX, dMaxX, dMinY, dMaxY, dMinZ, dMaxZ);
+      if (m === dMinX) x = loX - 0.005;
+      else if (m === dMaxX) x = hiX + 0.005;
+      else if (m === dMinY) y = loY - 0.005;
+      else if (m === dMaxY) y = hiY + 0.005;
+      else if (m === dMinZ) z = loZ - 0.005;
+      else z = hiZ + 0.005;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  x = Math.max(WORLD_BOUNDS.minX + pad, Math.min(WORLD_BOUNDS.maxX - pad, x));
+  z = Math.max(WORLD_BOUNDS.minZ + pad, Math.min(WORLD_BOUNDS.maxZ - pad, z));
+  if (swimState.active) {
+    const bed = getWaterBedAt(x, z);
+    if (bed !== null && y < bed + pad) y = bed + pad;
+  } else if (!isPlayerUnderground()) {
+    const th = terrainH(x, z);
+    if (th > -90 && y < th + pad) y = th + pad;
+  }
+  _camOut.x = x;
+  _camOut.y = y;
+  _camOut.z = z;
+  return _camOut;
+}
+
+function resolveCameraPosition(ox, oy, oz, tx, ty, tz, pad = getCameraNearPad()) {
+  const dx = tx - ox, dy = ty - oy, dz = tz - oz;
+  const segLen = Math.hypot(dx, dy, dz);
+  let bestT = segLen > 1e-4 ? raycastCameraSolids(ox, oy, oz, tx, ty, tz, pad) : 1;
+
+  if (segLen > 1e-4 && bestT > 0) {
+    const skin = Math.min(0.015, 0.02 / segLen);
+    if (swimState.active) {
+      const samples = Math.max(2, Math.ceil((segLen * bestT) / 0.25));
+      let prevT = 0;
+      for (let s = 1; s <= samples; s++) {
+        const t = (s / samples) * bestT;
+        const sx = ox + dx * t, sy = oy + dy * t, sz = oz + dz * t;
+        const bed = getWaterBedAt(sx, sz);
+        if (bed !== null && sy < bed + pad) {
+          let lo = prevT, hi = t;
+          for (let it = 0; it < 5; it++) {
+            const mid = (lo + hi) * 0.5;
+            const mb = getWaterBedAt(ox + dx * mid, oz + dz * mid);
+            if (mb !== null && (oy + dy * mid) < mb + pad) hi = mid;
+            else lo = mid;
+          }
+          bestT = Math.max(0, lo - skin);
+          break;
+        }
+        prevT = t;
+      }
+    } else if (!isPlayerUnderground()) {
+      const oTh = terrainH(ox, oz);
+      const oClear = oTh <= -90 ? Infinity : oy - (oTh + pad);
+      const samples = Math.max(2, Math.ceil((segLen * bestT) / 0.25));
+      let prevT = 0;
+      for (let s = 1; s <= samples; s++) {
+        const t = (s / samples) * bestT;
+        const sx = ox + dx * t, sy = oy + dy * t, sz = oz + dz * t;
+        const th = terrainH(sx, sz);
+        if (th > -90 && sy < th + pad && (sy - (th + pad)) < Math.min(0, oClear)) {
+          let lo = prevT, hi = t;
+          for (let it = 0; it < 5; it++) {
+            const mid = (lo + hi) * 0.5;
+            const mth = terrainH(ox + dx * mid, oz + dz * mid);
+            if (mth > -90 && (oy + dy * mid) < mth + pad) hi = mid;
+            else lo = mid;
+          }
+          bestT = Math.max(0, lo - skin);
+          break;
+        }
+        prevT = t;
+      }
+    }
+  }
+
+  return depenetrateCameraPoint(ox, oy, oz, ox + dx * bestT, oy + dy * bestT, oz + dz * bestT, pad);
+}
+
+function resetFpWallTuck() {
+  _fpWallTuck = 0;
+  fpRoot.position.set(0, 0, 0);
+  fpRoot.rotation.set(0, 0, 0);
+}
+
+function updateFirstPersonWallTuck(dt) {
+  if (!fpRoot.visible || gameState.thirdPerson || gameState.inCar || meteorDrop.active || cinematicRespawnActive || swimState.active || player.mantle.active || legBreak.active) {
+    if (_fpWallTuck !== 0) resetFpWallTuck();
+    return;
+  }
+  const maxProbe = 0.78;
+  _camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  const cam = camera.position;
+  const hitT = raycastCameraSolids(
+    cam.x, cam.y, cam.z,
+    cam.x + _camFwd.x * maxProbe,
+    cam.y + _camFwd.y * maxProbe,
+    cam.z + _camFwd.z * maxProbe,
+    0.08
+  );
+  const hitDist = hitT * maxProbe;
+  const target = hitDist < maxProbe ? THREE.MathUtils.clamp((maxProbe - hitDist) / 0.60, 0, 1) : 0;
+  _fpWallTuck += (target - _fpWallTuck) * Math.min(1, (dt || 0.016) * 18);
+  if (_fpWallTuck < 0.002 && target === 0) _fpWallTuck = 0;
+  fpRoot.position.set(0, -0.16 * _fpWallTuck, 0);
+  fpRoot.rotation.set(-0.35 * _fpWallTuck, 0, 0);
+}
+
+function nearPlaneCornerClipped(cx, cy, cz, cands) {
+  const near = Math.max(0.02, camera.near || 0.1);
+  const halfH = Math.tan(THREE.MathUtils.degToRad((camera.fov || 72) * 0.5)) * near;
+  const halfW = halfH * (camera.aspect || (16 / 9));
+  _camFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+  _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+  _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  const underground = isPlayerUnderground();
+  for (let sy = -1; sy <= 1; sy += 2) {
+    for (let sx = -1; sx <= 1; sx += 2) {
+      const kx = cx + _camFwd.x * near + _camRight.x * halfW * sx + _camUp.x * halfH * sy;
+      const ky = cy + _camFwd.y * near + _camRight.y * halfW * sx + _camUp.y * halfH * sy;
+      const kz = cz + _camFwd.z * near + _camRight.z * halfW * sx + _camUp.z * halfH * sy;
+      if (kx < WORLD_BOUNDS.minX || kx > WORLD_BOUNDS.maxX || kz < WORLD_BOUNDS.minZ || kz > WORLD_BOUNDS.maxZ) return true;
+      if (swimState.active) {
+        const bed = getWaterBedAt(kx, kz);
+        if (bed !== null && ky < bed + 0.02) return true;
+      } else if (!underground) {
+        const th = terrainH(kx, kz);
+        if (th > -90 && ky < th + 0.02) return true;
+      }
+      for (let i = 0; i < cands.length; i++) {
+        const b = cands[i];
+        if (!cameraSolidBlocks(b) || (b.ramp && typeof b.heightAt === 'function')) continue;
+        if (kx > b.minX && kx < b.maxX && ky > b.minY && ky < b.maxY && kz > b.minZ && kz < b.maxZ) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function enforceCameraClearance() {
+  const cam = camera.position;
+  const pad = getCameraNearPad();
+  const ax = _camLastAnchor.valid ? _camLastAnchor.x : player.x;
+  const ay = _camLastAnchor.valid ? _camLastAnchor.y : (player.y + (gameState.inCar ? 1.35 : (player.eyeHeight || 1.62)));
+  const az = _camLastAnchor.valid ? _camLastAnchor.z : player.z;
+  const safe = resolveCameraPosition(ax, ay, az, cam.x, cam.y, cam.z, pad);
+  let cx = safe.x, cy = safe.y, cz = safe.z;
+
+  const cands = collectCameraCandidates(cx, cz, cx, cz, pad + 0.35);
+  for (let guard = 0; guard < 12; guard++) {
+    if (!nearPlaneCornerClipped(cx, cy, cz, cands)) break;
+    const dx = ax - cx, dy = ay - cy, dz = az - cz;
     const dist = Math.hypot(dx, dy, dz);
-    if (dist < 0.5) break;
-    const step = Math.min(0.35, dist);
+    if (dist <= 0.02) break;
+    const step = Math.min(0.05, dist);
     cx += (dx / dist) * step;
     cy += (dy / dist) * step;
     cz += (dz / dist) * step;
@@ -1164,6 +1898,10 @@ function enforceCameraClearance() {
 }
 
 export function stepSimulation(dt, elapsed) {
+  for(const key of actionTimers) if(player[key]>0)player[key]=Math.max(0,player[key]-dt);
+  if(gameState.inCar || meteorDrop.active || legBreak.active || swimState.active || climb.on || player.ragdoll || gameState.hp<=0){
+    player.guard=player.stepTime=player.combo=player.counter=0;
+  }
   if (gameState.damageCooldown > 0) gameState.damageCooldown -= dt;
   if (gameState.speedBoostTimer > 0) gameState.speedBoostTimer -= dt;
   if (gameState.hp > 0 && gameState.hp < gameState.maxHp && gameState.damageCooldown <= 0) {
@@ -1322,12 +2060,19 @@ export function stepSimulation(dt, elapsed) {
     const camOffsetX = sinYaw * cosPitch * camBackDist;
     const camOffsetY = -sinPitch * camBackDist + 2.1;
     const camOffsetZ = cosYaw * cosPitch * camBackDist;
-    camera.position.set(player.x + camOffsetX, player.y + camOffsetY, player.z + camOffsetZ);
+    const meteorAnchorY = player.y + 1.0;
+    const safeMeteorCam = resolveCameraPosition(
+      player.x, meteorAnchorY, player.z,
+      player.x + camOffsetX, player.y + camOffsetY, player.z + camOffsetZ
+    );
+    _camLastAnchor.x = player.x; _camLastAnchor.y = meteorAnchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
+    camera.position.set(safeMeteorCam.x, safeMeteorCam.y, safeMeteorCam.z);
     camera.lookAt(
       player.x - sinYaw * 12,
       Math.max(0.2, player.y + sinPitch * 12 - 3.2),
       player.z - cosYaw * 12
     );
+    enforceCameraClearance();
     const surfaceAtMeteor = computeSupportFloor(
       player.x,
       player.z,
@@ -1344,7 +2089,9 @@ export function stepSimulation(dt, elapsed) {
       tpHead.rotation.set(0, 0, 0);
       tpLegL.rotation.z = 0;
       tpLegR.rotation.z = 0;
+      hasPlayerLanded = true;
       fpRoot.visible = !gameState.thirdPerson;
+      refreshFlashlightBeam();
       tpRig.visible = Boolean(gameState.thirdPerson);
       const aimBanner = getEl('meteor-aim-banner');
       if (aimBanner) aimBanner.style.display = 'none';
@@ -1457,21 +2204,30 @@ export function stepSimulation(dt, elapsed) {
       pushFeed('OUT OF SAUSAGES! REFILL AT AURA HOTDOGS OR PLAZA CART', 'border-l-rose-500');
     }
   }
+  updateBatChargeState(dt);
   if (player.attackTimer > 0) {
     player.attackTimer = Math.max(0, player.attackTimer - dt);
-    const progress = 1 - player.attackTimer / player.attackDuration;
-    if (!player.hitApplied && progress >= 0.42) {
+    const progress = 1 - player.attackTimer / Math.max(0.001, player.attackDuration);
+    const hitAt = _bat.swingActive ? (_bat.swingStartWindup > 0.12 ? 0.22 : 0.34) : 0.42;
+    if (!player.hitApplied && progress >= hitAt) {
       player.hitApplied = true;
       evaluateMeleeHit();
+    }
+    if (player.attackTimer <= 0 && _bat.swingActive) {
+      _bat.swingActive = false;
+      _bat.swingStartWindup = 0;
+      _bat.swingPower = 0;
+      player._batChargePower = 0;
     }
   }
   if (player.leftUseTimer > 0) {
     player.leftUseTimer = Math.max(0, player.leftUseTimer - dt);
   }
   const aimingWeapon = RIGHT_WEAPONS[gameState.activeRightWeapon];
+  const batFovPull = _bat.charging ? (_bat.windup * 4.5 + _bat.charge * 1.5) : 0;
   const targetFov = (!gameState.inCar && gameState.isAiming && aimingWeapon?.isRanged)
     ? (gameState.activeRightWeapon === 'hotdog_shooter' ? 34 : gameState.activeRightWeapon === 'ak47' ? 46 : 52)
-    : (gameState.inCar ? 76 : 72);
+    : ((gameState.inCar ? 76 : 72) - batFovPull);
   if (Math.abs(camera.fov - targetFov) > 0.15) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
     camera.updateProjectionMatrix();
@@ -1481,6 +2237,8 @@ export function stepSimulation(dt, elapsed) {
     wasSwimming = false;
     fpRoot.visible = false;
     tpRig.visible = false;
+    resetFpWallTuck();
+    _camLastAnchor.valid = false;
     stepVehicleDriving(dt, elapsed);
   } else {
     sfx.updateEngine(false, 0, false);
@@ -1496,10 +2254,20 @@ export function stepSimulation(dt, elapsed) {
       const duration = player.mantle.duration || 0.45;
       const t = Math.min(1, player.mantle.timer / duration);
       const ease = t * t * (3 - 2 * t);
+      if(player.mantle.vault){
+        const [x,y,z]=vaultPose(player.mantle,t);
+        if(roomAt(x,y,z,t===1?player.height:1.55)){
+          player.x=x;player.y=y;player.z=z;
+          if(t===1){player.pvx=player.mantle.carryX;player.pvz=player.mantle.carryZ;player.landingDip=.065;}
+        }else{
+          player.mantle.active=false;player.pvx=player.pvz=0;player.grounded=false;
+        }
+      }else{
       player.x = player.mantle.startX + (player.mantle.endX - player.mantle.startX) * ease;
       player.z = player.mantle.startZ + (player.mantle.endZ - player.mantle.startZ) * ease;
       player.y = player.mantle.startY + (player.mantle.endY - player.mantle.startY) * ease + Math.sin(t * Math.PI) * 0.42;
-      if (t >= 1) {
+      }
+      if (t >= 1 && player.mantle.active) {
         player.mantle.active = false;
         player.y = player.mantle.endY;
         player.grounded = true;
@@ -1523,20 +2291,16 @@ export function stepSimulation(dt, elapsed) {
         && player.vy < -6.5 && (player.peakAirY - player.y) > 4.5;
       const locked = legBreak.active || player.ragdoll;
       const realFall = (player._airTime || 0) > 0.2;
+      player.jumpBuffer=Math.max(0,(player.jumpBuffer||0)-dt);
       const crouchInput = !locked && Boolean(keys['KeyC'] || keys['ControlLeft']);
-      const canStand = !collidesHorizontally(player.x, player.z, player.y, player.height, player.radius);
+      const canStand = !collidesHorizontally(player.x, player.z, player.y, player.height, player.radius)
+        && !collidesWithVehicle(player.x, player.z, player.y, player.height, player.radius);
       if (!crouchInput) {
         player.crouchJumped = false;
       }
-      if (!locked && keys['Space'] && (player.grounded || player.coyote > 0) && !player.mantle?.active) {
-        player.vy = 7.5;
-        player.grounded = false;
-        player.coyote = 0;
-        if (player.crouching || player.slideTimer > 0) {
-          if (canStand) player.crouching = false;
-          player.crouchJumped = true;
-          player.slideTimer = 0;
-        }
+      if(!locked && player.jumpBuffer>0 && (player.grounded||player.coyote>0) && gameState.stamina>=5) {
+        player.jumpBuffer=0;player.vy=levelData.params.player.jumpForce;player.grounded=false;
+        player.coyote=0;gameState.stamina-=5;player.peakAirY=player.y;
       } else if (crouchInput && !player.crouchJumped) {
         player.crouching = true;
       } else if (!crouchInput && canStand) {
@@ -1581,10 +2345,10 @@ export function stepSimulation(dt, elapsed) {
       if (len > 0.001) {
         tvx = (vx / len) * speed;
         tvz = (vz / len) * speed;
-        player.walkCycle += dt * (wantsSprint ? 15.5 : 8.5);
+
       }
       const grip = player.grounded ? surfaceGrip(player.x, player.z) * (len > 0.001 ? 1 : 1.25) : (len > 0.001 ? 2.2 : 0.4);
-      const gripAlpha = Math.min(1, grip * dt);
+      const gripAlpha = 1-Math.exp(-grip*dt*1.15);
       player.pvx = (player.pvx || 0) + (tvx - (player.pvx || 0)) * gripAlpha;
       player.pvz = (player.pvz || 0) + (tvz - (player.pvz || 0)) * gripAlpha;
       if (locked) { player.pvx = 0; player.pvz = 0; }
@@ -1619,24 +2383,43 @@ export function stepSimulation(dt, elapsed) {
           spawnParticles(player.x, player.y + 0.05, player.z, 0x9ca3af, 2, 1.5);
         }
       }
+      player.strideX=player.x;player.strideZ=player.z;
+      if(player.stepTime>0 && dt>0){
+        const d=Math.min(dt,player.stepTime)*9.2;
+        const x=player.x+d*player.stepX,z=player.z+d*player.stepZ;
+        const y=computeSupportFloor(x,z,player.y,.12);
+        if(!player.grounded || player.crouching || Math.abs(y-player.y)>.26 || !roomAt(x,y,z) || getWaterBodyAt(x,z)){
+          player.stepTime=0;player.pvx=player.pvz=0;
+        }else{
+          player.pvx=d*player.stepX/dt;player.pvz=d*player.stepZ/dt;player.stepTime-=d/9.2;
+          if(player.stepTime<.00001)player.stepTime=0;
+        }
+      }
       vx = player.pvx; vz = player.pvz;
       const bodyH = player.crouching ? 1.22 : player.height;
       resolvePlayerOverlap(player, bodyH, player.radius);
       const nextX = player.x + vx * dt;
       const nextZ = player.z + vz * dt;
+      if(player.stepTime===0 && player.stepCD>.58){player.pvx*=.38;player.pvz*=.38;}
       const stepH = 0.42;
-      if (!collidesHorizontally(nextX, player.z, player.y, bodyH, player.radius)) {
+      if (!collidesHorizontally(nextX, player.z, player.y, bodyH, player.radius)
+        && !collidesWithVehicle(nextX, player.z, player.y, bodyH, player.radius)) {
         player.x = nextX;
-      } else if (player.grounded && !collidesHorizontally(nextX, player.z, player.y + stepH, bodyH - stepH, player.radius)) {
+      } else if (player.grounded
+        && !collidesHorizontally(nextX, player.z, player.y + stepH, bodyH - stepH, player.radius)
+        && !collidesWithVehicle(nextX, player.z, player.y + stepH, bodyH - stepH, player.radius)) {
         player.x = nextX;
         player.y = Math.max(player.y, computeSupportFloor(player.x, player.z, player.y + stepH, player.radius));
         player.vy = 0;
       } else {
         player.pvx = 0;
       }
-      if (!collidesHorizontally(player.x, nextZ, player.y, bodyH, player.radius)) {
+      if (!collidesHorizontally(player.x, nextZ, player.y, bodyH, player.radius)
+        && !collidesWithVehicle(player.x, nextZ, player.y, bodyH, player.radius)) {
         player.z = nextZ;
-      } else if (player.grounded && !collidesHorizontally(player.x, nextZ, player.y + stepH, bodyH - stepH, player.radius)) {
+      } else if (player.grounded
+        && !collidesHorizontally(player.x, nextZ, player.y + stepH, bodyH - stepH, player.radius)
+        && !collidesWithVehicle(player.x, nextZ, player.y + stepH, bodyH - stepH, player.radius)) {
         player.z = nextZ;
         player.y = Math.max(player.y, computeSupportFloor(player.x, player.z, player.y + stepH, player.radius));
         player.vy = 0;
@@ -1653,8 +2436,10 @@ export function stepSimulation(dt, elapsed) {
       if (wbHere && swimState.wading) {
         const driftX = wbHere.currentX * dt * 0.2;
         const driftZ = wbHere.currentZ * dt * 0.2;
-        if (!collidesHorizontally(player.x + driftX, player.z, player.y, bodyH, player.radius)) player.x += driftX;
-        if (!collidesHorizontally(player.x, player.z + driftZ, player.y, bodyH, player.radius)) player.z += driftZ;
+        if (!collidesHorizontally(player.x + driftX, player.z, player.y, bodyH, player.radius)
+          && !collidesWithVehicle(player.x + driftX, player.z, player.y, bodyH, player.radius)) player.x += driftX;
+        if (!collidesHorizontally(player.x, player.z + driftZ, player.y, bodyH, player.radius)
+          && !collidesWithVehicle(player.x, player.z + driftZ, player.y, bodyH, player.radius)) player.z += driftZ;
       }
       const previousY = player.y;
       const bedHere = wbHere ? getWaterBedAt(player.x, player.z) : null;
@@ -1739,6 +2524,9 @@ export function stepSimulation(dt, elapsed) {
       ? (swimState.submerged ? 1.12 : 1.28)
       : (player.crouching ? 1.12 : 1.62);
     player.eyeHeight += (targetEye - player.eyeHeight) * Math.min(1, dt * (legBreak.active ? 6 : 14));
+    if(player.strideX!=null && player.grounded && !swimState.active && player.slideTimer<=0)
+      player.walkCycle+=Math.min(.5,Math.hypot(player.x-player.strideX,player.z-player.strideZ))*1.97;
+    player.strideX=null;
     const movingSpeed = !legBreak.active && (keys['KeyW'] || keys['KeyS'] || keys['KeyA'] || keys['KeyD']) && player.grounded && !swimState.active;
     const isSprintingNow = (keys['ShiftLeft'] || keys['ShiftRight']) && (keys['KeyW'] || keys['ArrowUp']) && !player.crouching && !gameState.isAiming && gameState.stamina > 0 && movingSpeed && !player.sprintExhausted;
     const bobY = movingSpeed ? Math.abs(Math.sin(player.walkCycle)) * (isSprintingNow ? 0.085 : 0.045) : 0;
@@ -1831,7 +2619,7 @@ export function stepSimulation(dt, elapsed) {
       const rWeaponDef = RIGHT_WEAPONS[rWeaponId];
       const hasRightItem = rWeaponId !== 'fists' && Boolean(rWeaponDef);
       const isRangedRight = Boolean(rWeaponDef?.isRanged);
-      const rAttackEase = player.attackTimer > 0 ? 0.15 : 1.0;
+      const rAttackEase = (player.attackTimer > 0 || _bat.charging) ? 0.15 : 1.0;
       const rScale = (isRangedRight ? 0.26 : hasRightItem ? 0.48 : 1.0) * rAttackEase;
 
       const lSlot = gameState.leftHotbar?.[gameState.activeLeftSlot];
@@ -1866,16 +2654,35 @@ export function stepSimulation(dt, elapsed) {
       const lCarryPitch = isActiveFlashlight ? (0.03 * g) : hasLeftItem ? (0.06 * g) : 0;
       const lCarryRoll = isActiveFlashlight ? 0 : hasLeftItem ? (-0.05 * g) : 0;
 
-      fpRight.pivot.position.set(
-        0.32 - rSwingX - (isRightHook ? punchSwingX : 0),
-        -0.26 + rSwingY + rCarryY + (isRightHook ? 0.05 : 0),
-        -0.34 + rSwingZ + rCarryZ - (isRightHook ? punchZ : 0) + recoilZ
-      );
-      fpRight.pivot.rotation.set(
-        swingPitch + rSwingPitch + rCarryPitch,
-        rSwingYaw + (isRightHook ? punchYaw : 0),
-        rSwingRoll + rCarryRoll + (isRightHook ? punchRoll : 0)
-      );
+      if (isBatWeapon(rWeaponDef) && _evalBatFpPose(_batFpOut, elapsed)) {
+        fpRight.pivot.position.set(
+          0.32 - rSwingX + _batFpOut.dx,
+          -0.26 + rSwingY + rCarryY + _batFpOut.dy,
+          -0.34 + rSwingZ + rCarryZ + _batFpOut.dz
+        );
+        fpRight.pivot.rotation.set(
+          rSwingPitch + rCarryPitch + _batFpOut.rx,
+          rSwingYaw + _batFpOut.ry,
+          rSwingRoll + rCarryRoll + _batFpOut.rz
+        );
+        _bat.camRoll = _batFpOut.camRoll;
+      } else {
+        fpRight.pivot.position.set(
+          0.32 - rSwingX - (isRightHook ? punchSwingX : 0),
+          -0.26 + rSwingY + rCarryY + (isRightHook ? 0.05 : 0),
+          -0.34 + rSwingZ + rCarryZ - (isRightHook ? punchZ : 0) + recoilZ
+        );
+        fpRight.pivot.rotation.set(
+          swingPitch + rSwingPitch + rCarryPitch,
+          rSwingYaw + (isRightHook ? punchYaw : 0),
+          rSwingRoll + rCarryRoll + (isRightHook ? punchRoll : 0)
+        );
+      }
+      if(player.guard>0){
+        fpRight.pivot.position.set(.12,-.13,-.41);
+        fpRight.pivot.rotation.set(.4,.1,1.06);
+      }else if(player.pulseCharge>0)fpRight.pivot.rotation.x+=player.pulseCharge*1.1;
+      else if(player.follow && player.attackTimer>0)fpRight.pivot.rotation.z-=Math.sin(Math.PI*player.attackTimer/player.attackDuration)*1.22;
       fpLeft.pivot.position.set(
         -0.32 + lSwingX + (isLeftHook ? punchSwingX : 0),
         -0.26 + lSwingY + lCarryY + leftRaise + (isLeftHook ? 0.05 : 0),
@@ -1886,6 +2693,12 @@ export function stepSimulation(dt, elapsed) {
         lSwingYaw + (isLeftHook ? -punchYaw : 0),
         lSwingRoll + lCarryRoll + (isLeftHook ? -punchRoll : 0)
       );
+    }
+
+    if (gameState.screen === 'start') {
+      hasPlayerLanded = false;
+    } else if (gameState.screen === 'playing' && (player.grounded || swimState.active)) {
+      hasPlayerLanded = true;
     }
 
     if (gameState.thirdPerson) {
@@ -1950,8 +2763,8 @@ export function stepSimulation(dt, elapsed) {
         tpElbowR.rotation.x = 1.1 * armReach + 0.2;
         tpLegL.rotation.x = 0.9 * pullPhase;
         tpKneeL.rotation.x = 1.1 * pullPhase;
-        tpLegR.rotation.x = -0.3 * pullPhase;
-        tpKneeR.rotation.x = 0.4 * pullPhase;
+        tpLegR.rotation.x = (player.mantle.vault ? 1.2 : -.3) * pullPhase;
+        tpKneeR.rotation.x = (player.mantle.vault ? 1.55 : .4) * pullPhase;
       } else if (swimState.active) {
         animateSwimRig(dt, elapsed);
       } else if (player.slideTimer > 0) {
@@ -2059,9 +2872,76 @@ export function stepSimulation(dt, elapsed) {
         tpElbowR.rotation.x = 0.12 * (1 - gb) + (0.16 + 0.89 * sb + armFwdR * (0.42 + 0.35 * sb)) * gb;
       }
       if (!swimState.active && !legBreak.active && !player.mantle.active) {
-        if (RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
-          tpArmR.rotation.set(1.48 + swingPitch, 0, 0);
+        const curW = RIGHT_WEAPONS[gameState.activeRightWeapon];
+        if(player.guard>0){
+          tpArmR.rotation.set(1.05,-.38,.15);tpElbowR.rotation.x=1.38;
+        }else if (curW?.isRanged) {
+          tpArmR.rotation.set(1.48+swingPitch+(player.pulseCharge||0),0,0);
           tpElbowR.rotation.x = 0.18;
+        } else if (isBatWeapon(curW) && (_bat.charging || (_bat.swingActive && player.attackTimer > 0))) {
+          if (_bat.charging) {
+            const c = _bat.windup;
+            tpTorso.rotation.y = -0.60 * c;
+            tpTorso.rotation.x = -0.06 * c;
+            tpArmR.rotation.set(0.30 + 1.25 * c, -0.22 * c, 0.14 + 0.72 * c);
+            tpElbowR.rotation.x = 0.22 + 0.98 * c;
+            tpArmL.rotation.set(0.85 * c, 0, 0.42 * c);
+            tpElbowL.rotation.x = 0.80 * c;
+            tpHead.rotation.y += 0.48 * c;
+          } else {
+            const t = Math.max(0, Math.min(1, 1 - player.attackTimer / Math.max(0.001, player.attackDuration)));
+            const p = _bat.swingPower;
+            const sw = _bat.swingStartWindup > 0.12 ? _bat.swingStartWindup : 0.58;
+            const ft = Math.min(1.12, 0.85 + 0.25 * p);
+            const wTY = -0.60 * sw, wARx = 0.30 + 1.25 * sw, wARy = -0.22 * sw, wARz = 0.14 + 0.72 * sw, wERx = 0.22 + 0.98 * sw, wALx = 0.85 * sw, wALz = 0.42 * sw, wELx = 0.80 * sw, wHY = 0.48 * sw;
+            const mTY = 0.12, mARx = 1.48, mARy = 0.05, mARz = -0.10, mERx = 0.18, mALx = 0.55, mALz = -0.28, mELx = 0.70, mHY = -0.08;
+            const fTY = 0.64 * ft, fARx = 1.22, fARy = 0.28, fARz = -0.85 * ft, fERx = 0.52, fALx = 0.28, fALz = -0.52, fELx = 0.58, fHY = -0.45 * ft;
+            const mix = (a, b, u) => a + (b - a) * u;
+            const snapEnd = _bat.swingStartWindup > 0.12 ? 0.15 : 0.33;
+            const windEnd = _bat.swingStartWindup > 0.12 ? 0 : 0.18;
+            const slashEnd = _bat.swingStartWindup > 0.12 ? 0.30 : 0.47;
+            const holdEnd = _bat.swingStartWindup > 0.12 ? 0.44 : 0.56;
+            if (t < windEnd) {
+              const u = _batEaseOut(t / windEnd);
+              tpTorso.rotation.y = mix(tpTorso.rotation.y, wTY, u);
+              tpArmR.rotation.set(mix(tpArmR.rotation.x, wARx, u), mix(tpArmR.rotation.y, wARy, u), mix(tpArmR.rotation.z, wARz, u));
+              tpElbowR.rotation.x = mix(tpElbowR.rotation.x, wERx, u);
+              tpArmL.rotation.set(mix(tpArmL.rotation.x, wALx, u), 0, mix(tpArmL.rotation.z, wALz, u));
+              tpElbowL.rotation.x = mix(tpElbowL.rotation.x, wELx, u);
+              tpHead.rotation.y += wHY * u;
+            } else if (t < snapEnd) {
+              const u = _batEaseInQuad((t - windEnd) / Math.max(0.01, snapEnd - windEnd));
+              tpTorso.rotation.y = mix(wTY, mTY, u);
+              tpArmR.rotation.set(mix(wARx, mARx, u), mix(wARy, mARy, u), mix(wARz, mARz, u));
+              tpElbowR.rotation.x = mix(wERx, mERx, u);
+              tpArmL.rotation.set(mix(wALx, mALx, u), 0, mix(wALz, mALz, u));
+              tpElbowL.rotation.x = mix(wELx, mELx, u);
+              tpHead.rotation.y += mix(wHY, mHY, u);
+            } else if (t < slashEnd) {
+              const u = _batEaseOut((t - snapEnd) / Math.max(0.01, slashEnd - snapEnd));
+              tpTorso.rotation.y = mix(mTY, fTY, u);
+              tpArmR.rotation.set(mix(mARx, fARx, u), mix(mARy, fARy, u), mix(mARz, fARz, u));
+              tpElbowR.rotation.x = mix(mERx, fERx, u);
+              tpArmL.rotation.set(mix(mALx, fALx, u), 0, mix(mALz, fALz, u));
+              tpElbowL.rotation.x = mix(mELx, fELx, u);
+              tpHead.rotation.y += mix(mHY, fHY, u);
+            } else if (t < holdEnd) {
+              tpTorso.rotation.y = fTY;
+              tpArmR.rotation.set(fARx, fARy, fARz);
+              tpElbowR.rotation.x = fERx;
+              tpArmL.rotation.set(fALx, 0, fALz);
+              tpElbowL.rotation.x = fELx;
+              tpHead.rotation.y += fHY;
+            } else {
+              const u = 1 - _batSmooth((t - holdEnd) / Math.max(0.01, 1 - holdEnd));
+              tpTorso.rotation.y = mix(tpTorso.rotation.y, fTY, u);
+              tpArmR.rotation.set(mix(tpArmR.rotation.x, fARx, u), mix(tpArmR.rotation.y, fARy, u), mix(tpArmR.rotation.z, fARz, u));
+              tpElbowR.rotation.x = mix(tpElbowR.rotation.x, fERx, u);
+              tpArmL.rotation.set(mix(tpArmL.rotation.x, fALx, u), 0, mix(tpArmL.rotation.z, fALz, u));
+              tpElbowL.rotation.x = mix(tpElbowL.rotation.x, fELx, u);
+              tpHead.rotation.y += fHY * u;
+            }
+          }
         } else if (player.attackTimer > 0) {
           const t = 1 - player.attackTimer / player.attackDuration;
           const hookArc = Math.sin(t * Math.PI);
@@ -2097,7 +2977,7 @@ export function stepSimulation(dt, elapsed) {
         tpKneeR.rotation.x += 1.15 * cb;
 
         if (!movingSpeed && player.grounded && !player.crouching && !swimState.active
-          && player.attackTimer <= 0 && player.slideTimer <= 0 && !player.ragdoll
+          && player.attackTimer <= 0 && !_bat.charging && player.slideTimer <= 0 && !player.ragdoll
           && !(gameState.isAiming && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged)) {
           const ip = idlePoseTargets(elapsed);
           tpArmL.rotation.x += ip.armLx;
@@ -2114,65 +2994,31 @@ export function stepSimulation(dt, elapsed) {
         }
       }
 
+      resetFpWallTuck();
       const isFrontCam = gameState.thirdPerson === 2 || gameState.thirdPersonFront === true;
       const camSign = isFrontCam ? -1 : 1;
-      const pivotY = legBreak.active
+      const basePivotY = legBreak.active
         ? player.y + 0.55 + (1 - lbPose.k) * 0.9
         : swimState.active ? player.y + 0.90 : player.y + (player.crouching ? 1.15 : 1.56);
-      const camDist = 6.5;          
+      const chestY = player.y + Math.min(0.95, basePivotY - player.y);
+      const camPad = getCameraNearPad();
+      const safePivot = resolveCameraPosition(player.x, chestY, player.z, player.x, basePivotY, player.z, camPad);
+      const pivotY = safePivot.y;
+      const camDist = 6.5;
       const sinYaw = Math.sin(player.yaw);
       const cosYaw = Math.cos(player.yaw);
       const sinPitch = Math.sin(player.pitch);
       const cosPitch = Math.cos(player.pitch);
-      const idealX = player.x + camSign * sinYaw * cosPitch * camDist;
-      const idealY = pivotY - camSign * sinPitch * camDist + 0.35;
-      const idealZ = player.z + camSign * cosYaw * cosPitch * camDist;
-      let safeDist = camDist;
-      for (let s = 0.1; s <= 1.0; s += 0.1) {
-        const tx = player.x + (idealX - player.x) * s;
-        const tz = player.z + (idealZ - player.z) * s;
-        const ty = pivotY + (idealY - pivotY) * s;
-        if (collidesHorizontally(tx, tz, ty - 0.3, 0.5, 0.25)) {
-          safeDist = Math.max(1.0, camDist * (s - 0.08));
-          break;
-        }
-        const th = terrainH(tx, tz);
-        if (th > -90 && ty < th + 0.5) {
-          safeDist = Math.max(1.0, camDist * (s - 0.08));
-          break;
-        }
-      }
-      const ratio = safeDist / camDist;
       const shakeX = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
       const shakeY = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
-      let camX = player.x + (idealX - player.x) * ratio + shakeX;
-      let camZ = player.z + (idealZ - player.z) * ratio;
-      let camY = pivotY + (idealY - pivotY) * ratio + shakeY;
-      if (swimState.active) {
-        const bed = getWaterBedAt(camX, camZ);
-        camY = Math.max(bed !== null ? bed + 0.3 : 0.3, camY);
-      } else {
-        camY = Math.max(0.55, terrainH(camX, camZ) + 0.7, camY);
-      }
-      for (let guard = 0; guard < 24; guard++) {
-        const dx = player.x - camX;
-        const dz = player.z - camZ;
-        const distToPlayer = Math.hypot(dx, dz);
-        if (distToPlayer <= 1.0 || !collidesHorizontally(camX, camZ, camY - 0.3, 0.6, 0.3)) break;
-        camX += (dx / distToPlayer) * 0.25;
-        camZ += (dz / distToPlayer) * 0.25;
-      }
-      if (!swimState.active) {
-        const th = terrainH(camX, camZ);
-        if (th > -90 && camY < th + 0.5) camY = th + 0.5;
-      }
-      if (swimState.active) {
-        const bed = getWaterBedAt(camX, camZ);
-        camY = Math.max(bed !== null ? bed + 0.3 : 0.3, camY);
-      } else {
-        camY = Math.max(0.55, terrainH(camX, camZ) + 0.7, camY);
-      }
-      camera.position.set(camX, camY, camZ);
+      const idealX = player.x + camSign * sinYaw * cosPitch * camDist + shakeX;
+      const idealY = pivotY - camSign * sinPitch * camDist + 0.35 + shakeY;
+      const idealZ = player.z + camSign * cosYaw * cosPitch * camDist;
+      const safeTp = resolveCameraPosition(player.x, pivotY, player.z, idealX, idealY, idealZ, camPad);
+      _camLastAnchor.x = player.x; _camLastAnchor.y = pivotY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
+      const tpDist = Math.hypot(safeTp.x - player.x, safeTp.y - pivotY, safeTp.z - player.z);
+      tpRig.visible = tpDist > 0.9;
+      camera.position.set(safeTp.x, safeTp.y, safeTp.z);
       camera.rotation.z = legBreak.active ? Math.sin(elapsed * 2.3) * 0.035 * lbPose.k : 0;
       if (isFrontCam) {
         camera.lookAt(player.x + sinYaw * 4, pivotY - sinPitch * 4, player.z + cosYaw * 4);
@@ -2180,24 +3026,34 @@ export function stepSimulation(dt, elapsed) {
         camera.lookAt(player.x - sinYaw * 4, pivotY + sinPitch * 4, player.z - cosYaw * 4);
       }
     } else {
-      fpRoot.visible = true;
+      const wasVisible = fpRoot.visible;
+      fpRoot.visible = hasPlayerLanded && gameState.screen !== 'start';
       tpRig.visible = false;
+      if (!fpRoot.visible) {
+        resetFpWallTuck();
+        if (wasVisible) refreshFlashlightBeam();
+      } else if (!wasVisible) {
+        refreshFlashlightBeam();
+      }
       const shakeX = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
       const shakeY = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
-      camera.position.set(player.x + shakeX, player.y + player.eyeHeight + bobY + swimBob - player.landingDip + shakeY, player.z);
+      const fpAnchorY = Math.min(player.y + player.eyeHeight, player.y + 1.0);
+      const targetEyeY = player.y + player.eyeHeight + bobY + swimBob - player.landingDip + shakeY;
+      const safeFp = resolveCameraPosition(
+        player.x, fpAnchorY, player.z,
+        player.x + shakeX, targetEyeY, player.z,
+        getCameraNearPad()
+      );
+      _camLastAnchor.x = player.x; _camLastAnchor.y = fpAnchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
+      camera.position.set(safeFp.x, safeFp.y, safeFp.z);
       camera.rotation.y = player.yaw;
       camera.rotation.x = player.pitch;
       camera.rotation.z = swimState.active
         ? Math.sin(swimState.strokePhase) * 0.045 + (swimState.submerged ? Math.sin(elapsed * 1.3) * 0.015 : 0)
         : legBreak.active
         ? Math.sin(elapsed * 2.2) * 0.03 + lbPose.k * 0.14
-        : 0;
-    }
-    if (!swimState.active && !gameState.inCar) {
-      const th = terrainH(camera.position.x, camera.position.z);
-      if (th > -90 && camera.position.y < th + 0.3) {
-        camera.position.y = th + 0.3;
-      }
+        : _bat.camRoll;
+      updateFirstPersonWallTuck(dt);
     }
   }
   for (let i = worldPickups.length - 1; i >= 0; i--) {
@@ -2239,7 +3095,6 @@ export function stepSimulation(dt, elapsed) {
     aviationBeacons[i].visible = pulse;
   }
   updateProjectileWieners(dt);
-  updateLampposts(dt, elapsed);
   updateBuildingLods();
   updateSkyscraperInteriors();
   updateNPCs(dt, elapsed);
@@ -2263,6 +3118,14 @@ export function stepSimulation(dt, elapsed) {
 }
 
 export function enhancePerFrame(dt, elapsed) {
+  if (gameState.screen === 'start') {
+    hasPlayerLanded = false;
+    if (fpRoot.visible) {
+      fpRoot.visible = false;
+      resetFpWallTuck();
+      refreshFlashlightBeam();
+    }
+  }
   for (let i = 0; i < npcs.length; i++) {
     const n = npcs[i];
     if (!n.spawned || !n.mesh || !n.mesh.visible || !n.mesh.userData?.face) continue;
@@ -2448,6 +3311,7 @@ export function auraFrame(dt, t) {
 }
 
 hooks.getRightMountWorldPosition = (out) => fpRight.itemMount.getWorldPosition(out);
+hooks.getPlayerVehicleEntryRig = () => playerRig;
 
 export function applyLevelParams(data = levelData) {
   const p = data?.params;
@@ -2474,4 +3338,4 @@ export function applyLevelParams(data = levelData) {
   });
 }
 
-Object.assign(hooks, { syncEquippedMeshes, applyPlayerDamage, triggerMeteorLanding, triggerCinematicRespawn });
+Object.assign(hooks, { syncEquippedMeshes, applyPlayerDamage, triggerMeteorLanding, triggerCinematicRespawn, syncFpVisibility });

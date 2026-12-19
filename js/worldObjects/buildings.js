@@ -1,17 +1,3 @@
-// =============================================================================
-// worldObjects/buildings.js — WALK-IN SHOPS, HOUSES, CIVIC BLOCKS & LANDMARKS
-//
-// PERF (aligned with concertHall.js):
-//   • Repetitive static boxes batch through makeBoxBatcher() -> ONE
-//     InstancedMesh per (parent, material, shadow policy, renderOrder).
-//     Every solid(...) / addSolidBox(...) collider is preserved verbatim.
-//   • Module-level material & primitive geometry caches eliminate per-instance
-//     shader/buffer churn across repeated houses, blocks, and props.
-//   • All interior PointLights replaced with emissive fixtures (warmGlow /
-//     vipGlow) — zero dynamic-light toggles or shader recompiles on approach.
-//   • Interior props, trim, and high/small accents never cast shadows, and
-//     walk-in interiors cull at distance via aura.culls after batcher.flush().
-// =============================================================================
 import * as THREE from 'three';
 import { aura, aviationBeacons, enterableZones, mapShapes, registerBuildingLod } from '../state.js';
 import { makeMat, regHigh, worldRoot } from '../engine.js';
@@ -24,7 +10,6 @@ import {
 } from './shell.js';
 import { leafMaterial } from './foliage.js';
 
-// --- Module-Scoped Material & Geometry Caches (Zero Per-Call Churn) ----------
 const matCache = new Map();
 const M = (hex, opts = {}) => {
   const key = `${hex}|${JSON.stringify(opts)}`;
@@ -59,15 +44,8 @@ const sharedGeo = (key, factory) => {
   return g;
 };
 
-// Shared emissive fixture material (replaces interior PointLights)
 const WARM_GLOW = () => M(0xfef3c7, { emissive: 0xfbbf24, emissiveIntensity: 1.7, roughness: 0.2 });
 
-/**
- * Static box batcher — identical contract to concertHall.js / airport.js.
- * Accumulates unit-box transforms keyed by (parent, material, cast, recv, order)
- * and flushes each bucket into a single InstancedMesh. Colliders are NEVER
- * created here; callers keep their explicit solid(...) / addSolidBox(...) calls.
- */
 function makeBoxBatcher() {
   const buckets = new Map();
   return {
@@ -205,11 +183,9 @@ export function buildSuburbanHouseBase(o) {
     boxes.push(addSolidBox(wx - hx, wx + hx, y + ly - bh / 2, y + ly + bh / 2, wz - hz, wz + hz, tag, false));
   };
 
-  // Raised foundation + back wall
   B(g, w - 0.2, 0.14, d - 0.2, 0, 0.07, 0, M(0xd6d3d1, { texType: 'concrete', repeatX: 6, repeatY: 6 }));
   B(g, w, h, t, 0, h / 2, -d / 2 + t / 2, wm, { cast: true, recv: true });
 
-  // Recessed floor band between storeys
   B(g, w + 0.1, 0.22, d + 0.1, 0, h * 0.52, 0, trim, { cast: false });
 
   const front = new THREE.Group();
@@ -218,7 +194,6 @@ export function buildSuburbanHouseBase(o) {
     const fw = new THREE.Group();
     fw.position.x = s * w * 0.3;
     wallWithWindow(fw, w * 0.34, h, t, 1.6, 1.35, h * 0.55, wm);
-    // upper-storey ribbon window with slim frame
     B(fw, w * 0.32, 1.35, 0.08, 0, h * 0.72, t / 2 + 0.02, glass);
     B(fw, w * 0.34, 0.1, 0.16, 0, h * 0.72 + 0.72, t / 2 + 0.02, trim);
     front.add(fw);
@@ -239,7 +214,6 @@ export function buildSuburbanHouseBase(o) {
     g.add(sw);
   }
 
-  // Low-pitch hip roof with deep eaves
   const roofH = 1.5;
   B(g, w + 1.4, 0.3, d + 1.4, 0, h + 0.15, 0, rm, { cast: true });
   const hip = new THREE.Mesh(
@@ -252,7 +226,6 @@ export function buildSuburbanHouseBase(o) {
   hip.castShadow = true;
   g.add(hip);
 
-  // Two-car garage wing with flat parapet roof
   const gw = w * 0.5, gd = d * 0.55, gh = h * 0.5;
   const gx = -w * 0.5 - gw * 0.42, gz = d * 0.18;
   B(g, gw, gh, gd, gx, gh / 2, gz, wm, { cast: true, recv: true });
@@ -260,18 +233,15 @@ export function buildSuburbanHouseBase(o) {
   B(g, gw * 0.8, gh * 0.78, 0.12, gx, gh * 0.39, gz + gd / 2 - 0.06,
     M(0xe7e5e4, { texType: 'siding', repeatX: 3, repeatY: 1 }));
 
-  // Furnished first-floor rooms, visible through the glazed facade.
   B(g, 3.2, 0.72, 1.0, -w * 0.22, 0.42, 0.2, M(0x475569, { texType: 'fabric', roughness: 0.95 }));
   B(g, 1.6, 0.48, 1.0, -w * 0.22, 0.28, 1.8, wood);
   B(g, 2.0, 0.82, 1.3, w * 0.25, 0.45, -d * 0.22, M(0xf8fafc, { texType: 'fabric', roughness: 0.95 }));
   B(g, 2.4, 1.0, 0.85, w * 0.28, 0.5, -d * 0.42, M(0xe2e8f0, { texType: 'siding' }));
   B(g, 2.5, 0.1, 0.9, w * 0.28, 1.02, -d * 0.42, M(0x334155, { texType: 'granite' }));
 
-  // Cantilevered balcony with glass balustrade
   B(g, w * 0.42, 0.18, 1.8, w * 0.16, h * 0.52 + 0.2, d / 2 + 0.7, trim, { cast: true });
   B(g, w * 0.42, 0.9, 0.06, w * 0.16, h * 0.52 + 0.75, d / 2 + 1.55, glass);
 
-  // Minimal landscaping: planter box + ornamental shrub
   B(g, w * 0.5, 0.5, 0.8, w * 0.12, 0.25, d / 2 + 1.0, M(0xa8a29e, { texType: 'concrete' }));
   const shrub = new THREE.Mesh(
     sharedGeo('sub_shrub_ico', () => new THREE.IcosahedronGeometry(0.6, 0)),
@@ -324,16 +294,12 @@ export function embellishHouse(o) {
   const green = leafMaterial();
   const add = (sx, sy, sz, m, px, py, pz, cast = false) => batcher.add(g, sx, sy, sz, px, py, pz, m, { cast });
 
-  // Driveway leading to the garage wing
   add(w * 0.5, 0.1, d * 0.6, concrete, -w * 0.5 - w * 0.2, 0.05, d * 0.2, false);
-  // Low garden wall + hedge
   add(w + 1.2, 0.5, 0.4, concrete, 0, 0.25, d / 2 + 3.6, true);
   add(w + 0.6, 0.6, 0.5, green, 0, 0.55, d / 2 + 3.6, false);
-  // Slim mailbox on a post (small prop — no shadow cast)
   add(0.1, 1.1, 0.1, metal, w * 0.55, 0.55, d / 2 + 2.6, false);
   add(0.45, 0.3, 0.3, metal, w * 0.55, 1.2, d / 2 + 2.6, false);
 
-  // Tall ornamental palm-style shrub
   const shrub = new THREE.Mesh(
     sharedGeo('embellish_palm_cone', () => new THREE.ConeGeometry(0.7, 2.4, 8)),
     green
@@ -356,7 +322,7 @@ export function buildHotdogStore(x, z) {
   const w = 11.4, d = 9.6, h = 4.2, y = 0.18;
   const S = shell({
     x, z, y, w, d, h, t: 0.36, doorW: 2.8, doorH: 2.9,
-    wallMat: wallMat(0xfef08a), name: 'AURA HOTDOGS',
+    wallMat: wallMat(0xfef08a), name: 'AURA HOTDOGS', doorStyle: 'glass',
     side: [2.2, 1.4, 2.0], front: 'auto',
     floorMat: M(0xf8fafc, { texType: 'cobblestone', repeatX: 6, repeatY: 6, roughness: 0.5 })
   });
@@ -474,7 +440,6 @@ export function buildCarDealership(x, z) {
   B(inn, 0.15, 0.02, d - 4, -4.8, 0.02, 0, driveLaneMat);
   B(inn, 0.15, 0.02, d - 4, 4.8, 0.02, 0, driveLaneMat);
 
-  // Shared geometries for both display turntables
   const ttBaseGeo = sharedGeo('dealer_tt_base', () => new THREE.CylinderGeometry(4.8, 4.8, 0.25, 32));
   const ttBaseMat = M(0x0f172a, { metalness: 0.85, roughness: 0.2 });
   const ttRingGeo = sharedGeo('dealer_tt_ring', () => new THREE.RingGeometry(4.8, 5.1, 32));
@@ -492,7 +457,6 @@ export function buildCarDealership(x, z) {
     inn.add(tt);
   }
 
-  // Super cars on display turntables
   const apexCar = buildSportsCarMesh({
     name: 'AURA APEX GT SUPERCAR',
     bodyHex: 0xf97316,
@@ -519,7 +483,6 @@ export function buildCarDealership(x, z) {
   crimsonCar.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   inn.add(crimsonCar.root);
 
-  // Motorcycle display stand
   const bike = buildMotorcycleMesh({
     name: 'AURA STREET BIKE',
     bodyHex: 0x1e293b,
@@ -542,7 +505,6 @@ export function buildCarDealership(x, z) {
   solid(x - 22.8, x - 13.2, y, y + 0.5, z - 7.8, z + 1.8, 'turntable_1', true);
   solid(x + 13.2, x + 22.8, y, y + 0.5, z - 7.8, z + 1.8, 'turntable_2', true);
 
-  // Concentric Gold & Emissive Crystal Chandelier (replaces centralLight PointLight)
   const chandelier = new THREE.Group();
   chandelier.position.set(0, h - 0.6, -2);
   const goldMat = M(0xf59e0b, { metalness: 0.95, roughness: 0.1, clearcoat: 0.9 });
@@ -575,12 +537,10 @@ export function buildCarDealership(x, z) {
     crystalMat, orbT, { name: 'Dealership chandelier crystals', cast: false });
   inn.add(chandelier);
 
-  // Overhead emissive showroom light strips (zero dynamic-light cost)
   for (const lx of [-18, 0, 18]) {
     B(inn, 0.45, 0.08, 18, lx, h - 0.32, 0, warmGlow, { cast: false });
   }
 
-  // Executive Office Suite
   const offW = 10, offD = 10;
   const officeX = w / 2 - offW / 2 - 1;
   const officeZ = -d / 2 + offD / 2 + 1;
@@ -621,7 +581,6 @@ export function buildCarDealership(x, z) {
   B(inn, 2.8, 2.4, 0.6, officeX - offW / 2 + 1.8, y + 1.2, officeZ - offD / 2 + 0.4, woodTrim);
   neon(inn, 'EXECUTIVE SUITE', doorCenterX, y + doorH + 0.4, frontZ + 0.16, '#0f172a', '#f59e0b', 3.8, 0.45);
 
-  // VIP Lounge Fit-Out
   const loungeX = -w / 2 + 7;
   const loungeZ = -d / 2 + 7;
   const leather = M(0x0f172a, { texType: 'leather', repeatX: 3, repeatY: 2, roughness: 0.3 });
@@ -632,14 +591,12 @@ export function buildCarDealership(x, z) {
   const pillowSlate = M(0x1e293b, { texType: 'leather', roughness: 0.35 });
   const vipGlowMat = M(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 1.35 });
 
-  // Plush VIP area rug with brushed gold trim border
   B(inn, 7.6, 0.03, 7.4, loungeX - 1.2, 0.02, loungeZ - 0.8, rugMat, { recv: true });
   B(inn, 7.8, 0.025, 0.12, loungeX - 1.2, 0.02, loungeZ - 4.5, trim);
   B(inn, 7.8, 0.025, 0.12, loungeX - 1.2, 0.02, loungeZ + 2.9, trim);
   B(inn, 0.12, 0.025, 7.4, loungeX - 5.05, 0.02, loungeZ - 0.8, trim);
   B(inn, 0.12, 0.025, 7.4, loungeX + 2.65, 0.02, loungeZ - 0.8, trim);
 
-  // L-shaped sectional sofa, backrests, armrests, and accent throw pillows (batched, no shadow cast)
   B(inn, 7.5, 0.45, 2.2, loungeX - 1.0, 0.23, loungeZ - 3.2, fabric);
   B(inn, 2.2, 0.45, 5.0, loungeX - 3.65, 0.23, loungeZ + 0.4, fabric);
   B(inn, 7.5, 0.65, 0.4, loungeX - 1.0, 0.78, loungeZ - 4.1, leather);
@@ -657,7 +614,6 @@ export function buildCarDealership(x, z) {
     B(inn, 0.52, 0.42, 0.18, px, 0.62, pz, pMat, { rx: -0.22, ry: rotY });
   }
 
-  // Glass coffee table + gold tray, decanter, crystal glasses, and luxury magazines
   B(inn, 3.2, 0.38, 1.8, loungeX + 0.5, 0.19, loungeZ - 0.5, M(0x020617, { metalness: 0.9, roughness: 0.1 }));
   B(inn, 3.3, 0.05, 1.9, loungeX + 0.5, 0.41, loungeZ - 0.5, glass);
   B(inn, 0.95, 0.03, 0.65, loungeX + 0.1, 0.45, loungeZ - 0.5, goldMat);
@@ -683,7 +639,6 @@ export function buildCarDealership(x, z) {
   B(inn, 0.55, 0.03, 0.42, loungeX + 1.25, 0.45, loungeZ - 0.42, M(0xf8fafc, { roughness: 0.3 }));
   B(inn, 0.5, 0.03, 0.38, loungeX + 1.28, 0.48, loungeZ - 0.45, velvetMat, { ry: 0.25 });
 
-  // Private VIP espresso & champagne bar counter + bar stools
   const barX = loungeX + 3.9, barZ = loungeZ - 3.4;
   B(inn, 1.2, 1.02, 3.2, barX, 0.51, barZ, M(0x0f172a, { texType: 'granite', roughness: 0.2 }));
   B(inn, 1.32, 0.08, 3.32, barX, 1.06, barZ, goldMat);
@@ -723,14 +678,12 @@ export function buildCarDealership(x, z) {
     inn.add(base, stem, footRing, seat);
   }
 
-  // Architectural wood & gold media wall, floating console, and miniature display models
   B(inn, 5.4, 3.1, 0.16, loungeX, 3.2, loungeZ - 5.52, woodTrim);
   B(inn, 5.5, 0.08, 0.2, loungeX, 4.78, loungeZ - 5.52, goldMat);
   B(inn, 5.5, 0.08, 0.2, loungeX, 1.64, loungeZ - 5.52, goldMat);
   B(inn, 4.2, 2.2, 0.1, loungeX, 3.2, loungeZ - 5.4, resolveMat('screen'));
   B(inn, 3.6, 0.12, 0.42, loungeX, 1.72, loungeZ - 5.25, M(0x0f172a, { roughness: 0.25 }));
   B(inn, 1.8, 0.1, 0.12, loungeX, 1.83, loungeZ - 5.18, M(0x1e293b, { metalness: 0.8 }));
-  // Emissive VIP cove strip (replaces vipLight PointLight)
   B(inn, 5.2, 0.06, 0.14, loungeX, 4.92, loungeZ - 5.45, vipGlowMat);
 
   for (const [tx, tColor] of [[loungeX - 1.35, 0xf59e0b], [loungeX + 1.35, 0x38bdf8]]) {
@@ -738,7 +691,6 @@ export function buildCarDealership(x, z) {
     B(inn, 0.3, 0.09, 0.15, tx, 1.89, loungeZ - 5.22, M(tColor, { metalness: 0.9, roughness: 0.15 }));
   }
 
-  // Corner botanical planter & arching gold floor lamp
   const planterPot = new THREE.Mesh(
     sharedGeo('dealer_vip_pot', () => new THREE.CylinderGeometry(0.42, 0.32, 0.85, 14)),
     M(0x0f172a, { metalness: 0.85 })
@@ -786,7 +738,6 @@ export function buildCarDealership(x, z) {
   lampShade.position.set(lampX + 0.95, 2.72, lampZ + 0.48);
   inn.add(lampBase, lampStem, lampArm, lampShade);
 
-  // Gold VIP stanchions & crimson velvet ropes framing the lounge perimeter
   const stBaseGeo = sharedGeo('dealer_st_base', () => new THREE.CylinderGeometry(0.18, 0.22, 0.05, 12));
   const stPoleGeo = sharedGeo('dealer_st_pole', () => new THREE.CylinderGeometry(0.035, 0.035, 0.92, 10));
   const stTopGeo = sharedGeo('dealer_st_top', () => new THREE.SphereGeometry(0.065, 10, 10));
@@ -860,7 +811,7 @@ export function buildReserveBank(x, z) {
   const steel = M(0x94a3b8, { texType: 'brushedsteel', metalness: 0.94, roughness: 0.18, flatShading: false });
   const S = shell({
     x, z, y, w, d, h, t: 0.45, doorW: 3.2, doorH: 3.4, wallMat: marble,
-    name: 'SUNNYVALE RESERVE BANK',
+    name: 'SUNNYVALE RESERVE BANK', doorStyle: 'glass',
     side: [3.4, 2.2, 2.6], front: [2.8, 2.2, 2.6], floorMat: marble, floorT: 0.10
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
@@ -925,7 +876,7 @@ export function buildFirearmsArmory(row) {
   const trim = M(0xdc2626, { metalness: 0.55, roughness: 0.35 });
   const S = shell({
     x, z, y, w, d, h, t: 0.4, doorW: 3.2, doorH: 3.0, wallMat: dark,
-    name: 'AURA ARMORY', mullions: false,
+    name: 'AURA ARMORY', mullions: false, doorStyle: 'metal', doorColor: 0x4a525a,
     side: [3.0, 1.6, 2.6], front: 'auto',
     floorMat: M(0x3f3f46, { texType: 'concrete', repeatX: 6, repeatY: 6, roughness: 0.55 }), floorT: 0.10
   });
@@ -961,7 +912,6 @@ export function buildFirearmsArmory(row) {
       r % 2 ? crateAmber : crateRed);
   }
   const ax = row.ammo?.at?.[0] ?? x - 6.8, az = row.ammo?.at?.[1] ?? z - 8.4;
-  // Keep ammoBox as a real THREE.Mesh reference for worldSystems/armory.js
   const ammoBox = makeBox(inn, 1.1, 0.8, 0.9, ax - x, 0.4, az - z, M(0xd97706, { texType: 'wood' }), { cast: false });
   solid(ax - 0.55, ax + 0.55, y, y + 0.8, az - 0.45, az + 0.45, 'armory_ammo', true);
   neon(inn, `SAUSAGE AMMO  [E] $${row.ammo?.price ?? 60}`, ax - x, 1.5, az - z + 0.6, '#7f1d1d', '#fef08a', 2.8, 0.45);

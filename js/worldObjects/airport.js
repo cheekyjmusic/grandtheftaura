@@ -1,26 +1,3 @@
-// =============================================================================
-// worldObjects/airport.js — LAX TERMINAL, HORSESHOE LOOP & SHOPPING PAVILION
-//
-// ONE GROUP at (TX, Y, TZ). All geometry is LOCAL; colliders are offset back
-// to world. Nothing extends west of x = -24 so the city road network and
-// `rd/lax_curb` remain completely unobstructed, while the entire LAX
-// horseshoe loop, 2-story central shopping pavilion, expanded Terminal 1,
-// jet bridges, apron tarmac, restrooms, and ATC tower sit cleanly on the airport side.
-//
-// PERF:
-//   • Repetitive boxes batch through makeBoxBatcher() -> ONE InstancedMesh per
-//     (parent, material, shadow-policy, renderOrder). Colliders are UNCHANGED.
-//   • Small interior trim / steps / signs / props never cast shadows.
-//   • Interior PointLights are NEVER toggled visible. Two persistent lights
-//     live on the always-visible root group at intensity 0; worldSystems/
-//     airport.js fades intensity by distance (no shader recompiles on approach).
-//   • Departures board canvas is 256x160 and only re-uploads on text change.
-//
-// PUBLISHED for worldSystems/airport.js via getPlacement(id).data:
-//   board    { canvas, tex, rows, draw() }   departures board, refreshable
-//   carousel THREE.Group                     baggage claim, spins
-//   lights   [{ light, x, z, r, base }]      persistent interior lights
-// =============================================================================
 import * as THREE from 'three';
 import { aura, enterableZones, mapShapes } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
@@ -31,12 +8,6 @@ import { leafMaterial } from './foliage.js';
 const ownedMats = [];
 const own = (m) => { m.userData.shared = true; ownedMats.push(m); return m; };
 
-/**
- * Static box batcher. Accumulates unit-box transforms keyed by
- * (parent, material, cast, recv, renderOrder) and flushes each bucket into a
- * single InstancedMesh. Geometry is identical to makeBox output; colliders
- * are NEVER created here — callers keep their explicit S(...) calls.
- */
 function makeBoxBatcher() {
   const buckets = new Map();
   return {
@@ -64,7 +35,6 @@ function makeBoxBatcher() {
   };
 }
 
-/** Barrel-vault surface in local space. Reused for shell + skylight. */
 function archShell(halfSpan, length, baseY, rise, segX = 28, t0 = 0, t1 = 1) {
   const pos = [], uv = [], idx = [];
   for (let j = 0; j <= 1; j++) {
@@ -87,7 +57,6 @@ function archShell(halfSpan, length, baseY, rise, segX = 28, t0 = 0, t1 = 1) {
   return g;
 }
 
-/** Sealed half-moon gable wall closing the ends of a barrel-vault roof. */
 function archGable(halfSpan, baseY, rise, segX = 28) {
   const pos = [], uv = [], idx = [];
   pos.push(0, baseY, 0);
@@ -110,8 +79,6 @@ function archGable(halfSpan, baseY, rise, segX = 28) {
   return g;
 }
 
-/** Departures board — geometry module creates it, airport system refreshes it.
- *  256x160 canvas; tex.needsUpdate fires ONLY when displayed text changes. */
 export function makeDeparturesBoard(cfg = {}, seed = 'lax/board') {
   const rng = rngFor(seed);
   const dests = cfg.dests || ['SUNNYVALE', 'AURA HILLS', 'REDROCK', 'FROSTPINE', 'PALM BAY', 'WESTPORT'];
@@ -161,27 +128,20 @@ export function makeDeparturesBoard(cfg = {}, seed = 'lax/board') {
   return { canvas, tex, rows, draw, statuses };
 }
 
-// =============================================================================
 export function buildAirportTerminal(row) {
   const TX = row.at[0], TZ = row.at[1];
   const Y = row.baseY ?? 0.30;
 
-  // Spatial layout (West -> East, starting at x = -24 so city roads stay untouched):
-  //   x = -24.0 .. -8.0   : LAX Horseshoe West Entry/Exit Boulevard (connects to rd/lax_curb)
-  //   x = -5.0  .. +29.0  : 2-Story LAX Central Shopping & Dining Pavilion (34m × 192m)
-  //   x = +33.0 .. +60.0  : Terminal 1 Arrivals & Departures Curbside Loop + Light Pylons
-  //   x = +60.0 .. +120.0 : Expanded Main Terminal 1 (60m × 264m)
-  //   x = +120.0 .. +192.0: Gate Pods, Jet Bridges, Apron & ATC Tower
   const T1_W_X = 60.0;
   const T1_E_X = 120.0;
-  const T1_W   = T1_E_X - T1_W_X;       // 60.0 m
-  const T1_CX  = (T1_W_X + T1_E_X) / 2; // +90.0 m
-  const HL     = row.halfL ?? 132.0;    // 264.0 m total length
+  const T1_W   = T1_E_X - T1_W_X;         
+  const T1_CX  = (T1_W_X + T1_E_X) / 2;   
+  const HL     = row.halfL ?? 132.0;        
   const WALL_H = row.wallH ?? 16.0;
   const RISE   = row.rise ?? 7.6;
-  const MEZZ   = 6.20;                  // Matches 2nd-floor shopping pavilion & skybridges
+  const MEZZ   = 6.20;                        
   const TOP    = WALL_H;
-  const DECK   = 2.25;                  // Boarding-bridge deck height
+  const DECK   = 2.25;                     
 
   const L = (absZ) => absZ - TZ;
   const doors    = (row.doors || [TZ - 82, TZ, TZ + 82]).map(L);
@@ -201,14 +161,11 @@ export function buildAirportTerminal(row) {
 
   const boxes = [];
   const batcher = makeBoxBatcher();
-  // IB = instanced box. Multi-material arrays (sign/board faces) fall back to
-  // a real mesh, since InstancedMesh cannot take a material array.
   const IB = (p, w, h, d, x, y, z, m, o = {}) =>
     Array.isArray(m) ? makeBox(p, w, h, d, x, y, z, m, o) : batcher.add(p, w, h, d, x, y, z, m, o);
   const S = (x0, x1, y0, y1, z0, z1, tag, climb) => boxes.push(addSolidBox(
     TX + x0, TX + x1, Y + y0, Y + y1, TZ + z0, TZ + z1, tag, climb));
 
-  // --- Materials -----------------------------------------------------------
   const shellMat    = own(makeMat(0xeef4f8, { texType: 'brushedsteel', repeatX: 12, repeatY: 36, metalness: 0.72, roughness: 0.26, flatShading: false }));
   const ribMat      = own(makeMat(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.2, flatShading: false }));
   const mullion     = own(makeMat(0x475569, { metalness: 0.8, roughness: 0.35 }));
@@ -235,16 +192,11 @@ export function buildAirportTerminal(row) {
   const rubberMat   = own(makeMat(0x111827, { roughness: 0.85 }));
   const paintYellow = own(new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
   const paintWhite  = own(new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
-  // Shared foliage singleton from foliage.js — do NOT own()/dispose it here.
   const foliageMat  = leafMaterial();
   const barkMat     = own(makeMat(0x78350f, { roughness: 0.92 }));
 
-  // =========================================================================
-  // 1. LAX HORSESHOE LOOP ROAD ("WORLD WAY") & ILLUMINATED PYLONS
-  // =========================================================================
   const roadMarkT = [], zebraT = [];
 
-  // West Entry/Exit Boulevard (x = -24..-8)
   IB(g, 16.0, 0.04, 312.0, -16.0, -0.02, 0, asphaltMat, { recv: true, name: 'LAX World Way West' });
   S(-24.0, -8.0, -0.20, 0.0, -156.0, 156.0, 'lax_loop_road', true);
   xform(roadMarkT, -16.18, 0.005, 0, 0.16, 0.01, 308.0);
@@ -253,13 +205,11 @@ export function buildAirportTerminal(row) {
     xform(roadMarkT, -20.0, 0.005, z, 0.18, 0.01, 2.8);
     xform(roadMarkT, -12.0, 0.005, z, 0.18, 0.01, 2.8);
   }
-  // West Entry Aprons linking rd/lax_curb directly into the LAX Horseshoe Loop
   for (const az of [-148.0, 0.0, 148.0]) {
     IB(g, 3.0, 0.04, 18.0, -25.5, -0.02, az, asphaltMat, { recv: true });
     S(-27.0, -24.0, -0.20, 0.0, az - 9.0, az + 9.0, 'lax_loop_road', true);
   }
 
-  // North & South Horseshoe Cross-Loops (x = -24..+60)
   for (const lz of [-148.0, 148.0]) {
     IB(g, 84.0, 0.04, 16.0, 18.0, -0.02, lz, asphaltMat, { recv: true, name: 'LAX Horseshoe Turn' });
     S(-24.0, 60.0, -0.20, 0.0, lz - 8.0, lz + 8.0, 'lax_loop_road', true);
@@ -274,16 +224,13 @@ export function buildAirportTerminal(row) {
     S(-26.0, 62.0, 0, 0.20, outerSideZ - 1.5, outerSideZ + 1.5, 'lax_sidewalk', true);
   }
 
-  // Inner Arrivals / Shuttle Lane (x = +33..+41)
   IB(g, 8.0, 0.04, 280.0, 37.0, -0.02, 0, asphaltMat, { recv: true, name: 'LAX Inner Arrivals Lane' });
   S(33.0, 41.0, -0.20, 0.0, -140.0, 140.0, 'lax_loop_road', true);
   for (let z = -136; z <= 136; z += 6) xform(roadMarkT, 37.0, 0.005, z, 0.18, 0.01, 2.8);
 
-  // Raised Landscaped Median (x = +41..+44) separating Arrivals & Departures Curb Lanes
   IB(g, 3.0, 0.22, 272.0, 42.5, 0.11, 0, sidewalkMat, { recv: true });
   S(41.0, 44.0, 0, 0.22, -136.0, 136.0, 'lax_median', true);
 
-  // Outer Departures Pickup/Dropoff Curb Roadway (x = +44..+60)
   IB(g, 16.0, 0.04, 280.0, 52.0, -0.02, 0, asphaltMat, { recv: true, name: 'LAX Departures Curb' });
   S(44.0, 60.0, -0.20, 0.0, -140.0, 140.0, 'lax_loop_road', true);
   for (let z = -136; z <= 136; z += 6) {
@@ -292,7 +239,6 @@ export function buildAirportTerminal(row) {
   }
   xform(roadMarkT, 59.5, 0.01, 0, 0.7, 0.02, 260.0);
 
-  // Sidewalks framing the Central Pavilion Island & North/South Plaza Gardens
   IB(g, 3.0, 0.20, 280.0, -6.5, 0.10, 0, sidewalkMat, { recv: true });
   S(-8.0, -5.0, 0, 0.20, -140.0, 140.0, 'lax_sidewalk', true);
   IB(g, 4.0, 0.20, 280.0, 31.0, 0.10, 0, sidewalkMat, { recv: true });
@@ -302,7 +248,6 @@ export function buildAirportTerminal(row) {
     S(-5.0, 29.0, 0, 0.22, pz - 22.0, pz + 22.0, 'lax_plaza', true);
   }
 
-  // Pedestrian Zebra Crosswalks connecting Pavilion to Terminal 1
   for (const cz of [-82.0, -48.0, 0.0, 48.0, 82.0]) {
     for (let x = 33.5; x <= 59.5; x += 1.4) {
       xform(zebraT, x, 0.01, cz, 0.75, 0.01, 3.2);
@@ -311,7 +256,6 @@ export function buildAirportTerminal(row) {
   flushInstances(g, UNIT_BOX, paintYellow, roadMarkT);
   flushInstances(g, UNIT_BOX, paintWhite, zebraT);
 
-  // Overhead Highway Sign Gantries spanning the Horseshoe Loop
   for (const [gz, label] of [
     [-148.0, 'TERMINAL 1  •  DEPARTURES / ARRIVALS  →'],
     [148.0,  '←  CENTRAL SHOPS  •  EXIT TO CITY']
@@ -323,7 +267,6 @@ export function buildAirportTerminal(row) {
     neon(g, label, 16.0, 7.8, gz, '#065f46', '#f8fafc', 15.0, 1.3, { ry: Math.PI / 2 });
   }
 
-  // Iconic LAX Color-Glowing Glass Light Pylons along the Median & Entrance
   const pylonColors = [0x38bdf8, 0xa855f7, 0xfacc15, 0x22c55e, 0xf43f5e, 0x06b6d4];
   const pylonMats = pylonColors.map((hex) => own(makeMat(hex, {
     emissive: hex, emissiveIntensity: 1.15, transparent: true, opacity: 0.82, roughness: 0.12
@@ -338,7 +281,6 @@ export function buildAirportTerminal(row) {
     S(41.9, 43.1, 0.22, 11.5, z - 0.6, z + 0.6, 'lax_pylon', false);
   }
 
-  // Palm Trees along the Horseshoe Boulevards
   const palmTrunkT = [], palmCrownT = [];
   for (let z = -120; z <= 120; z += 24) {
     for (const px of [-6.5, 31.0]) {
@@ -349,17 +291,13 @@ export function buildAirportTerminal(row) {
   flushInstances(g, new THREE.CylinderGeometry(0.35, 0.5, 1, 8), barkMat, palmTrunkT, { cast: true });
   flushInstances(g, new THREE.DodecahedronGeometry(0.5, 0), foliageMat, palmCrownT, { cast: true });
 
-  // =========================================================================
-  // 2. MAIN TERMINAL 1 — EXPANDED BARREL-VAULT BUILDING (60m × 264m)
-  // =========================================================================
   IB(g, T1_W + 2.4, 0.30, 2 * HL + 2.4, T1_CX, -0.15, 0,
     own(makeMat(0xcbd5e1, { texType: 'concrete', repeatX: 14, repeatY: 64 })), { recv: true });
   IB(g, T1_W, 0.10, 2 * HL, T1_CX, 0.05, 0, floorMat, { recv: true, name: 'Terminal 1 floor' });
   S(T1_W_X, T1_E_X, -0.30, 0.10, -HL, HL, 'terminal_floor', true);
   for (const bx of [70, 90, 110]) IB(g, 0.55, 0.02, 2 * HL - 6, bx, 0.11, 0, brandMat);
 
-  // Barrel Vault Roof + Ribs + Skylight + Sealed End Gables
-  const halfSpan = T1_W / 2 + 1.2; // 31.2 m
+  const halfSpan = T1_W / 2 + 1.2;   
   const shell = new THREE.Mesh(archShell(halfSpan, 2 * HL + 2.4, TOP, RISE), shellMat);
   shell.position.x = T1_CX;
   shell.castShadow = shell.receiveShadow = true;
@@ -400,7 +338,6 @@ export function buildAirportTerminal(row) {
   }
   S(T1_W_X - 1.2, T1_E_X + 1.2, TOP, TOP + RISE + 0.4, -HL - 1.2, HL + 1.2, 'terminal_roof', true);
 
-  // Structural Interior Columns
   const colT = [];
   for (let z = -HL + 8; z <= HL - 8; z += 18) {
     for (const sx of [T1_W_X + 1.4, 86.0, T1_E_X - 1.4]) {
@@ -409,7 +346,6 @@ export function buildAirportTerminal(row) {
   }
   flushInstances(g, UNIT_BOX, ribMat, colT, { cast: true, recv: true });
 
-  // Curtain Walls (with openings for Portals, Skybridges & Gate Hold-Rooms)
   const wallRun = (lx, a, b, outward) => {
     if (b - a < 0.4) return;
     IB(g, 0.5, WALL_H, b - a, lx, WALL_H / 2, (a + b) / 2, white);
@@ -422,7 +358,6 @@ export function buildAirportTerminal(row) {
     flushInstances(g, UNIT_BOX, mullion, mT);
   };
 
-  // Landside (West wall at T1_W_X = +60.0): 3 Entrance Portals + 2 Upper Skybridge Portals
   {
     const openings = [
       { z0: doors[0] - 4.5, z1: doors[0] + 4.5, type: 'door', z: doors[0] },
@@ -455,7 +390,6 @@ export function buildAirportTerminal(row) {
     wallRun(T1_W_X, cursor, HL, -1);
   }
 
-  // Airside (East wall at T1_E_X = +120.0): Openings at the 4 Gate Pods
   {
     let cursor = -HL;
     for (const gt of gates) {
@@ -467,7 +401,6 @@ export function buildAirportTerminal(row) {
     wallRun(T1_E_X, cursor, HL, 1);
   }
 
-  // North & South End Walls
   for (const ez of [-1, 1]) {
     const wz = ez * HL;
     IB(g, T1_W, WALL_H, 0.5, T1_CX, WALL_H / 2, wz, white);
@@ -475,7 +408,6 @@ export function buildAirportTerminal(row) {
     IB(g, T1_W - 6, 6.0, 0.2, T1_CX, 8.5, wz + ez * 0.32, curtain, { order: 3 });
   }
 
-  // Curbside Departures Canopy over Departures Curb (clears skybridges at z = ±48)
   for (const [z0, z1] of [[-126, -51.5], [-44.5, 44.5], [51.5, 126]]) {
     const len = z1 - z0, cz = (z0 + z1) / 2;
     IB(g, 16.5, 0.52, len, T1_W_X - 8.25, 7.25, cz, shellMat, { cast: true, recv: true, name: 'Departures canopy' });
@@ -491,31 +423,23 @@ export function buildAirportTerminal(row) {
   neon(g, 'LOS AURA INTERNATIONAL  •  LAX', T1_W_X - 16.8, 9.2, 0, '#090d14', '#facc15', 26.0, 2.2);
   neon(g, 'TERMINAL 1  •  DEPARTURES & GATES 1–4', T1_W_X - 16.8, 6.4, 0, '#0b1220', '#38bdf8', 20.0, 1.1);
 
-  // =========================================================================
-  // TERMINAL 1 INTERIOR (distance-culled)
-  // =========================================================================
   const inn = new THREE.Group();
   inn.userData.studioName = 'LAX terminal interior';
   inn.visible = false;
   g.add(inn);
   const I = (w, h, d, x, y, z, m, o) => IB(inn, w, h, d, x, y, z, m, o);
 
-  // Helper for adding fully detailed Restroom complexes
   const addRestroomComplex = (rx, ry, rz, rw, rd, rh, tagLabel) => {
-    // Outer walls & floor tiling
     I(rw, rh, rd, rx, ry + rh / 2, rz, darkMarble);
     S(rx - rw / 2, rx + rw / 2, ry, ry + rh, rz - rd / 2, rz + rd / 2, 'restroom_wall', false);
 
-    // Front entrance vestibule cut-out sign
     neon(inn, tagLabel, rx, ry + rh - 0.6, rz - rd / 2 - 0.25, '#0f172a', '#38bdf8', 5.5, 0.65);
 
-    // Interior Tiled Floor Accent & Mirror Sinks
     I(rw - 0.8, 0.04, rd - 0.8, rx, ry + 0.02, rz, tileMat);
     I(rw - 1.2, 0.85, 1.4, rx, ry + 0.425, rz - rd / 4, topMat);
     I(rw - 1.4, 1.3, 0.1, rx, ry + 1.5, rz - rd / 2 + 0.2, mirrorMat);
     S(rx - rw / 2 + 0.6, rx + rw / 2 - 0.6, ry, ry + 0.9, rz - rd / 2, rz - rd / 4 + 0.7, 'restroom_counter', true);
 
-    // Faucets & Sinks
     const sinkCnt = Math.max(2, Math.floor(rw / 2.2));
     for (let s = 0; s < sinkCnt; s++) {
       const sx = rx - (rw / 3) + (s * (rw / (sinkCnt > 1 ? sinkCnt - 1 : 1))) * 0.65;
@@ -523,7 +447,6 @@ export function buildAirportTerminal(row) {
       I(0.12, 0.35, 0.25, sx, ry + 1.05, rz - rd / 4 - 0.3, chromeMat);
     }
 
-    // Individual Stall Dividers & Toilets
     const stallCnt = 3;
     for (let i = 0; i < stallCnt; i++) {
       const stZ = rz + (i * 1.8) - 0.9;
@@ -532,16 +455,13 @@ export function buildAirportTerminal(row) {
       I(0.62, 0.08, 0.72, rx + rw * 0.2, ry + 0.54, stZ + 0.8, deskMat);
     }
 
-    // Hand Dryer & Trash Bins
     I(0.35, 0.6, 0.4, rx - rw / 2 + 0.3, ry + 1.1, rz + rd / 4, chromeMat);
     I(0.45, 0.75, 0.45, rx - rw / 2 + 0.3, ry + 0.375, rz + rd / 4, deskMat);
   };
 
-  // Add Restroom Facilities to Terminal 1 (North & South concourse wings)
   addRestroomComplex(T1_CX + 18.0, 0.10, -112.0, 8.5, 12.0, 4.2, 'RESTROOMS  •  MEN & WOMEN');
   addRestroomComplex(T1_CX + 18.0, 0.10, 112.0, 8.5, 12.0, 4.2, 'RESTROOMS  •  MEN & WOMEN');
 
-  // Check-in Islands (6 islands along x = +75.0) — props, no shadow casting
   const screenT = [], beltT = [];
   checkin.forEach((cz, i) => {
     I(5.0, 1.15, 16.0, 75.0, 0.575, cz, deskMat);
@@ -559,7 +479,6 @@ export function buildAirportTerminal(row) {
   flushInstances(inn, UNIT_BOX, beltMat, beltT, { recv: true });
   neon(inn, 'CHECK-IN  •  DESKS 1–42', 75.0, 5.6, 0, '#0b1220', '#38bdf8', 13.0, 1.0);
 
-  // Hanging Departures Boards (multi-material faces stay real meshes)
   const board = makeDeparturesBoard(row.flights || {}, row.id);
   const boardMat = own(new THREE.MeshStandardMaterial({
     map: board.tex, emissiveMap: board.tex, emissive: 0xffffff, emissiveIntensity: 0.9, roughness: 0.3
@@ -571,7 +490,6 @@ export function buildAirportTerminal(row) {
     for (const s of [-1, 1]) I(0.16, 9.0, 0.16, bx, 18.0, s * 5.5, ribMat);
   }
 
-  // Security Checkpoint (5 lanes along x = +88.0 with zig-zag stanchions)
   const secLo = security[0] - 6, secHi = security[security.length - 1] + 6;
   for (const [a, b] of [[-HL + 0.5, secLo], [secHi, HL - 0.5]]) {
     I(0.6, 6.2, b - a, 88.0, 3.1, (a + b) / 2, own(makeMat(0xe2e8f0, { texType: 'siding', repeatX: 2, repeatY: 24 })));
@@ -599,7 +517,6 @@ export function buildAirportTerminal(row) {
   flushInstances(inn, UNIT_BOX, ribMat, stanchT);
   neon(inn, 'SECURITY CHECKPOINT  →  GATES 1–4', 88.0, 5.6, secLo - 2, '#065f46', '#f8fafc', 12.0, 0.9);
 
-  // Public Sky Deck Mezzanine (y = MEZZ = 6.20, flush with West wall for Skybridges)
   const mz = HL - 10;
   I(14.0, 0.30, mz * 2, T1_W_X + 7.25, MEZZ - 0.15, 0, floorMat, { recv: true });
   S(T1_W_X + 0.25, T1_W_X + 14.25, MEZZ - 0.30, MEZZ, -mz, mz, 'mezzanine_deck', true);
@@ -631,12 +548,10 @@ export function buildAirportTerminal(row) {
   S(T1_W_X + 1.5, T1_W_X + 4.5, MEZZ, MEZZ + 1.22, -7, 7, 'mezz_bar', true);
   neon(inn, 'SKY DECK  •  BAR & GRILL  •  SKYBRIDGES', T1_W_X + 7.5, MEZZ + 3.2, 0, '#1c1917', '#fcd34d', 12.0, 0.85);
 
-  // Airside Retail + Food Court + Gate Hold Lounges (Enhanced Store Decor)
   I(10.0, 3.4, 15.0, 99.0, 1.7, -108, own(makeMat(0x7f1d1d, { texType: 'wood', repeatX: 3, repeatY: 2 })));
   I(10.4, 0.25, 15.4, 99.0, 3.5, -108, topMat);
   S(94.0, 104.0, 0, 3.4, -115.5, -100.5, 'duty_free', false);
   neon(inn, 'DUTY FREE', 99.0, 4.4, -115.8, '#0b1220', '#facc15', 7.5, 0.85);
-  // Duty Free Shelving & Registers
   for (let sz = -113; sz <= -103; sz += 3.5) {
     I(0.8, 2.2, 2.2, 95.5, 1.1, sz, glassDispMat);
     I(0.8, 2.2, 2.2, 102.5, 1.1, sz, glassDispMat);
@@ -648,7 +563,6 @@ export function buildAirportTerminal(row) {
   I(4.0, 0.2, 4.0, 99.0, 1.2, 108, topMat);
   S(97.2, 100.8, 0, 1.3, 106.2, 109.8, 'cafe_kiosk', true);
   neon(inn, 'SKY BEANS COFFEE', 99.0, 2.7, 106.0, '#1c1917', '#fcd34d', 5.2, 0.7);
-  // Coffee Shop Machines & Menu Board
   I(1.4, 0.85, 0.8, 98.2, 1.625, 108.0, chromeMat);
   I(0.4, 1.2, 2.8, 100.6, 2.1, 108.0, deskMat);
   neon(inn, 'MENU  •  ESPRESSO  PASTRY', 100.8, 2.1, 108.0, '#1c1917', '#38bdf8', 2.6, 0.45, { ry: Math.PI / 2 });
@@ -671,7 +585,6 @@ export function buildAirportTerminal(row) {
   flushInstances(inn, UNIT_BOX, seatMat, loungeT, { recv: true });
   flushInstances(inn, UNIT_BOX, seatMat, backT);
 
-  // Enclosed Baggage Claim Alcove & Conveyor Chutes (South Landside z = +114)
   I(0.4, 5.2, 24.0, T1_W_X + 17.0, 2.6, 116.0, curtain, { order: 3 });
   I(16.5, 5.2, 0.4, T1_W_X + 8.75, 2.6, 104.0, curtain, { order: 3 });
   const carousel = new THREE.Group();
@@ -689,21 +602,17 @@ export function buildAirportTerminal(row) {
   S(T1_W_X + 3.8, T1_W_X + 12.2, 0, 0.8, 109.8, 118.2, 'baggage_carousel', true);
   neon(inn, 'BAGGAGE CLAIM  •  CAROUSELS 1–2', T1_W_X + 8.0, 4.2, 104.2, '#0b1220', '#a78bfa', 8.5, 0.85);
 
-  // Terminal 1 Ceiling Lights (emissive strips — dynamic lighting handled by persistent hallLight)
   const ceilT = [];
   for (let z = -HL + 10; z <= HL - 10; z += 10) {
     for (const lx of [70, 90, 110]) xform(ceilT, lx, TOP - 1.2, z, 7.5, 0.14, 0.8);
   }
   flushInstances(inn, UNIT_BOX, glowMat, ceilT);
 
-  // =========================================================================
-  // 3. GATE PODS + PASSENGER BOARDING BRIDGES + APRON & ATC TOWER
-  // =========================================================================
   IB(g, 72.0, 0.04, 300.0, 156.0, -0.02, 0, apronMat, { recv: true, name: 'LAX Airfield Apron' });
   S(120.0, 192.0, -0.20, 0.0, -150.0, 150.0, 'lax_apron', true);
 
   for (const gt of gates) {
-    const POD_X = T1_E_X + 6.0; // +126.0 (connects flush to T1_E_X = +120.0)
+    const POD_X = T1_E_X + 6.0;        
     const pod = new THREE.Group();
     pod.position.set(POD_X, 0, gt.z);
     pod.userData.studioName = `Gate ${gt.n} hold-room`;
@@ -1114,22 +1023,7 @@ export function buildAirportTerminal(row) {
   }
 
   // =========================================================================
-  // PERSISTENT INTERIOR LIGHTS — always visible, intensity 0 at distance.
-  // Parented to the ALWAYS-VISIBLE root group (never the culled interior), so
-  // the scene light count is constant from boot and lit shaders never recompile
-  // on approach. worldSystems/airport.js fades intensity smoothly by distance.
-  // =========================================================================
-  const hallLight = new THREE.PointLight(0xfff1d6, 0, 95, 2);
-  hallLight.position.set(T1_CX, 10.5, 0);
-  g.add(hallLight);
-  const pavLight = new THREE.PointLight(0xfff5e0, 0, 75, 2);
-  pavLight.position.set(PX_CX, 9.6, 0);
-  g.add(pavLight);
-  const lights = [
-    { light: hallLight, x: TX + T1_CX, z: TZ, r: 130, base: 2.4 },
-    { light: pavLight,  x: TX + PX_CX, z: TZ, r: 100, base: 2.2 }
-  ];
-
+  // The shared indoor light pool handles the hall and pavilion.
   // Materialise every batched static box BEFORE registering the interior cull.
   batcher.flush();
 
@@ -1138,10 +1032,11 @@ export function buildAirportTerminal(row) {
   // =========================================================================
   // 5. ENTERABLE ZONES, MINIMAP SHAPES & RETURN PAYLOAD
   // =========================================================================
-  enterableZones.push({ minX: TX + T1_W_X + 0.6, maxX: TX + 87.4, minZ: TZ - HL + 0.6, maxZ: TZ + HL - 0.6, name: 'LAX TERMINAL 1 — DEPARTURES HALL' });
-  enterableZones.push({ minX: TX + 84.0, maxX: TX + 92.0, minZ: TZ + secLo, maxZ: TZ + secHi, name: 'LAX SECURITY CHECKPOINT' });
-  enterableZones.push({ minX: TX + 88.6, maxX: TX + T1_E_X - 0.6, minZ: TZ - HL + 0.6, maxZ: TZ + HL - 0.6, name: 'LAX AIRSIDE CONCOURSE' });
-  enterableZones.push({ minX: TX + PX_W + 0.6, maxX: TX + PX_E - 0.6, minZ: TZ + PZ_N + 0.6, maxZ: TZ + PZ_S - 0.6, name: 'LAX CENTRAL PAVILION — SHOPS & DINING' });
+  const terminalLighting = { owner: inn, height: Y + 10.5, color: 0xffedd7, power: 94, range: 23 };
+  enterableZones.push({ lighting: terminalLighting, minX: TX + T1_W_X + 0.6, maxX: TX + 87.4, minZ: TZ - HL + 0.6, maxZ: TZ + HL - 0.6, name: 'LAX TERMINAL 1 — DEPARTURES HALL' });
+  enterableZones.push({ lighting: terminalLighting, minX: TX + 84.0, maxX: TX + 92.0, minZ: TZ + secLo, maxZ: TZ + secHi, name: 'LAX SECURITY CHECKPOINT' });
+  enterableZones.push({ lighting: terminalLighting, minX: TX + 88.6, maxX: TX + T1_E_X - 0.6, minZ: TZ - HL + 0.6, maxZ: TZ + HL - 0.6, name: 'LAX AIRSIDE CONCOURSE' });
+  enterableZones.push({ lighting: terminalLighting, minX: TX + PX_W + 0.6, maxX: TX + PX_E - 0.6, minZ: TZ + PZ_N + 0.6, maxZ: TZ + PZ_S - 0.6, name: 'LAX CENTRAL PAVILION — SHOPS & DINING' });
 
   mapShapes.push({ x: TX + T1_CX, z: TZ, w: T1_W, d: 2 * HL, color: '#f8fafc', border: '#0284c7', enterable: true });
   mapShapes.push({ x: TX + PX_CX, z: TZ, w: PW, d: PL, color: '#f1f5f9', border: '#facc15', enterable: true });
@@ -1149,7 +1044,7 @@ export function buildAirportTerminal(row) {
   mapShapes.push({ x: TX + 156.0, z: TZ, w: 72.0, d: 300.0, color: '#475569', border: '#94a3b8', enterable: false });
 
   return {
-    object: g, boxes, interior: inn, board, carousel, lights,
+    object: g, boxes, interior: inn, board, carousel,
     anchors: {
       landside:  [TX + T1_W_X - 3, Y, TZ],
       security:  [TX + 88.0, Y, TZ],

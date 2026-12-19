@@ -1,4 +1,3 @@
-// WEATHER_ASSETS_OPT_V2
 import * as THREE from 'three';
 import { levelData, colorToHex } from './levelData.js';
 
@@ -14,7 +13,7 @@ try {
   }
 } catch (_) {}
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'night-shift-1';
 const CACHE_NAME = `gta-aura-assets-${CACHE_VERSION}`;
 const CACHE_PREFIX = 'gta-aura-assets-';
 
@@ -80,9 +79,8 @@ export function hasAssetOverride(path) {
 }
 
 const textureLoader = new THREE.TextureLoader();
+const localFiles=new Map();
 const textureCache = new Map();
-const sourceTexCache = new Map();
-const clonesByOwner = new WeakMap();
 
 // Decode cache: source URL -> { bitmap: ImageBitmap|null, textures: Set<Texture> }
 // Ensures multiple texture variants sharing a source URL decode the blob only once.
@@ -98,6 +96,7 @@ const TYPE_TINT = {
   dirt: 0x8b6b47,
   bark: 0x8b6b47,
   rock: 0x7a7a7a,
+  brick: 0x9c5a46,
   concrete: 0x9a9a9a,
   asphalt: 0x4a4a4a,
   metal: 0xaaaaaa,
@@ -183,16 +182,7 @@ function applyTextureImage(tex, image) {
   if (realloc) tex.dispose(); // must happen before the next render; releases the old GL storage
   tex.needsUpdate = true;
   if (typeof ImageBitmap !== 'undefined' && prev instanceof ImageBitmap && prev !== image) {
-    const cachedEntry = tex.userData?.src ? decodeCache.get(tex.userData.src) : null;
-    if (!cachedEntry || cachedEntry.bitmap !== prev) prev.close();
-  }
-  const _clones = clonesByOwner.get(tex);
-  if (_clones) {
-    for (const c of _clones) {
-      if (c.userData?.disposed) continue;
-      c.flipY = tex.flipY;
-      if (realloc) c.dispose();
-    }
+    prev.close();
   }
   notifyUpgrade(tex, image, realloc);
 }
@@ -205,6 +195,19 @@ function enqueueUpgrade(tex, blob) {
 async function fetchBlob(url) {
   if (!url || url.startsWith('data:')) return null;
 
+  // Local replacements and drop-in originals use HTTP validation. Share each
+  // request across UV variants even on a cold profile.
+  if(url.startsWith('assets/')){
+    let pending=localFiles.get(url);
+    if(!pending){
+      pending=fetch(url,{credentials:'same-origin'}).then(response=>{
+        if(!response.ok || /text\/html/.test(response.headers.get('content-type')||''))return null;
+        return response.blob();
+      }).catch(()=>null);
+      localFiles.set(url,pending);
+    }
+    return pending;
+  }
   // Persistent Cache API: try a cached response first
   const cache = await ensureCache();
   if (cache) {
@@ -272,81 +275,42 @@ export function bumpScaleForTexture(tex) {
   return 0.04 * BUMP_STRENGTH;
 }
 
-let _flatLumaCanvas = null;
-function getFlatLumaCanvas() {
-  if (_flatLumaCanvas) return _flatLumaCanvas;
-  const c = Object.assign(document.createElement('canvas'), { width: 4, height: 4 });
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 4, 4);
-  _flatLumaCanvas = c;
-  return c;
-}
-
 function buildLumaCanvas(image, existing) {
   const [w0, h0] = imageSize(image);
   if (!w0 || !h0) return existing || null;
-  if (w0 <= 8 && h0 <= 8) return getFlatLumaCanvas();
   const k = Math.min(1, BUMP_MAX_SIZE / Math.max(w0, h0));
   const w = Math.max(1, Math.round(w0 * k)), h = Math.max(1, Math.round(h0 * k));
-  const c = existing && existing !== _flatLumaCanvas && existing.width === w && existing.height === h
+  const c = existing && existing.width === w && existing.height === h
     ? existing : Object.assign(document.createElement('canvas'), { width: w, height: h });
   const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.fillStyle = '#808080';
+  ctx.fillStyle = '#808080';              // transparent texels read as neutral height, not as deep pits
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(image, 0, 0, w, h);
   const img = ctx.getImageData(0, 0, w, h);
   const px = img.data, n = w * h;
-  const lum = new Uint8Array(n);
-  const hist = new Uint32Array(256);
-  for (let i = 0, o = 0; i < n; i++, o += 4) {
-    const l = (54 * px[o] + 183 * px[o + 1] + 19 * px[o + 2]) >> 8;
-    lum[i] = l;
-    hist[l]++;
+  const lum = new Float32Array(n), hist = new Uint32Array(256);
+  for (let i = 0; i < n; i++) {
+    const l = 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2];
+    lum[i] = l; hist[Math.min(255, l | 0)]++;
   }
-  const loTarget = n * 0.02, hiTarget = n * 0.98;
   let acc = 0, lo = 0, hi = 255;
-  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= loTarget) { lo = v; break; } }
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * 0.02) { lo = v; break; } }
   acc = 0;
-  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= hiTarget) { hi = v; break; } }
-  if (hi - lo < 4) return getFlatLumaCanvas();
-  const inv9 = 255 / (9 * (hi - lo));
-  const nineLo = 9 * lo;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * 0.98) { hi = v; break; } }
+  const flat = hi - lo < 4;               // placeholders / solid colours: no relief
+  const inv = flat ? 0 : 255 / (hi - lo);
   for (let y = 0; y < h; y++) {
-    const ym = (y === 0 ? h - 1 : y - 1) * w;
-    const y0 = y * w;
-    const yp = (y === h - 1 ? 0 : y + 1) * w;
-    let o = y0 * 4;
-    {
-      const xm = w - 1;
-      const xp = w > 1 ? 1 : 0;
-      const s = lum[ym + xm] + lum[ym] + lum[ym + xp]
-              + lum[y0 + xm] + lum[y0] + lum[y0 + xp]
-              + lum[yp + xm] + lum[yp] + lum[yp + xp];
-      let v = (s - nineLo) * inv9;
-      v = v < 0 ? 0 : v > 255 ? 255 : v;
-      px[o] = px[o + 1] = px[o + 2] = v; px[o + 3] = 255;
-      o += 4;
-    }
-    for (let x = 1; x < w - 1; x++) {
-      const xm = x - 1;
-      const xp = x + 1;
-      const s = lum[ym + xm] + lum[ym + x] + lum[ym + xp]
-              + lum[y0 + xm] + lum[y0 + x] + lum[y0 + xp]
-              + lum[yp + xm] + lum[yp + x] + lum[yp + xp];
-      let v = (s - nineLo) * inv9;
-      v = v < 0 ? 0 : v > 255 ? 255 : v;
-      px[o] = px[o + 1] = px[o + 2] = v; px[o + 3] = 255;
-      o += 4;
-    }
-    if (w > 1) {
-      const xm = w - 2;
-      const x = w - 1;
-      const s = lum[ym + xm] + lum[ym + x] + lum[ym]
-              + lum[y0 + xm] + lum[y0 + x] + lum[y0]
-              + lum[yp + xm] + lum[yp + x] + lum[yp];
-      let v = (s - nineLo) * inv9;
-      v = v < 0 ? 0 : v > 255 ? 255 : v;
+    const ym = ((y + h - 1) % h) * w, y0 = y * w, yp = ((y + 1) % h) * w;
+    for (let x = 0; x < w; x++) {
+      const xm = (x + w - 1) % w, xp = (x + 1) % w;
+      let v = 128;
+      if (!flat) {
+        const s = lum[ym + xm] + lum[ym + x] + lum[ym + xp] + lum[y0 + xm] + lum[y0 + x] + lum[y0 + xp]
+                + lum[yp + xm] + lum[yp + x] + lum[yp + xp];
+        v = (s / 9 - lo) * inv;
+        v = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+      const o = (y0 + x) * 4;
       px[o] = px[o + 1] = px[o + 2] = v; px[o + 3] = 255;
     }
   }
@@ -358,23 +322,11 @@ function refreshLuma(entry, image) {
   const prev = entry.canvas;
   entry.canvas = buildLumaCanvas(image, prev) || prev;
   const resized = entry.canvas !== prev;
-  if (entry.baseTex) {
-    entry.baseTex.image = entry.canvas;
-    entry.baseTex.flipY = entry.owner.flipY;
-    if (resized) {
-      entry.baseTex.dispose();
-      for (const b of entry.byKey.values()) {
-        if (b !== entry.baseTex) {
-          b.flipY = entry.owner.flipY;
-          b.dispose();
-        }
-      }
-    } else {
-      for (const b of entry.byKey.values()) {
-        b.flipY = entry.owner.flipY;
-      }
-    }
-    entry.baseTex.needsUpdate = true;
+  for (const b of entry.byKey.values()) {
+    b.image = entry.canvas;
+    b.flipY = entry.owner.flipY;
+    if (resized) b.dispose();            // new storage size: free old GL texture before next render
+    b.needsUpdate = true;
   }
 }
 
@@ -385,7 +337,7 @@ export function bumpFromBrightness(map) {
   let entry = lumaBySource.get(source);
   if (!entry) {
     const owner = ownerBySource.get(source) || map;
-    entry = { canvas: buildLumaCanvas(map.image, null), baseTex: null, byKey: new Map(), owner };
+    entry = { canvas: buildLumaCanvas(map.image, null), byKey: new Map(), owner };
     lumaBySource.set(source, entry);
     onTextureUpgrade(owner, (img) => refreshLuma(entry, img));
   }
@@ -393,21 +345,15 @@ export function bumpFromBrightness(map) {
   const key = `${map.wrapS}|${map.wrapT}|${map.repeat.x}|${map.repeat.y}|${map.offset.x}|${map.offset.y}|${map.rotation}`;
   let b = entry.byKey.get(key);
   if (!b) {
-    if (!entry.baseTex) {
-      b = new THREE.Texture(entry.canvas);
-      b.colorSpace = THREE.NoColorSpace;
-      b.userData.lumaBump = true;
-      entry.baseTex = b;
-      b.needsUpdate = true;
-    } else {
-      b = entry.baseTex.clone();
-      b.userData.lumaBump = true;
-    }
+    b = new THREE.Texture(entry.canvas);
+    b.colorSpace = THREE.NoColorSpace;
     b.wrapS = map.wrapS; b.wrapT = map.wrapT;
     b.repeat.copy(map.repeat); b.offset.copy(map.offset);
     b.rotation = map.rotation; b.center.copy(map.center);
     b.flipY = entry.owner.flipY;
     b.anisotropy = Math.min(4, map.anisotropy || 1);
+    b.userData.lumaBump = true;
+    b.needsUpdate = true;
     entry.byKey.set(key, b);
   }
   return b;
@@ -443,24 +389,9 @@ export function syncBrightnessBump(mat) {
 
 export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1, colorSpace = THREE.SRGBColorSpace } = {}) {
   if (!pathOrDataUrl) return null;
-  const ak = assetKey(pathOrDataUrl);
-  const key = `${ak}|${repeatX}|${repeatY}|${colorSpace}`;
+  const key = `${assetKey(pathOrDataUrl)}|${repeatX}|${repeatY}|${colorSpace}`;
   const cached = textureCache.get(key);
   if (cached) return cached;
-
-  const srcKey = `${ak}|${colorSpace}`;
-  const existingOwner = sourceTexCache.get(srcKey);
-  if (existingOwner && !existingOwner.userData.disposed) {
-    const clone = existingOwner.clone();
-    clone.repeat.set(repeatX, repeatY);
-    clone.flipY = existingOwner.flipY;
-    clone.userData = { src: existingOwner.userData.src, isClone: true };
-    let clones = clonesByOwner.get(existingOwner);
-    if (!clones) { clones = new Set(); clonesByOwner.set(existingOwner, clones); }
-    clones.add(clone);
-    textureCache.set(key, clone);
-    return clone;
-  }
 
   const src = getAssetSource(pathOrDataUrl);
   const tint = tintForPath(pathOrDataUrl);
@@ -474,13 +405,15 @@ export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1, colorSpac
   tex.userData.src = src;
   tex.needsUpdate = true;
   ownerBySource.set(tex.source, tex);
-  sourceTexCache.set(srcKey, tex);
   textureCache.set(key, tex);
 
   fetchBlob(src).then((blob) => {
     if (tex.userData.disposed) return;
     if (blob) {
       enqueueUpgrade(tex, blob);
+    } else if(src.startsWith('assets/')){
+      tex.userData.failed=true;
+      console.warn('[assets] unavailable',src);
     } else {
       textureLoader.load(
         src,
@@ -494,20 +427,22 @@ export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1, colorSpac
   return tex;
 }
 
+export function hasTextureUpgrades() { return upgradeQueue.length > 0; }
+
 export async function stepProgressiveTextures(maxPerFrame = 1) {
   let started = 0;
   const tasks = [];
 
   while (upgradeQueue.length && started < maxPerFrame && inFlightDecodes < maxPerFrame) {
     const item = upgradeQueue.shift();
-    const { tex, blob } = item;
+    const { tex, blob, stage } = item;
     if (!tex || tex.userData.failed || tex.userData.disposed) continue;
 
     const src = tex.userData?.src;
-    let entry = null;
 
+    // Share an in-flight or completed decode for this source URL
     if (src) {
-      entry = decodeCache.get(src);
+      let entry = decodeCache.get(src);
       if (entry) {
         entry.textures.add(tex);
         if (entry.bitmap) {
@@ -524,67 +459,59 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
     started++;
     inFlightDecodes++;
 
-    const commitBitmap = (bitmap) => {
-      if (entry) {
-        entry.bitmap = bitmap;
-        let applied = 0;
-        for (const t of entry.textures) {
-          if (!t.userData.disposed) {
-            applyTextureImage(t, bitmap);
-            applied++;
+    const task = createImageBitmap(blob, opts)
+      .then((bitmap) => {
+        if (src) {
+          const entry = decodeCache.get(src);
+          if (entry) {
+            entry.bitmap = bitmap;
+            for (const t of entry.textures) {
+              if (!t.userData.disposed) applyTextureImage(t, bitmap);
+            }
           }
         }
-        if (applied === 0) {
-          bitmap.close();
-          if (src && decodeCache.get(src) === entry) decodeCache.delete(src);
-        }
-        return;
-      }
-      if (tex.userData.disposed) {
-        bitmap.close();
-        return;
-      }
-      applyTextureImage(tex, bitmap);
-    };
-
-    const fallbackTextureLoader = () => {
-      if (src && decodeCache.get(src) === entry) decodeCache.delete(src);
-      const targets = entry ? [...entry.textures].filter((t) => !t.userData.disposed) : (tex.userData.disposed ? [] : [tex]);
-      if (targets.length === 0) return;
-      for (const t of targets) t.userData.failed = true;
-      console.warn('[assets] progressive decode failed, falling back to TextureLoader');
-      const fallbackSrc = tex.userData?.src;
-      if (!fallbackSrc) return;
-      return new Promise((resolve) => {
-        textureLoader.load(
-          fallbackSrc,
-          (loadedTex) => {
-            if (loadedTex?.image) {
-              for (const t of targets) {
-                if (!t.userData.disposed) applyTextureImage(t, loadedTex.image);
+        if (!src && !tex.userData.disposed) applyTextureImage(tex,bitmap);
+      })
+      .catch(() => {
+        if (src) decodeCache.delete(src);
+        if (tex.userData.disposed) return;
+        // Try createImageBitmap without imageOrientation as fallback
+        return createImageBitmap(blob)
+          .then((bitmap) => {
+            if (src) {
+              const entry = decodeCache.get(src);
+              if (entry) {
+                entry.bitmap = bitmap;
+                for (const t of entry.textures) {
+                  if (!t.userData.disposed) applyTextureImage(t, bitmap);
+                }
               }
             }
-            resolve();
-          },
-          undefined,
-          (err) => {
-            console.error('[assets] TextureLoader failed:', err);
-            resolve();
-          }
-        );
-      });
-    };
-
-    const task = createImageBitmap(blob, opts)
-      .then(commitBitmap)
-      .catch(() => {
-        if (entry && [...entry.textures].every((t) => t.userData.disposed)) {
-          if (src && decodeCache.get(src) === entry) decodeCache.delete(src);
-          return;
-        }
-        return createImageBitmap(blob)
-          .then(commitBitmap)
-          .catch(fallbackTextureLoader);
+            if(!src && !tex.userData.disposed)applyTextureImage(tex,bitmap);
+          })
+          .catch(() => {
+            if (src) decodeCache.delete(src);
+            if (tex.userData.disposed) return;
+            tex.userData.failed = true;
+            console.warn('[assets] progressive decode failed, falling back to TextureLoader');
+            const fallbackSrc = tex.userData?.src;
+            if (fallbackSrc) {
+              return new Promise((resolve) => {
+                textureLoader.load(
+                  fallbackSrc,
+                  (loadedTex) => {
+                    if (loadedTex?.image) applyTextureImage(tex, loadedTex.image);
+                    resolve();
+                  },
+                  undefined,
+                  (err) => {
+                    console.error('[assets] TextureLoader failed:', err);
+                    resolve();
+                  }
+                );
+              });
+            }
+          });
       })
       .finally(() => {
         inFlightDecodes--;
@@ -599,35 +526,20 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
 }
 
 export function invalidateTexture(pathOrDataUrl) {
+  localFiles.delete(pathOrDataUrl);
   if (!pathOrDataUrl) return;
   const prefix = `${assetKey(pathOrDataUrl)}|`;
-  const closed = new Set();
-  const staleSrcs = new Set();
   for (const [key, tex] of textureCache) {
     if (key.startsWith(prefix)) {
       tex.userData.disposed = true;
-      if (tex.userData.src) staleSrcs.add(tex.userData.src);
-      if (!tex.userData.isClone) {
-        const luma = lumaBySource.get(tex.source);
-        if (luma) {
-          for (const b of luma.byKey.values()) b.dispose();
-          luma.byKey.clear();
-          luma.baseTex = null;
-          lumaBySource.delete(tex.source);
-        }
-      }
-      if (typeof ImageBitmap !== 'undefined' && tex.image instanceof ImageBitmap && !closed.has(tex.image)) {
-        closed.add(tex.image);
+      if (typeof ImageBitmap !== 'undefined' && tex.image instanceof ImageBitmap) {
         tex.image.close();
       }
       tex.dispose();
       textureCache.delete(key);
     }
   }
-  for (const key of sourceTexCache.keys()) {
-    if (key.startsWith(prefix)) sourceTexCache.delete(key);
-  }
-  for (const s of staleSrcs) decodeCache.delete(s);
+  // Evict from persistent cache so the next fetch gets the updated asset
   (async () => {
     const cache = await ensureCache();
     if (cache) {

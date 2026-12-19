@@ -23,6 +23,7 @@ import {
 } from '../worldkit.js';
 import { neon } from './shell.js';
 import * as foliage from './foliage.js';
+import { applyWallDetail } from '../wallDetail.js';
 
 export const TOWER_WALL_T = 0.48;
 export const TOWER_DOOR_W = 4.6;
@@ -64,61 +65,165 @@ function freezeStaticTransforms(root) {
   });
 }
 
+// [PATCHED: tower-realism-v2-materials]
+let glassUvTex = null;
+let unitPlaneGeo = null;
+
+function getGlassUvTex() {
+  if (!glassUvTex) {
+    const data = new Uint8Array([255, 255, 255, 255]);
+    glassUvTex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    glassUvTex.needsUpdate = true;
+    glassUvTex.userData.shared = true;
+  }
+  return glassUvTex;
+}
+
+function getUnitPlane() {
+  if (!unitPlaneGeo) {
+    unitPlaneGeo = tGeo(new THREE.PlaneGeometry(1, 1));
+  }
+  return unitPlaneGeo;
+}
+
+/**
+ * 4-sided outward-facing curtain-wall tube (16 verts, 8 tris, zero top/bottom cap waste).
+ * UVs are encoded in exact (bayIndex, floorIndex) coordinates matching mullions & towerBands.
+ */
+function createCurtainWallTubeGeo(w, h, d, floorH, baysX, baysZ) {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const hd = d * 0.5;
+  const floors = Math.max(0.5, h / Math.max(0.5, floorH));
+
+  const positions = [
+    // +Z (South / Front)
+    -hw, -hh,  hd,   hw, -hh,  hd,   hw,  hh,  hd,  -hw,  hh,  hd,
+    // -Z (North / Back)
+     hw, -hh, -hd,  -hw, -hh, -hd,  -hw,  hh, -hd,   hw,  hh, -hd,
+    // +X (East / Right)
+     hw, -hh,  hd,   hw, -hh, -hd,   hw,  hh, -hd,   hw,  hh,  hd,
+    // -X (West / Left)
+    -hw, -hh, -hd,  -hw, -hh,  hd,  -hw,  hh,  hd,  -hw,  hh, -hd
+  ];
+  const normals = [
+     0, 0,  1,   0, 0,  1,   0, 0,  1,   0, 0,  1,
+     0, 0, -1,   0, 0, -1,   0, 0, -1,   0, 0, -1,
+     1, 0,  0,   1, 0,  0,   1, 0,  0,   1, 0,  0,
+    -1, 0,  0,  -1, 0,  0,  -1, 0,  0,  -1, 0,  0
+  ];
+  const uvs = [
+    0, 0,  baysX, 0,  baysX, floors,  0, floors,
+    0, 0,  baysX, 0,  baysX, floors,  0, floors,
+    0, 0,  baysZ, 0,  baysZ, floors,  0, floors,
+    0, 0,  baysZ, 0,  baysZ, floors,  0, floors
+  ];
+  const indices = [
+     0,  1,  2,   0,  2,  3,
+     4,  5,  6,   4,  6,  7,
+     8,  9, 10,   8, 10, 11,
+    12, 13, 14,  12, 14, 15
+  ];
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.userData.curtain = { baysX, baysZ, floors };
+  geo.computeBoundingSphere();
+  return tGeo(geo);
+}
+
+/** Instanced outward-facing single-plane window panes (6x fewer tris than UNIT_BOX). */
+function addPlaneInstances(parent, mat, list) {
+  if (!list || !list.length) return null;
+  const inst = new THREE.InstancedMesh(getUnitPlane(), mat, list.length);
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+  const mat4 = new THREE.Matrix4();
+  const yAxis = new THREE.Vector3(0, 1, 0);
+
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    pos.set(it.x, it.y, it.z);
+    quat.setFromAxisAngle(yAxis, it.rotY || 0);
+    scl.set(it.w, it.h, 1);
+    mat4.compose(pos, quat, scl);
+    inst.setMatrixAt(i, mat4);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  inst.castShadow = false;
+  inst.receiveShadow = false;
+  inst.computeBoundingSphere();
+  parent.add(inst);
+  return inst;
+}
+
+// [PATCHED: tower-walldetail-v1-frame]
 function frameMat(hex) {
   const k = 'f' + hex;
-  if (!matCache.has(k)) matCache.set(k, tMat(makeMat(hex, {
-    texType: 'brushedsteel', repeatX: 4, repeatY: 12, metalness: 0.88, roughness: 0.24, flatShading: false
-  })));
+  if (!matCache.has(k)) {
+    const m = makeMat(hex, {
+      texType: 'brushedsteel', repeatX: 4, repeatY: 12, metalness: 0.72, roughness: 0.36, flatShading: false
+    });
+    applyWallDetail(m, {
+      kind: 'brushedsteel', grime: 0.24, bump: 0.38,
+      pattern: 2, panelX: 2.0, panelY: 1.775, panelStrength: 0.34
+    });
+    matCache.set(k, tMat(m));
+  }
   return matCache.get(k);
 }
 
 function glassMat(hex) {
   const k = 'g' + hex;
   if (!matCache.has(k)) matCache.set(k, tMat(makeMat(hex, {
-    metalness: 0.82,
-    roughness: 0.07,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-    reflectivity: 1.0,
-    ior: 1.52,
-    specularIntensity: 1.0,
-    specularColor: 0xe0f2fe,
-    envMapIntensity: 2.45,
-    emissive: hex,
-    emissiveIntensity: 0.07,
+    metalness: 0.78,
+    roughness: 0.12,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 1.8,
     flatShading: false
   })));
   return matCache.get(k);
 }
 
 /**
- * High-performance reflective + see-through architectural glazing shader.
- * Shares ONE compiled GPU program across all window colors/tiers:
- *  - Schlick Fresnel reflection (clear when looking straight in; strong sky,
- *    horizon, city-grid & sun reflections at street/grazing angles).
- *  - Lower glare on backfaces so looking OUT from inside remains crystal clear.
+ * Architectural glazing shader (2 shared compiled programs across the entire city):
+ *  - mode 0 (curtainWall): opaque FrontSide, 3D parallax interior offices + blinds + spandrels + mullions.
+ *  - mode 1 (pane):        opaque FrontSide, 3D parallax interior offices per individual window pane.
+ *  - mode 2 (lobby):       transparent DoubleSide, genuinely see-through ground-floor glazing.
+ *  - mode 3 (fin):         opaque FrontSide, sleek sky-reflective structural glass (for roof fins/sails).
+ * Reflections automatically adapt to scene fogColor (day / sunset / night) and directionalLights[0].
  */
 function createArchitecturalGlassMat(cacheKey, {
   tintHex = 0x0ea5e9,
   baseAlpha = 0.22,
-  reflectStrength = 0.94,
-  paneShimmer = 1.0
+  reflectStrength = 0.90,
+  paneShimmer = 1.0,
+  mode = 0,
+  transparent = false
 } = {}) {
   if (matCache.has(cacheKey)) return matCache.get(cacheKey);
 
-  const deepTint = new THREE.Color(tintHex || 0x0ea5e9).lerp(new THREE.Color(0x0b192c), 0.34);
+  const deepTint = new THREE.Color(tintHex || 0x0ea5e9).lerp(new THREE.Color(0x0b1626), transparent ? 0.32 : 0.56);
   const mat = new THREE.MeshStandardMaterial({
     color: deepTint,
-    roughness: 0.08,
-    metalness: 0.15,
-    transparent: true,
-    opacity: baseAlpha,
-    depthWrite: false,
-    side: THREE.DoubleSide
+    map: getGlassUvTex(),
+    roughness: 0.10,
+    metalness: 0.10,
+    transparent,
+    opacity: transparent ? baseAlpha : 1.0,
+    depthWrite: !transparent,
+    side: transparent ? THREE.DoubleSide : THREE.FrontSide
   });
 
-  mat.customProgramCacheKey = () => 'aura-arch-glass-v1';
+  mat.userData.buildingWindow = mode !== 3;
+  mat.customProgramCacheKey = () => (transparent ? 'aura-arch-glass-v2-lobby' : 'aura-arch-glass-v2-opaque');
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uMode = { value: mode };
     shader.uniforms.uBaseAlpha = { value: baseAlpha };
     shader.uniforms.uReflectStrength = { value: reflectStrength };
     shader.uniforms.uPaneShimmer = { value: paneShimmer };
@@ -127,93 +232,264 @@ function createArchitecturalGlassMat(cacheKey, {
       .replace('#include <common>', `#include <common>
         varying vec3 vGlassPosW;
         varying vec3 vGlassNormW;
-        varying vec3 vGlassToCam;`)
+        varying vec3 vGlassToCam;
+        varying vec2 vGlassUv;
+        varying float vTowerSeed;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vec4 gw4 = modelMatrix * vec4(transformed, 1.0);
+        vec4 gw4 = vec4(transformed, 1.0);
+        vec3 gn3 = objectNormal;
+        #ifdef USE_INSTANCING
+          gw4 = instanceMatrix * gw4;
+          gn3 = mat3(instanceMatrix) * gn3;
+        #endif
+        gw4 = modelMatrix * gw4;
         vGlassPosW = gw4.xyz;
-        vGlassNormW = normalize(mat3(modelMatrix) * objectNormal);
-        vGlassToCam = cameraPosition - gw4.xyz;`);
+        vGlassNormW = normalize(mat3(modelMatrix) * gn3);
+        vGlassToCam = cameraPosition - gw4.xyz;
+        vGlassUv = uv;
+        vec3 tOrg = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vTowerSeed = fract(sin(dot(floor(tOrg.xz * 0.09), vec2(12.9898, 78.233))) * 43758.5453);`);
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
+        uniform float uMode;
         uniform float uBaseAlpha;
         uniform float uReflectStrength;
         uniform float uPaneShimmer;
         varying vec3 vGlassPosW;
         varying vec3 vGlassNormW;
-        varying vec3 vGlassToCam;`)
+        varying vec3 vGlassToCam;
+        varying vec2 vGlassUv;
+        varying float vTowerSeed;`)
       .replace('#include <opaque_fragment>', `
-        vec3 N_g = normalize(vGlassNormW) * (gl_FrontFacing ? 1.0 : -1.0);
-
-        // Subtle per-pane curtain-wall normal wave so adjacent windows catch sky differently
-        if (uPaneShimmer > 0.01) {
-          vec2 paneId = floor(vec2(vGlassPosW.x + vGlassPosW.z, vGlassPosW.y * 0.72) * 0.48);
-          vec2 paneJitter = (fract(sin(paneId * vec2(127.1, 311.7)) * 43758.5453) - 0.5) * (0.036 * uPaneShimmer);
-          N_g = normalize(N_g + vec3(paneJitter.x, paneJitter.y * 0.55, paneJitter.y));
-        }
+        vec3 N_f = normalize(vGlassNormW) * (gl_FrontFacing ? 1.0 : -1.0);
+        vec3 B_ref = abs(N_f.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+        vec3 T_f = normalize(cross(B_ref, N_f));
+        vec3 B_f = normalize(cross(N_f, T_f));
 
         vec3 V_g = normalize(vGlassToCam);
-        float ndotv = clamp(abs(dot(N_g, V_g)), 0.0, 1.0);
-        float fresnel = 0.10 + 0.90 * pow(1.0 - ndotv, 3.1);
+        float camDist = length(vGlassToCam);
+        float nearAa = clamp(camDist * 0.0022, 0.006, 0.055);
+        float detailFade = 1.0 - smoothstep(140.0, 360.0, camDist);
 
-        vec3 R_g = reflect(-V_g, N_g);
-        float upMask = smoothstep(-0.03, 0.03, R_g.y);
+        // Tangent-aligned per-pane reflection warp (subtle oil-canning of real glass panels)
+        vec3 N_pane = N_f;
+        if (uPaneShimmer > 0.01) {
+          vec2 pId = uMode < 0.5
+            ? floor(vGlassUv)
+            : floor(vec2((vGlassPosW.x + vGlassPosW.z) * 0.34, vGlassPosW.y * 0.28));
+          vec2 j = (fract(sin(pId * vec2(127.1, 311.7) + vTowerSeed * 17.3) * 43758.5453) - 0.5)
+                 * (0.044 * uPaneShimmer);
+          N_pane = normalize(N_f + T_f * j.x + B_f * (j.y * 0.62));
+        }
 
-        // Sky dome + soft cloud reflection above horizon
-        vec3 skyZenith = vec3(0.18, 0.48, 0.86);
-        vec3 skyHorizon = vec3(0.76, 0.89, 0.99);
-        float cloud = smoothstep(0.18, 0.86, sin(R_g.x * 4.5 + R_g.z * 3.2) * cos(R_g.z * 5.1 - R_g.x * 2.4) * 0.5 + 0.5);
-        vec3 upperRefl = mix(skyHorizon, skyZenith, pow(clamp(R_g.y, 0.0, 1.0), 0.52));
-        upperRefl = mix(upperRefl, vec3(0.96, 0.99, 1.0), cloud * 0.24 * (1.0 - clamp(R_g.y, 0.0, 1.0)));
+        float ndotv = clamp(abs(dot(N_pane, V_g)), 0.0, 1.0);
+        float fresnel = 0.09 + 0.91 * pow(max(1.0 - ndotv, 0.0001), 3.15);
 
-        // Grounded urban skyline reflection below horizon line
-        float cityGrid = step(0.64, fract(sin(dot(floor(R_g.xz * 18.0), vec2(12.9898, 78.233))) * 43758.5453));
-        vec3 lowerRefl = mix(vec3(0.06, 0.12, 0.20), vec3(0.17, 0.27, 0.38), smoothstep(-0.48, 0.0, R_g.y));
-        lowerRefl += vec3(0.55, 0.48, 0.32) * cityGrid * 0.16 * smoothstep(-0.45, -0.02, R_g.y);
+        vec3 R_g = reflect(-V_g, N_pane);
+        float upMask = smoothstep(-0.04, 0.04, R_g.y);
+
+        // Scene-matched reflections driven by fogColor (day / golden-hour sunset / night)
+        vec3 fogC = vec3(0.46, 0.62, 0.80);
+        #ifdef USE_FOG
+          fogC = fogColor;
+        #endif
+        float fogLum = dot(fogC, vec3(0.2126, 0.7152, 0.0722));
+        float warmth = clamp((fogC.r - fogC.b) * 2.4, 0.0, 1.0);
+        float nightFactor = 1.0 - smoothstep(0.06, 0.24, fogLum);
+
+        vec3 skyHorizDay = mix(fogC * 1.04, vec3(0.68, 0.82, 0.96), 0.16 * (1.0 - warmth));
+        vec3 skyHoriz = mix(skyHorizDay, fogC * 1.15 + vec3(0.05, 0.02, 0.0), warmth * 0.78);
+        vec3 skyZenith = mix(vec3(0.07, 0.20, 0.46), vec3(0.11, 0.11, 0.23), warmth)
+                       * clamp(fogLum * 2.1, 0.14, 1.15);
+
+        float cloud = smoothstep(0.22, 0.86, sin(R_g.x * 4.2 + R_g.z * 3.1) * cos(R_g.z * 4.9 - R_g.x * 2.3) * 0.5 + 0.5);
+        vec3 upperRefl = mix(skyHoriz, skyZenith, pow(max(R_g.y, 0.0001), 0.52));
+        vec3 cloudCol = mix(vec3(0.92, 0.95, 0.99) * clamp(fogLum * 1.6, 0.08, 1.0), fogC * 1.28, warmth * 0.68);
+        upperRefl = mix(upperRefl, cloudCol, cloud * 0.20 * (1.0 - clamp(R_g.y, 0.0, 1.0)));
+
+        // Grounded urban silhouette reflection below horizon
+        float cityGrid = step(0.66, fract(sin(dot(floor(R_g.xz * 16.0), vec2(12.9898, 78.233))) * 43758.5453));
+        vec3 lowerRefl = mix(vec3(0.022, 0.028, 0.044), fogC * 0.34, smoothstep(-0.38, 0.0, R_g.y));
+        vec3 windowBokeh = mix(vec3(0.65, 0.52, 0.30), vec3(0.42, 0.48, 0.56), 0.35);
+        lowerRefl += windowBokeh * cityGrid * (0.09 + 0.14 * nightFactor) * smoothstep(-0.42, -0.02, R_g.y);
 
         vec3 envRefl = mix(lowerRefl, upperRefl, upMask);
 
-        // Crisp solar specular highlight + atmospheric sun bloom
-        vec3 sunDir = normalize(vec3(0.44, 0.66, -0.61));
-        float sunAlign = max(dot(R_g, sunDir), 0.0);
-        float sunSpec = pow(sunAlign, 210.0) * 1.95 + pow(sunAlign, 20.0) * 0.26;
+        // Real-sun specular highlight evaluated in view space
+        vec3 R_v = normalize((viewMatrix * vec4(R_g, 0.0)).xyz);
+        vec3 sunCol = vec3(1.0, 0.90, 0.74);
+        vec3 sunDirV = normalize((viewMatrix * vec4(0.44, 0.66, -0.61, 0.0)).xyz);
+        #if NUM_DIR_LIGHTS > 0
+          sunDirV = normalize(directionalLights[0].direction);
+          sunCol = clamp(directionalLights[0].color, vec3(0.0), vec3(2.2));
+        #endif
+        float sunAlign = max(dot(R_v, sunDirV), 0.0);
+        float sunSpec = pow(max(sunAlign, 0.0001), 180.0) * 1.15 + pow(max(sunAlign, 0.0001), 22.0) * 0.16;
 
-        float sideScale = gl_FrontFacing ? 1.0 : 0.22;
-        float reflWeight = clamp(fresnel * uReflectStrength * sideScale, 0.05, 0.94);
+        if (uMode > 1.5 && uMode < 2.5) {
+          // Mode 2: See-through lobby glazing (transparent DoubleSide)
+          float sideScale = gl_FrontFacing ? 1.0 : 0.20;
+          float reflWeight = clamp(fresnel * uReflectStrength * sideScale, 0.04, 0.88);
+          vec3 glassBody = diffuseColor.rgb * (gl_FrontFacing ? 0.55 : 0.30);
+          vec3 finalLobby = mix(glassBody, envRefl, reflWeight) + sunCol * (sunSpec * 0.75 * sideScale);
+          float baseA = gl_FrontFacing ? uBaseAlpha : (uBaseAlpha * 0.52);
+          float finalAlpha = clamp(baseA + reflWeight * 0.58 + sunSpec * 0.42 * sideScale, 0.11, 0.90);
+          gl_FragColor = vec4(finalLobby, finalAlpha);
+        } else if (uMode >= 2.5) {
+          // Mode 3: Opaque reflective structural glass fin (no interior rooms)
+          float reflWeight = clamp(fresnel * 0.85 + 0.16, 0.18, 0.92);
+          vec3 finCol = mix(diffuseColor.rgb * 0.52, envRefl, reflWeight) + sunCol * (sunSpec * 0.90);
+          gl_FragColor = vec4(finCol, 1.0);
+        } else {
+          // Modes 0 (curtainWall) & 1 (pane): Opaque 3D parallax interior-mapped offices
+          bool isCurtain = uMode < 0.5;
+          float fuvX = isCurtain ? fract(vGlassUv.x) : clamp(vGlassUv.x, 0.0, 1.0);
+          float fuvY = isCurtain ? fract(vGlassUv.y) : clamp(vGlassUv.y, 0.0, 1.0);
 
-        vec3 glassBody = outgoingLight * (gl_FrontFacing ? 0.68 : 0.42);
-        vec3 finalGlass = mix(glassBody, envRefl, reflWeight) + vec3(1.0, 0.97, 0.90) * (sunSpec * sideScale);
+          vec2 roomCell = isCurtain
+            ? vec2(floor(vGlassUv.x * 0.5), floor(vGlassUv.y))
+            : floor(vec2((vGlassPosW.x + vGlassPosW.z) * 0.34, vGlassPosW.y * 0.28));
 
-        float baseA = gl_FrontFacing ? uBaseAlpha : (uBaseAlpha * 0.60);
-        float finalAlpha = clamp(baseA + reflWeight * 0.68 + sunSpec * 0.55 * sideScale, 0.13, 0.94);
-        gl_FragColor = vec4(finalGlass, finalAlpha);`);
+          float p_x = isCurtain ? fract(vGlassUv.x * 0.5) : fuvX;
+          float p_y = isCurtain ? clamp((fuvY - 0.24) / 0.67, 0.0, 1.0) : fuvY;
+          float roomDepth = isCurtain ? 1.05 : 0.85;
+
+          vec3 rayIn = vec3(dot(-V_g, T_f), dot(-V_g, B_f), dot(-V_g, N_f));
+          float rz = max(-rayIn.z, 0.001);
+          float tx = rayIn.x > 0.0005 ? (1.0 - p_x) / rayIn.x : (rayIn.x < -0.0005 ? -p_x / rayIn.x : 1e5);
+          float ty = rayIn.y > 0.0005 ? (1.0 - p_y) / rayIn.y : (rayIn.y < -0.0005 ? -p_y / rayIn.y : 1e5);
+          float tz = roomDepth / rz;
+          float tMin = min(tz, min(tx, ty));
+          vec2 hitXY = vec2(p_x, p_y) + rayIn.xy * tMin;
+          float hitZ = clamp((rz * tMin) / roomDepth, 0.0, 1.0);
+
+          // Per-room + per-floor occupancy & lighting palette
+          float r1 = fract(sin(dot(roomCell + vTowerSeed * 19.3, vec2(127.1, 311.7))) * 43758.5453);
+          float r2 = fract(sin(dot(roomCell + vTowerSeed * 7.7 + 4.2, vec2(269.5, 183.3))) * 43758.5453);
+          float rFloor = fract(sin(dot(vec2(roomCell.y, vTowerSeed * 13.1), vec2(41.7, 93.1))) * 43758.5453);
+
+          float litProb = mix(0.28, 0.56, max(nightFactor, warmth * 0.55));
+          float floorBias = rFloor > 0.62 ? 0.24 : (rFloor < 0.22 ? -0.18 : 0.0);
+          float thr = clamp(1.0 - (litProb + floorBias), 0.08, 0.92);
+          float isLit = smoothstep(thr - 0.05, thr + 0.05, r1);
+          float lightLevel = mix(0.06, mix(0.45, 1.0, r2), isLit);
+
+          vec3 warmLight = vec3(1.00, 0.72, 0.38);
+          vec3 coolLight = vec3(0.76, 0.88, 1.00);
+          vec3 lightColor = mix(warmLight, coolLight, smoothstep(0.35, 0.78, fract(r2 * 3.7)));
+
+          vec3 roomCol = vec3(0.025, 0.032, 0.044);
+          if (ty <= tz && ty <= tx) {
+            if (rayIn.y > 0.0) {
+              float fixture = (1.0 - smoothstep(0.20, 0.24, abs(hitXY.x - 0.5)))
+                            * (1.0 - smoothstep(0.14, 0.19, abs(hitZ - 0.48)));
+              roomCol = vec3(0.11, 0.12, 0.14) * lightLevel + lightColor * fixture * isLit * 0.92;
+            } else {
+              vec3 floorBase = mix(vec3(0.04, 0.035, 0.032), vec3(0.03, 0.04, 0.055), step(0.5, r2));
+              roomCol = floorBase * mix(0.95, 0.45, hitZ) * (0.40 + lightLevel * 1.10);
+            }
+          } else if (tx <= tz) {
+            roomCol = vec3(0.10, 0.098, 0.095) * mix(0.85, 0.42, hitZ) * (0.32 + lightLevel * 0.85);
+          } else {
+            float furniture = step(hitXY.y, 0.26 + 0.10 * fract(r1 * 5.3))
+                            * step(0.12, hitXY.x) * step(hitXY.x, 0.88);
+            vec3 wallBase = mix(vec3(0.09, 0.095, 0.105), vec3(0.11, 0.10, 0.088), fract(r2 * 2.3));
+            roomCol = mix(wallBase, wallBase * 0.36, furniture * 0.72);
+            float wash = 0.55 + 0.45 * smoothstep(0.15, 0.95, hitXY.y);
+            roomCol *= wash * (0.28 + lightLevel * 1.05);
+          }
+
+          roomCol *= mix(vec3(0.76, 0.83, 0.92), lightColor, 0.65 * isLit);
+          float intVis = mix(0.56, 1.24, max(nightFactor, warmth * 0.68));
+          roomCol *= intVis;
+
+          // Randomized interior roller shades / Venetian blinds
+          float blindDrop = r2 > 0.32 ? mix(0.16, 0.74, fract(r1 * 7.13)) : 0.0;
+          float inBlind = smoothstep(1.0 - blindDrop - 0.015, 1.0 - blindDrop + 0.015, p_y);
+          float slats = 0.84 + 0.16 * sin(p_y * 120.0) * detailFade;
+          vec3 blindCol = mix(vec3(0.09, 0.10, 0.12), vec3(0.30, 0.26, 0.22) * (0.35 + lightLevel * 0.75), isLit * 0.65 + 0.22);
+          roomCol = mix(roomCol, blindCol * slats, inBlind * 0.80);
+
+          // Architectural glass tint filter over interior room
+          vec3 tintFilter = clamp(diffuseColor.rgb * 1.95 + vec3(0.24), vec3(0.32), vec3(1.0));
+          roomCol *= tintFilter;
+
+          float reflWeight = clamp(fresnel * uReflectStrength, 0.12, 0.88);
+          reflWeight *= mix(1.0, 0.54, isLit * max(nightFactor, warmth * 0.45));
+          vec3 finalGlass = mix(roomCol, envRefl, reflWeight) + sunCol * (sunSpec * 0.82);
+
+          if (isCurtain) {
+            // Solid dark shadow-box spandrel glass hiding slab edges
+            float loSp = 1.0 - smoothstep(0.22 - nearAa * 0.5, 0.24 + nearAa * 0.5, fuvY);
+            float hiSp = smoothstep(0.90 - nearAa * 0.5, 0.92 + nearAa * 0.5, fuvY);
+            float spandrelMask = clamp(loSp + hiSp, 0.0, 1.0);
+            vec3 spandrelCol = diffuseColor.rgb * 0.22 + vec3(0.014, 0.018, 0.028);
+            float spRefl = clamp(fresnel * 0.92 + 0.18, 0.20, 0.90);
+            vec3 spandrelFinal = mix(spandrelCol, envRefl * 0.78, spRefl * 0.72) + sunCol * (sunSpec * 0.62);
+            finalGlass = mix(finalGlass, spandrelFinal, spandrelMask);
+
+            // Distance-smoothed vertical mullions & horizontal transom bars
+            float mW = max(0.030, nearAa * 0.65);
+            float vertMul = 1.0 - smoothstep(mW * 0.7, mW * 1.3, min(fuvX, 1.0 - fuvX));
+            float hTrans = 1.0 - smoothstep(mW * 0.45, mW * 1.05, min(abs(fuvY - 0.235), abs(fuvY - 0.91)));
+            float mulMask = clamp(max(vertMul, hTrans), 0.0, 1.0) * (1.0 - smoothstep(220.0, 480.0, camDist) * 0.5);
+            vec3 mulCol = mix(vec3(0.06, 0.075, 0.095), envRefl * 0.48, 0.35);
+            finalGlass = mix(finalGlass, mulCol, mulMask);
+          } else {
+            // Subtle recessed reveal shadow around individual slab/brutalist window panes
+            float frameDist = min(min(p_x, 1.0 - p_x), min(p_y, 1.0 - p_y));
+            float edgeAO = mix(0.56, 1.0, smoothstep(0.0, 0.09, frameDist));
+            finalGlass *= edgeAO;
+          }
+          gl_FragColor = vec4(finalGlass, 1.0);
+        }`);
   };
 
   matCache.set(cacheKey, tMat(mat));
   return mat;
 }
 
-const upperGlassMat = (hex) => createArchitecturalGlassMat('ug_' + hex, {
-  tintHex: hex || 0x0ea5e9,
-  baseAlpha: 0.22,
-  reflectStrength: 0.95,
-  paneShimmer: 1.0
+const upperGlassMat = (hex, variant = 'curtain') => createArchitecturalGlassMat(
+  'ug2_' + variant + '_' + hex,
+  {
+    tintHex: hex || 0x0ea5e9,
+    baseAlpha: 1.0,
+    reflectStrength: variant === 'curtain' ? 0.90 : 0.84,
+    paneShimmer: variant === 'curtain' ? 1.0 : 0.75,
+    mode: variant === 'curtain' ? 0 : 1,
+    transparent: false
+  }
+);
+
+const finGlassMat = (hex) => createArchitecturalGlassMat('fg2_' + hex, {
+  tintHex: hex || 0x38bdf8,
+  baseAlpha: 1.0,
+  reflectStrength: 0.92,
+  paneShimmer: 0.35,
+  mode: 3,
+  transparent: false
 });
 
-const lobbyGlassMat = (hex) => createArchitecturalGlassMat('lg_' + hex, {
+const lobbyGlassMat = (hex) => createArchitecturalGlassMat('lg2_' + hex, {
   tintHex: hex || 0x38bdf8,
   baseAlpha: 0.18,
-  reflectStrength: 0.88,
-  paneShimmer: 0.45
+  reflectStrength: 0.86,
+  paneShimmer: 0.40,
+  mode: 2,
+  transparent: true
 });
 
-const interiorGlassMat = () => createArchitecturalGlassMat('ig_clear', {
+const interiorGlassMat = () => createArchitecturalGlassMat('ig2_clear', {
   tintHex: 0xbae6fd,
   baseAlpha: 0.18,
   reflectStrength: 0.45,
-  paneShimmer: 0.0
+  paneShimmer: 0.0,
+  mode: 2,
+  transparent: true
 });
 
+// [PATCHED: tower-walldetail-v1-plain]
 function plainMat(hex, opts) {
   let k = 'p' + hex;
   if (opts) {
@@ -226,13 +502,21 @@ function plainMat(hex, opts) {
     if (opts.emissiveIntensity !== undefined) k += '|ei:' + opts.emissiveIntensity;
     if (opts.clearcoat !== undefined) k += '|cc:' + opts.clearcoat;
     if (opts.flatShading !== undefined) k += '|fs:' + opts.flatShading;
+    if (opts.wd) k += '|wd:' + JSON.stringify(opts.wd);
   }
-  if (!matCache.has(k)) matCache.set(k, tMat(makeMat(hex, opts || {})));
+  if (!matCache.has(k)) {
+    const cleanOpts = opts && opts.wd ? { ...opts } : (opts || {});
+    if (cleanOpts.wd) delete cleanOpts.wd;
+    const mat = makeMat(hex, cleanOpts);
+    if (opts && opts.wd) applyWallDetail(mat, opts.wd);
+    matCache.set(k, tMat(mat));
+  }
   return matCache.get(k);
 }
 
 const marbleMat = () => plainMat(0xf8fafc, {
-  texType: 'marble', repeatX: 6, repeatY: 6, roughness: 0.18, clearcoat: 0.85, flatShading: false
+  texType: 'marble', repeatX: 6, repeatY: 6, roughness: 0.18, clearcoat: 0.85, flatShading: false,
+  wd: { kind: 'marble', grime: 0.04, horizVar: 0.36, pattern: 1, panelX: 1.8, panelY: 1.8, panelStrength: 0.22 }
 });
 
 /** Resolves leaf material / leaf texture from worldObjects/foliage.js. */
@@ -341,6 +625,142 @@ function decoTierScaleAtY(offsetY, lobbyH, h, floorH) {
 // to `g` (permanent) so they NEVER disappear when `lod` unloads at distance.
 // Only fine mullions and thin surface trims go into `lod`.
 // -----------------------------------------------------------------------------
+// [PATCHED: tower-realism-v2-arch]
+// [PATCHED: tower-walldetail-v1-ext]
+const darkTrimMat = () => plainMat(0x1f2937, {
+  texType: 'brushedsteel', repeatX: 3, repeatY: 6, metalness: 0.58, roughness: 0.44, flatShading: false,
+  wd: { kind: 'metal', grime: 0.22, bump: 0.32 }
+});
+const roofDeckMat = () => plainMat(0x475569, {
+  texType: 'concrete', repeatX: 8, repeatY: 8, roughness: 0.92, metalness: 0.05,
+  wd: { kind: 'concrete', grime: 0.34, horizVar: 0.52, pattern: 2, panelX: 3.0, panelY: 3.0, panelStrength: 0.42 }
+});
+const louverMat = () => plainMat(0x283241, {
+  texType: 'siding', repeatX: 8, repeatY: 3, metalness: 0.54, roughness: 0.50,
+  wd: { kind: 'louver', grime: 0.30, pattern: 3, panelX: 2.2, panelY: 1.0, panelStrength: 0.72, bump: 0.30 }
+});
+const warmLightStripMat = () => plainMat(0xfef3c7, {
+  emissive: 0xfbbf24, emissiveIntensity: 0.72
+});
+
+function mutedAccentMat(hex) {
+  const c = new THREE.Color(hex || 0x38bdf8).lerp(new THREE.Color(0xbae6fd), 0.30);
+  return plainMat(c.getHex(), {
+    emissive: c.getHex(), emissiveIntensity: 0.55, roughness: 0.35
+  });
+}
+
+/** Ground-level cantilevered entrance canopy + base podium cornice. */
+function addGroundPodium(g, lod, p, w, d, lobbyH, headH, fm) {
+  const dark = darkTrimMat();
+  const steel = plainMat(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.78, roughness: 0.28, flatShading: false });
+  const canopyW = Math.min(w - 2.4, TOWER_DOOR_W + 3.2);
+  const canopyD = 2.5;
+  const canopyY = lobbyH - headH - 0.14;
+  const canopyZ = d / 2 + canopyD * 0.5;
+
+  // Heavy podium cornice collar separating lobby base from upper tower shaft
+  tbx(g, fm, 0, lobbyH + 0.06, 0, w + 0.44, 0.44, d + 0.44, false);
+  tbx(g, dark, 0, lobbyH - 0.18, 0, w + 0.24, 0.10, d + 0.24, false);
+
+  // Cantilevered steel entrance canopy + recessed warm under-glow
+  tbx(g, dark, 0, canopyY, canopyZ, canopyW, 0.22, canopyD, true);
+  tbx(lod, steel, 0, canopyY + 0.12, canopyZ, canopyW + 0.10, 0.05, canopyD + 0.08, false);
+  tbx(lod, warmLightStripMat(), 0, canopyY - 0.12, canopyZ - 0.15, canopyW - 0.8, 0.04, canopyD * 0.55, false);
+
+  // Slender steel canopy tie-rods anchoring back into the facade lintel
+  const rodGeo = tGeo(new THREE.CylinderGeometry(0.035, 0.035, 2.55, 6));
+  for (const sx of [-1, 1]) {
+    const rod = new THREE.Mesh(rodGeo, steel);
+    rod.position.set(sx * (canopyW * 0.42), canopyY + 0.46, d / 2 + canopyD * 0.44);
+    rod.rotation.x = 1.18;
+    lod.add(rod);
+  }
+}
+
+/** Tapered communication mast with cross-arm collars and blinking beacon. */
+function addMastAssembly(parent, lod, xPos, yBase, zPos, height, steel) {
+  const mast = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(0.06, 0.18, height, 8)), steel);
+  mast.position.set(xPos, yBase + height * 0.5, zPos);
+  parent.add(mast);
+
+  const armT = [];
+  for (const frac of [0.42, 0.72]) {
+    const ay = yBase + height * frac;
+    const armLen = 1.6 - frac * 0.7;
+    xform(armT, xPos, ay, zPos, armLen, 0.08, 0.08);
+    xform(armT, xPos, ay, zPos, 0.08, 0.08, armLen);
+  }
+  flushInstances(lod, UNIT_BOX, steel, armT, { cast: false });
+
+  const beacon = new THREE.Mesh(tGeo(new THREE.SphereGeometry(0.28, 8, 8)),
+    tMat(new THREE.MeshBasicMaterial({ color: 0xef4444 })));
+  beacon.position.set(xPos, yBase + height + 0.22, zPos);
+  aviationBeacons.push(beacon);
+  lod.add(beacon);
+}
+
+/** Rooftop membrane, metal parapet coping, stairwell bulkhead, and instanced HVAC units. */
+function addRooftopEquipment(g, lod, topW, topD, h, fm, avoidCenterRad = 0) {
+  const dark = darkTrimMat();
+  const deck = roofDeckMat();
+  const hvacMat = plainMat(0x94a3b8, {
+    texType: 'brushedsteel', repeatX: 2, repeatY: 2, metalness: 0.48, roughness: 0.52,
+    wd: { kind: 'metal', grime: 0.26, pattern: 2, panelX: 1.2, panelY: 1.0, panelStrength: 0.30 }
+  });
+  const ventMat = plainMat(0x334155, {
+    metalness: 0.65, roughness: 0.42,
+    wd: { kind: 'louver', grime: 0.20, pattern: 3, panelX: 1.0, panelY: 1.0, panelStrength: 0.55 }
+  });
+
+  // Gravel/membrane roof surface slightly proud of roof slab to avoid z-fighting
+  tbx(g, deck, 0, h + 0.565, 0, Math.max(1.0, topW - 0.65), 0.03, Math.max(1.0, topD - 0.65), false);
+
+  // Parapet walls + brushed metal coping cap (permanent on g for skyline silhouettes)
+  const parapetT = [];
+  const copingT = [];
+  xform(parapetT, 0, h + 0.54,  topD / 2 - 0.16, topW, 1.08, 0.32);
+  xform(parapetT, 0, h + 0.54, -topD / 2 + 0.16, topW, 1.08, 0.32);
+  xform(parapetT,  topW / 2 - 0.16, h + 0.54, 0, 0.32, 1.08, topD);
+  xform(parapetT, -topW / 2 + 0.16, h + 0.54, 0, 0.32, 1.08, topD);
+
+  xform(copingT, 0, h + 1.12,  topD / 2 - 0.16, topW + 0.16, 0.12, 0.46);
+  xform(copingT, 0, h + 1.12, -topD / 2 + 0.16, topW + 0.16, 0.12, 0.46);
+  xform(copingT,  topW / 2 - 0.16, h + 1.12, 0, 0.46, 0.12, topD + 0.16);
+  xform(copingT, -topW / 2 + 0.16, h + 1.12, 0, 0.46, 0.12, topD + 0.16);
+
+  flushInstances(g, UNIT_BOX, dark, parapetT, { cast: false });
+  flushInstances(g, UNIT_BOX, fm, copingT, { cast: false });
+
+  // Stairwell bulkhead + roof access door (tucked in back-left corner)
+  const bhX = -topW / 2 + 2.5;
+  const bhZ = -topD / 2 + 2.3;
+  if (Math.hypot(bhX, bhZ) > avoidCenterRad + 1.6 && topW > 10 && topD > 10) {
+    tbx(g, deck, bhX, h + 1.75, bhZ, 2.8, 2.4, 2.6, false);
+    tbx(lod, dark, bhX, h + 2.98, bhZ, 3.0, 0.14, 2.8, false);
+    tbx(lod, ventMat, bhX + 1.42, h + 1.55, bhZ, 0.08, 2.0, 0.95, false);
+  }
+
+  // Instanced HVAC chiller units along rear/side perimeter clear of center crown & lift pad
+  const hvacT = [];
+  const capT = [];
+  const slots = [
+    [ topW / 2 - 2.6, -topD / 2 + 2.4, 2.6, 1.25, 1.8],
+    [ topW / 2 - 5.9, -topD / 2 + 2.4, 2.2, 1.05, 1.6],
+    [-topW / 2 + 2.4,  topD / 2 - 3.6, 2.0, 1.10, 2.4],
+    [ topW / 2 - 2.4,  topD / 2 - 4.0, 1.9, 1.05, 2.2]
+  ];
+  for (const [sx, sz, bw, bh, bd] of slots) {
+    if (Math.hypot(sx, sz) > avoidCenterRad + Math.max(bw, bd) * 0.65 && topW > 11 && topD > 11) {
+      xform(hvacT, sx, h + 0.58 + bh * 0.5, sz, bw, bh, bd);
+      xform(capT, sx - bw * 0.22, h + 0.58 + bh + 0.06, sz, bw * 0.36, 0.10, bd * 0.72);
+      xform(capT, sx + bw * 0.22, h + 0.58 + bh + 0.06, sz, bw * 0.36, 0.10, bd * 0.72);
+    }
+  }
+  flushInstances(lod, UNIT_BOX, hvacMat, hvacT, { cast: false });
+  flushInstances(lod, UNIT_BOX, ventMat, capT, { cast: false });
+}
+
 const ARCHETYPES = {
   glass: {
     lobby: 'corporate',
@@ -348,38 +768,51 @@ const ARCHETYPES = {
       const upper = p.h - p.lobbyH;
       const midY = p.lobbyH + upper / 2;
       const floorH = p.floorH || TOWER_DEFAULT_FLOOR_H;
-      const ugm = upperGlassMat(p.glassHex);
+      const ugm = upperGlassMat(p.glassHex, 'curtain');
+      const colsX = Math.max(2, Math.round(p.w / 2.2));
+      const colsZ = Math.max(2, Math.round(p.d / 2.2));
+      const stepX = p.w / colsX;
+      const stepZ = p.d / colsZ;
 
-      // Reflective + see-through curtain-wall glazing across all upper storeys
-      const glassMesh = tbx(g, ugm, 0, midY, 0, p.w - 0.04, upper, p.d - 0.04, false);
-      glassMesh.renderOrder = 2;
+      // Opaque FrontSide interior-mapped curtain wall (zero hollow see-through, fast early-Z)
+      const cwGeo = createCurtainWallTubeGeo(p.w - 0.04, upper, p.d - 0.04, floorH, colsX, colsZ);
+      const glassMesh = new THREE.Mesh(cwGeo, ugm);
+      glassMesh.position.set(0, midY, 0);
+      glassMesh.castShadow = false;
+      glassMesh.receiveShadow = false;
+      g.add(glassMesh);
 
-      // Solid opaque floor-line spandrel bands & corner pilasters (permanent on `g`)
-      tbx(g, fm, 0, p.lobbyH, 0, p.w + 0.18, 0.36, p.d + 0.18, false);
-      towerBands(g, fm, p.w, p.d, p.lobbyH + floorH, p.h - 0.15, floorH, 0.34, 0.14);
+      // Subtle permanent floor-line ledges + recessed mid-tower mechanical louver band
+      towerBands(g, fm, p.w, p.d, p.lobbyH + floorH, p.h - 0.15, floorH, 0.22, 0.18);
 
+      const floorCount = Math.round(upper / floorH);
+      if (floorCount >= 10) {
+        const mechIdx = Math.floor(floorCount * 0.5);
+        const mechY = p.lobbyH + mechIdx * floorH + floorH * 0.5;
+        tbx(g, louverMat(), 0, mechY, 0, p.w + 0.08, floorH - 0.18, p.d + 0.08, false);
+        tbx(g, fm, 0, mechY - floorH * 0.48, 0, p.w + 0.26, 0.22, p.d + 0.26, false);
+        tbx(g, fm, 0, mechY + floorH * 0.48, 0, p.w + 0.26, 0.22, p.d + 0.26, false);
+      }
+
+      // Corner structural pilasters (permanent) + chamfered edge reveal ribs (LOD)
       const corners = [];
       for (const cx of [-p.w / 2, p.w / 2]) for (const cz of [-p.d / 2, p.d / 2]) {
-        xform(corners, cx, midY, cz, 0.36, upper, 0.36);
+        xform(corners, cx, midY, cz, 0.54, upper, 0.54);
       }
       flushInstances(g, UNIT_BOX, fm, corners, { cast: false });
 
-      // Fine intermediate vertical aluminum mullions (distance-culled in `lod`)
+      // Proud vertical aluminum curtain-wall mullions catching sunset/sky rim light (LOD)
       const mullions = [];
-      const colsX = Math.max(2, Math.round(p.w / 2.2));
-      const stepX = p.w / colsX;
       for (let i = 1; i < colsX; i++) {
         const mx = -p.w / 2 + i * stepX;
         for (const s of [-1, 1]) {
-          xform(mullions, mx, midY, s * (p.d / 2 + 0.01), 0.08, upper, 0.10);
+          xform(mullions, mx, midY, s * (p.d / 2 + 0.02), 0.10, upper, 0.12);
         }
       }
-      const colsZ = Math.max(2, Math.round(p.d / 2.2));
-      const stepZ = p.d / colsZ;
       for (let i = 1; i < colsZ; i++) {
         const mz = -p.d / 2 + i * stepZ;
         for (const s of [-1, 1]) {
-          xform(mullions, s * (p.w / 2 + 0.01), midY, mz, 0.10, upper, 0.08);
+          xform(mullions, s * (p.w / 2 + 0.02), midY, mz, 0.12, upper, 0.10);
         }
       }
       flushInstances(lod, UNIT_BOX, fm, mullions, { cast: false });
@@ -389,82 +822,106 @@ const ARCHETYPES = {
     lobby: 'finance',
     shaft(g, p, fm, gm, lod) {
       const floorH = p.floorH || TOWER_DEFAULT_FLOOR_H;
-      const ugm = upperGlassMat(p.glassHex);
-      const bronzeMat = plainMat(0x27272a, {
-        texType: 'brushedsteel', metalness: 0.88, roughness: 0.26, flatShading: false
+      const ugm = upperGlassMat(p.glassHex, 'curtain');
+      const bronzeMat = plainMat(0x2c2723, {
+        texType: 'brushedsteel', metalness: 0.78, roughness: 0.32, flatShading: false,
+        wd: { kind: 'metal', grime: 0.16, bump: 0.32 }
+      });
+      const goldTrim = plainMat(0xd4a24c, {
+        texType: 'brushedsteel', metalness: 0.85, roughness: 0.24, emissive: 0x784c12, emissiveIntensity: 0.18, flatShading: false,
+        wd: { kind: 'metal', grime: 0.10, bump: 0.24 }
       });
       const frameT = [];
       const mullionT = [];
+      const finTipT = [];
 
       const tiers = getDecoTiers(p);
-      for (const tier of tiers) {
+      for (const [ti, tier] of tiers.entries()) {
         const { y0: y, th, scale } = tier;
         const tw = p.w * scale;
         const td = p.d * scale;
         const tierMidY = y + th / 2;
+        const baysX = Math.max(2, Math.round(tw / 3.4));
+        const baysZ = Math.max(2, Math.round(td / 3.4));
+        const bayStepX = tw / baysX;
+        const bayStepZ = td / baysZ;
 
-        // Reflective + see-through recessed glass core
-        const tierGlass = tbx(g, ugm, 0, tierMidY, 0, Math.max(1.0, tw - 0.20), th, Math.max(1.0, td - 0.20), false);
-        tierGlass.renderOrder = 2;
+        // Tier-matched curtain wall tube with aligned sub-bay mullions
+        const cwGeo = createCurtainWallTubeGeo(
+          Math.max(1.0, tw - 0.24), th, Math.max(1.0, td - 0.24), floorH, baysX * 3, baysZ * 3
+        );
+        const tierGlass = new THREE.Mesh(cwGeo, ugm);
+        tierGlass.position.set(0, tierMidY, 0);
+        tierGlass.castShadow = false;
+        tierGlass.receiveShadow = false;
+        g.add(tierGlass);
 
-        // Tier setback cornice cap
-        xform(frameT, 0, y + th, 0, tw + 0.65, 0.38, td + 0.65);
+        // Stepped Art Deco cornice ledge + thinner shadow reveal underneath
+        xform(frameT, 0, y + th, 0, tw + 0.72, 0.36, td + 0.72);
+        xform(frameT, 0, y + th - 0.28, 0, tw + 0.42, 0.22, td + 0.42);
 
         // Floor-line stone/metal spandrels proud of recessed glass
         const bandCount = Math.max(1, Math.round(th / floorH));
         for (let b = 0; b < bandCount; b++) {
-          xform(frameT, 0, y + b * floorH, 0, tw + 0.04, 0.34, td + 0.04);
+          xform(frameT, 0, y + b * floorH, 0, tw + 0.08, 0.28, td + 0.08);
         }
 
-        // Corner pilasters on all 4 corners of each setback tier
+        // Corner pilasters + raised Art Deco parapet fin crenellations
         for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-          xform(frameT, sx * (tw / 2 - 0.16), tierMidY, sz * (td / 2 - 0.16), 0.38, th, 0.38);
+          xform(frameT, sx * (tw / 2 - 0.16), tierMidY + 0.30, sz * (td / 2 - 0.16), 0.46, th + 0.60, 0.46);
+          xform(finTipT, sx * (tw / 2 - 0.16), y + th + 0.68, sz * (td / 2 - 0.16), 0.34, 0.24, 0.34);
         }
 
-        // Intermediate vertical pilasters + dark bronze/steel bay mullions on all 4 sides
-        const baysX = Math.max(2, Math.round(tw / 3.4));
-        const bayStepX = tw / baysX;
+        // Intermediate vertical limestone/bronze pilasters rising above each setback cornice
         for (let i = 1; i < baysX; i++) {
           const px = -tw / 2 + i * bayStepX;
           for (const s of [-1, 1]) {
-            xform(frameT, px, tierMidY, s * (td / 2 - 0.02), 0.30, th, 0.24);
+            xform(frameT, px, tierMidY + 0.28, s * (td / 2 - 0.02), 0.34, th + 0.56, 0.28);
+            if (ti > 0) xform(finTipT, px, y + th + 0.62, s * (td / 2 - 0.02), 0.22, 0.18, 0.18);
           }
         }
         for (let i = 0; i < baysX; i++) {
           const bayStartX = -tw / 2 + i * bayStepX;
-          for (const sub of [0.34, 0.66]) {
+          for (const sub of [1 / 3, 2 / 3]) {
             const mx = bayStartX + sub * bayStepX;
             for (const s of [-1, 1]) {
-              xform(mullionT, mx, tierMidY, s * (td / 2 - 0.08), 0.06, th, 0.08);
+              xform(mullionT, mx, tierMidY, s * (td / 2 - 0.08), 0.07, th, 0.10);
             }
           }
         }
 
-        const baysZ = Math.max(2, Math.round(td / 3.4));
-        const bayStepZ = td / baysZ;
         for (let i = 1; i < baysZ; i++) {
           const pz = -td / 2 + i * bayStepZ;
           for (const s of [-1, 1]) {
-            xform(frameT, s * (tw / 2 - 0.02), tierMidY, pz, 0.24, th, 0.30);
+            xform(frameT, s * (tw / 2 - 0.02), tierMidY + 0.28, pz, 0.28, th + 0.56, 0.34);
+            if (ti > 0) xform(finTipT, s * (tw / 2 - 0.02), y + th + 0.62, pz, 0.18, 0.18, 0.22);
           }
         }
         for (let i = 0; i < baysZ; i++) {
           const bayStartZ = -td / 2 + i * bayStepZ;
-          for (const sub of [0.34, 0.66]) {
+          for (const sub of [1 / 3, 2 / 3]) {
             const mz = bayStartZ + sub * bayStepZ;
             for (const s of [-1, 1]) {
-              xform(mullionT, s * (tw / 2 - 0.08), tierMidY, mz, 0.08, th, 0.06);
+              xform(mullionT, s * (tw / 2 - 0.08), tierMidY, mz, 0.10, th, 0.07);
             }
           }
         }
       }
 
-      // Structural frame walls stay permanent on `g`; fine mullions unload in `lod`
       flushInstances(g, UNIT_BOX, fm, frameT, { cast: false });
+      flushInstances(g, UNIT_BOX, goldTrim, finTipT, { cast: false });
       flushInstances(lod, UNIT_BOX, bronzeMat, mullionT, { cast: false });
 
-      tbx(g, plainMat(0xfacc15, { emissive: 0xca8a04, emissiveIntensity: 0.5 }),
-        0, p.h + 1.6, 0, 0.5, 3.2, 0.5, false);
+      // Art Deco stepped lantern cap + tapered finial needle (replaces plain yellow block)
+      const topTier = tiers[tiers.length - 1];
+      const topW = p.w * (topTier ? topTier.scale : 0.68);
+      const topD = p.d * (topTier ? topTier.scale : 0.68);
+      const steel = plainMat(0xdbeafe, { texType: 'brushedsteel', metalness: 0.85, roughness: 0.22, flatShading: false });
+      tbx(g, fm, 0, p.h + 1.0, 0, topW * 0.42, 1.4, topD * 0.42, false);
+      tbx(g, goldTrim, 0, p.h + 1.85, 0, topW * 0.30, 0.38, topD * 0.30, false);
+      const finial = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(0.06, 0.34, 9.5, 8)), steel);
+      finial.position.y = p.h + 6.7;
+      g.add(finial);
     }
   },
   slab: {
@@ -472,13 +929,15 @@ const ARCHETYPES = {
     shaft(g, p, fm, gm, lod) {
       const upper = p.h - p.lobbyH;
       const floorH = p.floorH || TOWER_DEFAULT_FLOOR_H;
-      const wallMat = plainMat(p.frameHex, {
-        texType: 'siding', repeatX: 4, repeatY: 12, roughness: 0.55, metalness: 0.15
-      });
-      const ugm = upperGlassMat(p.glassHex);
-
       const rows = Math.max(2, Math.round(upper / floorH));
       const rowPitch = upper / rows;
+      const bY = Math.round((Number.isFinite(p.baseY) ? p.baseY : 0.18) * 10) / 10;
+      const pitchR = Math.round(rowPitch * 100) / 100;
+      const wallMat = plainMat(p.frameHex, {
+        texType: 'siding', repeatX: 4, repeatY: 12, roughness: 0.62, metalness: 0.10,
+        wd: { kind: 'siding', grime: 0.50, floorH: pitchR, baseY: Math.round((bY + p.lobbyH) * 10) / 10, pattern: 2, panelX: 2.4, panelY: pitchR, panelStrength: 0.46 }
+      });
+      const ugm = upperGlassMat(p.glassHex, 'pane');
       const sillH = Math.min(0.82, rowPitch * 0.24);
       const headH = Math.min(0.55, rowPitch * 0.16);
       const winH = Math.max(1.0, rowPitch - sillH - headH);
@@ -486,7 +945,7 @@ const ARCHETYPES = {
       const pierW = 0.72;
 
       const wallT = [];
-      const glassT = [];
+      const glassPlanes = [];
       const ribT = [];
       const trimT = [];
 
@@ -498,6 +957,7 @@ const ARCHETYPES = {
       const bayPitchZ = p.d / baysZ;
       const winW_Z = Math.max(0.6, bayPitchZ - pierW);
 
+      const recess = wallThick * 0.42;
       for (let r = 0; r < rows; r++) {
         const y0 = p.lobbyH + r * rowPitch;
         const winY = y0 + sillH + winH * 0.5;
@@ -506,7 +966,7 @@ const ARCHETYPES = {
           const zFace = s * (p.d / 2 - wallThick / 2);
           xform(wallT, 0, y0 + sillH * 0.5, zFace, p.w, sillH, wallThick);
           xform(wallT, 0, y0 + sillH + winH + headH * 0.5, zFace, p.w, headH, wallThick);
-          xform(trimT, 0, y0 + sillH + 0.04, s * (p.d / 2 + 0.03), p.w + 0.12, 0.08, 0.12);
+          xform(trimT, 0, y0 + sillH + 0.04, s * (p.d / 2 + 0.04), p.w + 0.14, 0.09, 0.14);
 
           for (let b = 0; b <= baysX; b++) {
             const px = -p.w / 2 + b * bayPitchX;
@@ -516,13 +976,16 @@ const ARCHETYPES = {
           }
           for (let b = 0; b < baysX; b++) {
             const wx = -p.w / 2 + (b + 0.5) * bayPitchX;
-            xform(glassT, wx, winY, zFace, winW_X, winH, 0.05);
+            glassPlanes.push({
+              x: wx, y: winY, z: s * (p.d / 2 - recess),
+              w: winW_X, h: winH, rotY: s > 0 ? 0 : Math.PI
+            });
           }
 
           const xFace = s * (p.w / 2 - wallThick / 2);
           xform(wallT, xFace, y0 + sillH * 0.5, 0, wallThick, sillH, p.d - wallThick * 2);
           xform(wallT, xFace, y0 + sillH + winH + headH * 0.5, 0, wallThick, headH, p.d - wallThick * 2);
-          xform(trimT, s * (p.w / 2 + 0.03), y0 + sillH + 0.04, 0, 0.12, 0.08, p.d + 0.12);
+          xform(trimT, s * (p.w / 2 + 0.04), y0 + sillH + 0.04, 0, 0.14, 0.09, p.d + 0.14);
 
           for (let b = 0; b <= baysZ; b++) {
             const pz = -p.d / 2 + b * bayPitchZ;
@@ -532,19 +995,23 @@ const ARCHETYPES = {
           }
           for (let b = 0; b < baysZ; b++) {
             const wz = -p.d / 2 + (b + 0.5) * bayPitchZ;
-            xform(glassT, xFace, winY, wz, 0.05, winH, winW_Z);
+            glassPlanes.push({
+              x: s * (p.w / 2 - recess), y: winY, z: wz,
+              w: winW_Z, h: winH, rotY: s > 0 ? Math.PI * 0.5 : -Math.PI * 0.5
+            });
           }
         }
       }
 
-      // Vertical ribs & penthouse parapet stay permanent on `g`; thin sill trims unload in `lod`
-      xform(ribT, 0, p.lobbyH + upper / 2, p.d / 2 + 0.06, 0.42, upper, 0.16);
-      xform(ribT, 0, p.lobbyH + upper / 2, -p.d / 2 - 0.06, 0.42, upper, 0.16);
-      xform(ribT, 0, p.h + 0.9, 0, p.w * 0.9, 1.8, p.d * 0.9);
+      // Vertical architectural ribs + top parapet cornice
+      xform(ribT, 0, p.lobbyH + upper / 2,  p.d / 2 + 0.07, 0.44, upper, 0.18);
+      xform(ribT, 0, p.lobbyH + upper / 2, -p.d / 2 - 0.07, 0.44, upper, 0.18);
+      xform(ribT,  p.w / 2 + 0.07, p.lobbyH + upper / 2, 0, 0.18, upper, 0.44);
+      xform(ribT, -p.w / 2 - 0.07, p.lobbyH + upper / 2, 0, 0.18, upper, 0.44);
+      xform(ribT, 0, p.h + 0.9, 0, p.w * 0.88, 1.8, p.d * 0.88);
 
       flushInstances(g, UNIT_BOX, wallMat, wallT, { cast: false });
-      const glassInst = flushInstances(g, UNIT_BOX, ugm, glassT, { cast: false });
-      if (glassInst) glassInst.renderOrder = 2;
+      addPlaneInstances(g, ugm, glassPlanes);
       flushInstances(g, UNIT_BOX, fm, ribT, { cast: false });
       flushInstances(lod, UNIT_BOX, fm, trimT, { cast: false });
     }
@@ -554,18 +1021,22 @@ const ARCHETYPES = {
     shaft(g, p, fm, gm, lod) {
       const upper = p.h - p.lobbyH;
       const floorH = p.floorH || TOWER_DEFAULT_FLOOR_H;
-      const concrete = plainMat(p.frameHex, { texType: 'concrete', repeatX: 4, repeatY: 10, roughness: 0.9 });
-      const darkFrame = plainMat(0x1e293b, { metalness: 0.78, roughness: 0.30, flatShading: false });
-      const ugm = upperGlassMat(p.glassHex);
-
       const rows = Math.max(2, Math.floor(upper / floorH));
       const rowPitch = upper / rows;
+      const bY = Math.round((Number.isFinite(p.baseY) ? p.baseY : 0.18) * 10) / 10;
+      const pitchR = Math.round(rowPitch * 100) / 100;
+      const concrete = plainMat(p.frameHex, {
+        texType: 'concrete', repeatX: 4, repeatY: 10, roughness: 0.90,
+        wd: { kind: 'concrete', grime: 0.68, floorH: pitchR, baseY: Math.round((bY + p.lobbyH) * 10) / 10, pattern: 5, panelX: 2.2, panelY: Math.round(pitchR * 50) / 100, panelStrength: 0.58 }
+      });
+      const darkFrame = darkTrimMat();
+      const ugm = upperGlassMat(p.glassHex, 'pane');
       const winH = Math.min(1.75, rowPitch * 0.48);
       const spandrelH = rowPitch - winH;
-      const spandrelThick = 0.32;
+      const spandrelThick = 0.34;
 
       const concreteT = [];
-      const glassT = [];
+      const glassPlanes = [];
       const mullionT = [];
 
       const colsX = Math.max(2, Math.round((p.w - 1.2) / 1.9));
@@ -589,118 +1060,191 @@ const ARCHETYPES = {
           xform(concreteT, xWall, upperBandY, 0, spandrelThick, upperBandH, p.d - spandrelThick * 2);
         }
 
-        xform(concreteT, 0, rowY - winH * 0.5 - 0.06, 0, p.w + 0.24, 0.12, p.d + 0.24);
+        // Bold brutalist projecting concrete sill overhang
+        xform(concreteT, 0, rowY - winH * 0.5 - 0.07, 0, p.w + 0.32, 0.14, p.d + 0.32);
+
+        const spanX = p.w - 1.1;
+        const stepX = spanX / colsX;
+        const spanZ = p.d - 1.1;
+        const stepZ = spanZ / colsZ;
 
         for (const s of [-1, 1]) {
-          xform(glassT, 0, rowY, s * (p.d / 2 - 0.12), p.w - 1.1, winH, 0.05);
-          xform(mullionT, 0, rowY + winH * 0.5 - 0.03, s * (p.d / 2 - 0.08), p.w - 1.1, 0.06, 0.08);
-          for (let i = 1; i < colsX; i++) {
-            const mx = -(p.w - 1.1) / 2 + i * ((p.w - 1.1) / colsX);
-            xform(mullionT, mx, rowY, s * (p.d / 2 - 0.08), 0.07, winH, 0.08);
+          xform(mullionT, 0, rowY + winH * 0.5 - 0.03, s * (p.d / 2 - 0.08), spanX, 0.06, 0.10);
+          for (let i = 0; i < colsX; i++) {
+            const wx = -spanX / 2 + (i + 0.5) * stepX;
+            glassPlanes.push({
+              x: wx, y: rowY, z: s * (p.d / 2 - 0.14),
+              w: stepX - 0.04, h: winH, rotY: s > 0 ? 0 : Math.PI
+            });
+            if (i > 0) {
+              const mx = -spanX / 2 + i * stepX;
+              xform(mullionT, mx, rowY, s * (p.d / 2 - 0.08), 0.08, winH, 0.12);
+              // Concrete vertical sun-breaker fin every other bay
+              if (i % 2 === 0) xform(concreteT, mx, rowY, s * (p.d / 2 + 0.02), 0.22, winH + 0.08, 0.26);
+            }
           }
-        }
 
-        for (const s of [-1, 1]) {
-          xform(glassT, s * (p.w / 2 - 0.12), rowY, 0, 0.05, winH, p.d - 1.1);
-          xform(mullionT, s * (p.w / 2 - 0.08), rowY + winH * 0.5 - 0.03, 0, 0.08, 0.06, p.d - 1.1);
-          for (let i = 1; i < colsZ; i++) {
-            const mz = -(p.d - 1.1) / 2 + i * ((p.d - 1.1) / colsZ);
-            xform(mullionT, s * (p.w / 2 - 0.08), rowY, mz, 0.08, winH, 0.07);
+          xform(mullionT, s * (p.w / 2 - 0.08), rowY + winH * 0.5 - 0.03, 0, 0.10, 0.06, spanZ);
+          for (let i = 0; i < colsZ; i++) {
+            const wz = -spanZ / 2 + (i + 0.5) * stepZ;
+            glassPlanes.push({
+              x: s * (p.w / 2 - 0.14), y: rowY, z: wz,
+              w: stepZ - 0.04, h: winH, rotY: s > 0 ? Math.PI * 0.5 : -Math.PI * 0.5
+            });
+            if (i > 0) {
+              const mz = -spanZ / 2 + i * stepZ;
+              xform(mullionT, s * (p.w / 2 - 0.08), rowY, mz, 0.12, winH, 0.08);
+              if (i % 2 === 0) xform(concreteT, s * (p.w / 2 + 0.02), rowY, mz, 0.26, winH + 0.08, 0.22);
+            }
           }
         }
       }
 
       for (const cx of [-p.w / 2, p.w / 2]) for (const cz of [-p.d / 2, p.d / 2]) {
-        xform(concreteT, cx, p.lobbyH + upper / 2, cz, 0.72, upper, 0.72);
+        xform(concreteT, cx, p.lobbyH + upper / 2, cz, 0.78, upper, 0.78);
       }
-      xform(concreteT, 0, p.h + 1.1, 0, p.w + 0.8, 2.2, p.d + 0.8);
+      xform(concreteT, 0, p.h + 1.1, 0, p.w + 0.85, 2.2, p.d + 0.85);
 
-      // Concrete walls & columns stay permanent on `g`; fine window mullions unload in `lod`
       flushInstances(g, UNIT_BOX, concrete, concreteT, { cast: false });
-      const glassInst = flushInstances(g, UNIT_BOX, ugm, glassT, { cast: false });
-      if (glassInst) glassInst.renderOrder = 2;
+      addPlaneInstances(g, ugm, glassPlanes);
       flushInstances(lod, UNIT_BOX, darkFrame, mullionT, { cast: false });
     }
   }
 };
 
 // -----------------------------------------------------------------------------
-// CROWNS — lifted out of buildLosAuraNorthExpansion, parameterised by w/d/h.
-// Primary crown structures stay on `g`; fine markings/glow accents go in `lod`.
+// CROWNS — architectural mechanical penthouses, helipads, spires & steel crowns
 // -----------------------------------------------------------------------------
 const CROWNS = {
   helipad(g, p, lod, fm) {
     const rad = Math.min(6.8, Math.max(4.6, Math.min(p.w, p.d) * 0.25));
-    const pad = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(rad, rad, 0.12, 24)), plainMat(0x334155));
-    pad.position.y = p.h + 0.60;
-    g.add(pad);
-    const ring = new THREE.Mesh(tGeo(new THREE.RingGeometry(rad * 0.83, rad * 0.94, 28)),
+    const pedestal = new THREE.Mesh(
+      tGeo(new THREE.CylinderGeometry(rad * 1.05, rad * 1.09, 0.34, 24)),
+      plainMat(0x334155, {
+        texType: 'concrete', repeatX: 4, repeatY: 2, roughness: 0.88,
+        wd: { kind: 'concrete', grime: 0.30, horizVar: 0.38 }
+      })
+    );
+    pedestal.position.y = p.h + 0.70;
+    const surface = new THREE.Mesh(
+      tGeo(new THREE.CylinderGeometry(rad * 0.96, rad * 0.96, 0.06, 24)),
+      plainMat(0x1f2937, { roughness: 0.92 })
+    );
+    surface.position.y = p.h + 0.88;
+    g.add(pedestal, surface);
+
+    const ring = new THREE.Mesh(tGeo(new THREE.RingGeometry(rad * 0.79, rad * 0.90, 28)),
       tMat(new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide })));
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = p.h + 0.67;
+    ring.position.y = p.h + 0.92;
     lod.add(ring);
-    const white = plainMat(0xf8fafc);
+
+    const white = plainMat(0xe2e8f0, { roughness: 0.75 });
     const hScale = rad / 4.2;
     const hBars = [];
-    xform(hBars, -0.9 * hScale, p.h + 0.68, 0, 0.45 * hScale, 0.08, 2.6 * hScale);
-    xform(hBars, 0.9 * hScale, p.h + 0.68, 0, 0.45 * hScale, 0.08, 2.6 * hScale);
-    xform(hBars, 0, p.h + 0.68, 0, 1.8 * hScale, 0.08, 0.45 * hScale);
+    xform(hBars, -0.9 * hScale, p.h + 0.925, 0, 0.45 * hScale, 0.04, 2.6 * hScale);
+    xform(hBars,  0.9 * hScale, p.h + 0.925, 0, 0.45 * hScale, 0.04, 2.6 * hScale);
+    xform(hBars, 0, p.h + 0.925, 0, 1.8 * hScale, 0.04, 0.45 * hScale);
     flushInstances(lod, UNIT_BOX, white, hBars, { cast: false });
+
+    // Subtle perimeter helipad safety edge lights
+    const padLightT = [];
+    const lightMat = tMat(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      xform(padLightT, Math.cos(a) * rad * 1.01, p.h + 0.92, Math.sin(a) * rad * 1.01, 0.16, 0.12, 0.16);
+    }
+    flushInstances(lod, UNIT_BOX, lightMat, padLightT, { cast: false });
   },
   block(g, p, lod, fm) {
-    const dark = plainMat(0x0f172a, { metalness: 0.8, roughness: 0.3 });
-    tbx(g, dark, 0, p.h + 1.2, 0, p.w * 0.7, 2.2, p.d * 0.7, false);
-    tbx(g, tMat(new THREE.MeshBasicMaterial({ color: p.glassHex })),
-      0, p.h + 3.4, 0, p.w * 0.4, 2.2, p.d * 0.4, false);
+    // Two-tier louvered mechanical penthouse + rooftop chillers + subtle crown accent band
+    const louvers = louverMat();
+    const dark = darkTrimMat();
+    const accent = mutedAccentMat(p.glassHex);
+    const steel = plainMat(0x94a3b8, { texType: 'brushedsteel', metalness: 0.65, roughness: 0.40, flatShading: false });
+
+    const lw = p.w * 0.68, ld = p.d * 0.68;
+    const uw = p.w * 0.42, ud = p.d * 0.42;
+
+    tbx(g, louvers, 0, p.h + 1.45, 0, lw, 2.5, ld, false);
+    tbx(g, dark, 0, p.h + 2.78, 0, lw + 0.36, 0.24, ld + 0.36, false);
+
+    // Subtle slim recessed crown perimeter glow (replaces giant unlit neon box)
+    const accentT = [];
+    xform(accentT, 0, p.h + 2.54,  ld / 2 + 0.04, lw * 0.92, 0.16, 0.08);
+    xform(accentT, 0, p.h + 2.54, -ld / 2 - 0.04, lw * 0.92, 0.16, 0.08);
+    xform(accentT,  lw / 2 + 0.04, p.h + 2.54, 0, 0.08, 0.16, ld * 0.92);
+    xform(accentT, -lw / 2 - 0.04, p.h + 2.54, 0, 0.08, 0.16, ld * 0.92);
+    flushInstances(lod, UNIT_BOX, accent, accentT, { cast: false });
+
+    // Upper elevator machine room + steel cap + twin cooling units on lower terrace
+    tbx(g, dark, 0, p.h + 3.82, 0, uw, 1.9, ud, false);
+    tbx(g, fm, 0, p.h + 4.82, 0, uw + 0.26, 0.18, ud + 0.26, false);
+    const chillers = [];
+    if (lw - uw > 3.2) {
+      xform(chillers, -(uw * 0.5 + 1.05), p.h + 3.30, 0, 1.35, 0.85, Math.min(2.6, ud * 0.8));
+      xform(chillers,  (uw * 0.5 + 1.05), p.h + 3.30, 0, 1.35, 0.85, Math.min(2.6, ud * 0.8));
+    }
+    flushInstances(lod, UNIT_BOX, steel, chillers, { cast: false });
   },
   crown(g, p, lod, fm) {
     const minSpan = Math.min(p.w, p.d);
-    const steel = plainMat(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.18, flatShading: false });
-    const r1 = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.43, 1.1, 10, 24)),
-      plainMat(0xbae6fd, { metalness: 0.9, roughness: 0.12, emissive: 0x0284c7, emissiveIntensity: 0.25 }));
+    const steel = plainMat(0xdbeafe, { texType: 'brushedsteel', metalness: 0.82, roughness: 0.24, flatShading: false });
+    const r1 = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.42, 0.85, 10, 28)), steel);
     r1.rotation.x = Math.PI / 2; r1.position.y = p.h + 2.3;
-    const r2 = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.317, 0.9, 10, 24)),
-      plainMat(0xf8fafc, { metalness: 0.85, roughness: 0.2 }));
-    r2.rotation.x = Math.PI / 2; r2.position.y = p.h + 6.1;
-    const glow = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.35, 0.25, 8, 24)),
-      tMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8 })));
-    glow.rotation.x = Math.PI / 2; glow.position.y = p.h + 4.2;
+    const r2 = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.31, 0.72, 10, 28)), steel);
+    r2.rotation.x = Math.PI / 2; r2.position.y = p.h + 5.8;
+    const glow = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.35, 0.18, 8, 28)), mutedAccentMat(p.glassHex || 0x38bdf8));
+    glow.rotation.x = Math.PI / 2; glow.position.y = p.h + 4.1;
     g.add(r1, r2);
     lod.add(glow);
     const posts = [];
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      xform(posts, sx * p.w * 0.41, p.h + 1.9, sz * p.d * 0.41, 0.6, 3.4, 0.6);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      xform(posts, Math.cos(a) * minSpan * 0.39, p.h + 3.2, Math.sin(a) * minSpan * 0.39, 0.48, 5.2, 0.48);
     }
     flushInstances(g, UNIT_BOX, steel, posts, { cast: false });
   },
   sail(g, p, lod, fm) {
-    tbx(g, plainMat(0x7dd3fc, { metalness: 0.95, roughness: 0.08, emissive: 0x38bdf8, emissiveIntensity: 0.35 }),
-      0, p.h + 7.7, 0, p.w * 0.94, 11.0, 1.4, false);
-    const fin = g.children[g.children.length - 1];
-    if (fin) fin.rotation.z = 0.24;
-    const spire = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(0.10, 0.42, 18.0, 8)),
-      plainMat(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.18, flatShading: false }));
-    spire.position.set(p.w / 3, p.h + 12.7, 0);
+    const fin = tbx(g, finGlassMat(p.glassHex || 0x38bdf8), 0, p.h + 7.2, 0, p.w * 0.90, 10.6, 1.1, false);
+    if (fin) fin.rotation.z = 0.22;
+    const steel = plainMat(0xdbeafe, { texType: 'brushedsteel', metalness: 0.82, roughness: 0.22, flatShading: false });
+    const spine = tbx(g, steel, -p.w * 0.42, p.h + 7.0, 0, 0.55, 11.4, 1.35, false);
+    if (spine) spine.rotation.z = 0.22;
+    const spire = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(0.08, 0.38, 17.5, 8)), steel);
+    spire.position.set(p.w / 3, p.h + 12.2, 0);
     g.add(spire);
   },
   pyramid(g, p, lod, fm) {
     const minSpan = Math.min(p.w, p.d);
-    const white = plainMat(0xf8fafc, { roughness: 0.55 });
-    tbx(g, white, 0, p.h + 3.9, 0, p.w * 0.69, 8.0, p.d * 0.69, false);
-    tbx(g, white, 0, p.h + 10.9, 0, p.w * 0.44, 6.0, p.d * 0.44, false);
-    const cap = new THREE.Mesh(tGeo(new THREE.ConeGeometry(minSpan * 0.32, 5.5, 4)),
-      plainMat(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.35 }));
+    const stone = plainMat(0xe2e8f0, {
+      texType: 'concrete', repeatX: 4, repeatY: 4, roughness: 0.65,
+      wd: { kind: 'stone', grime: 0.28, pattern: 2, panelX: 2.0, panelY: 1.4, panelStrength: 0.40 }
+    });
+    const gold = plainMat(0xd4a24c, { texType: 'brushedsteel', metalness: 0.85, roughness: 0.22, flatShading: false });
+    tbx(g, stone, 0, p.h + 3.9, 0, p.w * 0.69, 7.6, p.d * 0.69, false);
+    tbx(g, fm, 0, p.h + 7.8, 0, p.w * 0.72, 0.26, p.d * 0.72, false);
+    tbx(g, stone, 0, p.h + 10.6, 0, p.w * 0.44, 5.4, p.d * 0.44, false);
+    tbx(g, fm, 0, p.h + 13.4, 0, p.w * 0.47, 0.24, p.d * 0.47, false);
+    const cap = new THREE.Mesh(tGeo(new THREE.ConeGeometry(minSpan * 0.30, 6.2, 4)), gold);
     cap.rotation.y = Math.PI / 4;
     cap.position.y = p.h + 16.6;
     g.add(cap);
   },
   spire(g, p, lod, fm) {
-    const dark = plainMat(0x0f172a, { metalness: 0.8, roughness: 0.3 });
-    tbx(g, dark, 0, p.h + 1.0, 0, p.w * 0.5, 2.0, p.d * 0.5, false);
-    const mast = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(0.12, 0.55, 22.0, 8)),
-      plainMat(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.18, flatShading: false }));
-    mast.position.y = p.h + 13.0;
+    const louvers = louverMat();
+    const steel = plainMat(0xdbeafe, { texType: 'brushedsteel', metalness: 0.84, roughness: 0.22, flatShading: false });
+    tbx(g, louvers, 0, p.h + 1.4, 0, p.w * 0.52, 2.4, p.d * 0.52, false);
+    tbx(g, steel, 0, p.h + 2.75, 0, p.w * 0.34, 0.55, p.d * 0.34, false);
+    const mast = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(0.10, 0.52, 21.0, 8)), steel);
+    mast.position.y = p.h + 13.2;
     g.add(mast);
+    for (const cy of [8.5, 13.5, 18.0]) {
+      const collar = new THREE.Mesh(tGeo(new THREE.TorusGeometry(0.45 - (cy - 8.5) * 0.015, 0.08, 6, 12)), steel);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.y = p.h + cy;
+      lod.add(collar);
+    }
   }
 };
 
@@ -768,52 +1312,98 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
     decorBatches.clear();
   }
 
-  /** East-West partition wall along X at fixed Z, with generous doorway openings. */
+  // [PATCHED: tower-walldetail-v1-trim]
+  const baseTrimM = plainMat(0x1e293b, {
+    roughness: 0.55, metalness: 0.18,
+    wd: { kind: 'metal', grime: 0.04, bump: 0.22 }
+  });
+  const crownTrimM = plainMat(0xcbd5e1, {
+    roughness: 0.68,
+    wd: { kind: 'drywall', grime: 0.02, bump: 0.25 }
+  });
+
+  /** East-West partition wall along X at fixed Z, with doorway openings, baseboards & crown trim. */
   function wallX(x0, x1, zPos, wallH, thick, mat, doors = [], doorH = 2.75, tag = 'interior_wall') {
     const sorted = [...doors].sort((a, b) => a.at - b.at);
     let cursor = x0;
+    const trimT = thick + 0.05;
     for (const d of sorted) {
       const d0 = Math.max(x0, d.at - d.w / 2);
       const d1 = Math.min(x1, d.at + d.w / 2);
       if (d0 - cursor > 0.12) {
-        box((cursor + d0) / 2, wallH / 2, zPos, d0 - cursor, wallH, thick, mat, { tag });
+        const len = d0 - cursor;
+        const cx = (cursor + d0) / 2;
+        box(cx, wallH / 2, zPos, len, wallH, thick, mat, { tag });
+        box(cx, 0.15, zPos, len + 0.01, 0.16, trimT, baseTrimM, { solid: false });
+        box(cx, wallH - 0.06, zPos, len + 0.01, 0.12, trimT, crownTrimM, { solid: false });
       }
       const headH = wallH - doorH;
       if (headH > 0.12 && d1 - d0 > 0.12) {
-        box((d0 + d1) / 2, doorH + headH / 2, zPos, d1 - d0, headH, thick, mat, { tag });
+        const span = d1 - d0;
+        const dcx = (d0 + d1) / 2;
+        box(dcx, doorH + headH / 2, zPos, span, headH, thick, mat, { tag });
+        box(dcx, wallH - 0.06, zPos, span + 0.01, 0.12, trimT, crownTrimM, { solid: false });
+        box(dcx, doorH - 0.03, zPos, span, 0.07, trimT + 0.01, baseTrimM, { solid: false });
+        box(d0 + 0.03, doorH / 2, zPos, 0.06, doorH, trimT + 0.01, baseTrimM, { solid: false });
+        box(d1 - 0.03, doorH / 2, zPos, 0.06, doorH, trimT + 0.01, baseTrimM, { solid: false });
       }
       cursor = d1;
     }
     if (x1 - cursor > 0.12) {
-      box((cursor + x1) / 2, wallH / 2, zPos, x1 - cursor, wallH, thick, mat, { tag });
+      const len = x1 - cursor;
+      const cx = (cursor + x1) / 2;
+      box(cx, wallH / 2, zPos, len, wallH, thick, mat, { tag });
+      box(cx, 0.15, zPos, len + 0.01, 0.16, trimT, baseTrimM, { solid: false });
+      box(cx, wallH - 0.06, zPos, len + 0.01, 0.12, trimT, crownTrimM, { solid: false });
     }
   }
 
-  /** North-South partition wall along Z at fixed X, with generous doorway openings. */
+  /** North-South partition wall along Z at fixed X, with doorway openings, baseboards & crown trim. */
   function wallZ(z0, z1, xPos, wallH, thick, mat, doors = [], doorH = 2.75, tag = 'interior_wall') {
     const sorted = [...doors].sort((a, b) => a.at - b.at);
     let cursor = z0;
+    const trimT = thick + 0.05;
     for (const d of sorted) {
       const d0 = Math.max(z0, d.at - d.w / 2);
       const d1 = Math.min(z1, d.at + d.w / 2);
       if (d0 - cursor > 0.12) {
-        box(xPos, wallH / 2, (cursor + d0) / 2, thick, wallH, d0 - cursor, mat, { tag });
+        const len = d0 - cursor;
+        const cz = (cursor + d0) / 2;
+        box(xPos, wallH / 2, cz, thick, wallH, len, mat, { tag });
+        box(xPos, 0.15, cz, trimT, 0.16, len + 0.01, baseTrimM, { solid: false });
+        box(xPos, wallH - 0.06, cz, trimT, 0.12, len + 0.01, crownTrimM, { solid: false });
       }
       const headH = wallH - doorH;
       if (headH > 0.12 && d1 - d0 > 0.12) {
-        box(xPos, doorH + headH / 2, (d0 + d1) / 2, thick, headH, d1 - d0, mat, { tag });
+        const span = d1 - d0;
+        const dcz = (d0 + d1) / 2;
+        box(xPos, doorH + headH / 2, dcz, thick, headH, span, mat, { tag });
+        box(xPos, wallH - 0.06, dcz, trimT, 0.12, span + 0.01, crownTrimM, { solid: false });
+        box(xPos, doorH - 0.03, dcz, trimT + 0.01, 0.07, span, baseTrimM, { solid: false });
+        box(xPos, doorH / 2, d0 + 0.03, trimT + 0.01, doorH, 0.06, baseTrimM, { solid: false });
+        box(xPos, doorH / 2, d1 - 0.03, trimT + 0.01, doorH, 0.06, baseTrimM, { solid: false });
       }
       cursor = d1;
     }
     if (z1 - cursor > 0.12) {
-      box(xPos, wallH / 2, (cursor + z1) / 2, thick, wallH, z1 - cursor, mat, { tag });
+      const len = z1 - cursor;
+      const cz = (cursor + z1) / 2;
+      box(xPos, wallH / 2, cz, thick, wallH, len, mat, { tag });
+      box(xPos, 0.15, cz, trimT, 0.16, len + 0.01, baseTrimM, { solid: false });
+      box(xPos, wallH - 0.06, cz, trimT, 0.12, len + 0.01, crownTrimM, { solid: false });
     }
   }
 
   /** Multi-bay brushed-steel elevator core + floor lift pad ring. */
   function addElevatorBank(ceilingH, includeLiftRing = true) {
-    const steel = plainMat(0xdbeafe, { texType: 'brushedsteel', metalness: 0.9, roughness: 0.2, flatShading: false });
-    const darkDoor = plainMat(0x1e293b, { metalness: 0.85, roughness: 0.28, flatShading: false });
+    const steel = plainMat(0xdbeafe, {
+      texType: 'brushedsteel', metalness: 0.9, roughness: 0.2, flatShading: false,
+      wd: { kind: 'brushedsteel', grime: 0.04, bump: 0.30, pattern: 2, panelX: 1.2, panelY: 1.4, panelStrength: 0.24 }
+    });
+    const darkDoor = plainMat(0x1e293b, {
+      metalness: 0.85, roughness: 0.28, flatShading: false,
+      wd: { kind: 'metal', grime: 0.02, bump: 0.26 }
+    });
     const trim = plainMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.65 });
     const bankW = Math.min(5.6, Math.max(3.4, inW * 0.24));
     const bankH = Math.min(3.4, ceilingH - 0.15);
@@ -872,11 +1462,23 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
 
   /** Fully furnished public restroom with generous doorways and snag-free stalls. */
   function addRestroom({ rx0, rx1, rz0, rz1, wallH, doorSide = 'east', doorZ, buildSouthWall = true }) {
-    const wall = plainMat(0xe2e8f0, { roughness: 0.55 });
-    const tileFloor = plainMat(0x94a3b8, { texType: 'granite', repeatX: 4, repeatY: 6, roughness: 0.35 });
-    const stallMat = plainMat(0x334155, { metalness: 0.45, roughness: 0.4 });
+    const wall = plainMat(0xe2e8f0, {
+      roughness: 0.40,
+      wd: { kind: 'tile', grime: 0.06, grain: 0.40, pattern: 1, panelX: 0.60, panelY: 0.30, panelStrength: 0.65 }
+    });
+    const tileFloor = plainMat(0x94a3b8, {
+      texType: 'granite', repeatX: 4, repeatY: 6, roughness: 0.34,
+      wd: { kind: 'granite', grime: 0.05, horizVar: 0.28, pattern: 1, panelX: 0.60, panelY: 0.60, panelStrength: 0.56 }
+    });
+    const stallMat = plainMat(0x334155, {
+      metalness: 0.45, roughness: 0.4,
+      wd: { kind: 'metal', grime: 0.04, bump: 0.30 }
+    });
     const porcelain = plainMat(0xffffff, { roughness: 0.14, clearcoat: 0.9, flatShading: false });
-    const counter = plainMat(0x0f172a, { texType: 'granite', repeatX: 3, repeatY: 1, roughness: 0.2 });
+    const counter = plainMat(0x0f172a, {
+      texType: 'granite', repeatX: 3, repeatY: 1, roughness: 0.2,
+      wd: { kind: 'granite', grime: 0.02, horizVar: 0.25 }
+    });
     const chrome = plainMat(0xe2e8f0, { metalness: 0.95, roughness: 0.12, flatShading: false });
     const mirror = plainMat(0xbae6fd, { metalness: 0.96, roughness: 0.05, clearcoat: 1.0, flatShading: false });
     const signGlow = plainMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.7 });
@@ -956,14 +1558,35 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
 
   /** Furnished Dining Room / Café & Breakroom with clear doorway aisles. */
   function addDiningRoom({ dx0, dx1, dz0, dz1, wallH, doorSide = 'west', doorPositions = [] }) {
-    const wall = plainMat(0xf1f5f9, { roughness: 0.6 });
-    const woodFloor = plainMat(0x92400e, { texType: 'wood', repeatX: 4, repeatY: 8, roughness: 0.42 });
-    const tableTop = plainMat(0x78350f, { texType: 'wood', repeatX: 2, repeatY: 2, roughness: 0.3 });
+    const wall = plainMat(0xf1f5f9, {
+      roughness: 0.72,
+      wd: { kind: 'drywall', grime: 0.08, grain: 0.65, pattern: 4, panelX: 1.2, panelY: 2.8, panelStrength: 0.55 }
+    });
+    const woodFloor = plainMat(0x92400e, {
+      texType: 'wood', repeatX: 4, repeatY: 8, roughness: 0.42,
+      wd: { kind: 'wood', grime: 0.04, horizVar: 0.32, pattern: 1, panelX: 0.90, panelY: 0.22, panelStrength: 0.34 }
+    });
+    const tableTop = plainMat(0x78350f, {
+      texType: 'wood', repeatX: 2, repeatY: 2, roughness: 0.3,
+      wd: { kind: 'wood', grime: 0.0, bump: 0.42 }
+    });
     const tableBase = plainMat(0x1e293b, { metalness: 0.82, roughness: 0.28 });
-    const chairFabric = plainMat(0x0f766e, { texType: 'fabric', roughness: 0.85 });
-    const counterBase = plainMat(0x1e293b, { roughness: 0.5 });
-    const counterTop = plainMat(0xf8fafc, { texType: 'marble', repeatX: 3, repeatY: 1, roughness: 0.2 });
-    const steel = plainMat(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.9, roughness: 0.2, flatShading: false });
+    const chairFabric = plainMat(0x0f766e, {
+      texType: 'fabric', roughness: 0.85,
+      wd: { kind: 'fabric', grime: 0.0 }
+    });
+    const counterBase = plainMat(0x1e293b, {
+      roughness: 0.52,
+      wd: { kind: 'drywall', grime: 0.04, pattern: 2, panelX: 0.9, panelY: 0.9, panelStrength: 0.26 }
+    });
+    const counterTop = plainMat(0xf8fafc, {
+      texType: 'marble', repeatX: 3, repeatY: 1, roughness: 0.2,
+      wd: { kind: 'marble', grime: 0.0, horizVar: 0.22 }
+    });
+    const steel = plainMat(0xcbd5e1, {
+      texType: 'brushedsteel', metalness: 0.9, roughness: 0.2, flatShading: false,
+      wd: { kind: 'brushedsteel', grime: 0.02, bump: 0.28 }
+    });
     const plateMat = plainMat(0xffffff, { roughness: 0.2 });
     const glassCase = plainMat(0xbae6fd, { emissive: 0x38bdf8, emissiveIntensity: 0.22, roughness: 0.1 });
 
@@ -1035,10 +1658,22 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
 
   /** Cozy furnished lounge / waiting room with couches, coffee table, bookshelves & plant. */
   function addLounge({ lx0, lx1, lz0, lz1, wallH, doorSide = 'east', doorZ, accentHex = 0x334155, buildNorthWall = true }) {
-    const wall = plainMat(0xf1f5f9, { roughness: 0.6 });
-    const rug = plainMat(0x1e293b, { texType: 'fabric', roughness: 0.95 });
-    const couch = plainMat(accentHex, { texType: 'fabric', roughness: 0.88 });
-    const wood = plainMat(0x78350f, { texType: 'wood', roughness: 0.35 });
+    const wall = plainMat(0xf1f5f9, {
+      roughness: 0.72,
+      wd: { kind: 'drywall', grime: 0.08, grain: 0.65, pattern: 4, panelX: 1.2, panelY: 2.8, panelStrength: 0.55 }
+    });
+    const rug = plainMat(0x1e293b, {
+      texType: 'fabric', roughness: 0.95,
+      wd: { kind: 'fabric', grime: 0.0, horizVar: 0.22 }
+    });
+    const couch = plainMat(accentHex, {
+      texType: 'fabric', roughness: 0.88,
+      wd: { kind: 'fabric', grime: 0.0 }
+    });
+    const wood = plainMat(0x78350f, {
+      texType: 'wood', roughness: 0.35,
+      wd: { kind: 'wood', grime: 0.02, bump: 0.42 }
+    });
     const glass = interiorGlassMat();
     const bookColors = [
       plainMat(0xdc2626, { roughness: 0.7 }),
@@ -1092,7 +1727,10 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
 
   /** Structural wall-aligned pilasters + glowing recessed ceiling light strips. */
   function addCeilingAndColumns(ceilingH, corridorHalfW) {
-    const colMat = plainMat(0xe2e8f0, { texType: 'marble', repeatX: 2, repeatY: 4, roughness: 0.22, flatShading: false });
+    const colMat = plainMat(0xe2e8f0, {
+      texType: 'marble', repeatX: 2, repeatY: 4, roughness: 0.22, flatShading: false,
+      wd: { kind: 'marble', grime: 0.06, pattern: 2, panelX: 1.0, panelY: 1.2, panelStrength: 0.26 }
+    });
     const lightMat = plainMat(0xfef9c3, { emissive: 0xfef08a, emissiveIntensity: 0.85 });
 
     for (const sx of [-1, 1]) {
@@ -1149,9 +1787,14 @@ const INTERIORS = {
       doorPositions: [b.zMin + b.inD * 0.25, b.zMin + b.inD * 0.75]
     });
 
-    const dark = plainMat(0x0f172a);
+    const dark = plainMat(0x0f172a, {
+      wd: { kind: 'metal', grime: 0.02, bump: 0.28 }
+    });
     const gold = plainMat(0xf59e0b, { metalness: 0.85, roughness: 0.2 });
-    const steel = plainMat(0xdbeafe, { texType: 'brushedsteel', metalness: 0.9, roughness: 0.2, flatShading: false });
+    const steel = plainMat(0xdbeafe, {
+      texType: 'brushedsteel', metalness: 0.9, roughness: 0.2, flatShading: false,
+      wd: { kind: 'brushedsteel', grime: 0.03, bump: 0.28 }
+    });
     const screen = plainMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.55 });
     const deskW = Math.min(4.2, corridorHalfW * 0.95);
     const deskZ = 1.6;
@@ -1203,9 +1846,15 @@ const INTERIORS = {
     });
 
     const marble = marbleMat();
-    const granite = plainMat(0x1e293b, { texType: 'granite', repeatX: 3, repeatY: 1, roughness: 0.25, flatShading: false });
+    const granite = plainMat(0x1e293b, {
+      texType: 'granite', repeatX: 3, repeatY: 1, roughness: 0.25, flatShading: false,
+      wd: { kind: 'granite', grime: 0.04, horizVar: 0.25 }
+    });
     const gold = plainMat(0xfbbf24, { metalness: 0.94, roughness: 0.15, flatShading: false });
-    const steel = plainMat(0x94a3b8, { texType: 'brushedsteel', metalness: 0.94, roughness: 0.18, flatShading: false });
+    const steel = plainMat(0x94a3b8, {
+      texType: 'brushedsteel', metalness: 0.94, roughness: 0.18, flatShading: false,
+      wd: { kind: 'brushedsteel', grime: 0.03, bump: 0.28 }
+    });
     const rope = plainMat(0x7f1d1d, { roughness: 0.8 });
     const tellerW = Math.min(4.4, corridorHalfW * 1.0);
     const tellerZ = 0.6;
@@ -1263,10 +1912,19 @@ const INTERIORS = {
       doorPositions: [b.zMin + b.inD * 0.25, b.zMin + b.inD * 0.75]
     });
 
-    const wall = plainMat(0xe2e8f0, { texType: 'siding', repeatX: 3, repeatY: 2 });
+    const wall = plainMat(0xe2e8f0, {
+      texType: 'siding', repeatX: 3, repeatY: 2,
+      wd: { kind: 'siding', grime: 0.06, pattern: 2, panelX: 1.2, panelY: 1.4, panelStrength: 0.30, bump: 0.45 }
+    });
     const brass = plainMat(0xd97706, { metalness: 0.85, roughness: 0.3 });
-    const wood = plainMat(0x78350f, { texType: 'wood', roughness: 0.35 });
-    const granite = plainMat(0x1e293b, { roughness: 0.25 });
+    const wood = plainMat(0x78350f, {
+      texType: 'wood', roughness: 0.35,
+      wd: { kind: 'wood', grime: 0.02, bump: 0.42 }
+    });
+    const granite = plainMat(0x1e293b, {
+      roughness: 0.25,
+      wd: { kind: 'granite', grime: 0.02, horizVar: 0.22 }
+    });
 
     const mailZ = 2.4;
     b.box(-corridorHalfW + 0.34, 1.25, mailZ, 0.44, 2.2, 3.6, wall, { tag: 'lobby_mail' });
@@ -1338,9 +1996,15 @@ export function makeTowerFloor(sk, floorIndex, group, { baseOffsetY = 0 } = {}) 
       lz0: 0, lz1: b.zMax,
       wallH, doorSide: 'east', doorZ: b.zMax * 0.45, accentHex: 0x1e3a8a, buildNorthWall: false
     });
-    const deskMat = plainMat(0xf8fafc, { roughness: 0.35 });
+    const deskMat = plainMat(0xf8fafc, {
+      roughness: 0.35,
+      wd: { kind: 'drywall', grime: 0.0, bump: 0.25 }
+    });
     const legMat = plainMat(0x1e293b, { metalness: 0.8, roughness: 0.3 });
-    const chairMat = plainMat(0x334155, { roughness: 0.8 });
+    const chairMat = plainMat(0x334155, {
+      roughness: 0.8,
+      wd: { kind: 'fabric', grime: 0.0 }
+    });
     const screenMat = plainMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.5 });
     const deskW = Math.min(3.2, corridorHalfW * 0.85);
     const startZ = Math.max(-0.6, b.zMin + 4.6);
@@ -1361,8 +2025,14 @@ export function makeTowerFloor(sk, floorIndex, group, { baseOffsetY = 0 } = {}) 
       lz0: 0, lz1: b.zMax,
       wallH, doorSide: 'east', doorZ: b.zMax * 0.45, accentHex: 0x0f766e, buildNorthWall: false
     });
-    const boardMat = plainMat(0x451a03, { texType: 'wood', roughness: 0.25 });
-    const chairMat = plainMat(0x1e293b, { texType: 'fabric', roughness: 0.85 });
+    const boardMat = plainMat(0x451a03, {
+      texType: 'wood', roughness: 0.25,
+      wd: { kind: 'wood', grime: 0.0, bump: 0.42 }
+    });
+    const chairMat = plainMat(0x1e293b, {
+      texType: 'fabric', roughness: 0.85,
+      wd: { kind: 'fabric', grime: 0.0 }
+    });
     const boardLen = Math.min(5.2, b.inD * 0.32);
     const tableZ = Math.max(1.4, b.zMin + 4.5 + boardLen * 0.5);
     b.box(0, 0.76, tableZ, 1.45, 0.09, boardLen, boardMat, { tag: 'board_table', climbable: true });
@@ -1379,9 +2049,18 @@ export function makeTowerFloor(sk, floorIndex, group, { baseOffsetY = 0 } = {}) 
       lz0: 0, lz1: b.zMax,
       wallH, doorSide: 'east', doorZ: b.zMax * 0.45, accentHex: 0x7c2d12, buildNorthWall: false
     });
-    const bedFrame = plainMat(0x451a03, { texType: 'wood', roughness: 0.35 });
-    const mattress = plainMat(0xf8fafc, { texType: 'fabric', roughness: 0.9 });
-    const blanket = plainMat(0x1d4ed8, { texType: 'fabric', roughness: 0.85 });
+    const bedFrame = plainMat(0x451a03, {
+      texType: 'wood', roughness: 0.35,
+      wd: { kind: 'wood', grime: 0.0, bump: 0.42 }
+    });
+    const mattress = plainMat(0xf8fafc, {
+      texType: 'fabric', roughness: 0.9,
+      wd: { kind: 'fabric', grime: 0.0 }
+    });
+    const blanket = plainMat(0x1d4ed8, {
+      texType: 'fabric', roughness: 0.85,
+      wd: { kind: 'fabric', grime: 0.0 }
+    });
     const bedZ = Math.max(2.4, b.zMin + 5.6);
     b.box(0, 0.24, bedZ, 2.2, 0.42, 2.5, bedFrame, { tag: 'suite_bed', climbable: true });
     b.box(0, 0.52, bedZ, 2.06, 0.22, 2.35, mattress, { tag: 'suite_bed', climbable: true });
@@ -1443,7 +2122,10 @@ export function buildTower(p) {
   };
 
   if (p.pad) {
-    const padMesh = tbx(worldRoot, plainMat(0xcbd5e1, { texType: 'sidewalk', repeatX: 10, repeatY: 10, roughness: 0.85 }),
+    const padMesh = tbx(worldRoot, plainMat(0xcbd5e1, {
+      texType: 'sidewalk', repeatX: 10, repeatY: 10, roughness: 0.85,
+      wd: { kind: 'sidewalk', grime: 0.18, horizVar: 0.42, pattern: 2, panelX: 2.0, panelY: 2.0, panelStrength: 0.34 }
+    }),
       x, baseY + 0.03, z, w + 9, 0.12, d + 9, false);
     padMesh.updateMatrix();
     padMesh.matrixAutoUpdate = false;
@@ -1583,48 +2265,37 @@ export function buildTower(p) {
   S(minX + 0.3, maxX - 0.3, baseY + lobbyH - 0.10, baseY + lobbyH + 0.10,
     minZ + 0.3, maxZ - 0.3, 'floor_slab', true);
 
-  // ---- exterior shaft + roof --------------------------------------------
+  // ---- exterior shaft + podium + roof -----------------------------------
   const lod = new THREE.Group();
   A.shaft(g, { ...p, w, d, h, lobbyH, floorH: m.floorH }, fm, gm, lod);
+  addGroundPodium(g, lod, p, w, d, lobbyH, headH, fm);
 
   const topW = w * topScale;
   const topD = d * topScale;
   const topMinX = x - topW / 2, topMaxX = x + topW / 2;
   const topMinZ = z - topD / 2, topMaxZ = z + topD / 2;
 
-  tbx(g, fm, 0, h + 0.275, 0, topW + 0.5, 0.55, topD + 0.5);
+  tbx(g, fm, 0, h + 0.275, 0, topW + 0.56, 0.55, topD + 0.56);
   S(topMinX, topMaxX, baseY + h, baseY + h + 0.55, topMinZ, topMaxZ, 'skyscraper_roof', true);
 
   // ---- lobby entrance signage (LOD) -------------------------------------
   neon(lod, p.name, 0, lobbyH - headH * 0.5, d / 2 + 0.08, '#090d14', '#38bdf8', Math.min(w - 2, 9.6), 0.82);
 
-  // ---- roof dressing + crown + mast -------------------------------------
-  const dark = plainMat(0x0f172a, { metalness: 0.8, roughness: 0.3 });
-  const parapetT = [];
-  xform(parapetT, 0, h + 0.5, topD / 2 - 0.15, topW, 1.0, 0.3);
-  xform(parapetT, 0, h + 0.5, -topD / 2 + 0.15, topW, 1.0, 0.3);
-  xform(parapetT, topW / 2 - 0.15, h + 0.5, 0, 0.3, 1.0, topD);
-  xform(parapetT, -topW / 2 + 0.15, h + 0.5, 0, 0.3, 1.0, topD);
-  // Roof parapet stays permanent on `g` so rooftop walls never disappear at distance
-  flushInstances(g, UNIT_BOX, dark, parapetT, { cast: false });
-  tbx(lod, plainMat(0x64748b), -topW / 2 + 2.2, h + 0.7, -topD / 2 + 2.0, 2.2, 1.3, 1.6, false);
-
+  // ---- roof dressing + crown + tapered mast -----------------------------
   const crownKey = p.crown || (p.heli ? 'helipad' : 'block');
+  const radEst = Math.min(6.8, Math.max(4.6, Math.min(topW, topD) * 0.25));
+  const avoidRad = crownKey === 'helipad' ? radEst + 1.2 : Math.max(topW, topD) * 0.36;
+  addRooftopEquipment(g, lod, topW, topD, h, fm, avoidRad);
+
   (CROWNS[crownKey] || CROWNS.block)(g, { ...p, w: topW, d: topD, h, lobbyH }, lod, fm);
 
-  const mast = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(0.08, 0.12, 10, 6)), dark);
-  mast.position.set(topW / 2 - 1.2, h + 5, -topD / 2 + 1.2);
-  lod.add(mast);
-  const beacon = new THREE.Mesh(tGeo(new THREE.SphereGeometry(0.28, 8, 8)),
-    tMat(new THREE.MeshBasicMaterial({ color: 0xef4444 })));
-  beacon.position.set(topW / 2 - 1.2, h + 10.2, -topD / 2 + 1.2);
-  aviationBeacons.push(beacon);
-  lod.add(beacon);
+  const mastSteel = plainMat(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.80, roughness: 0.26, flatShading: false });
+  addMastAssembly(g, lod, topW / 2 - 1.35, h + 0.55, -topD / 2 + 1.35, 11.5, mastSteel);
 
   const liftRing = new THREE.Mesh(tGeo(new THREE.RingGeometry(0.85, 1.15, 20)),
     tMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })));
   liftRing.rotation.x = -Math.PI / 2;
-  liftRing.position.set(0, h + 0.58, topD / 2 - 1.8);
+  liftRing.position.set(0, h + 0.60, topD / 2 - 1.8);
   lod.add(liftRing);
 
   g.add(lod);
@@ -1719,6 +2390,8 @@ export function resetTowerSystem() {
   matCache.clear();
   decoTierCache.clear();
   cachedLeafMat = null;
+  if (glassUvTex) { glassUvTex.dispose(); glassUvTex = null; }
+  unitPlaneGeo = null;
   for (const g of towerGeos) g.dispose();
   for (const m of towerMats) {
     if (m.map && m.map.isCanvasTexture) m.map.dispose();

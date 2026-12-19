@@ -1,20 +1,20 @@
+import { allKeepouts } from './worldObjects/keepouts.js';
+import { yieldToMain } from './yield.js';
 import * as THREE from 'three';
 import { worldRoot, makeMat, camera } from './engine.js';
-import { WORLD_BOUNDS, biomeAt, gameState, isInWater, player, terrainH, waterZones, worldBoxes } from './state.js';
-import { surfaceAt } from './worldTerrain.js';
+import { WORLD_BOUNDS, biomeAt, gameState, player, waterZones, worldBoxes } from './state.js';
+import { surfaceAt, meadowSample } from './worldTerrain.js';
 
 const CHUNK_SIZE = 40;
-const TUFT_SPACING = 1.85; // RDR2_MEADOW_GRASS_V3_OPT
+const TUFT_SPACING = 1.5;         
 const MAX_INSTANCES_PER_CHUNK = 1800;
 const CHUNK_CULL_DISTANCE = 75;
 const CHUNK_CULL_DISTANCE_SQ = CHUNK_CULL_DISTANCE * CHUNK_CULL_DISTANCE;
-const FLOWER_CULL_DISTANCE_SQ = 55 * 55;
+const FLOWER_CULL_DISTANCE_SQ = 45 * 45;
 const ASYNC_BUILD_BUDGET_MS = 12;
-const REJECT_SURFACES = new Set(['sand', 'asphalt', 'concrete', 'sidewalk']);
+const GRASS_SURFACES = new Set(['grass']);
+const GRASS_EDGE_MARGIN = 0.45;
 const WATER_MARGIN = 2.5;
-const WATER_SURFACE_MARGIN = 0.35;
-const MAX_SLOPE = 0.55;
-
 const grassChunks = [];
 let sharedGrassMat = null;
 let sharedFlowerMat = null;
@@ -26,7 +26,7 @@ const playerPosUniform = { value: new THREE.Vector3() };
 const camPosUniform = { value: new THREE.Vector3() };
 const densityUniform = { value: 1.0 };
 
-const _sampleOut = { y: 0 };
+const _sampleOut = { y: 0, slope: 0, nx: 0, ny: 1, nz: 0 };
 
 function hash2D(ix, iz, salt) {
   let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(salt, 1442695041);
@@ -81,7 +81,6 @@ function bleedTransparentPixels(img, W, H, passes = 3) {
 }
 
 function buildPs3GrassCardTexture() {
-  // 512x128 dual-tile velvet meadow atlas: tile 0 = thick olive/emerald grass, tile 1 = grass + yellow buttercups
   const W = 512;
   const H = 128;
   const TILE = 256;
@@ -101,108 +100,75 @@ function buildPs3GrassCardTexture() {
 
   const drawBlade = (baseX, width, height, lean, cBot, cMid, cTop) => {
     const tipX = baseX + lean;
-    const tipY = Math.max(3, H - height);
-    const midX = baseX + lean * 0.36;
-    const midY = H - height * 0.56;
+    const tipY = Math.max(6, H - height);
+    const midX = baseX + lean * 0.34;
+    const midY = H - height * 0.54;
     const hw = width * 0.5;
     const grad = ctx.createLinearGradient(0, H, 0, tipY);
     grad.addColorStop(0.0, cBot);
-    grad.addColorStop(0.48, cMid);
+    grad.addColorStop(0.50, cMid);
     grad.addColorStop(1.0, cTop);
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(baseX - hw, H);
-    ctx.quadraticCurveTo(midX - hw * 0.58, midY, tipX, tipY);
-    ctx.quadraticCurveTo(midX + hw * 0.58, midY, baseX + hw, H);
+    ctx.moveTo(baseX - hw, H + 2);
+    ctx.quadraticCurveTo(midX - hw * 0.52, midY, tipX, tipY);
+    ctx.quadraticCurveTo(midX + hw * 0.52, midY, baseX + hw, H + 2);
     ctx.closePath();
     ctx.fill();
   };
 
-  const drawSeedHead = (x, y, leanDir, rng) => {
-    ctx.fillStyle = 'rgba(212, 198, 78, 0.96)';
-    for (let k = 0; k < 4; k++) {
-      const sx = x + leanDir * (k * 1.4) + (rng() - 0.5) * 2.0;
-      const sy = y + k * 2.6;
-      ctx.beginPath();
-      ctx.ellipse(sx, sy, 1.5, 2.5, leanDir * 0.32, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  };
+  const paintGrassLayer = (ox, dry) => {
+    const rng = makeRng(dry ? 41983 : 73129);
 
-  const paintGrassLayer = (ox, withFlowers) => {
-    const rng = makeRng(73129);
-
-    // Layer 0: Dense rounded velvet under-canopy filling the lower half cleanly
-    for (let i = 0; i < 95; i++) {
-      const u = (i + rng() * 0.8) / 96;
-      const bx = ox + 6 + u * (TILE - 12);
-      const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.5);
-      const mound = 0.45 + 0.55 * Math.pow(edge, 0.55);
-      const w = 6.5 + rng() * 5.2;
-      const h = (38 + rng() * 34) * mound;
-      const lean = (rng() - 0.5) * 18;
-      drawBlade(bx, w, h, lean, '#1d2e0b', '#334d14', '#4f6f1f');
-    }
-
-    // Layer 1: Lush criss-crossing meadow blades
-    for (let i = 0; i < 115; i++) {
-      const u = rng();
-      const bx = ox + 8 + u * (TILE - 16);
-      const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.5);
-      const mound = 0.42 + 0.58 * Math.pow(edge, 0.48);
-      const w = 3.0 + rng() * 2.8;
-      const h = (52 + rng() * 50) * mound;
-      const lean = (rng() - 0.5) * 40;
-      const warm = rng();
+    for (let i = 0; i < 68; i++) {
+      const u = 0.06 + ((i + rng() * 0.75) / 69) * 0.88;
+      const bx = ox + u * TILE;
+      const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.48);
+      const mound = 0.28 + 0.72 * Math.pow(edge, 0.65);
+      const w = 3.2 + rng() * 3.4;
+      const h = (36 + rng() * 34) * mound;
+      const lean = (rng() - 0.5) * 16;
       drawBlade(
         bx, w, h, lean,
-        warm > 0.45 ? '#273d10' : '#21350e',
-        warm > 0.45 ? '#51721e' : '#42641a',
-        warm > 0.60 ? '#8ca432' : '#708f2a'
+        dry ? '#222611' : '#1b240f',
+        dry ? '#393e1b' : '#2d3b18',
+        dry ? '#4c5124' : '#3e4e20'
       );
     }
 
-    // Layer 2: Wispy sunlit arching tips & golden seed panicles
-    for (let i = 0; i < 65; i++) {
-      const u = 0.05 + rng() * 0.90;
+    for (let i = 0; i < 88; i++) {
+      const u = 0.07 + rng() * 0.86;
       const bx = ox + u * TILE;
-      const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.5);
-      const w = 1.4 + rng() * 1.5;
-      const h = (76 + rng() * 44) * (0.58 + 0.42 * edge);
-      const lean = (rng() - 0.5) * 52;
-      const cTop = rng() > 0.4 ? '#b2b63f' : '#8da630';
-      drawBlade(bx, w, h, lean, '#344c15', '#668425', cTop);
-      if (i % 4 === 0 && h > 84) {
-        drawSeedHead(bx + lean, Math.max(7, H - h), lean >= 0 ? 1 : -1, rng);
-      }
+      const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.46);
+      const mound = .42 + .58 * Math.pow(edge, .72) * (.78 + .22 * Math.sin(21 * u));
+      const w = 1.7 + rng() * 2.2;
+      const h = (56 + rng() * 48) * mound;
+      const side = (u - 0.5) * 2.0;
+      const lean = side * (10 + rng() * 18) + (rng() - 0.5) * 20;
+      const warm = rng();
+      drawBlade(
+        bx, w, h, lean,
+        dry ? '#292d14' : '#202b11',
+        dry ? (warm > 0.45 ? '#555427' : '#484c22') : (warm > 0.45 ? '#435321' : '#37481c'),
+        dry ? (warm > 0.5 ? '#757036' : '#636530') : (warm > 0.55 ? '#616f30' : '#506028')
+      );
     }
 
-    // Tile 1: abundant understory buttercups peeking through the meadow turf
-    if (withFlowers) {
-      const fRng = makeRng(91247);
-      for (let f = 0; f < 16; f++) {
-        const fx = ox + 18 + fRng() * (TILE - 36);
-        const fy = 22 + fRng() * 52;
-        const rad = 3.2 + fRng() * 2.2;
-        const baseAng = fRng() * Math.PI * 2;
-        ctx.strokeStyle = '#3e5a19';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(fx - (fRng() - 0.5) * 14, H);
-        ctx.lineTo(fx, fy);
-        ctx.stroke();
-        for (let p = 0; p < 5; p++) {
-          const a = baseAng + (p / 5) * Math.PI * 2;
-          ctx.fillStyle = p % 2 === 0 ? '#f8dc36' : '#e8be1e';
-          ctx.beginPath();
-          ctx.ellipse(fx + Math.cos(a) * rad * 0.72, fy + Math.sin(a) * rad * 0.58, rad * 0.62, rad * 0.48, a, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.fillStyle = '#b56e0a';
-        ctx.beginPath();
-        ctx.arc(fx, fy, rad * 0.34, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    for (let i = 0; i < 44; i++) {
+      const u = 0.14 + rng() * 0.72;
+      const bx = ox + u * TILE;
+      const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.42);
+      const mound = 0.35 + 0.65 * Math.pow(edge, 0.85);
+      const w = 1.2 + rng() * 1.5;
+      const h = (76 + rng() * 44) * mound;
+      const side = (u - 0.5) * 2.0;
+      const lean = side * (14 + rng() * 22) + (rng() - 0.5) * 16;
+      drawBlade(
+        bx, w, h, lean,
+        dry ? '#353819' : '#283615',
+        dry ? '#64622e' : '#4c5e26',
+        dry ? '#888141' : '#6e7937'
+      );
     }
   };
 
@@ -210,7 +176,7 @@ function buildPs3GrassCardTexture() {
   paintGrassLayer(TILE, true);
 
   const img = ctx.getImageData(0, 0, W, H);
-  bleedTransparentPixels(img, W, H, 3);
+  bleedTransparentPixels(img, W, H, 2);
   ctx.putImageData(img, 0, 0);
 
   const tex = new THREE.CanvasTexture(c);
@@ -225,20 +191,24 @@ function buildPs3GrassCardTexture() {
 }
 
 function createCrossedTuftGeometry() {
-  // 3 tightly-crossed single-quad planes (6 tris total; half the triangles and ~3.7x less overdraw than V2)
   const positions = [];
   const normals = [];
   const uvs = [];
   const indices = [];
 
   const planes = [
-    { yaw: 0.0,               tilt: 0.14, scaleW: 1.02, scaleH: 1.00 },
-    { yaw: Math.PI / 3,       tilt: -0.11, scaleW: 0.98, scaleH: 0.94 },
-    { yaw: (Math.PI * 2) / 3, tilt: 0.15, scaleW: 1.00, scaleH: 0.97 }
+    { yaw: 0.0,               tilt: 0.34,  scaleW: 1.02, scaleH: 1.00 },
+    { yaw: Math.PI / 3,       tilt: -0.30, scaleW: 0.96, scaleH: 0.92 },
+    { yaw: (Math.PI * 2) / 3, tilt: 0.32,  scaleW: 1.00, scaleH: 0.96 }
   ];
 
-  const halfW = 0.74;
-  const fullH = 0.68;
+  const halfW = 0.52;
+  const fullH = 0.44;
+  const rows = [
+    { t: 0.0,  wf: 0.78 },
+    { t: 0.52, wf: 0.98 },
+    { t: 1.0,  wf: 1.12 }
+  ];
 
   for (let p = 0; p < planes.length; p++) {
     const { yaw, tilt, scaleW, scaleH } = planes[p];
@@ -246,26 +216,27 @@ function createCrossedTuftGeometry() {
     const sinY = Math.sin(yaw);
     const w = halfW * scaleW;
     const h = fullH * scaleH;
-    const leanTop = tilt * h * 0.65;
+    const baseVert = p * 6;
 
-    const localPts = [
-      [-w * 0.94, 0.0, 0.0,     0, 0],
-      [ w * 0.94, 0.0, 0.0,     1, 0],
-      [-w * 1.05, h,   leanTop, 0, 1],
-      [ w * 1.05, h,   leanTop, 1, 1]
-    ];
-
-    const baseVert = p * 4;
-    for (let v = 0; v < 4; v++) {
-      const [lx, ly, lz, u, uvY] = localPts[v];
-      positions.push(lx * cosY + lz * sinY, ly, -lx * sinY + lz * cosY);
-      normals.push(sinY * 0.12, 0.99, cosY * 0.12);
-      uvs.push(u, uvY);
+    for (let r = 0; r < rows.length; r++) {
+      const { t, wf } = rows[r];
+      const hw = w * wf;
+      const ly = t * h * (1.0 - t * 0.04 * Math.abs(tilt));
+      const lz = t * t * tilt * h * 0.85;
+      for (let side = 0; side < 2; side++) {
+        const lx = side === 0 ? -hw : hw;
+        const u = side;
+        positions.push(lx * cosY + lz * sinY, ly, -lx * sinY + lz * cosY);
+        normals.push(0.0, 1.0, 0.0);
+        uvs.push(u, t);
+      }
     }
 
     indices.push(
       baseVert, baseVert + 1, baseVert + 2,
-      baseVert + 2, baseVert + 1, baseVert + 3
+      baseVert + 2, baseVert + 1, baseVert + 3,
+      baseVert + 2, baseVert + 3, baseVert + 4,
+      baseVert + 4, baseVert + 3, baseVert + 5
     );
   }
 
@@ -319,35 +290,44 @@ function isBlockedByObstacle(x, y, z) {
   return false;
 }
 
-const GRASS_BIOMES = new Set(['woods', 'hills', 'mountains', 'north', 'plain', 'jungle', 'alpine', 'range', 'japan', 'highland']);
+const GRASS_BIOMES = new Set(['desert', 'alpine', 'woods', 'hills', 'mountains', 'north', 'plain', 'jungle', 'range', 'japan', 'highland']);
 
-function sampleForestGrassPoint(wx, wz, out) {
+function sampleForestGrassPoint(wx, wz, out, gx, gz, water, roads) {
   if (wx <= WORLD_BOUNDS.minX + 1.5 || wx >= WORLD_BOUNDS.maxX - 1.5) return false;
   if (wz <= WORLD_BOUNDS.minZ + 1.5 || wz >= WORLD_BOUNDS.maxZ - 1.5) return false;
-  if (!GRASS_BIOMES.has(biomeAt(wx, wz))) return false;
-  if (REJECT_SURFACES.has(surfaceAt(wx, wz))) return false;
-  if (isInWater(wx, wz)) return false;
-  for (const zone of waterZones) {
-    if (zone.landAware) continue;       // sea rectangles overlap the land; isInWater() + the height test cover them
+  const biome = biomeAt(wx, wz);
+  if (biome === 'desert' && wx < 490 && wz < 108) return false;
+  const surface = surfaceAt(wx, wz);
+  if (surface ? !GRASS_SURFACES.has(surface) : !GRASS_BIOMES.has(biome)) return false;
+
+  const westSurface = surfaceAt(wx - GRASS_EDGE_MARGIN, wz);
+  const eastSurface = surfaceAt(wx + GRASS_EDGE_MARGIN, wz);
+  const southSurface = surfaceAt(wx, wz - GRASS_EDGE_MARGIN);
+  const northSurface = surfaceAt(wx, wz + GRASS_EDGE_MARGIN);
+  if ((westSurface && !GRASS_SURFACES.has(westSurface))
+    || (eastSurface && !GRASS_SURFACES.has(eastSurface))
+    || (southSurface && !GRASS_SURFACES.has(southSurface))
+    || (northSurface && !GRASS_SURFACES.has(northSurface))) return false;
+
+  if (!meadowSample(wx, wz, out) || out.y <= -.08 || out.slope > .92) return false;
+  for (const road of roads) {
+    if ((wx - road.x) ** 2 + (wz - road.z) ** 2 <= road.r ** 2) return false;
+  }
+  for (const zone of water) {
+    if (zone.landAware && zone.surfaceY < out.y) continue;
     if (wx >= zone.minX - WATER_MARGIN && wx <= zone.maxX + WATER_MARGIN
       && wz >= zone.minZ - WATER_MARGIN && wz <= zone.maxZ + WATER_MARGIN) return false;
   }
 
-  const y = terrainH(wx, wz);
-  if (y <= WATER_SURFACE_MARGIN) return false;
-
-  const slopeX = Math.abs(terrainH(wx + 0.75, wz) - terrainH(wx - 0.75, wz));
-  const slopeZ = Math.abs(terrainH(wx, wz + 0.75) - terrainH(wx, wz - 0.75));
-  if (slopeX > MAX_SLOPE || slopeZ > MAX_SLOPE) return false;
-
-  if (isBlockedByObstacle(wx, y, wz)) return false;
-
-  out.y = y;
-  return true;
+  // Use the same interpolated grass weight that drives the ground shader.
+  const patch = .5 + .5 * Math.sin(wx * .23 + Math.sin(wz * .19)) * Math.cos(wz * .17 + wx * .09);
+  const density = Math.min(1, (out.cover - .14) * 1.65) * (.56 + .44 * patch);
+  if (hash2D(gx, gz, 13) >= density) return false;
+  out.vigor = (.72 + .48 * patch) * (1 - .26 * out.slope);
+  return !isBlockedByObstacle(wx, out.y, wz);
 }
 
 function buildFlowerAtlasTexture() {
-  // 512x128 4-species wildflower atlas: 0=Buttercups, 1=White Daisies, 2=Lavender/Bluebells, 3=Coral Poppies
   const W = 512, H = 128, TILE = 128;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
@@ -371,7 +351,6 @@ function buildFlowerAtlasTexture() {
     ctx.moveTo(bx, H);
     ctx.quadraticCurveTo(mx, my, fx, fy);
     ctx.stroke();
-    // Small lanceolate green leaf off mid-stem
     ctx.fillStyle = '#45691d';
     ctx.beginPath();
     const side = fx >= bx ? 1 : -1;
@@ -379,7 +358,6 @@ function buildFlowerAtlasTexture() {
     ctx.fill();
   };
 
-  // Tile 0: Golden buttercups (dominant RDR2 meadow flower)
   {
     const rng = makeRng(11223);
     for (let i = 0; i < 11; i++) {
@@ -391,7 +369,7 @@ function buildFlowerAtlasTexture() {
       const baseAng = rng() * Math.PI * 2;
       for (let p = 0; p < 5; p++) {
         const a = baseAng + (p / 5) * Math.PI * 2;
-        ctx.fillStyle = p % 2 === 0 ? '#fae042' : '#eac018';
+        ctx.fillStyle = p % 2 === 0 ? '#e5c738' : '#d1ac1d';
         ctx.beginPath();
         ctx.ellipse(fx + Math.cos(a) * r * 0.62, fy + Math.sin(a) * r * 0.56, r * 0.62, r * 0.52, a, 0, Math.PI * 2);
         ctx.fill();
@@ -407,7 +385,6 @@ function buildFlowerAtlasTexture() {
     }
   }
 
-  // Tile 1: White meadow daisies with sunny golden centers
   {
     const ox = TILE;
     const rng = makeRng(33445);
@@ -420,7 +397,7 @@ function buildFlowerAtlasTexture() {
       const baseAng = rng() * Math.PI * 2;
       for (let p = 0; p < 10; p++) {
         const a = baseAng + (p / 10) * Math.PI * 2;
-        ctx.fillStyle = p % 2 === 0 ? '#ffffff' : '#eceae0';
+        ctx.fillStyle = p % 2 === 0 ? '#ebe7db' : '#d8d4c5';
         ctx.beginPath();
         ctx.ellipse(fx + Math.cos(a) * r * 0.72, fy + Math.sin(a) * r * 0.66, r * 0.52, r * 0.24, a, 0, Math.PI * 2);
         ctx.fill();
@@ -436,11 +413,10 @@ function buildFlowerAtlasTexture() {
     }
   }
 
-  // Tile 2: Lavender & periwinkle blue wildflower spikes
   {
     const ox = TILE * 2;
     const rng = makeRng(55667);
-    const cols = ['#8f7df6', '#725ee2', '#6e9df7', '#bfaef9'];
+    const cols = ['#7f72cf', '#6a5bc0', '#6884cf', '#a197db'];
     for (let i = 0; i < 8; i++) {
       const fx = ox + 18 + rng() * (TILE - 36);
       const topY = 12 + rng() * 30;
@@ -460,7 +436,6 @@ function buildFlowerAtlasTexture() {
     }
   }
 
-  // Tile 3: Warm coral-red wild poppies
   {
     const ox = TILE * 3;
     const rng = makeRng(77889);
@@ -473,7 +448,7 @@ function buildFlowerAtlasTexture() {
       const baseAng = rng() * Math.PI * 2;
       for (let p = 0; p < 4; p++) {
         const a = baseAng + (p / 4) * Math.PI * 2;
-        ctx.fillStyle = p % 2 === 0 ? '#f05a36' : '#d83a24';
+        ctx.fillStyle = p % 2 === 0 ? '#cc4c2f' : '#b53724';
         ctx.beginPath();
         ctx.ellipse(fx + Math.cos(a) * r * 0.54, fy + Math.sin(a) * r * 0.50, r * 0.72, r * 0.62, a, 0, Math.PI * 2);
         ctx.fill();
@@ -505,13 +480,12 @@ function buildFlowerAtlasTexture() {
 }
 
 function createFlowerClusterGeometry() {
-  // Lightweight 2-plane crossed quad (only 4 triangles per blooming clump!)
   const positions = [];
   const normals = [];
   const uvs = [];
   const indices = [];
-  const halfW = 0.44;
-  const fullH = 0.74;
+  const halfW = 0.22;
+  const fullH = 0.38;
   const yaws = [0.0, Math.PI * 0.5];
   for (let p = 0; p < 2; p++) {
     const c = Math.cos(yaws[p]);
@@ -543,14 +517,15 @@ function createFlowerClusterGeometry() {
 function createFlowerMaterial() {
   const flwTex = buildFlowerAtlasTexture();
   const mat = makeMat(0xffffff, {
-    roughness: 0.88,
+    roughness: 0.92,
     metalness: 0.0,
     flatShading: false
   });
   mat.map = flwTex;
-  mat.alphaTest = 0.28;
+  mat.alphaTest = 0.38;
+  mat.envMapIntensity = 0.14;
   mat.side = THREE.DoubleSide;
-  mat.customProgramCacheKey = () => 'rdr2_meadow_flowers_v2';
+  mat.customProgramCacheKey = () => 'rdr2_meadow_flowers_v3';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
@@ -561,6 +536,7 @@ function createFlowerMaterial() {
     shader.vertexShader =
       `attribute float aSeed;
       attribute float aFlowerType;
+      attribute vec3 aGroundNorm;
       uniform float uWindTime;
       uniform vec3 uPlayerPos;
       uniform vec3 uCamPos;
@@ -568,6 +544,7 @@ function createFlowerMaterial() {
       varying vec2 vFlwUv;
       varying float vCulled;
       varying float vFlwH;
+      varying vec3 vFlwNormalView;
       ` + shader.vertexShader;
 
     shader.vertexShader = shader.vertexShader.replace(
@@ -576,34 +553,36 @@ function createFlowerMaterial() {
       vCulled = 0.0;
       vFlwH = uv.y;
       vFlwUv = vec2(uv.x * 0.23 + 0.01, uv.y);
+      vFlwNormalView = normalize(transformedNormal);
       #ifdef USE_INSTANCING
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float distToCam = length(instPos.xz - uCamPos.xz);
-        float farT = smoothstep(22.0, 52.0, distToCam);
-        float edgeFade = 1.0 - smoothstep(38.0, 54.0, distToCam);
+        float farT = smoothstep(18.0, 42.0, distToCam);
+        float edgeFade = 1.0 - smoothstep(28.0, 44.0, distToCam);
         float keepProb = uDensity * mix(1.0, 0.55, farT);
         if (aSeed > keepProb || edgeFade <= 0.01) {
           vCulled = 1.0;
           transformed = vec3(0.0);
         } else {
+          vec3 flwNormW = normalize(mix(aGroundNorm, vec3(0.0, 1.0, 0.0), 0.14 + uv.y * 0.18));
+          vFlwNormalView = normalize((viewMatrix * vec4(flwNormW, 0.0)).xyz);
           float tileIdx = clamp(floor(aFlowerType + 0.5), 0.0, 3.0);
           vFlwUv = vec2(uv.x * 0.23 + tileIdx * 0.25 + 0.01, uv.y);
           transformed.y *= edgeFade;
-          transformed.xz *= (1.0 + farT * 0.25);
           float bend = uv.y * uv.y;
           float wavePhase = instPos.x * 0.14 + instPos.z * 0.11 - uWindTime * 1.35;
           float gust = sin(wavePhase) * 0.65 + sin(wavePhase * 0.43 + instPos.z * 0.09) * 0.35;
-          float flutter = sin(instPos.x * 0.8 + uWindTime * 3.1 + aSeed * 6.28318) * 0.25;
-          float windAmt = (gust + flutter) * 0.17 * bend * (1.0 - farT * 0.5);
+          float flutter = sin(instPos.x * 0.8 + uWindTime * 3.1 + aSeed * 6.28318) * 0.22;
+          float windAmt = (gust + flutter) * 0.10 * bend * (1.0 - farT * 0.5);
           transformed.x += windAmt;
           transformed.z += windAmt * 0.72;
           vec2 toFlw = instPos.xz - uPlayerPos.xz;
           float dSq = dot(toFlw, toFlw);
           if (dSq < 3.24 && abs(instPos.y - uPlayerPos.y) < 2.2) {
             float d = max(0.28, sqrt(dSq));
-            float push = (1.0 - d / 1.8) * 0.45 * bend;
+            float push = (1.0 - d / 1.8) * 0.34 * bend;
             transformed.xz += (toFlw / d) * push;
-            transformed.y -= push * 0.24;
+            transformed.y -= push * 0.20;
           }
         }
       #endif`
@@ -620,7 +599,14 @@ function createFlowerMaterial() {
     shader.fragmentShader =
       `varying vec2 vFlwUv;
       varying float vFlwH;
+      varying vec3 vFlwNormalView;
       ` + shader.fragmentShader;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <normal_fragment_begin>',
+      `#include <normal_fragment_begin>
+      normal = normalize(vFlwNormalView);`
+    );
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
@@ -633,9 +619,8 @@ function createFlowerMaterial() {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <alphatest_fragment>',
       `#include <alphatest_fragment>
-      float fLift = mix(0.62, 1.12, smoothstep(0.0, 0.70, clamp(vFlwH, 0.0, 1.0)));
-      diffuseColor.rgb *= fLift;
-      diffuseColor.rgb += diffuseColor.rgb * 0.08 * smoothstep(0.35, 1.0, vFlwH);`
+      float fLift = mix(0.42, 0.96, smoothstep(0.0, 0.72, clamp(vFlwH, 0.0, 1.0)));
+      diffuseColor.rgb *= fLift;`
     );
   };
 
@@ -645,14 +630,15 @@ function createFlowerMaterial() {
 function createGrassMaterial() {
   const tuftTex = buildPs3GrassCardTexture();
   const mat = makeMat(0xffffff, {
-    roughness: 0.96,
+    roughness: 0.94,
     metalness: 0.0,
     flatShading: false
   });
   mat.map = tuftTex;
-  mat.alphaTest = 0.28;
+  mat.alphaTest = 0.36;
+  mat.envMapIntensity = 0.16;
   mat.side = THREE.DoubleSide;
-  mat.customProgramCacheKey = () => 'rdr2_meadow_grass_v2';
+  mat.customProgramCacheKey = () => 'rdr2_meadow_grass_v3';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
@@ -662,6 +648,7 @@ function createGrassMaterial() {
 
     shader.vertexShader =
       `attribute float aSeed;
+      attribute vec3 aGroundNorm;
       uniform float uWindTime;
       uniform vec3 uPlayerPos;
       uniform vec3 uCamPos;
@@ -671,6 +658,7 @@ function createGrassMaterial() {
       varying float vCulled;
       varying vec3 vPatchTint;
       varying float vBladeH;
+      varying vec3 vGrassNormalView;
       ` + shader.vertexShader;
 
     shader.vertexShader = shader.vertexShader.replace(
@@ -681,44 +669,46 @@ function createGrassMaterial() {
       vPatchTint = vec3(1.0);
       vBladeH = uv.y;
       vGrassUv = vec2(uv.x * 0.48 + 0.01, uv.y);
+      vGrassNormalView = normalize(transformedNormal);
       #ifdef USE_INSTANCING
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float distToCam = length(instPos.xz - uCamPos.xz);
-        float farT = smoothstep(20.0, 62.0, distToCam);
-        float edgeFade = 1.0 - smoothstep(66.0, 96.0, distToCam);
+        float farT = smoothstep(22.0, 66.0, distToCam);
+        float edgeFade = 1.0 - smoothstep(52.0, 74.0, distToCam);
         vFarT = farT;
-        float keepProb = uDensity * mix(1.0, 0.50, farT);
+        float keepProb = uDensity * mix(1.0, 0.62, farT);
         if (aSeed > keepProb || edgeFade <= 0.01) {
           vCulled = 1.0;
           transformed = vec3(0.0);
         } else {
+          vec3 tuftNormW = normalize(mix(aGroundNorm, vec3(0.0, 1.0, 0.0), 0.16 + uv.y * 0.22));
+          vGrassNormalView = normalize((viewMatrix * vec4(tuftNormW, 0.0)).xyz);
           float macroN = 0.5 + 0.5 * sin(instPos.x * 0.055 + sin(instPos.z * 0.042) * 1.9) * cos(instPos.z * 0.048 - sin(instPos.x * 0.037) * 1.5);
           float dryPatch = smoothstep(0.58, 0.92, macroN);
-          float lushPatch = smoothstep(0.46, 0.14, macroN);
-          vec3 baseTint = mix(vec3(0.95, 1.04, 0.88), vec3(0.76, 0.96, 0.68), lushPatch);
-          vPatchTint = mix(baseTint, vec3(1.16, 1.06, 0.72), dryPatch);
+          float lushPatch = 1.0 - smoothstep(0.14, 0.46, macroN);
+          vec3 baseTint = mix(vec3(0.84, 0.86, 0.72), vec3(0.72, 0.78, 0.62), lushPatch);
+          vPatchTint = mix(baseTint, vec3(0.96, 0.88, 0.66), dryPatch);
           float flwN = sin(instPos.x * 0.10 + 1.3 + cos(instPos.z * 0.085) * 1.6) * cos(instPos.z * 0.095 - 0.7 + sin(instPos.x * 0.075) * 1.3);
-          float tileSel = step(0.18, flwN);
+          float tileSel = step(0.24, flwN + aSeed * 0.32);
           vGrassUv = vec2(uv.x * 0.48 + (tileSel > 0.5 ? 0.51 : 0.01), uv.y);
-          float densityBoost = mix(1.0, 1.42, clamp(1.0 - uDensity, 0.0, 1.0));
-          float clumpWidth = (1.0 + farT * 0.48) * densityBoost;
-          float heightVar = mix(0.86, 1.18, macroN) * edgeFade;
+          float clumpWidth = 1.0 + farT * 0.12;
+          float heightVar = mix(0.86, 1.14, macroN) * edgeFade;
           transformed.xz *= clumpWidth;
           transformed.y *= heightVar;
           float bend = uv.y * uv.y;
           float wavePhase = instPos.x * 0.14 + instPos.z * 0.11 - uWindTime * 1.35;
           float gust = sin(wavePhase) * 0.65 + sin(wavePhase * 0.43 + instPos.z * 0.09) * 0.35;
-          float flutter = sin(instPos.x * 0.72 - instPos.z * 0.58 + uWindTime * 2.85 + aSeed * 6.28318) * 0.22;
-          float windAmt = (gust + flutter) * 0.15 * bend * (1.0 - farT * 0.55);
+          float flutter = sin(instPos.x * 0.72 - instPos.z * 0.58 + uWindTime * 2.85 + aSeed * 6.28318) * 0.20;
+          float windAmt = (gust + flutter) * 0.11 * bend * (1.0 - farT * 0.55);
           transformed.x += windAmt;
           transformed.z += windAmt * 0.72;
           vec2 toTuft = instPos.xz - uPlayerPos.xz;
           float dSq = dot(toTuft, toTuft);
           if (dSq < 3.24 && abs(instPos.y - uPlayerPos.y) < 2.2) {
             float d = max(0.28, sqrt(dSq));
-            float push = (1.0 - d / 1.8) * 0.44 * bend;
+            float push = (1.0 - d / 1.8) * 0.38 * bend;
             transformed.xz += (toTuft / d) * push;
-            transformed.y -= push * 0.22;
+            transformed.y -= push * 0.18;
           }
         }
       #endif`
@@ -737,33 +727,34 @@ function createGrassMaterial() {
       varying float vFarT;
       varying vec3 vPatchTint;
       varying float vBladeH;
+      varying vec3 vGrassNormalView;
       ` + shader.fragmentShader;
 
     shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <normal_fragment_begin>',
+      `#include <normal_fragment_begin>
+      normal = normalize(vGrassNormalView);`
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
       '#include <map_fragment>',
-      `vec3 rawGrassSample = vec3(0.0);
-      #ifdef USE_MAP
+      `#ifdef USE_MAP
         vec4 sampledDiffuseColor = texture2D( map, vGrassUv );
-        rawGrassSample = sampledDiffuseColor.rgb;
         diffuseColor *= sampledDiffuseColor;
       #endif`
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <alphatest_fragment>',
-      `diffuseColor.a *= (1.0 + vFarT * 0.65);
+      `diffuseColor.a *= (1.0 + vFarT * 0.08);
       #include <alphatest_fragment>
       float h = clamp(vBladeH, 0.0, 1.0);
-      float isYellowFlower = smoothstep(0.06, 0.18, rawGrassSample.r - rawGrassSample.g) * smoothstep(0.32, 0.62, rawGrassSample.r);
-      float rootAO = mix(0.45, 1.06, smoothstep(0.0, 0.72, h));
-      vec3 tipWarm = mix(vec3(0.92, 0.98, 0.84), vec3(1.10, 1.08, 0.74), smoothstep(0.40, 1.0, h));
-      vec3 grassTint = mix(vPatchTint * tipWarm, vec3(1.12, 1.06, 0.86), isYellowFlower);
-      diffuseColor.rgb *= grassTint * mix(rootAO, 1.04, isYellowFlower);
-      // Subtle warm sky-bounce keeps shadowed meadow turf lush green instead of black
-      diffuseColor.rgb += vec3(0.025, 0.042, 0.008) * (0.45 + 0.55 * h);
+      float rootAO = mix(0.36, 0.98, smoothstep(0.0, 0.80, h));
+      vec3 tipWarm = mix(vec3(0.88, 0.90, 0.84), vec3(1.02, 0.98, 0.82), smoothstep(0.42, 1.0, h));
+      diffuseColor.rgb *= vPatchTint * tipWarm * rootAO;
       if (vFarT > 0.01) {
-        vec3 meadowTurfLinear = vec3(0.095, 0.155, 0.024);
-        diffuseColor.rgb = mix(diffuseColor.rgb, meadowTurfLinear, vFarT * 0.28);
+        vec3 meadowTurfLinear = vec3(0.055, 0.062, 0.028);
+        diffuseColor.rgb = mix(diffuseColor.rgb, meadowTurfLinear, vFarT * 0.24);
       }`
     );
   };
@@ -788,15 +779,11 @@ function disposeGrassChunks() {
   grassChunks.length = 0;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Streaming grass: the world is ~10 km² now, so chunks are planted lazily around the camera
-// (time-sliced, ~3 ms per frame) and evicted behind it, instead of scanning the whole map at boot.
-// ---------------------------------------------------------------------------------------------
-const BUILD_RADIUS_CHUNKS = 3;      // 120 m: comfortably beyond CHUNK_CULL_DISTANCE
+const BUILD_RADIUS_CHUNKS = 3;           
 const EVICT_RADIUS_CHUNKS = 6;
-const chunkMap = new Map();          // "cx,cz" -> mesh | null (empty)
+const chunkMap = new Map();                
 let _baseGeo = null;
-let _pending = null;                 // { key, gen }
+let _pending = null;                     
 let _lastScan = 0;
 
 function* chunkGenerator(cx, cz) {
@@ -808,76 +795,106 @@ function* chunkGenerator(cx, cz) {
   }
   if (!any) return null;
 
+  const overlaps = (x0, x1, z0, z1) =>
+    x1 >= cMinX && x0 < cMaxX && z1 >= cMinZ && z0 < cMaxZ;
+  const roads = allKeepouts().filter(({x, z, r, tag}) =>
+    (tag === 'road' || tag === 'loop') && r <= 12 && overlaps(x-r, x+r, z-r, z+r));
+  const water = waterZones.filter(w => overlaps(w.minX - WATER_MARGIN, w.maxX + WATER_MARGIN,
+    w.minZ - WATER_MARGIN, w.maxZ + WATER_MARGIN));
   const xStart = Math.floor(cMinX / TUFT_SPACING), xEnd = Math.floor(cMaxX / TUFT_SPACING);
   const zStart = Math.floor(cMinZ / TUFT_SPACING), zEnd = Math.floor(cMaxZ / TUFT_SPACING);
   const maxCells = Math.max(1, (xEnd - xStart + 1) * (zEnd - zStart + 1));
   const matrices = new Float32Array(maxCells * 16);
   const colors = new Float32Array(maxCells * 3);
   const seeds = new Float32Array(maxCells);
+  const groundNorms = new Float32Array(maxCells * 3);
   const fMatrices = new Float32Array(maxCells * 16);
   const fColors = new Float32Array(maxCells * 3);
   const fSeeds = new Float32Array(maxCells);
   const fTypes = new Float32Array(maxCells);
+  const fGroundNorms = new Float32Array(maxCells * 3);
   let count = 0;
   let fCount = 0;
   let bMinX = Infinity, bMinY = Infinity, bMinZ = Infinity, bMaxX = -Infinity, bMaxY = -Infinity, bMaxZ = -Infinity;
   let work = 0;
-  for (let gz = zStart; gz < zEnd; gz++) {
-    for (let gx = xStart; gx < xEnd; gx++) {
-      if ((++work & 127) === 0) yield;
+  for (let gz = zStart; gz <= zEnd; gz++) {
+    for (let gx = xStart; gx <= xEnd; gx++) {
+      if ((++work & 63) === 0) yield;
       const wx = (gx + 0.08 + hash2D(gx, gz, 1) * 0.84) * TUFT_SPACING;
       const wz = (gz + 0.08 + hash2D(gx, gz, 2) * 0.84) * TUFT_SPACING;
       if (wx < cMinX || wx >= cMaxX || wz < cMinZ || wz >= cMaxZ) continue;
       if (count >= MAX_INSTANCES_PER_CHUNK) break;
-      if (!sampleForestGrassPoint(wx, wz, _sampleOut)) continue;
+      if (!sampleForestGrassPoint(wx, wz, _sampleOut, gx, gz, water, roads)) continue;
       const rSize = hash2D(gx, gz, 3), seed = hash2D(gx, gz, 4);
       const rHeight = hash2D(gx, gz, 5), rYaw = hash2D(gx, gz, 6);
-      const heightScale = 0.74 + rHeight * 0.46, widthScale = 1.05 + rSize * 0.36, yaw = rYaw * Math.PI * 2;
-      const wy = _sampleOut.y - 0.10;
-      const cos = Math.cos(yaw) * widthScale, sin = Math.sin(yaw) * widthScale;
+      const heightScale = (.65 + rHeight * .69) * _sampleOut.vigor, widthScale = .88 + rSize * .56, yaw = rYaw * Math.PI * 2;
+      const wy = _sampleOut.y - (0.015 + _sampleOut.slope * 0.04);
+
+      let ux = _sampleOut.nx * 0.85;
+      let uy = _sampleOut.ny * 0.85 + 0.15;
+      let uz = _sampleOut.nz * 0.85;
+      const uLen = Math.hypot(ux, uy, uz) || 1;
+      ux /= uLen; uy /= uLen; uz /= uLen;
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      let fx = sy, fy = 0, fz = cy;
+      const fDotU = fx * ux + fy * uy + fz * uz;
+      fx -= fDotU * ux; fy -= fDotU * uy; fz -= fDotU * uz;
+      const fLen = Math.hypot(fx, fy, fz) || 1;
+      fx /= fLen; fy /= fLen; fz /= fLen;
+      const rx = uy * fz - uz * fy;
+      const ry = uz * fx - ux * fz;
+      const rz = ux * fy - uy * fx;
+
       const off = count * 16;
-      matrices[off] = cos; matrices[off + 1] = 0; matrices[off + 2] = -sin; matrices[off + 3] = 0;
-      matrices[off + 4] = 0; matrices[off + 5] = heightScale; matrices[off + 6] = 0; matrices[off + 7] = 0;
-      matrices[off + 8] = sin; matrices[off + 9] = 0; matrices[off + 10] = cos; matrices[off + 11] = 0;
+      matrices[off] = rx * widthScale; matrices[off + 1] = ry * widthScale; matrices[off + 2] = rz * widthScale; matrices[off + 3] = 0;
+      matrices[off + 4] = ux * heightScale; matrices[off + 5] = uy * heightScale; matrices[off + 6] = uz * heightScale; matrices[off + 7] = 0;
+      matrices[off + 8] = fx * widthScale; matrices[off + 9] = fy * widthScale; matrices[off + 10] = fz * widthScale; matrices[off + 11] = 0;
       matrices[off + 12] = wx; matrices[off + 13] = wy; matrices[off + 14] = wz; matrices[off + 15] = 1;
       const cOff = count * 3;
-      const shade = 0.88 + rSize * 0.24;
-      colors[cOff] = shade; colors[cOff + 1] = shade * (0.99 + (rHeight - 0.5) * 0.06); colors[cOff + 2] = shade * 0.94;
+      const shade = .87 + .18 * rSize + .12 * _sampleOut.vigor;
+      colors[cOff] = shade; colors[cOff + 1] = shade * (0.98 + (rHeight - 0.5) * 0.06); colors[cOff + 2] = shade * 0.90;
+      groundNorms[cOff] = _sampleOut.nx;
+      groundNorms[cOff + 1] = _sampleOut.ny;
+      groundNorms[cOff + 2] = _sampleOut.nz;
       seeds[count] = seed;
       count++;
 
-      // Natural clustered drifts of 3D wildflowers peeking above the meadow carpet
       const patchA = Math.sin(wx * 0.085 + Math.cos(wz * 0.07) * 1.8) * Math.cos(wz * 0.075 - Math.sin(wx * 0.065) * 1.4);
       const rFlw = hash2D(gx, gz, 7);
-      const inDrift = patchA > 0.14;
-      if ((inDrift && rFlw < 0.45) || (!inDrift && rFlw > 0.95)) {
-        const rSpecies = hash2D(gx, gz, 8);
-        const rPatch = Math.sin(wx * 0.11 - 1.9 + wz * 0.085);
-        let sp = 0;
-        if (rPatch > 0.35 && rSpecies < 0.62) sp = 1;       // white daisy drifts
-        else if (rPatch < -0.45 && rSpecies < 0.58) sp = 2; // lavender/blue drifts
-        else if (rSpecies > 0.90) sp = 3;                   // coral poppy pops
-        else if (rSpecies > 0.72) sp = 1;
-        else if (rSpecies > 0.58) sp = 2;
-        else sp = 0;                                        // golden buttercups
+      const inDrift = patchA > 0.26;
+      if ((inDrift && rFlw < 0.12) || (!inDrift && rFlw > 0.99)) {
+        const flwX = wx + (hash2D(gx, gz, 11) - 0.5) * 0.45;
+        const flwZ = wz + (hash2D(gx, gz, 12) - 0.5) * 0.45;
+        if (GRASS_SURFACES.has(surfaceAt(flwX, flwZ))) {
+          const rSpecies = hash2D(gx, gz, 8);
+          const rPatch = Math.sin(wx * 0.11 - 1.9 + wz * 0.085);
+          let sp = 0;
+          if (rPatch > 0.35 && rSpecies < 0.60) sp = 1;         
+          else if (rPatch < -0.45 && rSpecies < 0.56) sp = 2;   
+          else if (rSpecies > 0.92) sp = 3;                      
+          else if (rSpecies > 0.72) sp = 1;
+          else if (rSpecies > 0.58) sp = 2;
+          else sp = 0;                                          
 
-        const fYaw = hash2D(gx, gz, 9) * Math.PI * 2;
-        const fScaleW = 0.85 + rFlw * 0.55;
-        const fScaleH = 0.82 + hash2D(gx, gz, 10) * 0.48;
-        const fx = wx + (hash2D(gx, gz, 11) - 0.5) * 0.65;
-        const fz = wz + (hash2D(gx, gz, 12) - 0.5) * 0.65;
-        const fCos = Math.cos(fYaw) * fScaleW, fSin = Math.sin(fYaw) * fScaleW;
-        const fOff = fCount * 16;
-        fMatrices[fOff] = fCos; fMatrices[fOff + 1] = 0; fMatrices[fOff + 2] = -fSin; fMatrices[fOff + 3] = 0;
-        fMatrices[fOff + 4] = 0; fMatrices[fOff + 5] = fScaleH; fMatrices[fOff + 6] = 0; fMatrices[fOff + 7] = 0;
-        fMatrices[fOff + 8] = fSin; fMatrices[fOff + 9] = 0; fMatrices[fOff + 10] = fCos; fMatrices[fOff + 11] = 0;
-        fMatrices[fOff + 12] = fx; fMatrices[fOff + 13] = wy + 0.04; fMatrices[fOff + 14] = fz; fMatrices[fOff + 15] = 1;
-        const fcOff = fCount * 3;
-        const fShade = 0.94 + rSpecies * 0.14;
-        fColors[fcOff] = fShade; fColors[fcOff + 1] = fShade; fColors[fcOff + 2] = fShade;
-        fSeeds[fCount] = seed;
-        fTypes[fCount] = sp;
-        fCount++;
+          const fYaw = hash2D(gx, gz, 9) * Math.PI * 2;
+          const fScaleW = 0.80 + rFlw * 0.35;
+          const fScaleH = 0.78 + hash2D(gx, gz, 10) * 0.36;
+          const fCos = Math.cos(fYaw) * fScaleW, fSin = Math.sin(fYaw) * fScaleW;
+          const fOff = fCount * 16;
+          fMatrices[fOff] = fCos; fMatrices[fOff + 1] = 0; fMatrices[fOff + 2] = -fSin; fMatrices[fOff + 3] = 0;
+          fMatrices[fOff + 4] = 0; fMatrices[fOff + 5] = fScaleH; fMatrices[fOff + 6] = 0; fMatrices[fOff + 7] = 0;
+          fMatrices[fOff + 8] = fSin; fMatrices[fOff + 9] = 0; fMatrices[fOff + 10] = fCos; fMatrices[fOff + 11] = 0;
+          fMatrices[fOff + 12] = flwX; fMatrices[fOff + 13] = wy + 0.03; fMatrices[fOff + 14] = flwZ; fMatrices[fOff + 15] = 1;
+          const fcOff = fCount * 3;
+          const fShade = 0.86 + rSpecies * 0.14;
+          fColors[fcOff] = fShade; fColors[fcOff + 1] = fShade; fColors[fcOff + 2] = fShade;
+          fGroundNorms[fcOff] = _sampleOut.nx;
+          fGroundNorms[fcOff + 1] = _sampleOut.ny;
+          fGroundNorms[fcOff + 2] = _sampleOut.nz;
+          fSeeds[fCount] = seed;
+          fTypes[fCount] = sp;
+          fCount++;
+        }
       }
 
       if (wx < bMinX) bMinX = wx; if (wx > bMaxX) bMaxX = wx;
@@ -888,15 +905,20 @@ function* chunkGenerator(cx, cz) {
   if (count === 0) return null;
   const chunkGeo = _baseGeo.clone();
   chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.slice(0, count), 1));
-  const pad = 2.8, maxGrassHeight = 1.7;
-  chunkGeo.boundingBox = new THREE.Box3(new THREE.Vector3(bMinX - pad, bMinY - 0.2, bMinZ - pad), new THREE.Vector3(bMaxX + pad, bMaxY + maxGrassHeight, bMaxZ + pad));
+  chunkGeo.setAttribute('aGroundNorm', new THREE.InstancedBufferAttribute(groundNorms.slice(0, count * 3), 3));
+  const pad = 2.0, maxGrassHeight = 1.2;
+  chunkGeo.boundingBox = new THREE.Box3(new THREE.Vector3(bMinX - pad, bMinY - 0.3, bMinZ - pad), new THREE.Vector3(bMaxX + pad, bMaxY + maxGrassHeight, bMaxZ + pad));
   chunkGeo.boundingSphere = new THREE.Sphere();
   chunkGeo.boundingBox.getBoundingSphere(chunkGeo.boundingSphere);
   const mesh = new THREE.InstancedMesh(chunkGeo, sharedGrassMat, count);
-  mesh.instanceMatrix = new THREE.InstancedBufferAttribute(matrices.slice(0, count * 16), 16);
+  mesh.instanceMatrix.array.set(matrices.subarray(0, count * 16));
   mesh.instanceColor = new THREE.InstancedBufferAttribute(colors.slice(0, count * 3), 3);
+  // Instance translations are already included in the chunk bounds.
+  // Computing a second transformed union would apply them twice.
+  mesh.boundingSphere = chunkGeo.boundingSphere.clone();
+  mesh.boundingBox = chunkGeo.boundingBox.clone();
   mesh.count = count;
-  mesh.frustumCulled = true; mesh.castShadow = false; mesh.receiveShadow = false;
+  mesh.frustumCulled = true; mesh.castShadow = false; mesh.receiveShadow = true;
   mesh.userData.centerX = chunkGeo.boundingSphere.center.x;
   mesh.userData.centerZ = chunkGeo.boundingSphere.center.z;
 
@@ -904,13 +926,16 @@ function* chunkGenerator(cx, cz) {
     const fGeo = _baseFlowerGeo.clone();
     fGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(fSeeds.slice(0, fCount), 1));
     fGeo.setAttribute('aFlowerType', new THREE.InstancedBufferAttribute(fTypes.slice(0, fCount), 1));
+    fGeo.setAttribute('aGroundNorm', new THREE.InstancedBufferAttribute(fGroundNorms.slice(0, fCount * 3), 3));
     fGeo.boundingBox = chunkGeo.boundingBox.clone();
     fGeo.boundingSphere = chunkGeo.boundingSphere.clone();
     const flowerMesh = new THREE.InstancedMesh(fGeo, sharedFlowerMat, fCount);
-    flowerMesh.instanceMatrix = new THREE.InstancedBufferAttribute(fMatrices.slice(0, fCount * 16), 16);
+    flowerMesh.instanceMatrix.array.set(fMatrices.subarray(0, fCount * 16));
     flowerMesh.instanceColor = new THREE.InstancedBufferAttribute(fColors.slice(0, fCount * 3), 3);
+    flowerMesh.boundingSphere = fGeo.boundingSphere.clone();
+    flowerMesh.boundingBox = fGeo.boundingBox.clone();
     flowerMesh.count = fCount;
-    flowerMesh.frustumCulled = true; flowerMesh.castShadow = false; flowerMesh.receiveShadow = false;
+    flowerMesh.frustumCulled = true; flowerMesh.castShadow = false; flowerMesh.receiveShadow = true;
     mesh.userData.flowerMesh = flowerMesh;
   }
   return mesh;
@@ -945,14 +970,12 @@ function evictFarChunks(ccx, ccz) {
   }
 }
 
-/** Advance chunk planting for up to `budgetMs`. Returns true when nothing is left to plant near the camera. */
 function streamGrass(budgetMs) {
   const viewX = camera ? camera.position.x : player.x, viewZ = camera ? camera.position.z : player.z;
   const ccx = Math.floor(viewX / CHUNK_SIZE), ccz = Math.floor(viewZ / CHUNK_SIZE);
   const t0 = performance.now();
   for (;;) {
     if (!_pending) {
-      // nearest missing chunk first
       let best = null, bd = Infinity;
       for (let dz = -BUILD_RADIUS_CHUNKS; dz <= BUILD_RADIUS_CHUNKS; dz++) for (let dx = -BUILD_RADIUS_CHUNKS; dx <= BUILD_RADIUS_CHUNKS; dx++) {
         const key = `${ccx + dx},${ccz + dz}`;
@@ -988,7 +1011,7 @@ function prepareGrass() {
 
 export function initGrass() {
   prepareGrass();
-  while (!streamGrass(1e6)) { /* plant everything in range synchronously */ }
+  while (!streamGrass(1e6)) {        }
   updateGrass(0);
   return grassChunks;
 }
@@ -1000,7 +1023,7 @@ export async function initGrassAsync({ onProgress = null } = {}) {
     const done = streamGrass(14);
     if (onProgress) await onProgress(Math.min(chunkMap.size, total), total);
     if (done) break;
-    await new Promise((r) => requestAnimationFrame(r));
+    await yieldToMain();
   }
   updateGrass(0);
   return grassChunks;
@@ -1036,6 +1059,6 @@ export function updateGrass(elapsed) {
   else camPosUniform.value.set(player.x, player.y, player.z);
 
   const tier = gameState.settings.graphics || 'medium';
-  const targetDensity = tier === 'low' ? 0.52 : tier === 'high' ? 0.95 : 0.78;
+  const targetDensity = tier === 'low' ? 0.58 : tier === 'high' ? 1.0 : 0.82;
   if (densityUniform.value !== targetDensity) densityUniform.value = targetDensity;
 }

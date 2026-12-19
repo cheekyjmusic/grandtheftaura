@@ -31,6 +31,7 @@ import {
 import { makeMat, worldRoot } from './engine.js';
 import { loadTexture, onTextureUpgrade, syncBrightnessBump } from './assets.js';
 import { applyWetnessShader } from './weather.js';
+import { registerDoors, resetDoors } from './doors.js';
 
 
 // =============================================================================
@@ -77,6 +78,7 @@ export function beginBuild(opts = {}) {
   indexedBoxes.clear();
   yawWarned.clear();
   hooks.queryWorldBoxes = queryBoxes;
+  hooks.indexAddedSolid = indexBoxBroadphase;
   return KIT;
 }
 
@@ -564,7 +566,7 @@ for (const tex of Object.values(GROUND_TEXTURES)) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
 }
-export function groundTexture(kind) { return GROUND_TEXTURES[kind] || GROUND_TEXTURES.grass; }
+export function groundTexture(kind) { return GROUND_TEXTURES[kind] || GROUND_TEXTURES.concrete; }
 
 const groundMatCache = new Map();
 export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, roughness = 0.95, metalness = 0, bumpScale = 0.05 } = {}) {
@@ -763,6 +765,9 @@ export function dist2(ax, az, bx, bz) { const dx = ax - bx, dz = az - bz; return
 // =============================================================================
 // SECTION 5 — CHUNKED INSTANCE BATCHING
 // =============================================================================
+const _batchBox = new THREE.Box3();
+const _instanceSphere = new THREE.Sphere();
+const _instanceMatrix = new THREE.Matrix4();
 const batches = new Map();
 const chunkGroups = new Map();
 let objIds = new WeakMap();
@@ -775,6 +780,21 @@ function idOf(o) {
 }
 function chunkCoord(v) { return Math.floor(v / KIT.chunkSize); }
 
+// These groups contain only static batches with world-space instance transforms.
+function updateBatchMatrices(force) {
+  const cache = this._batchCache;
+  this.updateMatrix();
+  if (this.parent && cache.count === this.children.length &&
+      cache.parent.equals(this.parent.matrixWorld) && cache.local.equals(this.matrix)) {
+    this.matrixWorldNeedsUpdate = false;
+    return;
+  }
+  THREE.Group.prototype.updateMatrixWorld.call(this, true);
+  cache.count = this.parent ? this.children.length : -1;
+  if (this.parent) cache.parent.copy(this.parent.matrixWorld);
+  cache.local.copy(this.matrix);
+}
+
 function chunkGroup(cx, cz, tier) {
   const key = `${cx}|${cz}|${tier}`;
   let g = chunkGroups.get(key);
@@ -783,6 +803,8 @@ function chunkGroup(cx, cz, tier) {
   g.userData.studioName = `chunk ${cx},${cz}${tier === 'base' ? '' : ' [' + tier + ']'}`;
   g.userData.studioSelectable = false;
   g.userData.worldBuilt = true;
+  g._batchCache = { count: -1, parent: new THREE.Matrix4(), local: new THREE.Matrix4(), bounds: new THREE.Box3() };
+  g.updateMatrixWorld = updateBatchMatrices;
   chunkGroups.set(key, g);
   return g;
 }
@@ -928,7 +950,23 @@ export function flushWorld(parent = worldRoot) {
     const g = chunkGroup(b.cx, b.cz, b.tier);
     if (!g.parent) parent.add(g);
     const im = flushInstances(g, b.geometry, b.material, b.elements, { cast: b.cast, recv: b.recv });
-    if (im) { meshes++; instances += b.count; }
+    if (im) {
+      meshes++; instances += b.count;
+      if (im.boundingSphere && im.geometry.boundingSphere) {
+        // Tight bounds and largest member radius, independent of instance order.
+        const box = new THREE.Box3();
+        let radius = 0;
+        for (let i = 0; i < im.count; i++) {
+          im.getMatrixAt(i, _instanceMatrix);
+          _instanceSphere.copy(im.geometry.boundingSphere).applyMatrix4(_instanceMatrix);
+          box.union(_instanceSphere.getBoundingBox(_batchBox));
+          radius = Math.max(radius, _instanceSphere.radius);
+        }
+        im._batchBox = box;
+        im._memberRadius = radius;
+        g._batchCache.bounds.union(box);
+      } else g._batchCache.uncullable = true;
+    }
 
     if (b.tier !== 'base') {
       const key = `${b.cx}|${b.cz}|${b.tier}`;
@@ -1057,6 +1095,12 @@ function boxBroadphaseOverlaps(box, minX, maxX, minZ, maxZ) {
 }
 
 function cellKey(cx, cz) { return `${cx},${cz}`; }
+
+// Read-only bucket for the aligned Rapier grid. Never mutate the returned list.
+const emptyCell = Object.freeze([]);
+export function colliderCell(cx, cz) {
+  return index.get(cellKey(cx, cz)) || emptyCell;
+}
 
 /** Register a solid box in worldBoxes and index it into the 2D spatial hash grid. */
 export function addSolidBox(x0, x1, y0, y1, z0, z1, tag, climbable) {
@@ -1225,6 +1269,7 @@ export function supportFloorAt(x, z, maxY, r) {
 /** Publish the candidate query so state.js opts in without a static import. */
 export function installColliderIndex() {
   hooks.queryWorldBoxes = queryBoxes;
+  hooks.indexAddedSolid = indexBoxBroadphase;
   reindexAll();
   return indexedBoxes.size;
 }
@@ -1258,6 +1303,17 @@ export function footprintClear(cx, cz, w, d, pad = 2.5) {
   return true;
 }
 
+const HALF_PI = Math.PI / 2;
+
+function isSnappedYaw(ry) {
+  const q = Math.abs(ry / HALF_PI);
+  return Math.abs(q - Math.round(q)) < 1e-4;
+}
+
+function snapYaw90(ry) {
+  return Math.round(ry / HALF_PI) * HALF_PI || 0;
+}
+
 function isCompactSquareSolid(b, sp) {
   if (sp?.snapYaw !== undefined) return !!sp.snapYaw;
   const sx = Math.abs(b[1] - b[0]);
@@ -1265,12 +1321,15 @@ function isCompactSquareSolid(b, sp) {
   return Math.abs(sx - sz) <= 0.25 && Math.max(sx, sz) <= 3.0;
 }
 
+function needsPlacementYawSnap(solids) {
+  if (!Array.isArray(solids) || !solids.length) return false;
+  return solids.some((sp) => sp?.snapYaw !== false && !isCompactSquareSolid(solidLocalAABB(sp), sp));
+}
+
 const yawWarned = new Set();
 function checkYaw(id, ry, solids, prefabId = id, solidDisabled = false) {
   if (solidDisabled || !ry || !solids || !solids.length) return true;
-  const q = Math.abs(ry / (Math.PI / 2));
-  const snapped = Math.abs(q - Math.round(q)) < 1e-4;
-  if (snapped) return true;
+  if (isSnappedYaw(ry)) return true;
 
   const hasInflatableSolid = solids.some((sp) => !isCompactSquareSolid(solidLocalAABB(sp), sp));
   if (!hasInflatableSolid) return true;
@@ -1354,14 +1413,20 @@ export function xfInversePoint(xf, p) {
 
 /** Local AABB -> world AABB (exact at 90° yaw; compact square solids auto-snap). */
 function xfBox(xf, b, snap = false) {
-  const ry = snap ? Math.round(xf.ry / (Math.PI / 2)) * (Math.PI / 2) : xf.ry;
-  const c = Math.cos(ry), s = Math.sin(ry);
   const ex = (Math.abs(b[1] - b[0]) / 2) * xf.s;
   const ez = (Math.abs(b[5] - b[4]) / 2) * xf.s;
   const mx = (b[0] + b[1]) / 2, mz = (b[4] + b[5]) / 2;
   const w = xfPoint(xf, [mx, 0, mz]);
-  const hx = ex * Math.abs(c) + ez * Math.abs(s);
-  const hz = ex * Math.abs(s) + ez * Math.abs(c);
+  let hx, hz;
+  if (snap || isSnappedYaw(xf.ry)) {
+    const swap = Math.abs(Math.round(xf.ry / HALF_PI)) % 2 === 1;
+    hx = swap ? ez : ex;
+    hz = swap ? ex : ez;
+  } else {
+    const c = Math.cos(xf.ry), s = Math.sin(xf.ry);
+    hx = ex * Math.abs(c) + ez * Math.abs(s);
+    hz = ex * Math.abs(s) + ez * Math.abs(c);
+  }
   const y0 = xf.y + Math.min(b[2], b[3]) * xf.s;
   const y1 = xf.y + Math.max(b[2], b[3]) * xf.s;
   return [w[0] - hx, w[0] + hx, y0, y1, w[2] - hz, w[2] + hz];
@@ -1462,13 +1527,22 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
     }) || def;
   }
 
+  // Snap placements with elongated solids to 90° yaw so visuals and AABBs stay
+  // aligned without inflating colliders (handles parametric & nested prefabs).
+  let buildXf = xf;
+  if (row?.solid !== false && spec.solids?.length && !isSnappedYaw(xf.ry) &&
+      needsPlacementYawSnap(spec.solids)) {
+    buildXf = { ...xf, ry: snapYaw90(xf.ry) };
+    if (depth === 0) out.ry = buildXf.ry;
+  }
+
   const disableShadows = row?.castShadow === false || row?.cast === false ||
                          def.castShadow === false || def.cast === false ||
                          spec.castShadow === false || spec.cast === false;
 
   // --- parts ---------------------------------------------------------------
   for (const part of spec.parts || []) {
-    const w = xfPoint(xf, part.p || [0, 0, 0]);
+    const w = xfPoint(buildXf, part.p || [0, 0, 0]);
     const s = part.s || [1, 1, 1];
     const r = part.r || [0, 0, 0];
     const partCast = part.castShadow !== undefined ? !!part.castShadow : !!part.cast;
@@ -1477,8 +1551,8 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
       geometry: geo(part.g || 'box'),
       material: resolveMat(part.m),
       x: w[0], y: w[1], z: w[2],
-      sx: s[0] * xf.s, sy: s[1] * xf.s, sz: s[2] * xf.s,
-      rx: r[0], ry: xf.ry + r[1], rz: r[2],
+      sx: s[0] * buildXf.s, sy: s[1] * buildXf.s, sz: s[2] * buildXf.s,
+      rx: r[0], ry: buildXf.ry + r[1], rz: r[2],
       cast: disableShadows ? false : partCast,
       recv: partRecv,
       tier: row?.tier || part.tier || 'base',
@@ -1490,21 +1564,34 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
   if (row?.solid !== false) {
     const solids = spec.solids || [];
     if (typeof def.build === 'function' && solids.length) {
-      checkYaw(row?.id || id, xf.ry, solids, id, false);
+      checkYaw(row?.id || id, buildXf.ry, solids, id, false);
     }
     for (const sp of solids) {
       const b = solidLocalAABB(sp);
       out.solids.push({
-        b: xfBox(xf, b, isCompactSquareSolid(b, sp)),
+        b: xfBox(buildXf, b, isCompactSquareSolid(b, sp)),
         tag: sp.tag || 'prefab_solid',
         climb: sp.climb !== false
       });
     }
   }
 
+  // --- doors (openable, see doors.js) ----------------------------------------
+  if (row?.doors !== false) {
+    for (const dr of spec.doors || []) {
+      const wp = xfPoint(buildXf, dr.p || [0, 0, 0]);
+      (out.doors || (out.doors = [])).push({
+        x: wp[0], y: wp[1], z: wp[2],
+        yaw: buildXf.ry + (dr.ry || 0),
+        w: dr.w * buildXf.s, h: dr.h * buildXf.s,
+        kind: dr.kind, style: dr.style, color: dr.color, hinge: dr.hinge
+      });
+    }
+  }
+
   // --- anchors -------------------------------------------------------------
   for (const [name, p] of Object.entries(spec.anchors || {})) {
-    out.anchors[name] = xfPoint(xf, p);
+    out.anchors[name] = xfPoint(buildXf, p);
   }
 
   // --- nested instances (children are fixed kits — never forward the row) --
@@ -1513,14 +1600,14 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
   for (const child of children) {
     if (!child.ref) continue;
     const a = child.at || [0, 0, 0];
-    const childXf = composeXf(xf, { x: a[0], y: a[1], z: a[2], ry: child.ry || 0, s: child.s ?? 1 });
+    const childXf = composeXf(buildXf, { x: a[0], y: a[1], z: a[2], ry: child.ry || 0, s: child.s ?? 1 });
     if (BUILDERS.get(child.ref)) { out.nested.push({ id: child.ref, xf: childXf }); continue; }
     compilePrefab(child.ref, childXf, out, rng, depth + 1, selectable, null);
   }
   return out;
 }
 
-function newOut() { return { parts: [], solids: [], anchors: {}, nested: [] }; }
+function newOut() { return { parts: [], solids: [], doors: [], anchors: {}, nested: [] }; }
 
 // =============================================================================
 // SECTION 12 — PLACEMENT & STREAMING PIPELINE
@@ -1655,6 +1742,13 @@ export function place(row, parent = worldRoot, opts = {}) {
     const xf = xfFromRow(row);
     if (!Number.isFinite(xf.x) || !Number.isFinite(xf.z)) { warn(`bad coords on "${id}"`); return null; }
 
+    // Snap placements with elongated solids to 90° yaw before validation so
+    // footprint checks, visuals, and colliders agree without AABB inflation.
+    if (row.solid !== false && def?.solids?.length && !isSnappedYaw(xf.ry) &&
+        needsPlacementYawSnap(def.solids)) {
+      xf.ry = snapYaw90(xf.ry);
+    }
+
     // --- validation --------------------------------------------------------
     const fp = resolveFootprint(row, def, builder);
     if (fp && shouldValidate(row, def || builder)) {
@@ -1701,6 +1795,7 @@ export function place(row, parent = worldRoot, opts = {}) {
     // --- data prefab path --------------------------------------------------
     const selectable = row.selectable === true || def.selectable === true || def.kind === 'interior';
     const out = compilePrefab(row.prefab, xf, newOut(), rng, 0, selectable, row);
+    if (Number.isFinite(out.ry)) xf.ry = out.ry;
 
     if (selectable) {
       // Real meshes so Studio can grab this placement individually.
@@ -1736,6 +1831,7 @@ export function place(row, parent = worldRoot, opts = {}) {
     for (const sp of out.solids) {
       rec.boxes.push(addSolidBox(sp.b[0], sp.b[1], sp.b[2], sp.b[3], sp.b[4], sp.b[5], sp.tag, sp.climb));
     }
+    if (out.doors.length) registerDoors(out.doors, id);
     rec.anchors = out.anchors;
     if (Object.keys(out.anchors).length) anchorsById.set(id, out.anchors);
 
@@ -1884,6 +1980,7 @@ export function disposeKit() {
 
 /** Per-rebuild reset that keeps cached materials (reused every build). */
 export function resetKitSession() {
+  resetDoors();
   batches.clear();
   chunkGroups.clear();
   index.clear();

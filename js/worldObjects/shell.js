@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { enterableZones, gameState, mapShapes, terrainH, under } from '../state.js';
 import { setBrightnessBumpEnabled, syncBrightnessBump } from '../assets.js';
 import { makeMat, realWindowGlassMat, worldRoot } from '../engine.js';
+import { registerDoor } from '../doors.js';
 import { addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
 import { maxTerrainOver } from '../worldTerrain.js';
 import { makeSlicer } from '../yield.js';
@@ -61,6 +62,7 @@ function pane(w, h) {
   if (!g) {
     g = new THREE.PlaneGeometry(w, h);
     g.userData.shared = true;
+    g.userData.paneOffset = 0.012;
     paneCache.set(k, g);
   }
   return g;
@@ -123,7 +125,8 @@ export function shell(o) {
     parent = worldRoot, x, z, y = 0.18, w, d, h, t = 0.36,
     doorW = 2.6, doorH = 2.85, wallMat, name,
     back = 'solid', side = null, front = null, mullions = true,
-    floorMat = null, floorT = 0.08, tag = 'wall'
+    floorMat = null, floorT = 0.08, tag = 'wall',
+    door = true, doorStyle = 'wood', doorColor = 0x6b4a2f
   } = o;
   const g = new THREE.Group();
   g.position.set(x, y, z);
@@ -184,6 +187,14 @@ export function shell(o) {
   }
   const hh = h - doorH;
   if (hh > 0.01) makeBox(g, doorW, hh, t, 0, doorH + hh / 2, fz, wallMat);
+  // Openable leaf (F). Very wide bays (showrooms) stay open on purpose.
+  if (door && doorW <= 3.6) {
+    registerDoor({
+      id: `shell:${name || 'b'}:${x.toFixed(1)},${z.toFixed(1)}`,
+      x, y, z: z + fz, yaw: 0, w: doorW, h: doorH,
+      kind: doorW > 2.3 ? 'double' : 'single', style: doorStyle, color: doorColor
+    });
+  }
 
   return { g, boxes, solid, minX, maxX, minZ, maxZ, segW, fz, x, z, y, w, d, h, t, doorW };
 }
@@ -195,8 +206,8 @@ export function flatRoof(S, mat, { over = 0.6, thick = 0.36, lift = 0, tag = 'ro
   solid(minX, maxX, y + h + lift, y + h + lift + thick, minZ, maxZ, tag, true);
 }
 
-export function zone(name, minX, maxX, minZ, maxZ) {
-  enterableZones.push({ minX, maxX, minZ, maxZ, name });
+export function zone(name, minX, maxX, minZ, maxZ, lighting) {
+  enterableZones.push({ minX, maxX, minZ, maxZ, name, lighting });
 }
 
 export function mapRect(x, z, w, d, color, border, enterable = false) {
@@ -296,6 +307,7 @@ export function makeSkyEnvironment(renderer, scene) {
   const DRIFT_THRESHOLD = 0.12;   // quantised horizon drift (was ~0.05)
   const NIGHT_LIMIT = -0.02;      // sunDir.y below this => night, skip capture
   const _lastHorizon = new THREE.Color();
+  const blueSky = new THREE.Color(0x2c5fae), groundTint = new THREE.Color(0x72685c);
   let _lastRefresh = -Infinity;
   let _hasRefreshed = false;
 
@@ -316,12 +328,15 @@ export function makeSkyEnvironment(renderer, scene) {
               + Math.abs(horizon.g - _lastHorizon.g)
               + Math.abs(horizon.b - _lastHorizon.b);
       }
-      if (drift < DRIFT_THRESHOLD && now - _lastRefresh < REFRESH_INTERVAL) return false;
+      if (drift < DRIFT_THRESHOLD || now - _lastRefresh < REFRESH_INTERVAL) return false;
     }
 
     if (horizon && horizon.isColor) {
       uniforms.horizon.value.copy(horizon);
-      uniforms.zenith.value.copy(horizon).lerp(new THREE.Color(0x2c5fae), 0.55).multiplyScalar(0.85);
+      // Keep the ground darker than the sky so curved paint reads clearly.
+      const daylight = THREE.MathUtils.smoothstep(horizon.r + horizon.g + horizon.b, 0.06, 0.8);
+      uniforms.zenith.value.copy(horizon).lerp(blueSky, 0.55 * daylight).multiplyScalar(0.78);
+      uniforms.ground.value.copy(groundTint).multiplyScalar(0.12 + 0.88 * daylight);
       _lastHorizon.copy(horizon);
     }
     if (sunDir) uniforms.sunDir.value.copy(sunDir).normalize();
@@ -408,6 +423,7 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
   const handle = (m) => {
     if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) return;
     pbrSeen.add(m);
+    if (m.userData.authoredPBR) return;
     n++;
     syncBrightnessBump(m);
     const roughness = m.roughness ?? 1;
@@ -466,6 +482,7 @@ export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onPr
     const end = Math.min(i + 80, pending.length);
     for (let j = i; j < end; j++) {
       const m = pending[j];
+      if (m.userData.authoredPBR) continue;
       syncBrightnessBump(m);
       const roughness = m.roughness ?? 1;
       const metalness = m.metalness ?? 0;

@@ -24,6 +24,7 @@ const state = {
 let installed = false;
 const _v = new THREE.Vector3();
 const _sphere = new THREE.Sphere();
+const identity = new THREE.Matrix4();
 
 export function installDetailCull(renderer) {
   if (installed) return;
@@ -32,12 +33,32 @@ export function installDetailCull(renderer) {
   const origAdd = THREE.Object3D.prototype.add;
   THREE.Object3D.prototype.add = function patchedAdd() {
     state.adds++;
+    if(watching && arguments.length===1){
+      let p=this;
+      while(p && !p.isScene && !dirty.has(p))p=p.parent;
+      if(p?.isScene)dirty.add(arguments[0]);
+    }
     if (arguments.length === 1) return origAdd.call(this, arguments[0]);
     return origAdd.apply(this, arguments);
   };
 
   const origIntersects = THREE.Frustum.prototype.intersectsObject;
   THREE.Frustum.prototype.intersectsObject = function patchedIntersectsObject(object) {
+    if (object._batchBox && state.enabled && !state.suspended) {
+      bounds.copy(object._batchBox);
+      if (!object.matrixWorld.equals(identity)) bounds.applyMatrix4(object.matrixWorld);
+      if (!this.intersectsBox(bounds)) return false;
+      if (!state.inShadow && !object.userData.noDetailCull) {
+        const dx = Math.max(bounds.min.x - state.cx, 0, state.cx - bounds.max.x);
+        const dz = Math.max(bounds.min.z - state.cz, 0, state.cz - bounds.max.z);
+        const d2 = dx * dx + dz * dz;
+        const mat = object.material;
+        if (d2 > state.maxDistSq && mat.fog && !mat.isShaderMaterial && !mat.userData?.noRenderFade) return false;
+        // Apply the low-tier small-detail test only if every member fails it.
+        if (state.low && object._memberRadius ** 2 * object.matrixWorld.getMaxScaleOnAxis() ** 2 < state.kMainSq * d2) return false;
+      }
+      return true;
+    }
     if (!state.enabled || state.suspended > 0 || object.isInstancedMesh || object.isSkinnedMesh || object.isBatchedMesh || object.isSprite) {
       return origIntersects.call(this, object);
     }
@@ -101,7 +122,8 @@ export function installDetailCull(renderer) {
   }
 }
 
-export function updateDetailCull(camera) {
+export function updateDetailCull(camera, low = false) {
+  state.low = low;
   camera.getWorldPosition(_v);
   state.cx = _v.x; state.cy = _v.y; state.cz = _v.z;
 }
@@ -121,3 +143,74 @@ export function withoutDetailCull(fn) {
 export function sceneAddCount() { return state.adds; }
 
 export default { installDetailCull, updateDetailCull, setDetailCullEnabled, withoutDetailCull, sceneAddCount };
+
+// Queue only attached subtrees after the initial material pass.
+let watching=false;
+const dirty=new Set();
+export function watchMaterials(){ watching=true; }
+export function flushMaterials(scene,visit){
+  if(!dirty.size) return;
+  const deadline=performance.now()+1.2;
+  for(const root of dirty){
+    dirty.delete(root);
+    let p=root.parent;
+    while(p && p!==scene && !dirty.has(p)) p=p.parent;
+    if(p===scene) visit(root);
+    if(performance.now()>deadline)break;
+  }
+}
+
+// Limit traversal to the current view. Only use during synchronous draw calls.
+// Keep simulation, raycasts, map capture and streaming on the full hierarchy.
+const view = new THREE.Frustum(), projection = new THREE.Matrix4();
+const bounds = new THREE.Box3(), vehicle = new THREE.Sphere();
+const drawRoots = [];
+let allRoots = null;
+
+export function beginWorldView(root, camera, shadowLight) {
+  camera.updateWorldMatrix(true, false);
+  view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  root.updateWorldMatrix(true, false);
+  let shadow = null;
+  if (shadowLight) {
+    shadowLight.updateWorldMatrix(true, false);
+    shadowLight.target.updateWorldMatrix(true, false);
+    shadowLight.shadow.updateMatrices(shadowLight);
+    shadow = shadowLight.shadow.getFrustum();
+  }
+  drawRoots.length = 0;
+  const rootIdentity = root.matrixWorld.equals(identity);
+  for (const child of root.children) {
+    if (!child.visible) continue;
+    const batch = child._batchCache;
+    if (batch && !batch.uncullable) {
+      child.updateMatrix();
+      bounds.copy(batch.bounds);
+      if (!child.matrix.equals(identity)) bounds.applyMatrix4(child.matrix);
+      if (!rootIdentity) bounds.applyMatrix4(root.matrixWorld);
+      if (!view.intersectsBox(bounds) && !shadow?.intersectsBox(bounds)) continue;
+    } else if (child._viewRadius || (child.userData.vehicleUid && !child._hasViewLight)) {
+      // Leave room for trailers, doors, suspension and oversized models.
+      vehicle.center.copy(child.position);
+      vehicle.radius = (child._viewRadius || 40) * Math.max(1, Math.abs(child.scale.x), Math.abs(child.scale.y), Math.abs(child.scale.z));
+      vehicle.applyMatrix4(root.matrixWorld);
+      if (!view.intersectsSphere(vehicle) && !shadow?.intersectsSphere(vehicle)) continue;
+    }
+    drawRoots.push(child);
+  }
+  allRoots = root.children;
+  root.children = drawRoots;
+}
+
+export function endWorldView(root) {
+  if (allRoots) root.children = allRoots;
+  allRoots = null;
+  drawRoots.length = 0;
+}
+
+// Three normally updates hidden descendants too. Skip hidden vehicle LOD
+// branches only during rendering, retaining ordinary explicit matrix updates.
+export function updateLodBranch(force) {
+  if (allRoots && !this.visible) return;
+  THREE.Object3D.prototype.updateMatrixWorld.call(this, force);
+}

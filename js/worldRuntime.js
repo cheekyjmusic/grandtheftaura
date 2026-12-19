@@ -41,6 +41,7 @@
 // SYSTEM INSTALL ORDER IS LOAD-BEARING: estates installs before armory,
 // because armory CHAINS aura.ahF / aura.ahHint onto whatever estates left.
 // =============================================================================
+import { clearWindows, indexWindows } from './glass.js';
 import { EXTENT as PLAN_EXTENT } from './worldPlan.js';
 import * as THREE from 'three';
 import { colorToHex, levelData } from './levelData.js';
@@ -60,7 +61,7 @@ import {
   spawnSmashCrate, spawnWorldPickup, registerStoreFixtures, resetStoreFixtures, updateStoreFixtures
 } from './items.js';
 import { buildSportsCar, buildSportsCarMesh, vehicles } from './vehicles.js';
-import { registerBuildingNPCs, resetBuildingNPCs } from './npcs.js';
+import { registerBuildingNPCs, registerStreetLifeNPCs, resetBuildingNPCs } from './npcs.js';
 import {
   getWaterDepthAt, getWaterHeightAt, isSwimming, resetWaterSystem, swimState, updateWater
 } from './water.js';
@@ -70,6 +71,7 @@ import {
   WORLD, TERRAIN, WATER, ROADS, DISTRICTS, SCATTERS, PLACEMENTS, SYSTEMS, BOOT
 } from './worldData.js';
 import { CONCERT_BUILDERS } from './worldObjects/concertHall.js';
+import { CATHEDRAL_BUILDERS } from './worldObjects/cathedral.js';
 import { NUCLEAR_BUILDERS } from './worldObjects/nuclearFacility.js';
 
 import { registerGasStationPrefab } from './worldObjects/gasStation.js';
@@ -330,6 +332,7 @@ const ROAD_STEP = {
   'br/jungle': 'biome:jungle',
   'br/jg_': 'biome:jungle',
   'br/aura_': 'terrain:mountains',
+  'rd/mtn_hwy': 'terrain:mountains',
   'rd/hills': 'district:aura_hills+estates',
   'rd/westside': 'district:westside',
   'rd/la_': 'district:boardwalk+lax+nuclear',
@@ -434,6 +437,7 @@ function registerEverything() {
     ...ROAD_BUILDERS,
     ...STREET_BUILDERS,
     ...CONCERT_BUILDERS,
+    ...CATHEDRAL_BUILDERS,
     ...NUCLEAR_BUILDERS,
     ...NUCLEAR_BUILDERS,
     sewer_network: buildSewer,
@@ -488,7 +492,8 @@ async function runStep(step, ctx) {
 
   switch (step) {
     case 'terrain':
-      placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
+      if(ctx.async) await placeRowsAsync(rowsForStep(TERRAIN_STEP,TERRAIN,step).filter(notYet));
+      else placeRows(rowsForStep(TERRAIN_STEP, TERRAIN, step).filter(notYet));
       placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       break;
 
@@ -681,6 +686,7 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
 
   // ---- finalise ----------------------------------------------------------
   const flushed = flushWorld(worldRoot);
+  indexWindows(worldRoot, vehicles);
   installColliderIndex();
   applyGraphicsTier(gameState.settings.graphics);
 
@@ -697,6 +703,7 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   recomputeWorldBounds();
   updateWorldStream();
   registerBuildingNPCs(allPlacements().values());
+  registerStreetLifeNPCs(allPlacements().values());
   registerStoreFixtures(allPlacements().values());
 
   builtOnce = true;
@@ -758,6 +765,7 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
   // ---- finalise ----------------------------------------------------------
   await yieldFrame();
   const flushed = flushWorld(worldRoot);
+  indexWindows(worldRoot, vehicles);
   installColliderIndex();
   applyGraphicsTier(gameState.settings.graphics);
 
@@ -774,6 +782,7 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
   recomputeWorldBounds();
   updateWorldStream();
   registerBuildingNPCs(allPlacements().values());
+  registerStreetLifeNPCs(allPlacements().values());
   registerStoreFixtures(allPlacements().values());
 
   builtOnce = true;
@@ -824,6 +833,7 @@ function clearBuiltWorld() {
     disposeTree(child);
   }
 
+  clearWindows();
   resetTowerSystem();
   resetTerrain();
   resetRoads();

@@ -1,12 +1,15 @@
+import { breakVehicleWindows, resetGlass, shootVehicleWindow } from './glass.js';
+import { beginWorldView, endWorldView, updateLodBranch } from './perfCull.js';
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
   CAR_PTS, collidesHorizontally, computeSupportFloor, gameState, hooks, inputState,
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
-import { camera, worldRoot } from './engine.js';
+import { camera, renderer, scene, worldRoot } from './engine.js';
 import { stepDynamics, getSpec, getDynState, resetDynState, RPM_LIMIT, G_TIRE } from './vehicleDynamics.js';
 import { getWeatherState } from './weather.js';
+import { timeUniforms } from './timeCycle.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
 import { querySolidBoxes } from './worldkit.js';
@@ -26,7 +29,6 @@ import {
   TRUCK_DEFAULT_SCALE,
   TRAILER_DEFAULT_SCALE,
   buildBusMesh,
-  buildEntryProxyMesh,
   buildSemiTruckMesh,
   buildSportsCarMesh,
   buildTrailerMesh,
@@ -44,12 +46,8 @@ export const BUS_GEAR_CAPS_MPH = [26, 0, 30, 50, 70, 88, 104, 118];
 export const MOTORCYCLE_GEAR_CAPS_MPH = [30, 0, 45, 70, 95, 120, 145, 170];
 export const GEAR_RATIO_MULT = [-0.55, 0, 1.0, 0.66, 0.46, 0.34, 0.26, 0.21];
 
-let _gameTimeSeconds = null;
-export function setGameTime(seconds) { _gameTimeSeconds = seconds; }
-function isNightTime(t) {
-  const clock = Number.isFinite(_gameTimeSeconds) ? _gameTimeSeconds : t;
-  const hour = ((clock / 60) % 24);
-  return hour >= 19 || hour <= 5;
+function isNightTime() {
+  return timeUniforms.uNightFactor.value > 0.45;
 }
 
 export const BUS_SEAT_COUNT = BUS_SEAT_ANCHORS.length;
@@ -75,13 +73,10 @@ const ROOF_DOWN_FACTOR   = 0.30;
 const ROOF_SCRAPE_DRAG   = 3.6;
 const ROOF_RIGHT_SPEED   = 1.5;
 
-// Distance-based vehicle LOD: keep full detail within 155m (with hysteresis),
-// then swap to a lightweight multi-part silhouette until beyond render distance.
 const VEHICLE_LOD_FULL_DISTANCE = 155;
 const VEHICLE_LOD_HYSTERESIS = 14;
 export const VEHICLE_LOD_FAR2 = 520 * 520;
 
-// Vehicle damage, fire & explosion constants
 const FIRE_HP_RATIO      = 0.30;
 const FIRE_FUSE_SECONDS  = 4.8;
 const EXPLOSION_RADIUS   = 9.5;
@@ -107,10 +102,10 @@ function paintMaterialSet(bodyHex, accentHex, variant = PAINT_VARIANT_DEFAULT) {
   set = {
     body: new THREE.MeshPhysicalMaterial({
       color: bodyHex,
-      metalness: 0.78,
-      roughness: 0.26,
+      metalness: 0.58,
+      roughness: 0.34,
       clearcoat: 0.92,
-      clearcoatRoughness: 0.08
+      clearcoatRoughness: 0.13
     }),
     accent: new THREE.MeshStandardMaterial({
       color: accentHex,
@@ -151,7 +146,6 @@ function getFlameMaterial() {
 function getFlamePlaneGeo() {
   if (!_flamePlaneGeo) {
     _flamePlaneGeo = new THREE.PlaneGeometry(1.35, 1.65);
-    // Anchor bottom at y = 0 so flames scale upward from the hood/impact point
     _flamePlaneGeo.translate(0, 0.825, 0);
   }
   return _flamePlaneGeo;
@@ -171,9 +165,6 @@ function getDentPatchAssets() {
   return { geo: _dentPatchGeo, mat: _dentPatchMat };
 }
 
-// -----------------------------------------------------------------------------
-// DRIFT MARKS (pooled, fading ground decals laid down while skidding)
-// -----------------------------------------------------------------------------
 const DRIFT_MARK_MAX = 180;
 const DRIFT_MARK_LIFE = 6.5;
 const driftMarks = [];
@@ -237,26 +228,7 @@ function clearDriftMarks() {
 }
 
 function breakVehicleGlass(v, contact = null) {
-  if (!v || v.glassBroken) return;
-  const mat = v.windowMaterial;
-  if (mat) {
-    if (!v._glassOrig) {
-      v._glassOrig = {
-        color: mat.color ? mat.color.getHex() : 0xa5d8ff,
-        opacity: mat.opacity,
-        roughness: mat.roughness,
-        metalness: mat.metalness
-      };
-    }
-    if (mat.color) mat.color.setHex(0xdbeafe);
-    mat.opacity = 0.07;
-    mat.roughness = 0.92;
-    mat.metalness = 0.15;
-    mat.transparent = true;
-    mat.depthWrite = false;
-    mat.needsUpdate = true;
-  }
-  v.glassBroken = true;
+  if (!v || v.glassBroken || !breakVehicleWindows(v)) return;
   if (contact) {
     spawnParticles(contact.x, contact.y, contact.z, 0xbae6fd, 14, 6.0);
   }
@@ -314,6 +286,22 @@ function tune(key, fallback = 1) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+function updateAutomaticGear(v, throttle, driveEnabled, dt) {
+  v._autoShiftCooldown = Math.max(0, (v._autoShiftCooldown || 0) - dt);
+  const gear = v.gearIndex;
+  if (!throttle || !driveEnabled || v.speed < 0 || gear < 2 || v._autoShiftCooldown > 0) return;
+
+  const caps = getGearCaps(v);
+  const currentCap = caps[gear] * (v.isTank ? 0.48 : 1);
+  if (!(currentCap > 0) || gear >= caps.length - 1) return;
+  const estimatedRpm = (v.speed * 2.237 / currentCap) * RPM_LIMIT;
+  if (estimatedRpm >= 5600) {
+    v.gearIndex = gear + 1;
+    v._autoShiftCooldown = 0.42;
+    sfx.shift();
+  }
+}
+
 function footprintScale(v) {
   return (v.carScale || DEFAULT_SCALE) * (v.isTank ? 1.28 : v.isSemiTruck ? 1.5 : v.isTrailer ? 1.6 : v.isMotorcycle ? 0.55 : 1);
 }
@@ -366,6 +354,28 @@ function bodyHalfLength(v) {
   return (v.isBus ? 4.40 : v.isTank ? 2.90 : v.isSemiTruck ? 4.20 : v.isTrailer ? 6.30 : 2.30) * s;
 }
 
+export function collidesWithVehicle(x, z, footY, bodyH, radius) {
+  for (let i = 0; i < vehicles.length; i++) {
+    const v = vehicles[i];
+    if (!v || (gameState.inCar && gameState.activeCarIndex === i)) continue;
+    const scale = v.carScale || DEFAULT_SCALE;
+    if (footY >= v.y + roofHeight(v) || footY + bodyH <= v.y + 0.12 * scale) continue;
+
+    const dx = x - v.x;
+    const dz = z - v.z;
+    const cos = Math.cos(v.yaw);
+    const sin = Math.sin(v.yaw);
+    const localX = dx * cos - dz * sin;
+    const localZ = dx * sin + dz * cos;
+    const closestX = Math.max(-bodyHalfWidth(v), Math.min(bodyHalfWidth(v), localX));
+    const closestZ = Math.max(-bodyHalfLength(v), Math.min(bodyHalfLength(v), localZ));
+    const offsetX = localX - closestX;
+    const offsetZ = localZ - closestZ;
+    if (offsetX * offsetX + offsetZ * offsetZ < radius * radius) return true;
+  }
+  return false;
+}
+
 function defaultVehicleMaxHp(v) {
   if (v.isTank) return 900;
   if (v.isTrailer) return 520;
@@ -414,9 +424,6 @@ function bodyTopOffset(v) {
   return Math.max(ht * Math.max(0, Math.cos(roll)), hw * Math.abs(Math.sin(roll))) + 0.35;
 }
 
-// -----------------------------------------------------------------------------
-// LOCALIZED CRASH DAMAGE, FIRE (assets/textures/flame.png) & EXPLOSION SYSTEM
-// -----------------------------------------------------------------------------
 const _defChassisInv = new THREE.Matrix4();
 const _defMeshInv = new THREE.Matrix4();
 const _defLocalHit = new THREE.Vector3();
@@ -472,6 +479,42 @@ function isWheelMesh(v, obj) {
   return false;
 }
 
+function detachVehiclePart(v, part, label, worldInwardNormal) {
+  if (!part || !part.parent || part.userData.detachedFromVehicle) return false;
+  part.updateWorldMatrix(true, true);
+  worldRoot.attach(part);
+  part.userData.detachedFromVehicle = true;
+
+  const outward = worldInwardNormal && worldInwardNormal.lengthSq() > 0.0001
+    ? worldInwardNormal.clone().negate().normalize()
+    : new THREE.Vector3(Math.sin(v.yaw), 0.28, Math.cos(v.yaw)).normalize();
+  const forwardX = Math.sin(v.yaw) * (v.speed || 0);
+  const forwardZ = Math.cos(v.yaw) * (v.speed || 0);
+  v._looseVehicleParts.push({
+    object: part,
+    vx: (v.velX || forwardX) + outward.x * 4.5,
+    vy: Math.max(1.5, v.vy || 0) + outward.y * 3.5,
+    vz: (v.velZ || forwardZ) + outward.z * 4.5,
+    spinX: (Math.random() - 0.5) * 5,
+    spinY: (Math.random() - 0.5) * 7,
+    spinZ: (Math.random() - 0.5) * 5,
+    age: 0
+  });
+
+  if (part === v.doorLeftPivot) {
+    v.doorLeftPivot = null;
+    v.doorTargetL = 0;
+  } else if (part === v.doorRightPivot) {
+    v.doorRightPivot = null;
+    v.doorTargetR = 0;
+  } else if (part === v.hoodPart) {
+    v.hoodPart = null;
+  }
+  spawnParticles(v.x, v.y + 0.8, v.z, 0x94a3b8, 8, 4.0);
+  pushFeed(`${v.name} ${label} TORN OFF`, 'border-l-amber-400');
+  return true;
+}
+
 function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
   if (!v || !v.chassis || !worldContact) return;
   const clampedSev = Math.max(0.12, Math.min(1.5, severity));
@@ -481,16 +524,14 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
   _defChassisInv.copy(v.chassis.matrixWorld).invert();
 
   _defLocalHit.copy(worldContact).applyMatrix4(_defChassisInv);
-  // Clamp hit point onto the vehicle's physical outer envelope so nearby grazes still dent panels
-  const hw = bodyHalfWidth(v);
-  const hl = bodyHalfLength(v);
-  const ht = roofHeight(v);
+  const hw = bodyHalfWidth(v) / scale;
+  const hl = bodyHalfLength(v) / scale;
+  const ht = roofHeight(v) / scale;
   _defLocalHit.x = Math.max(-hw * 1.05, Math.min(hw * 1.05, _defLocalHit.x));
-  _defLocalHit.y = Math.max(0.15 * scale, Math.min(ht * 1.05, _defLocalHit.y));
+  _defLocalHit.y = Math.max(0.15, Math.min(ht * 1.05, _defLocalHit.y));
   _defLocalHit.z = Math.max(-hl * 1.05, Math.min(hl * 1.05, _defLocalHit.z));
   v.lastImpactLocal = _defLocalHit.clone();
 
-  // Compute inward crumple direction in chassis space
   _defCenterDir.set(-_defLocalHit.x, -(_defLocalHit.y - ht * 0.45) * 0.35, -_defLocalHit.z);
   if (_defCenterDir.lengthSq() > 0.0001) _defCenterDir.normalize();
   else _defCenterDir.set(0, 0, -1);
@@ -502,12 +543,25 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
     _defLocalDir.copy(_defCenterDir);
   }
 
-  // Pop door latch slightly if side impact hits the cabin doors
-  if (Math.abs(_defLocalHit.z) < hl * 0.55 && Math.abs(_defLocalHit.x) > hw * 0.72 && clampedSev > 0.32) {
-    if (_defLocalHit.x < 0 && v.doorLeftPivot) {
-      v.doorTargetL = Math.max(v.doorTargetL || 0, Math.min(0.42, clampedSev * 0.35));
-    } else if (_defLocalHit.x > 0 && v.doorRightPivot) {
-      v.doorTargetR = Math.max(v.doorTargetR || 0, Math.min(0.42, clampedSev * 0.35));
+  const hitSide = Math.abs(_defLocalHit.x) > hw * 0.48;
+  const door = _defLocalHit.x < 0 ? v.doorLeftPivot : v.doorRightPivot;
+  if (hitSide && door) {
+    const doorCenter = door.getWorldPosition(new THREE.Vector3()).applyMatrix4(_defChassisInv);
+    doorCenter.z += door.userData.damageCenterOffsetZ ?? -(door.userData.damageHalfLength || 0.75);
+    const doorHit = Math.abs(_defLocalHit.z - doorCenter.z) <= (door.userData.damageHalfLength || 0.75) + 0.12;
+    if (doorHit && clampedSev >= 0.72) {
+      detachVehiclePart(v, door, _defLocalHit.x < 0 ? 'LEFT DOOR' : 'RIGHT DOOR', worldInwardNormal);
+    } else if (doorHit && clampedSev > 0.32) {
+      if (_defLocalHit.x < 0) v.doorTargetL = Math.max(v.doorTargetL || 0, Math.min(0.42, clampedSev * 0.35));
+      else v.doorTargetR = Math.max(v.doorTargetR || 0, Math.min(0.42, clampedSev * 0.35));
+    }
+  }
+
+  if (v.hoodPart && clampedSev >= 0.78) {
+    const bounds = v.hoodPart.userData.impactBounds;
+    if (bounds && _defLocalHit.x >= bounds.minX && _defLocalHit.x <= bounds.maxX
+      && _defLocalHit.z >= bounds.minZ && _defLocalHit.z <= bounds.maxZ) {
+      detachVehiclePart(v, v.hoodPart, 'HOOD', worldInwardNormal);
     }
   }
 
@@ -522,7 +576,6 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
     if (obj.userData && obj.userData._isDentPatch) return;
     if (isWheelMesh(v, obj)) return;
 
-    // Subdivide low-segment procedural boxes once so dents cave in at the exact impact spot
     if (obj.geometry.type === 'BoxGeometry' && !obj.userData._subdividedBox) {
       const p = obj.geometry.parameters;
       if (p && (p.widthSegments || 1) <= 2 && (p.heightSegments || 1) <= 2 && (p.depthSegments || 1) <= 2) {
@@ -651,7 +704,6 @@ export function explodeVehicle(v) {
   if (v.flameL) v.flameL.visible = false;
   if (v.flameR) v.flameR.visible = false;
 
-  // Blast particles (fireball + dark smoke + sparks)
   spawnParticles(v.x, v.y + 1.0, v.z, 0xf97316, 28, 11.5);
   spawnParticles(v.x, v.y + 1.3, v.z, 0xfacc15, 18, 9.5);
   spawnParticles(v.x, v.y + 1.6, v.z, 0x1e293b, 22, 7.0);
@@ -659,7 +711,6 @@ export function explodeVehicle(v) {
   if (sfx.explosion) sfx.explosion();
   else sfx.hit();
 
-  // Char and warp the vehicle chassis into a burnt-out wreck
   const charredMats = new Set();
   v.chassis.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
@@ -683,7 +734,6 @@ export function explodeVehicle(v) {
     });
   });
 
-  // Pop doors open & hop the wreck upward
   if (v.doorLeftPivot) v.doorTargetL = 0.95;
   if (v.doorRightPivot) v.doorTargetR = 0.95;
   v.vy = Math.max(v.vy || 0, v.isBus ? 3.2 : 6.4);
@@ -691,7 +741,6 @@ export function explodeVehicle(v) {
   v.roll = (v.roll || 0) + (Math.random() - 0.5) * 0.45;
   v.pitch = (v.pitch || 0) + (Math.random() - 0.5) * 0.32;
 
-  // Eject & damage local player if inside this vehicle
   const activeIdx = vehicles.indexOf(v);
   if (gameState.inCar && gameState.activeCarIndex === activeIdx) {
     const mine = localOccupant(v);
@@ -704,7 +753,6 @@ export function explodeVehicle(v) {
       hooks.applyPlayerDamage(78, 'VEHICLE EXPLOSION');
     }
   } else if (!gameState.inCar) {
-    // Blast damage to player on foot nearby
     const pDist = Math.hypot(player.x - v.x, player.z - v.z);
     if (pDist < EXPLOSION_RADIUS && Math.abs(player.y - v.y) < 4.5 && hooks.applyPlayerDamage) {
       const falloff = 1 - pDist / EXPLOSION_RADIUS;
@@ -712,7 +760,6 @@ export function explodeVehicle(v) {
     }
   }
 
-  // Damage nearby NPCs
   for (const npc of npcs) {
     if (!npc.spawned) continue;
     const npcY = Number.isFinite(npc.y) ? npc.y : (npc.mesh ? npc.mesh.position.y : 0.18);
@@ -726,7 +773,6 @@ export function explodeVehicle(v) {
     }
   }
 
-  // Blast impulse to nearby vehicles
   for (const other of vehicles) {
     if (!other || other === v) continue;
     const dx = other.x - v.x;
@@ -797,6 +843,9 @@ function hitVehicleWithProjectile(x0, y0, z0, x1, y1, z1, damage, maxT = 1) {
     if (!v || v.destroyed || v === vehicles[gameState.activeCarIndex] && gameState.inCar) continue;
     const root = v.root;
     if (!root) continue;
+    const margin = Math.max(bodyHalfWidth(v),bodyHalfLength(v)) * 1.5 + 1;
+    if (v.x < Math.min(x0,x1)-margin || v.x > Math.max(x0,x1)+margin ||
+        v.z < Math.min(z0,z1)-margin || v.z > Math.max(z0,z1)+margin) continue;
     root.updateMatrixWorld(true);
     for (let i = 0; i < (v.wheelPivots?.length || 0); i++) {
       if (v.poppedTires?.has(i)) continue;
@@ -821,16 +870,23 @@ function hitVehicleWithProjectile(x0, y0, z0, x1, y1, z1, damage, maxT = 1) {
   const y = y0 + (y1 - y0) * closest.t;
   const z = z0 + (z1 - z0) * closest.t;
   const contact = new THREE.Vector3(x, y, z);
+  if (closest.wheel < 0) {
+    // The body collider projects past sloped windshields. Continue to the actual glass.
+    const direction = new THREE.Vector3(x1-x0,y1-y0,z1-z0);
+    const length = direction.length();
+    const limit = Math.min(length * maxT, length * closest.t + bodyHalfLength(closest.v) + .5);
+    shootVehicleWindow(closest.v,new THREE.Vector3(x0,y0,z0),direction.normalize(),limit);
+  }
   if (hooks.mpIsGuest?.()) return true;
   if (closest.wheel >= 0) popVehicleTire(closest.v, closest.wheel, contact);
   damageVehicle(closest.v, closest.wheel >= 0 ? damage * 0.5 : damage,
-    y > closest.v.y + 0.78 ? contact : null, null);
+    y > closest.v.y + 0.78 ? contact : null, null, false);
   return true;
 }
 
 hooks.hitVehicleWithProjectile = hitVehicleWithProjectile;
 
-export function damageVehicle(v, amount, worldContact = null, worldInwardNormal = null) {
+export function damageVehicle(v, amount, worldContact = null, worldInwardNormal = null, crashGlass = true) {
   if (!v || v.destroyed || !Number.isFinite(amount) || amount <= 0) return;
 
   const resistance = v.isTank ? 0.30 : v.isSemiTruck ? 0.50 : v.isTrailer ? 0.70 : v.isBus ? 0.55 : v.isMotorcycle ? 0.92 : 0.85;
@@ -840,7 +896,7 @@ export function damageVehicle(v, amount, worldContact = null, worldInwardNormal 
   if (worldContact) {
     const severity = Math.min(1.5, Math.max(0.15, dmg / 26));
     deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity);
-    if (severity > 0.5) {
+    if (crashGlass && severity > 0.5) {
       breakVehicleGlass(v, worldContact);
     }
   }
@@ -871,15 +927,7 @@ export function repairVehicle(v) {
   }
   v.poppedTires?.clear();
   if (v.fireGroup) v.fireGroup.visible = false;
-  if (v.glassBroken && v.windowMaterial && v._glassOrig) {
-    const mat = v.windowMaterial;
-    if (mat.color) mat.color.setHex(v._glassOrig.color);
-    mat.opacity = v._glassOrig.opacity;
-    mat.roughness = v._glassOrig.roughness;
-    mat.metalness = v._glassOrig.metalness;
-    mat.needsUpdate = true;
-    v.glassBroken = false;
-  }
+  resetGlass(v);
   if (v.chassis) {
     v.chassis.traverse((obj) => {
       if (obj.isMesh && obj.userData && obj.userData._origPos && obj.geometry?.attributes?.position) {
@@ -891,9 +939,6 @@ export function repairVehicle(v) {
   }
 }
 
-// -----------------------------------------------------------------------------
-// WATER HELPERS
-// -----------------------------------------------------------------------------
 function waterLevelFallback() {
   const w = levelData?.params?.water;
   const cands = [w?.surfaceY, w?.level, w?.y, w?.height, levelData?.params?.seaLevel, levelData?.seaLevel];
@@ -927,7 +972,6 @@ function waterBedY(x, z, surf) {
 
 function getVehicleSupportY(x, z, footY, radius) {
   const surf = waterSurfaceY(x, z);
-  // Use larger stepUp (0.6) for vehicles to climb ramps smoothly
   const rawSupport = computeSupportFloor(x, z, footY, radius);
   if (surf === null) return rawSupport;
 
@@ -953,7 +997,6 @@ function updateVehicleWater(v, dt) {
     contactY = v.y - bodySupportOffset(v);
     bed = waterBedY(v.x, v.z, surf);
     const waterColumnDepth = Math.max(0, surf - bed);
-    // Use vehicle stepUp (0.6) for support check so bridge decks above water count as ground
     const support = computeSupportFloor(v.x, v.z, v.y + 0.55, v.isBus ? 1.3 : 0.8);
     const standingOnDeck = support > surf + 0.14 && contactY >= support - 0.35;
     active = !standingOnDeck
@@ -970,7 +1013,6 @@ function updateVehicleWater(v, dt) {
   w.deep     = active && w.depth >= WATER_DEEP_DEPTH;
   w.t        = active ? w.t + dt : 0;
 
-  // Water extinguishes active vehicle fire
   if (active && v.onFire) {
     v.onFire = false;
     v.fireTimer = 0;
@@ -1091,6 +1133,11 @@ function seatLocalPos(v, seatIndex, out = _seatTmp) {
   }
 }
 
+function cameraSeatLocalPos(v, seatIndex, out = _seatTmp) {
+  if (seatIndex === 0 && v.cameraSeat) return out.copy(v.cameraSeat);
+  return seatLocalPos(v, seatIndex, out);
+}
+
 function seatSideSign(seatIndex, v = null) {
   if (v && v.isBus) return seatIndex === 0 ? -1 : 1;
   return (seatIndex % 2 === 0) ? -1 : 1;
@@ -1186,6 +1233,9 @@ function createVehicleRecord(cfg, parts, spawnY) {
     chassis: parts.chassis,
     doorLeftPivot: parts.doorLeftPivot,
     doorRightPivot: parts.doorRightPivot,
+    hoodPart: parts.hoodPart || null,
+    _looseVehicleParts: [],
+    _mirrorCubeCamera: null,
     doorOpenL: 0,
     doorOpenR: 0,
     doorTargetL: 0,
@@ -1204,6 +1254,9 @@ function createVehicleRecord(cfg, parts, spawnY) {
     wheelSpinners: parts.wheelSpinners,
     headlightL: parts.headlightL || null,
     headlightR: parts.headlightR || null,
+    lr: parts.lr || null,
+    lb: parts.lb || null,
+    isPolice: Boolean(parts.isPolice || cfg.isPolice),
     water: null,
     _inWater: false,
     _roofWasDown: false,
@@ -1237,24 +1290,21 @@ function createVehicleRecord(cfg, parts, spawnY) {
     carObj.lean = 0;
   }
 
-  // Attach Rapier rigid body (lazily created on first physics step)
   carObj._phys = null;
   carObj._physOwned = true;
 
   parts.root.userData.vehicleUid = carObj.uid;
+  parts.root.traverse(o => { if (o.isLight) parts.root._hasViewLight = true; });
   vehicles.push(carObj);
   return carObj;
 }
 
-/** Ensure the vehicle has a Rapier body attached. */
 function ensureVehicleBody(v) {
   if (v._phys) return v._phys;
   if (!isPhysicsReady()) return null;
 
   const halfExtents = computeVehicleHalfExtents(v);
   const mass = estimateVehicleMass(v);
-  // Body origin at wheel/ground level (v.y). Collider extends halfExtents.y upward.
-  // Only stream colliders and run dynamic physics for the locally-driven vehicle.
   const isDriven = gameState.inCar && gameState.activeCarIndex === vehicles.indexOf(v);
   const body = createVehicleBody({
     x: v.x,
@@ -1271,7 +1321,6 @@ function ensureVehicleBody(v) {
   return body;
 }
 
-/** Destroy and detach the vehicle's Rapier body. */
 function destroyVehicleBody(v) {
   if (v._phys) {
     v._phys.destroy();
@@ -1337,16 +1386,28 @@ export function buildVehicle(cfg = {}) {
 
 export function resetVehicles() {
   for (const v of vehicles) {
+    resetGlass(v);
     if (v.entryAnim) disposeEntryProxy(v.entryAnim);
     if (v.chassis) {
       v.chassis.traverse((obj) => {
         if (obj.isMesh && obj.userData && obj.userData._deformCloned && obj.geometry) {
           obj.geometry.dispose();
         }
+        if (obj.isMesh && obj.material) {
+          const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const material of materials) {
+            if (material && material.userData && material.userData.vehicleMirrorClone) material.dispose();
+          }
+        }
       });
     }
     if (v._charredMaterials) {
       for (const m of v._charredMaterials) m.dispose();
+    }
+    for (const debris of v._looseVehicleParts || []) worldRoot.remove(debris.object);
+    if (v._mirrorCubeCamera) {
+      worldRoot.remove(v._mirrorCubeCamera);
+      v._mirrorCubeCamera.renderTarget.dispose();
     }
     destroyVehicleBody(v);
     if (v.root && v.root.parent) v.root.parent.remove(v.root);
@@ -1356,9 +1417,45 @@ export function resetVehicles() {
   clearDriftMarks();
 }
 
+function getEntryAnimationProxy() {
+  const proxy = hooks.getPlayerVehicleEntryRig?.();
+  if (!proxy?.rig) throw new Error('Player vehicle-entry rig is unavailable.');
+  return proxy;
+}
+
+function resetEntryProxyPose(proxy) {
+  if (!proxy) return;
+  if (proxy.hip) {
+    proxy.hip.position.y = 0.88;
+    proxy.hip.rotation.set(0, 0, 0);
+  }
+  for (const limb of [proxy.legL, proxy.legR, proxy.armL, proxy.armR, proxy.kneeL, proxy.kneeR, proxy.elbowL, proxy.elbowR]) {
+    limb?.rotation.set(0, 0, 0);
+  }
+  proxy.torso?.rotation.set(0, 0, 0);
+}
+
+function poseEntryProxy(proxy, walkBlend, stride, sitBlend) {
+  const swing = Math.sin(stride) * 0.58 * walkBlend;
+  if (proxy.hip) {
+    proxy.hip.position.y = 0.88 - sitBlend * 0.28;
+    proxy.hip.rotation.x = sitBlend * 0.08;
+  }
+  if (proxy.legL) proxy.legL.rotation.x = -sitBlend * 1.05 + swing;
+  if (proxy.legR) proxy.legR.rotation.x = -sitBlend * 1.05 - swing;
+  if (proxy.kneeL) proxy.kneeL.rotation.x = sitBlend * 0.22 + Math.max(0, -swing) * 0.35;
+  if (proxy.kneeR) proxy.kneeR.rotation.x = sitBlend * 0.22 + Math.max(0, swing) * 0.35;
+  if (proxy.armL) proxy.armL.rotation.x = -sitBlend * 0.8 - swing * 0.48;
+  if (proxy.armR) proxy.armR.rotation.x = -sitBlend * 0.8 + swing * 0.48;
+  if (proxy.elbowL) proxy.elbowL.rotation.x = -sitBlend * 0.28;
+  if (proxy.elbowR) proxy.elbowR.rotation.x = -sitBlend * 0.28;
+  if (proxy.torso) proxy.torso.rotation.x = -sitBlend * 0.12;
+}
+
 function disposeEntryProxy(anim) {
   if (!anim || !anim.proxy) return;
-  worldRoot.remove(anim.proxy.rig);
+  resetEntryProxyPose(anim.proxy);
+  anim.proxy.rig.visible = false;
   anim.proxy = null;
 }
 
@@ -1449,13 +1546,11 @@ function finalizeExitCar(idx, v, exitSpot, silent = false) {
     }
     player.yaw = v.yaw + Math.PI;
 
-    // Sync physics body to exit position (vehicle stays where it is)
     const body = v._phys;
     if (body) {
       const halfExtents = computeVehicleHalfExtents(v);
       body.body.setTranslation({ x: v.x, y: v.y + halfExtents.y, z: v.z });
       body.body.setRotation(yawToQuat(v.yaw), true);
-      // Vehicle becomes unowned (traffic/parked)
       body.setKinematic(true);
       body.streamColliders = false;
       v._physOwned = false;
@@ -1472,8 +1567,6 @@ function finalizeExitCar(idx, v, exitSpot, silent = false) {
   player.grounded = !(surf !== null && player.y < surf - 0.15);
   player.peakAirY = player.y;
   player.pitch = 0;
-  // Clear any stale locomotion state so the player can move/drive right after
-  // exiting (otherwise mantle/slide/crouch flags can leave movement locked).
   player.pvx = 0;
   player.pvz = 0;
   player.mantle.active = false;
@@ -1487,11 +1580,6 @@ function finalizeExitCar(idx, v, exitSpot, silent = false) {
   if (hooks.updateHUD) hooks.updateHUD();
 }
 
-// -----------------------------------------------------------------------------
-// GAS STATION PUMPS, REFUELING & FUEL-CAN INTERACTION
-// -----------------------------------------------------------------------------
-// Generous tank: a full tank comfortably drives end-to-end across the world a
-// couple of times before the engine dies.
 const FUEL_TANK_GALLONS = 26;
 const FUEL_LOW_RATIO    = 0.15;
 const GAS_CAN_GALLONS   = 6;
@@ -1500,8 +1588,6 @@ const PUMP_REACH        = 3.4;
 const gasPumpPoints = [];
 export const GAS_CAN_SIZE = GAS_CAN_GALLONS;
 
-// Shared pump-handle state machine. `held` = player is carrying the handle,
-// `connectedUid` = the vehicle uid the handle is snapped into (null when free).
 export const fuelPump = {
   held: false, stationPump: null, connectedUid: null, paid: false, theft: false
 };
@@ -1547,16 +1633,12 @@ export function refuelVehicle(v, gallons) {
   return v.fuel - before;
 }
 
-// F while on foot near a pump / while carrying the handle. Returns true when the
-// press was consumed here, so the caller must NOT also run enter/exit-vehicle F
-// handlers (this is what keeps the F triggers from overlapping at the pump).
 export function handlePumpF() {
   if (gameState.inCar) return false;
 
   if (fuelPump.held) {
     if (fuelPump.connectedUid === null && tryConnectPumpToNearbyCar()) return true;
     if (fuelPump.connectedUid !== null) {
-      // Disconnect from the car, then set the handle down completely.
       fuelPump.connectedUid = null;
       fuelPump.held = false;
       fuelPump.stationPump = null;
@@ -1581,7 +1663,6 @@ export function handlePumpF() {
   return false;
 }
 
-// F while on foot, carrying the handle, standing near the car: snap it in & fill.
 export function tryConnectPumpToNearbyCar() {
   if (!fuelPump.held || fuelPump.connectedUid !== null) return false;
   const near = getNearestVehicle(4.2);
@@ -1592,7 +1673,6 @@ export function tryConnectPumpToNearbyCar() {
   return true;
 }
 
-// Optional: settle the bill. Not required to leave.
 export function payForFuel() {
   if (!fuelPump.held || fuelPump.paid) return;
   fuelPump.paid = true;
@@ -1601,7 +1681,6 @@ export function payForFuel() {
   pushFeed('PAID FOR FUEL', 'border-l-emerald-400');
 }
 
-// Driving off with the handle still connected & unpaid = theft (2 stars).
 export function flagFuelTheft() {
   if (!fuelPump.held || fuelPump.paid || fuelPump.theft) return;
   fuelPump.theft = true;
@@ -1610,7 +1689,6 @@ export function flagFuelTheft() {
   pushFeed('DROVE OFF WITHOUT PAYING — 2 STARS', 'border-l-rose-500');
 }
 
-// Fill a carried gas can from the connected pump. Returns gallons dispensed.
 export function fillGasCanFromPump() {
   if (!fuelPump.held) return 0;
   return GAS_CAN_GALLONS;
@@ -1692,18 +1770,17 @@ export function enterVehicle(idx, requestedSeat = null) {
   const doorZ = v.isBus ? (seat === 0 ? 3.45 : 3.55) : v.isMotorcycle ? 0 : (seat >= 2 ? -0.8 : 0.05);
   const doorwayLocal = new THREE.Vector3(sideSign * (v.isBus ? 1.62 : v.isMotorcycle ? 0.3 : 1.48), 0.05, doorZ);
   const outsideWorld = v.root.localToWorld(doorwayLocal);
-  outsideWorld.y = Math.max(player.y, v.y + 0.04);
+  outsideWorld.y = computeSupportFloor(outsideWorld.x, outsideWorld.z, v.y + 1.2, player.radius);
 
-  const proxy = buildEntryProxyMesh();
+  const proxy = getEntryAnimationProxy();
   proxy.rig.position.set(player.x, player.y, player.z);
   proxy.rig.rotation.y = v.yaw + (sideSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
   proxy.rig.visible = Boolean(gameState.thirdPerson);
-  worldRoot.add(proxy.rig);
 
   v.entryAnim = {
     type: 'enter',
     timer: 0,
-    duration: 0.72,
+    duration: 1.55,
     side,
     sideSign,
     seat,
@@ -1735,7 +1812,6 @@ export function enterVehicle(idx, requestedSeat = null) {
   }
   sfx.shift();
 
-  // Ensure physics body exists and sync it to current transform
   const body = ensureVehicleBody(v);
   if (body) {
     const halfExtents = computeVehicleHalfExtents(v);
@@ -1743,7 +1819,6 @@ export function enterVehicle(idx, requestedSeat = null) {
     body.body.setRotation(yawToQuat(v.yaw), true);
     body.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     body.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    // Local player takes ownership
     body.setKinematic(false);
     v._physOwned = true;
   }
@@ -1794,22 +1869,26 @@ export function exitCurrentCar(silent = false) {
   }
 
   const seatWorld = v.root.localToWorld(seatLocalPos(v, seat, new THREE.Vector3()).setY(0.25));
-  const proxy = buildEntryProxyMesh();
+  const doorZ = v.isBus ? (seat === 0 ? 3.45 : 3.55) : v.isMotorcycle ? 0 : (seat >= 2 ? -0.8 : 0.05);
+  const doorLocal = new THREE.Vector3(sideSign * (v.isBus ? 1.62 : v.isMotorcycle ? 0.3 : 1.48), 0.05, doorZ);
+  const doorWorld = v.root.localToWorld(doorLocal);
+  doorWorld.y = computeSupportFloor(doorWorld.x, doorWorld.z, doorWorld.y + 0.5, player.radius);
+  const proxy = getEntryAnimationProxy();
   proxy.rig.position.copy(seatWorld);
   proxy.rig.rotation.y = v.yaw;
   proxy.rig.visible = Boolean(gameState.thirdPerson);
-  worldRoot.add(proxy.rig);
 
   v.entryAnim = {
     type: 'exit',
     timer: 0,
-    duration: 0.68,
+    duration: 1.3,
     side,
     sideSign,
     seat,
     carIdx: idx,
     exitSpot,
     seatWorld,
+    outsidePos: doorWorld,
     startCamPos: camera.position.clone(),
     startCamQuat: camera.quaternion.clone(),
     proxy,
@@ -1822,15 +1901,15 @@ function stepVehicleEntryExitAnim(v, dt) {
   if (!anim) return false;
   anim.timer += dt;
   const rawT = Math.min(1, anim.timer / anim.duration);
-  const ease = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
-  const duckDip = Math.sin(rawT * Math.PI) * 0.22;
+  const ease = rawT * rawT * (3 - 2 * rawT);
+  const duckDip = Math.sin(rawT * Math.PI) * 0.18;
 
   const seatAnchor = seatLocalPos(v, anim.seat || 0, _eaAnchor);
   const seatWorld = v.root.localToWorld(_eaSeatW.copy(seatAnchor));
   const seatFloorWorld = v.root.localToWorld(_eaFloorW.copy(seatAnchor).setY(0.24));
 
   if (anim.type === 'enter') {
-    if (!v.isMotorcycle && rawT >= 0.62) {
+    if (!v.isMotorcycle && rawT >= 0.88) {
       v.doorTargetL = 0;
       v.doorTargetR = 0;
       if (!anim.doorClosedSound) {
@@ -1838,28 +1917,29 @@ function stepVehicleEntryExitAnim(v, dt) {
         sfx.shift();
       }
     }
-    if (rawT >= 0.55 && !anim.weightDropped && v.sus) {
+    if (rawT >= 0.78 && !anim.weightDropped && v.sus) {
       anim.weightDropped = true;
       v.sus.hv -= 1.6;
     }
 
     if (anim.proxy) {
       anim.proxy.rig.visible = Boolean(gameState.thirdPerson);
-      const stepT = Math.min(1, ease / 0.42);
-      const sitT = Math.max(0, (ease - 0.35) / 0.65);
-      const curPos = _eaCur.lerpVectors(anim.startPlayerPos, anim.outsidePos, stepT);
-      curPos.lerp(seatFloorWorld, sitT);
-      curPos.y -= duckDip * 0.6;
+      const approachT = THREE.MathUtils.clamp((rawT - 0.12) / 0.48, 0, 1);
+      const sitT = THREE.MathUtils.clamp((rawT - 0.60) / 0.28, 0, 1);
+      const approachEase = approachT * approachT * (3 - 2 * approachT);
+      const sitEase = sitT * sitT * (3 - 2 * sitT);
+      const curPos = _eaCur.lerpVectors(anim.startPlayerPos, anim.outsidePos, approachEase);
+      curPos.lerp(seatFloorWorld, sitEase);
+      curPos.y -= duckDip * 0.5;
       anim.proxy.rig.position.copy(curPos);
       const startYaw = v.yaw + (anim.sideSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
-      anim.proxy.rig.rotation.y = startYaw + (v.yaw - startYaw) * sitT;
-      anim.proxy.hip.position.y = 0.88 - sitT * 0.34;
-      anim.proxy.legL.rotation.x = -sitT * 1.15;
-      anim.proxy.legR.rotation.x = -sitT * 1.15;
+      anim.proxy.rig.rotation.y = startYaw + (v.yaw - startYaw) * sitEase;
+      poseEntryProxy(anim.proxy, approachT < 1 ? 1 : sitT < 1 ? 0.65 : 0, anim.timer * 9.5, sitEase);
     }
 
     if (!gameState.thirdPerson) {
-      const targetCamPos = _eaTgt.copy(seatWorld);
+      const cameraSeatWorld = v.root.localToWorld(cameraSeatLocalPos(v, anim.seat, _eaTgt));
+      const targetCamPos = _eaTgt.copy(cameraSeatWorld);
       targetCamPos.y -= duckDip;
       camera.position.lerpVectors(anim.startCamPos, targetCamPos, ease);
       const lookTarget = v.root.localToWorld(_eaLook.set(
@@ -1894,7 +1974,7 @@ function stepVehicleEntryExitAnim(v, dt) {
     }
   } else if (anim.type === 'exit') {
     const exitPos = _eaExit.set(anim.exitSpot.x, anim.exitSpot.y, anim.exitSpot.z);
-    if (!v.isMotorcycle && rawT >= 0.72) {
+    if (!v.isMotorcycle && rawT >= 0.80) {
       v.doorTargetL = 0;
       v.doorTargetR = 0;
       if (!anim.doorClosedSound) {
@@ -1904,21 +1984,25 @@ function stepVehicleEntryExitAnim(v, dt) {
     }
     if (anim.proxy) {
       anim.proxy.rig.visible = Boolean(gameState.thirdPerson);
-      const standT = Math.min(1, ease / 0.75);
-      const curPos = _eaCur.lerpVectors(seatFloorWorld, exitPos, ease);
+      const doorwayT = THREE.MathUtils.clamp(rawT / 0.60, 0, 1);
+      const clearT = THREE.MathUtils.clamp((rawT - 0.60) / 0.24, 0, 1);
+      const doorwayEase = doorwayT * doorwayT * (3 - 2 * doorwayT);
+      const clearEase = clearT * clearT * (3 - 2 * clearT);
+      const curPos = _eaCur.lerpVectors(seatFloorWorld, anim.outsidePos, doorwayEase);
+      curPos.lerp(exitPos, clearEase);
       curPos.y -= duckDip * 0.5;
       anim.proxy.rig.position.copy(curPos);
       const outYaw = v.yaw + (anim.sideSign > 0 ? -Math.PI * 0.5 : Math.PI * 0.5);
+      const standT = THREE.MathUtils.clamp(rawT / 0.56, 0, 1);
       anim.proxy.rig.rotation.y = v.yaw + (outYaw - v.yaw) * standT;
-      anim.proxy.hip.position.y = 0.54 + standT * 0.34;
-      anim.proxy.legL.rotation.x = -(1 - standT) * 1.15;
-      anim.proxy.legR.rotation.x = -(1 - standT) * 1.15;
+      poseEntryProxy(anim.proxy, rawT < 0.82 ? 1 - Math.max(0, (rawT - 0.58) / 0.24) : 0, anim.timer * 9.5, 1 - standT);
     }
 
     const eyeH = player.eyeHeight || 1.62;
     if (!gameState.thirdPerson) {
+      const cameraSeatWorld = v.root.localToWorld(cameraSeatLocalPos(v, anim.seat, _eaTgt));
       const endCamPos = _eaEnd.set(exitPos.x, exitPos.y + eyeH, exitPos.z);
-      const midCamPos = _eaMid.lerpVectors(seatWorld, endCamPos, ease);
+      const midCamPos = _eaMid.lerpVectors(cameraSeatWorld, endCamPos, ease);
       midCamPos.y -= duckDip;
       camera.position.copy(midCamPos);
       const exitYaw = v.yaw + Math.PI;
@@ -1947,7 +2031,13 @@ function stepVehicleEntryExitAnim(v, dt) {
     }
 
     if (rawT >= 1) {
+      const entryRig = anim.proxy?.rig;
       finalizeExitCar(anim.carIdx, v, anim.exitSpot, false);
+      if (entryRig && gameState.thirdPerson) {
+        entryRig.position.set(player.x, player.y, player.z);
+        entryRig.rotation.y = player.yaw;
+        entryRig.visible = true;
+      }
       return true;
     }
   }
@@ -1967,6 +2057,7 @@ export function shiftVehicleGear(delta) {
   if (next !== v.gearIndex) {
     const prevGear = v.gearIndex;
     v.gearIndex = next;
+    v._autoShiftCooldown = 0.65;
     sfx.shift();
     if (delta > 0 && next >= 2) {
       v.rpm = Math.max(1400, v.rpm * 0.68);
@@ -2050,7 +2141,6 @@ function resolveVehicleCollisions(dt) {
     }
   }
 
-  // Two solver iterations for solid, non-overlapping vehicle-to-vehicle physics
   const iterations = 2;
   for (let iter = 0; iter < iterations; iter++) {
     for (let i = 0; i < numCars; i++) {
@@ -2109,7 +2199,6 @@ function resolveVehicleCollisions(dt) {
         const w1 = m2 / totalMass;
         const w2 = m1 / totalMass;
 
-        // Positional separation
         const sep = maxOverlap * 0.85;
         v1.x -= colNormalX * sep * w1;
         v1.z -= colNormalZ * sep * w1;
@@ -2132,7 +2221,6 @@ function resolveVehicleCollisions(dt) {
           const impulseX = impulseMag * colNormalX;
           const impulseZ = impulseMag * colNormalZ;
 
-          // Tangential scraping friction
           const tangX = -colNormalZ;
           const tangZ = colNormalX;
           const velAlongTang = rvx * tangX + rvz * tangZ;
@@ -2151,7 +2239,6 @@ function resolveVehicleCollisions(dt) {
           v1.speed = v1.velX * f1x + v1.velZ * f1z;
           v2.speed = v2.velX * f2x + v2.velZ * f2z;
 
-          // Rotational torque impulse into smooth yawVel
           const rx1 = contactX - v1.x;
           const rz1 = contactZ - v1.z;
           const rx2 = contactX - v2.x;
@@ -2176,7 +2263,6 @@ function resolveVehicleCollisions(dt) {
             const pCount = Math.min(16, Math.max(5, Math.floor(impactSpeed * 1.6)));
             spawnParticles(contactX, contactY, contactZ, 0xfbbf24, pCount, 4.8);
 
-            // Apply localized impact damage to both vehicles at the exact contact point
             const baseCrashDmg = Math.max(3, (impactSpeed - 1.6) * 2.6);
             const contactVec = new THREE.Vector3(contactX, contactY, contactZ);
             damageVehicle(v1, baseCrashDmg * (m2 / m1), contactVec, new THREE.Vector3(-colNormalX, 0, -colNormalZ));
@@ -2261,12 +2347,10 @@ function resolveWorldStrikes(v, fromX, fromZ, speedMag) {
   }
 }
 
-// Ramp-aware collision check for vehicles - uses larger stepUp (0.6)
 function vehicleCollidesHorizontally(nx, nz, footY, bodyH, radius) {
   return collidesHorizontally(nx, nz, footY, bodyH, radius, 0.6);
 }
 
-// Probe all 4 wheel corners in Rapier to get true slope pitch/roll, surface normal & grounding
 function sampleVehicleGround(v, excludeCollider = null) {
   const sinY = Math.sin(v.yaw);
   const cosY = Math.cos(v.yaw);
@@ -2274,13 +2358,13 @@ function sampleVehicleGround(v, excludeCollider = null) {
   const wz = wheelHalfZ(v) * 0.88;
   const probeOriginY = v.y + 1.25;
   const maxProbeDist = 3.50;
-  const maxWheelReach = 2.40; // up to 1.15m wheel droop over hill crests
+  const maxWheelReach = 2.40;         
 
   const corners = [
-    { lx: -wx, lz:  wz }, // FL
-    { lx:  wx, lz:  wz }, // FR
-    { lx: -wx, lz: -wz }, // RL
-    { lx:  wx, lz: -wz }  // RR
+    { lx: -wx, lz:  wz },  
+    { lx:  wx, lz:  wz },  
+    { lx: -wx, lz: -wz },  
+    { lx:  wx, lz: -wz }   
   ];
 
   let contacts = 0;
@@ -2329,13 +2413,11 @@ function sampleVehicleGround(v, excludeCollider = null) {
   const ny = nySum * invLen;
   const nz = nzSum * invLen;
 
-  // Project averaged surface normal into vehicle-local forward (+Z) and side (+X) axes
   const fwdNormal = nx * sinY + nz * cosY;
   const sideNormal = nx * cosY - nz * sinY;
   const normalPitch = Math.atan2(fwdNormal, ny);
   const normalRoll = Math.atan2(-sideNormal, ny);
 
-  // Combine with direct 4-wheel height plane so hill crests & ramp transitions tilt smoothly
   let geomPitch = normalPitch;
   if (ys[0] !== null && ys[1] !== null && ys[2] !== null && ys[3] !== null) {
     const frontY = (ys[0] + ys[1]) * 0.5;
@@ -2350,7 +2432,7 @@ function sampleVehicleGround(v, excludeCollider = null) {
     geomRoll = Math.atan2(posXY - negXY, Math.max(0.3, wx * 2));
   }
 
-  const maxTilt = 0.96; // ~55 deg visual clamp
+  const maxTilt = 0.96;     
   const targetPitch = Math.max(-maxTilt, Math.min(maxTilt, normalPitch * 0.45 + geomPitch * 0.55));
   const targetRoll = Math.max(-maxTilt, Math.min(maxTilt, normalRoll * 0.45 + geomRoll * 0.55));
 
@@ -2391,7 +2473,7 @@ function stepPassengerRiding(v, dt, elapsed) {
     while (yawStep < -Math.PI) yawStep += Math.PI * 2;
     player.yaw += yawStep;
     v.lastCameraYaw = v.yaw;
-    camera.position.copy(v.root.localToWorld(seatLocalPos(v, seat)));
+    camera.position.copy(v.root.localToWorld(cameraSeatLocalPos(v, seat)));
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
   } else {
@@ -2418,13 +2500,11 @@ const _dynInp = { throttle: 0, brake: 0, handbrake: 0, steer: 0, gear: 2, capsMp
 const _dynEnv = { grounded: true, mu: 1, fwdSlope: 0, sideSlope: 0, slopeCos: 1, inWater: false, rollRes: 1 };
 
 export function stepVehicleDriving(dt, elapsed) {
-  // Ensure physics body exists for the driven vehicle
   if (gameState.inCar) {
     const v = vehicles[gameState.activeCarIndex];
     if (v) {
       const body = ensureVehicleBody(v);
-      if (!body) return; // Physics not ready yet
-      // Handle multiplayer ownership: switch to kinematic if remotely owned
+      if (!body) return;     
       const mpActive = hooks.mpActive && hooks.mpActive();
       const isRemote = mpActive && (hooks.mpCarOwner && hooks.mpCarOwner(gameState.activeCarIndex) !== (hooks.mpLocalId && hooks.mpLocalId()));
       const isSinking = Boolean(v.water && v.water.active);
@@ -2437,7 +2517,6 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
-  // Still run vehicle-vehicle collision for non-driven vehicles
   resolveVehicleCollisions(dt);
 
   if (!gameState.inCar) return;
@@ -2464,7 +2543,6 @@ export function stepVehicleDriving(dt, elapsed) {
   const steerInput = animLock ? 0 : ((keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0));
   const handbrake = animLock ? 0 : (keys['Space'] ? 1 : 0);
 
-  // Fuel burn (generous tank; the engine dies at empty).
   if (!engineDead && !water.active) {
     const burn = (0.006 + (throttleInput ? 0.05 : 0) + Math.abs(v.speed) * 0.0009) * dt;
     v.fuel = Math.max(0, (v.fuel ?? v.maxFuel) - burn);
@@ -2472,7 +2550,6 @@ export function stepVehicleDriving(dt, elapsed) {
   v._lowFuel = (v.fuel ?? v.maxFuel) > 0
     && ((v.fuel ?? v.maxFuel) / (v.maxFuel || 1)) <= FUEL_LOW_RATIO;
 
-  // Driving away with the pump still connected & unpaid triggers the theft flag.
   if (fuelPump.connectedUid === v.uid && Math.abs(v.speed) > 1.2) {
     flagFuelTheft();
     fuelPump.connectedUid = null;
@@ -2485,6 +2562,7 @@ export function stepVehicleDriving(dt, elapsed) {
   const steerMul = tune('steerMultiplier') * (v.isBus ? 0.66 : 1);
   const gripMulData = tune('gripMultiplier');
 
+  updateAutomaticGear(v, throttleInput, driveEnabled, dt);
   const gIdx = v.gearIndex;
   const gearCapMps = getGearCaps(v)[gIdx] / 2.237 * (v.isTank ? 0.48 : 1);
   const gearRatio = GEAR_RATIO_MULT[gIdx];
@@ -2507,11 +2585,8 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   let onLimiter = false;
-  // REALISM UPDATE: the tyre/engine model in vehicleDynamics.js owns grounded driving. The legacy
-  // arcade model below is kept only for the in-water and upside-down states.
   const dynMode = !water.active && !roofDown;
   if (dynMode) {
-    // decompose with the body's true (non-interpolated) heading so slip angles are exact
     v.yaw = quatToYaw(body.body.rotation());
   }
   if (!dynMode) {
@@ -2560,9 +2635,8 @@ export function stepVehicleDriving(dt, elapsed) {
   if (handbrake && !water.active) {
     v.speed *= Math.max(0, 1 - (v.isBus ? 1.6 : v.isSupercar ? 2.1 : 3.2) * dt);
   }
-  } // end legacy (non-dynamics) engine block
+  }      
 
-  // Probe ground under all 4 wheels before applying slope gravity & traction
   const groundInfo = water.active
     ? { grounded: false, contacts: 0, normal: { x: 0, y: 1, z: 0 }, targetPitch: 0, targetRoll: 0 }
     : sampleVehicleGround(v, body.collider);
@@ -2578,7 +2652,6 @@ export function stepVehicleDriving(dt, elapsed) {
   const sideX = Math.cos(v.yaw);
   const sideZ = -Math.sin(v.yaw);
 
-  // Smooth ground normal across terrain triangle seams to prevent high-frequency jitter
   const rawNormal = groundInfo.normal;
   if (!v._smoothNormal) {
     v._smoothNormal = { x: rawNormal.x, y: rawNormal.y, z: rawNormal.z };
@@ -2593,11 +2666,10 @@ export function stepVehicleDriving(dt, elapsed) {
     v._smoothNormal.z /= nLen;
   }
 
-  // Decompose velocity into vehicle-local forward and lateral components so momentum drifts naturally
   const gNormal = v._smoothNormal;
   const slopeCos = Math.max(0.25, Math.min(1, gNormal.y));
-  const fwdSlope = gNormal.x * headX + gNormal.z * headZ;   // < 0 uphill, > 0 downhill
-  const sideSlope = gNormal.x * sideX + gNormal.z * sideZ;  // lateral tilt
+  const fwdSlope = gNormal.x * headX + gNormal.z * headZ;         
+  const sideSlope = gNormal.x * sideX + gNormal.z * sideZ;    
   const GRAVITY_ACCEL = 24.0;
 
   let vForward = v.velX * headX + v.velZ * headZ;
@@ -2625,7 +2697,6 @@ export function stepVehicleDriving(dt, elapsed) {
       dd.lastSpeedOut = vForward;
       dd.r = 0;
     }
-    // ---- wall / world impacts: Rapier resolves contacts, we adopt the post-impact velocity -----
     const lvA = body.body.linvel();
     const avA = body.body.angvel();
     const cmd = v._cmd;
@@ -2650,7 +2721,6 @@ export function stepVehicleDriving(dt, elapsed) {
         }
       }
     }
-    // ---- surface + weather grip ----------------------------------------------------------------
     const nowW = performance.now();
     if (nowW - _wetStamp > 500) { _wetStamp = nowW; try { _wetCache = getWeatherState().wetness || 0; } catch (_) { _wetCache = 0; } }
     const rawG = surfaceGrip(v.x, v.z);
@@ -2689,7 +2759,6 @@ export function stepVehicleDriving(dt, elapsed) {
   } else if (grounded) {
     vForward += engineDelta;
 
-    // Longitudinal gravity along slope (slows climbs, pulls back on hills, accelerates descents)
     const slopeLongAccel = GRAVITY_ACCEL * fwdSlope;
     const holdingBrakes = (brakeInput > 0 || handbrake > 0) && Math.abs(vForward) < 1.2 && Math.abs(fwdSlope) < 0.34;
     const idleParkHold = !throttleInput && Math.abs(vForward) < 0.35 && Math.abs(fwdSlope) < 0.14;
@@ -2697,12 +2766,10 @@ export function stepVehicleDriving(dt, elapsed) {
       vForward += slopeLongAccel * dt;
     }
 
-    // Lateral gravity pull on steep side-slopes
     const sidePull = GRAVITY_ACCEL * sideSlope * (handbrake ? 0.90 : (1.05 - slopeCos * 0.70));
     vLateral += sidePull * dt;
     v.speed = vForward;
   } else {
-    // Airborne: preserve ballistic momentum without mid-air wheel thrust
     const airDrag = Math.max(0, 1 - 0.10 * dt);
     vForward *= airDrag;
     vLateral *= airDrag;
@@ -2712,7 +2779,6 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
-  // Progressive tire lateral friction: responsive at low slip, breaks traction smoothly into drifts
   const horizSpd = Math.hypot(vForward, vLateral);
   const slipRatio = horizSpd > 1.5 ? Math.abs(vLateral) / horizSpd : 0;
   const isTipping = Math.abs(wrapPi(v.roll || 0)) > ROLL_TIP_START;
@@ -2733,7 +2799,6 @@ export function stepVehicleDriving(dt, elapsed) {
   const nextLateral = dynMode ? vLateral : vLateral * latDecay;
   const scrubbedLateral = Math.abs(vLateral - nextLateral);
 
-  // Sliding sideways scrubs a natural fraction of forward momentum
   if (grounded && !water.active && scrubbedLateral > 0.001) {
     const scrubDrag = Math.min(Math.abs(vForward), scrubbedLateral * 0.22);
     vForward -= Math.sign(vForward || 1) * scrubDrag;
@@ -2741,9 +2806,7 @@ export function stepVehicleDriving(dt, elapsed) {
   }
   vLateral = nextLateral;
 
-  // Motorcycle lean into turns (single-track vehicle dynamics)
   if (v.isMotorcycle && !water.active) {
-    // lean follows the real lateral acceleration (tan(lean) = a_y / g), into the corner
     const leanTarget = dyn
       ? Math.max(-0.85, Math.min(0.85, -Math.atan2(dyn.ay, G_TIRE) * 0.9))
       : v.steerAngle * Math.min(1, Math.abs(v.speed) / 12) * 0.55;
@@ -2767,7 +2830,6 @@ export function stepVehicleDriving(dt, elapsed) {
     const rWheelZ = v.z - headZ * wheelHalfZ(v) * 0.75;
     spawnParticles(rWheelX, v.y + 0.14, rWheelZ, handbrake && v.isSupercar ? 0xf8fafc : 0xcbd5e1, 1, 1.8);
 
-    // Lay fading drift marks at both rear tires (throttled so the pool isn't flooded).
     v._driftMarkT = (v._driftMarkT || 0) - dt;
     if (v._driftMarkT <= 0) {
       v._driftMarkT = 0.045;
@@ -2778,15 +2840,12 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
-  // --- Rapier body control ---
   const linvel = body.body.linvel();
   const currentVy = linvel.y;
 
-  // Capture position before physics step for world strike sweep
   const fromX = v.x;
   const fromZ = v.z;
 
-  // Steering yaw rate with smooth drift oversteer & counter-steer stability
   const speedFactor = Math.min(1, horizSpd / (v.isBus ? 6.0 : v.isMotorcycle ? 5.0 : 4.2));
   const dirSign = vForward >= -0.2 ? 1 : -1;
   const isDrifting = grounded && (handbrake || slipRatio > 0.22);
@@ -2795,7 +2854,6 @@ export function stepVehicleDriving(dt, elapsed) {
   const yawRate = (water.active ? 0.35 : 1.0) * (v.isBus ? 1.55 : v.isMotorcycle ? 3.10 : 2.35);
   const steerYawRate = v.steerAngle * yawRate * speedFactor * dirSign * driftYawMult * airSteerMult;
 
-  // Rotate velocity smoothly with yaw so drifting carries momentum cleanly, then rebuild world vel
   const yawStep = dyn ? dyn.yawStep : (steerYawRate + (v.yawVel || 0)) * dt;
   const vHeadingX = Math.sin(v.yaw + yawStep);
   const vHeadingZ = Math.cos(v.yaw + yawStep);
@@ -2804,7 +2862,6 @@ export function stepVehicleDriving(dt, elapsed) {
   v.velX = vHeadingX * vForward + vSideX * vLateral;
   v.velZ = vHeadingZ * vForward + vSideZ * vLateral;
 
-  // Suppress terrain triangle-seam upward hops while grounded; keep full launch on steep ramps
   let targetVy = currentVy;
   if (!water.active && !roofDown) {
     if (grounded) {
@@ -2832,26 +2889,22 @@ export function stepVehicleDriving(dt, elapsed) {
   if (!v._cmd) v._cmd = { x: 0, z: 0, r: 0 };
   v._cmd.x = v.velX; v._cmd.z = v.velZ; v._cmd.r = dyn ? dyn.r : steerYawRate + (v.yawVel || 0);
 
-  // Integrate yaw using the same steerYawRate for consistency
   v.yaw += yawStep;
   v.yawVel = (v.yawVel || 0) * Math.max(0, 1 - 6.5 * dt);
 
-  // If kinematic (remote), drive with next kinematic transform
-  if (body.body.bodyType() === 2) { // KinematicPositionBased
+  if (body.body.bodyType() === 2) {  
     body.body.setNextKinematicTranslation({ x: v.x + v.velX * dt, y: v.y + currentVy * dt, z: v.z + v.velZ * dt }, true);
     body.body.setNextKinematicRotation(yawToQuat(v.yaw), true);
   }
 
-  // Sync position and rotation from interpolated physics pose
   const pose = body.getInterpolatedPose ? body.getInterpolatedPose() : null;
   const pos = pose || body.body.translation();
   const halfExtents = computeVehicleHalfExtents(v);
   v.x = pos.x;
-  v.y = pos.y - halfExtents.y; // body origin is at center, v.y is wheel level
+  v.y = pos.y - halfExtents.y;          
   v.z = pos.z;
   v.yaw = pose ? pose.yaw : quatToYaw(body.body.rotation());
 
-  // True anti-tunneling floor check using center terrain height (never uphill disk max)
   if (!water.active) {
     const centerTerrainY = terrainH(v.x, v.z);
     if (Number.isFinite(centerTerrainY) && centerTerrainY > -90 && v.y < centerTerrainY - 0.28) {
@@ -2862,7 +2915,6 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
-  // Full 4-wheel slope pitch & roll alignment (plus natural airborne pitch arc)
   if (!water.active && !roofDown) {
     if (grounded) {
       const tiltBlend = Math.min(1, dt * 11);
@@ -2883,7 +2935,6 @@ export function stepVehicleDriving(dt, elapsed) {
   }
   v._wasGrounded = grounded;
 
-  // Water sinking handled by physics body gravity + buoyancy (simplified)
   if (water.active) {
     stepVehicleSinking(v, dt, water);
     v.pitchSway = (v.pitchSway || 0) * Math.max(0, 1 - dt * 4);
@@ -2892,7 +2943,6 @@ export function stepVehicleDriving(dt, elapsed) {
       hooks.applyPlayerDamage(WATER_DPS * dt, 'DROWNING');
     }
   } else {
-    // Suspension sway (visual only, physics handles actual ground contact)
     const accelDelta = (v.speed - prevSpeed) / Math.max(0.008, dt);
     const targetPitchSway = dyn
       ? Math.max(-0.075, Math.min(0.075, -dyn.ax * 0.0046))
@@ -2903,7 +2953,6 @@ export function stepVehicleDriving(dt, elapsed) {
     v.pitchSway = (v.pitchSway || 0) + (targetPitchSway - (v.pitchSway || 0)) * Math.min(1, dt * 5.5);
     v.rollSway = (v.rollSway || 0) + (targetRollSway - (v.rollSway || 0)) * Math.min(1, dt * 5.5);
 
-    // Roof contact / rollover logic
     roofContact = roofDownFactor(v) > ROOF_DOWN_FACTOR && grounded;
 
     if (v.vy > 0.2 || roofDownFactor(v) > 0.2) {
@@ -2984,11 +3033,8 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
-  // World collision damage from Rapier contacts (handled via event queue in physics step)
-  // We keep the existing wall-strike damage for lamps/NPCs/players
   resolveWorldStrikes(v, fromX, fromZ, Math.abs(prevSpeed));
 
-  // Update Three.js transforms
   v.root.position.set(v.x, v.y, v.z);
   v.root.rotation.order = 'YXZ';
   v.root.rotation.y = v.yaw;
@@ -2999,7 +3045,6 @@ export function stepVehicleDriving(dt, elapsed) {
   if (v.wheelPivots && v.wheelPivots[0]) v.wheelPivots[0].rotation.y = v.steerAngle;
   if (v.wheelPivots && v.wheelPivots[1]) v.wheelPivots[1].rotation.y = v.steerAngle;
   if (dyn) {
-    // per-axle wheel speed: wheelspin under power, locked rear wheels on the handbrake, ABS flutter
     const rotF = dyn.wF * dt, rotR = dyn.wR * dt;
     const sp = v.wheelSpinners;
     for (let wi = 0; wi < sp.length; wi++) sp[wi].rotation.x += (wi < (v.isMotorcycle ? 1 : 2)) ? rotF : rotR;
@@ -3025,7 +3070,7 @@ export function stepVehicleDriving(dt, elapsed) {
     while (yawStep < -Math.PI) yawStep += Math.PI * 2;
     player.yaw += yawStep;
     v.lastCameraYaw = v.yaw;
-    camera.position.copy(v.root.localToWorld(seatLocalPos(v, 0)));
+    camera.position.copy(v.root.localToWorld(cameraSeatLocalPos(v, 0)));
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
     if (!v.isMotorcycle) v.steeringPivot.rotation.z = dyn ? -dyn.steerCmd * 0.80 : -v.steerAngle * 1.7;
@@ -3095,7 +3140,6 @@ function stepVehicleFire(v, dt, t) {
     }
   }
 
-  // Rising black smoke & orange embers
   if (Math.random() < dt * 22) {
     const hl = bodyHalfLength(v);
     const engineOffset = v.isBus ? -hl * 0.78 : hl * 0.56;
@@ -3132,6 +3176,11 @@ function ensureVehicleLodCache(v) {
   const full = [];
   if (v.chassis) full.push(v.chassis);
   if (Array.isArray(v.wheelPivots)) for (const w of v.wheelPivots) full.push(w);
+  for (const branch of full) {
+    if (branch?.updateMatrixWorld === THREE.Object3D.prototype.updateMatrixWorld) {
+      branch.updateMatrixWorld = updateLodBranch;
+    }
+  }
   v._lodFull = full;
   v._lodProxy = null;
   v._lodShadow = null;
@@ -3175,17 +3224,14 @@ function buildVehicleProxy(v) {
   const wr = wheelRadius(v);
 
   if (v.isSemiTruck) {
-    // 6 wheels (front steer + tandem rear drive axles)
     const tireW = 0.34 * s;
     for (const sx of [-1, 1]) {
       addWheel(sx * wx, wr, wz, wr, tireW);
       addWheel(sx * wx, wr, -wz * 0.68, wr, tireW * 1.35);
       addWheel(sx * wx, wr, -wz * 1.05, wr, tireW * 1.35);
     }
-    // Chassis frame + fifth-wheel hitch plate
     addBox(trimMat, hw * 1.45, wr * 0.65, hl * 1.92, 0, wr * 0.95, -hl * 0.02);
     addBox(trimMat, hw * 1.25, 0.16 * s, hl * 0.36, 0, wr * 1.38, -hl * 0.56);
-    // Tall front tractor cab + wraparound glass + grille
     const cabL = hl * 0.78;
     const cabZ = hl * 0.44;
     const cabBaseY = wr * 1.25;
@@ -3197,7 +3243,6 @@ function buildVehicleProxy(v) {
     addBox(headlightMat, hw * 1.65, 0.16 * s, 0.08 * s, 0, cabBaseY + 0.16 * s, cabZ + cabL * 0.51);
     addBox(taillightMat, hw * 1.35, 0.14 * s, 0.08 * s, 0, wr * 0.95, -hl * 0.98);
   } else if (v.isTrailer) {
-    // Tandem rear axles + landing gear + undercarriage + cargo container with accent stripe
     const tireW = 0.36 * s;
     for (const sx of [-1, 1]) {
       addWheel(sx * wx, wr, -wz * 0.72, wr, tireW * 1.35);
@@ -3235,7 +3280,6 @@ function buildVehicleProxy(v) {
     addBox(paint.body, hw * 0.75, ht * 0.42, hl * 1.25, 0, wr * 1.25, 0);
     addBox(trimMat, hw * 1.45, 0.10 * s, 0.12 * s, 0, ht * 0.92, hl * 0.36);
   } else {
-    // Sports car / coupe / sedan: 4 wheels + sculpted lower body + dark glass cabin + lights
     const tireW = 0.27 * s;
     for (const sx of [-1, 1]) {
       addWheel(sx * wx, wr, wz, wr, tireW);
@@ -3247,22 +3291,20 @@ function buildVehicleProxy(v) {
     const cabinL = hl * (v.isCoupe === false ? 1.14 : 0.94);
     const cabinZ = -hl * 0.13;
 
-    // Lower body + subtle accent skirt
     addBox(paint.body, hw * 1.96, beltH, hl * 1.98, 0, base + beltH * 0.5, 0);
     addBox(paint.accent, hw * 1.99, beltH * 0.22, hl * 1.99, 0, base + beltH * 0.12, 0);
-    // Tinted glass greenhouse + painted roof cap
     addBox(glassMat, hw * 1.66, cabinH * 0.84, cabinL, 0, base + beltH + cabinH * 0.40, cabinZ);
     addBox(paint.body, hw * 1.56, cabinH * 0.24, cabinL * 0.82, 0, base + beltH + cabinH * 0.88, cabinZ - cabinL * 0.04);
     if (v.isSupercar) {
       addBox(paint.accent, hw * 1.78, 0.08 * s, 0.24 * s, 0, base + beltH + 0.20 * s, -hl * 0.88);
     }
-    // Headlights & taillights
     addBox(headlightMat, hw * 1.58, 0.14 * s, 0.08 * s, 0, base + beltH * 0.58, hl * 0.99);
     addBox(taillightMat, hw * 1.62, 0.14 * s, 0.08 * s, 0, base + beltH * 0.66, -hl * 0.99);
   }
 
   proxy.visible = false;
   v.root.add(proxy);
+  proxy.updateMatrixWorld = updateLodBranch;
   v._lodProxy = proxy;
 }
 
@@ -3275,14 +3317,148 @@ function setVehicleShadows(v, on) {
   v._lodShadow = on;
 }
 
+function ensureVehicleHeadlightBeams(v) {
+  if (v._headlightBeams || !v.chassis) return v._headlightBeams || [];
+  const sources = [v.headlightL, v.headlightR].filter(Boolean);
+  if (!sources.length) return [];
+
+  v.root._hasViewLight = true;
+  v._headlightBeams = sources.map((source) => {
+    const light = new THREE.SpotLight(0xfff1cf, 75, 82, 0.38, 0.58, 2);
+    light.position.copy(source.position);
+    light.position.y += 0.025;
+    light.castShadow = false;
+    light.visible = false;
+    const target = new THREE.Object3D();
+    target.position.set(source.position.x * 0.42, source.position.y - 3.2, source.position.z + 28);
+    light.target = target;
+    v.chassis.add(light, target);
+    return light;
+  });
+  return v._headlightBeams;
+}
+
+function ensureVehicleMirrorReflection(v, now) {
+  if (!renderer || !scene || !v.chassis) return;
+  if (v._noMirror) return;
+  if (!v._mirrorCubeCamera) {
+    let hasMirror = false;
+    v.chassis.traverse(o => {
+      if (!o.isMesh || !o.material || hasMirror) return;
+      const list = Array.isArray(o.material) ? o.material : [o.material];
+      hasMirror = o.userData.vehicleMirrorGlass || list.some(m => m?.userData?.vehicleMirrorGlass);
+    });
+    if (!hasMirror) { v._noMirror = true; return; }
+    const target = new THREE.WebGLCubeRenderTarget(32, {
+      generateMipmaps: true,
+      minFilter: THREE.LinearMipmapLinearFilter
+    });
+    const cubeCamera = new THREE.CubeCamera(0.1, 120, target);
+    worldRoot.add(cubeCamera);
+    v._mirrorCubeCamera = cubeCamera;
+
+    v.chassis.traverse((obj) => {
+      if (!obj.isMesh || !obj.material) return;
+      const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+      let changed = false;
+      const mirrorMaterials = materials.map((material) => {
+        if (!material || !(obj.userData.vehicleMirrorGlass || material.userData?.vehicleMirrorGlass)) return material;
+        const reflected = material.clone();
+        reflected.userData.vehicleMirrorClone = true;
+        reflected.envMap = target.texture;
+        reflected.envMapIntensity = 1.25;
+        reflected.metalness = 0.72;
+        reflected.roughness = 0.22;
+        reflected.needsUpdate = true;
+        changed = true;
+        return reflected;
+      });
+      if (changed) obj.material = Array.isArray(obj.material) ? mirrorMaterials : mirrorMaterials[0];
+    });
+    v._mirrorReflectionAt = -Infinity;
+  }
+
+  // Spread a coherent cube capture over six frames. Keep the same
+  // origin throughout and regenerate mipmaps/PMREM only on the last face.
+  const face = v._mirrorFace || 0;
+  const cube = v._mirrorCubeCamera;
+  if (!face) {
+    if (now - v._mirrorReflectionAt < 0.45) return;
+    v._mirrorReflectionAt = now;
+    cube.position.set(v.x, v.y + Math.min(1.8, roofHeight(v) * 0.7), v.z);
+    if (cube.coordinateSystem !== renderer.coordinateSystem && cube.updateCoordinateSystem) {
+      cube.coordinateSystem = renderer.coordinateSystem;
+      cube.updateCoordinateSystem();
+    }
+  }
+  const target = cube.renderTarget;
+  const previous = renderer.getRenderTarget();
+  const previousFace = renderer.getActiveCubeFace();
+  const previousLevel = renderer.getActiveMipmapLevel();
+  const wasVisible = v.root.visible;
+  const pendingShadow = renderer.shadowMap.needsUpdate;
+  const mipmaps = target.texture.generateMipmaps;
+  v.root.visible = false;
+  try {
+    renderer.shadowMap.needsUpdate = false;
+    target.texture.generateMipmaps = mipmaps && face === 5;
+    const lens = cube.children[face];
+    beginWorldView(worldRoot, lens, null);
+    renderer.setRenderTarget(target, face);
+    renderer.render(scene, lens);
+    if (face === 5) target.texture.needsPMREMUpdate = true;
+    v._mirrorFace = (face + 1) % 6;
+  } finally {
+    endWorldView(worldRoot);
+    v.root.visible = wasVisible;
+    target.texture.generateMipmaps = mipmaps;
+    renderer.shadowMap.needsUpdate = pendingShadow;
+    renderer.setRenderTarget(previous, previousFace, previousLevel);
+  }
+}
+
+function updateLooseVehicleParts(v, dt) {
+  const loose = v._looseVehicleParts;
+  if (!loose || !loose.length) return;
+  for (let i = loose.length - 1; i >= 0; i--) {
+    const debris = loose[i];
+    const part = debris.object;
+    debris.age += dt;
+    debris.vy -= 17 * dt;
+    part.position.x += debris.vx * dt;
+    part.position.y += debris.vy * dt;
+    part.position.z += debris.vz * dt;
+    part.rotation.x += debris.spinX * dt;
+    part.rotation.y += debris.spinY * dt;
+    part.rotation.z += debris.spinZ * dt;
+
+    const floor = terrainH(part.position.x, part.position.z);
+    if (floor > -90 && part.position.y < floor + 0.06) {
+      part.position.y = floor + 0.06;
+      debris.vy = Math.max(0, -debris.vy * 0.22);
+      debris.vx *= 0.62;
+      debris.vz *= 0.62;
+      debris.spinX *= 0.55;
+      debris.spinY *= 0.55;
+      debris.spinZ *= 0.55;
+    }
+
+    if (debris.age >= 14) {
+      worldRoot.remove(part);
+      loose.splice(i, 1);
+    }
+  }
+}
+
 function updateVehicleLod(v, activeHere) {
   ensureVehicleLodCache(v);
-  // Measure from the closer of camera or player so 3rd-person camera offset never downgrades nearby cars
   const camD2 = (v.x - camera.position.x) ** 2 + (v.y - camera.position.y) ** 2 + (v.z - camera.position.z) ** 2;
   const plyD2 = (v.x - player.x) ** 2 + (v.y - player.y) ** 2 + (v.z - player.z) ** 2;
   const d2 = Math.min(camD2, plyD2);
 
-  const baseFullDist = Number.isFinite(v.lodFullDistance)
+  const baseFullDist = gameState.settings.graphics === 'low'
+    ? 72
+    : Number.isFinite(v.lodFullDistance)
     ? Math.max(VEHICLE_LOD_FULL_DISTANCE, v.lodFullDistance)
     : VEHICLE_LOD_FULL_DISTANCE;
   const effectiveDist = v._lodUsingProxy ? baseFullDist : (baseFullDist + VEHICLE_LOD_HYSTERESIS);
@@ -3302,7 +3478,6 @@ function updateVehicleLod(v, activeHere) {
     return;
   }
 
-  // Far band (155m - 520m): swap to recognizable multi-part silhouette and skip its shadow pass.
   v._lodUsingProxy = true;
   if (!v._lodProxy) buildVehicleProxy(v);
   setVehicleFullVisible(v, false);
@@ -3324,11 +3499,18 @@ export function suspFrame(dt, t) {
     updateVehicleLod(v, gameState.inCar && gameState.activeCarIndex === vi);
 
     stepVehicleFire(v, dt, t);
+    updateLooseVehicleParts(v, dt);
 
-    // Auto headlights at night
-    const lightsOn = isNightTime(t);
+    const lightsOn = isNightTime();
     if (v.headlightL) v.headlightL.visible = lightsOn;
     if (v.headlightR) v.headlightR.visible = lightsOn;
+    const isActiveCar = gameState.inCar && gameState.activeCarIndex === vi;
+    if (isActiveCar) ensureVehicleMirrorReflection(v, t);
+    const beamsOn = lightsOn && isActiveCar;
+    const beams = beamsOn ? ensureVehicleHeadlightBeams(v) : v._headlightBeams;
+    if (beams) {
+      for (const beam of beams) beam.visible = beamsOn;
+    }
 
     if (gameState.inCar && gameState.activeCarIndex === vi && !gameState.isPassenger && v._phys && v._phys.getInterpolatedPose && !(v.water && v.water.active)) {
       const pose = v._phys.getInterpolatedPose();
@@ -3362,17 +3544,14 @@ export function suspFrame(dt, t) {
       continue;
     }
 
-    // Ensure physics body exists for all vehicles
     const body = ensureVehicleBody(v);
     const driven = gameState.inCar && gameState.activeCarIndex === vi && !gameState.isPassenger;
     const owner = hooks.mpCarOwner ? hooks.mpCarOwner(vi) : null;
     const remoteDriven = !!owner && owner !== (hooks.mpLocalId ? hooks.mpLocalId() : 'local');
 
-    // Suspension state (used for visual spring/damper effects on all vehicles)
     const S = v.sus || (v.sus = { hy: 0, hv: 0, p: 0, pv: 0, r: 0, rv: 0, pa: 0, ps: v.speed || 0, lat: 0 });
 
     if (!driven && v._dyn) resetDynState(v);
-    // Non-driven vehicles are driven by traffic/parked logic; keep Rapier body kinematic
     if (!driven && body) {
       if (v._physOwned || body.body.bodyType() !== 2) {
         body.setKinematic(true);
@@ -3381,7 +3560,7 @@ export function suspFrame(dt, t) {
       }
     }
 
-    if (!v.isMotorcycle && v.doorLeftPivot && v.doorRightPivot) {
+    if (!v.isMotorcycle && (v.doorLeftPivot || v.doorRightPivot)) {
       if (v.doorAutoCloseTimer > 0) {
         v.doorAutoCloseTimer -= dt;
         if (v.doorAutoCloseTimer <= 0 && !v.destroyed) {
@@ -3396,8 +3575,8 @@ export function suspFrame(dt, t) {
       const doorLerp = Math.min(1, dt * 11.5);
       v.doorOpenL += ((v.doorTargetL || 0) - v.doorOpenL) * doorLerp;
       v.doorOpenR += ((v.doorTargetR || 0) - v.doorOpenR) * doorLerp;
-      v.doorLeftPivot.rotation.y = v.doorOpenL * 1.08;
-      v.doorRightPivot.rotation.y = -v.doorOpenR * 1.08;
+      if (v.doorLeftPivot) v.doorLeftPivot.rotation.y = v.doorOpenL * 1.08;
+      if (v.doorRightPivot) v.doorRightPivot.rotation.y = -v.doorOpenR * 1.08;
     }
 
     const acc = (v.speed - S.ps) / Math.max(dt, 0.001);
@@ -3418,7 +3597,6 @@ export function suspFrame(dt, t) {
       const water = updateVehicleWater(v, dt);
       if (water.active) {
         stepVehicleSinking(v, dt, water);
-        // Sync physics body to sinking position - switch to kinematic for direct control
         if (body) {
           const halfExtents = computeVehicleHalfExtents(v);
           if (body.body.bodyType() !== 2) {
@@ -3436,10 +3614,8 @@ export function suspFrame(dt, t) {
         continue;
       }
 
-      // Apply residual momentum & yaw spin to unpiloted/knocked vehicles via physics body
       if (body && (Math.hypot(v.velX || 0, v.velZ || 0) > 0.05 || Math.abs(v.yawVel || 0) > 0.01)) {
         const linvel = body.body.linvel();
-        // Let physics handle momentum decay, just sync our velocity targets
         body.body.setLinvel({ x: v.velX, y: linvel.y, z: v.velZ }, true);
         body.body.setAngvel({ x: 0, y: v.yawVel || 0, z: 0 }, true);
 
@@ -3454,7 +3630,6 @@ export function suspFrame(dt, t) {
       v.pitch = v.pitch || 0;
       v.roll = v.roll || 0;
 
-      // 4-wheel slope pitch/roll alignment for parked & unpiloted vehicles
       if (body) {
         const gInfo = sampleVehicleGround(v, body.collider);
         if (gInfo.grounded) {
@@ -3463,7 +3638,6 @@ export function suspFrame(dt, t) {
         }
       }
 
-      // Sync kinematic collider to non-driven vehicle transform
       if (body) {
         const halfExtents = computeVehicleHalfExtents(v);
         body.body.setNextKinematicTranslation({ x: v.x, y: v.y + halfExtents.y, z: v.z }, true);

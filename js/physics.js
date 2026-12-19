@@ -5,9 +5,9 @@
 // RAPIER.World without altering existing worldBoxes, ramps, or Three.js transforms.
 // =============================================================================
 import RAPIER from '@dimforge/rapier3d-compat';
-import { CELL_SIZE, queryNearbyBoxes } from './worldkit.js';
+import { CELL_SIZE, colliderCell } from './worldkit.js';
 import {
-  driveableRamps, player, SFY, sRects, terrainH, WORLD_BOUNDS, worldBoxes
+  driveableRamps, player, SFY, sRects, terrainH, WORLD_BOUNDS
 } from './state.js';
 
 const FIXED_DT = 1 / 60;
@@ -17,6 +17,7 @@ const MAX_SUBSTEPS = 4;
 const CHUNK_SIZE = CELL_SIZE; // 32m — aligns 1:1 with worldkit.js spatial grid
 const HF_SEGMENTS = 24;       // ~1.33m terrain sample resolution per chunk
 const STREAM_RADIUS_CHUNKS = 2; // 5x5 chunks (160m x 160m) active around focus points
+const MAX_NEW_CHUNKS_PER_STEP = 4;
 
 let rapierReadyPromise = null;
 let world = null;
@@ -26,19 +27,59 @@ let renderAlpha = 1;
 let lastSolidsSig = null;
 let solidsDirtyForced = false;
 const _neededChunks = new Set();
+const _currentBoxes = new Set();
+const _currentRamps = new Set();
+const _hfHeights = new Float32Array((HF_SEGMENTS + 1) * (HF_SEGMENTS + 1));
 
 export function markWorldSolidsDirty() {
   solidsDirtyForced = true;
 }
 
+function rampGeomSig(r) {
+  let s = r.axis === 'x' ? 0x33cc : 0xcc33;
+  s = ((s << 5) - s + (((r.x0 ?? r.minX ?? 0) * 16) | 0)) | 0;
+  s = ((s << 5) - s + (((r.x1 ?? r.maxX ?? 0) * 16) | 0)) | 0;
+  s = ((s << 5) - s + (((r.z0 ?? r.minZ ?? 0) * 16) | 0)) | 0;
+  s = ((s << 5) - s + (((r.z1 ?? r.maxZ ?? 0) * 16) | 0)) | 0;
+  s = ((s << 5) - s + (((r.y0 ?? r.startY ?? r.minY ?? 0) * 16) | 0)) | 0;
+  s = ((s << 5) - s + (((r.y1 ?? r.endY ?? r.maxY ?? 0) * 16) | 0)) | 0;
+  return s;
+}
+
+function boxGeomSig(b) {
+  let s = (b.ramp ? 73856093 : 0) ^ (b.lampPost ? 19349663 : 0);
+  s = ((s << 5) - s + ((b.minX * 16) | 0)) | 0;
+  s = ((s << 5) - s + ((b.maxX * 16) | 0)) | 0;
+  s = ((s << 5) - s + ((b.minY * 16) | 0)) | 0;
+  s = ((s << 5) - s + ((b.maxY * 16) | 0)) | 0;
+  s = ((s << 5) - s + ((b.minZ * 16) | 0)) | 0;
+  s = ((s << 5) - s + ((b.maxZ * 16) | 0)) | 0;
+  if (b.ramp) {
+    s = ((s << 5) - s + rampGeomSig(b)) | 0;
+  }
+  return s;
+}
+
+// Check mutable geometry only where physics bodies can interact with it.
+// Newly streamed cells reconcile from current data on first load.
+function cellSignature(boxes) {
+  let sig = boxes.length;
+  for (let i = 0; i < boxes.length; i++) {
+    const box = boxes[i];
+    const value = box.dead || box.lampPost ? 0 : boxGeomSig(box);
+    sig = (Math.imul(sig, 31) + value + (box.order || 0)) | 0;
+  }
+  return sig;
+}
+
 function computeSolidsSig() {
-  let sig = (worldBoxes.length * 1315423911) ^ (driveableRamps.length * 2654435761);
-  for (let i = 0; i < worldBoxes.length; i++) {
-    const b = worldBoxes[i];
-    if (!b || b.dead) {
-      sig ^= (i + 1) * 97531;
+  let sig = driveableRamps.length;
+  for (let i = 0; i < driveableRamps.length; i++) {
+    const r = driveableRamps[i];
+    if (!r || r.dead) {
+      sig ^= (i + 1) * 19349663;
     } else {
-      sig = ((sig << 5) - sig + ((b.minX * 16) | 0) + ((b.minZ * 16) | 0)) | 0;
+      sig = ((sig << 5) - sig + rampGeomSig(r)) | 0;
     }
   }
   return sig;
@@ -58,6 +99,7 @@ const rampEntries = new Map();
 
 // Sewer & world boundary static colliders
 const sewerColliders = new Map(); // index in sRects -> RAPIER.Collider
+let lastSewerSig = null;
 let boundaryColliders = [];
 let lastBoundsSig = '';
 
@@ -74,15 +116,19 @@ const trackedBodies = new Set();
  */
 export async function initPhysics(gravityY = -24) {
   if (!rapierReadyPromise) {
-    rapierReadyPromise = RAPIER.init();
+    rapierReadyPromise = RAPIER.init().catch((err) => {
+      rapierReadyPromise = null;
+      throw err;
+    });
   }
   await rapierReadyPromise;
 
   if (!world) {
-    world = new RAPIER.World({ x: 0.0, y: gravityY, z: 0.0 });
+    const safeGrav = Number.isFinite(gravityY) ? gravityY : -24;
+    world = new RAPIER.World({ x: 0.0, y: safeGrav, z: 0.0 });
     eventQueue = new RAPIER.EventQueue(true);
     syncWorldBoundaries(true);
-    syncSewerFloors();
+    syncSewerFloors(true);
   }
   return getPhysicsContext();
 }
@@ -121,6 +167,7 @@ export function resetPhysics() {
     world.removeCollider(col, false);
   }
   sewerColliders.clear();
+  lastSewerSig = null;
 
   for (const col of boundaryColliders) {
     world.removeCollider(col, false);
@@ -130,14 +177,53 @@ export function resetPhysics() {
 
   for (const handle of trackedBodies) {
     if (handle.body) world.removeRigidBody(handle.body);
+    handle.destroyed = true;
+    handle.body = null;
+    handle.collider = null;
   }
   trackedBodies.clear();
+  _neededChunks.clear();
+  _currentBoxes.clear();
+  _currentRamps.clear();
+  eventQueue?.clear?.();
 
   accumulator = 0;
+  renderAlpha = 1;
   lastSolidsSig = null;
   solidsDirtyForced = false;
   syncWorldBoundaries(true);
-  syncSewerFloors();
+  syncSewerFloors(true);
+}
+
+/**
+ * Dispose the Rapier WASM world and event queue cleanly on teardown/HMR.
+ */
+export function disposePhysics() {
+  if (!world) return;
+  for (const handle of trackedBodies) {
+    handle.destroyed = true;
+    handle.body = null;
+    handle.collider = null;
+  }
+  trackedBodies.clear();
+  activeChunks.clear();
+  boxEntries.clear();
+  rampEntries.clear();
+  sewerColliders.clear();
+  boundaryColliders.length = 0;
+  _neededChunks.clear();
+  _currentBoxes.clear();
+  _currentRamps.clear();
+  lastSewerSig = null;
+  lastBoundsSig = '';
+  lastSolidsSig = null;
+  solidsDirtyForced = false;
+  accumulator = 0;
+  renderAlpha = 1;
+  try { eventQueue?.free?.(); } catch { /* ignore */ }
+  eventQueue = null;
+  try { world.free?.(); } catch { /* ignore */ }
+  world = null;
 }
 
 // =============================================================================
@@ -155,8 +241,8 @@ export function stepPhysics(dt, extraFocusPoints = []) {
   if (!world) return;
 
   syncWorldBoundaries(false);
-  syncSewerFloors();
-  updatePhysicsChunks(extraFocusPoints);
+  syncSewerFloors(false);
+  updatePhysicsChunks(extraFocusPoints, MAX_NEW_CHUNKS_PER_STEP);
 
   const clampedDt = Math.min(Math.max(0, dt || 0), MAX_FRAME_DT);
   accumulator += clampedDt;
@@ -164,7 +250,7 @@ export function stepPhysics(dt, extraFocusPoints = []) {
   let steps = 0;
   while (accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
     for (const handle of trackedBodies) {
-      if (!handle.body || handle.body.bodyType() !== RAPIER.RigidBodyType.Dynamic) continue;
+      if (handle.destroyed || !handle.body || handle.body.bodyType() !== RAPIER.RigidBodyType.Dynamic) continue;
       if (steps === 0) {
         const t = handle.body.translation();
         const y = quatToYaw(handle.body.rotation());
@@ -183,7 +269,7 @@ export function stepPhysics(dt, extraFocusPoints = []) {
     world.step(eventQueue);
 
     for (const handle of trackedBodies) {
-      if (!handle.body || handle.body.bodyType() !== RAPIER.RigidBodyType.Dynamic) continue;
+      if (handle.destroyed || !handle.body || handle.body.bodyType() !== RAPIER.RigidBodyType.Dynamic) continue;
       const t = handle.body.translation();
       const y = quatToYaw(handle.body.rotation());
       handle.curr.x = t.x;
@@ -195,7 +281,7 @@ export function stepPhysics(dt, extraFocusPoints = []) {
     accumulator -= FIXED_DT;
     steps++;
   }
-  if (steps === MAX_SUBSTEPS) {
+  if (steps === MAX_SUBSTEPS && accumulator >= FIXED_DT) {
     accumulator = 0; // Prevent spiral of death after long tab switches
   }
   renderAlpha = Math.max(0, Math.min(1, accumulator / FIXED_DT));
@@ -213,7 +299,7 @@ function chunkKey(cx, cz) {
   return ((cx + 32768) << 16) | ((cz + 32768) & 0xffff);
 }
 
-function updatePhysicsChunks(extraFocusPoints) {
+function updatePhysicsChunks(extraFocusPoints, maxNewChunks = Infinity, sortX = player?.x, sortZ = player?.z) {
   const needed = _neededChunks;
   needed.clear();
 
@@ -221,6 +307,7 @@ function updatePhysicsChunks(extraFocusPoints) {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return;
     const ccx = chunkCoord(x);
     const ccz = chunkCoord(z);
+    if (Math.abs(ccx) > 32760 || Math.abs(ccz) > 32760) return;
     for (let dx = -STREAM_RADIUS_CHUNKS; dx <= STREAM_RADIUS_CHUNKS; dx++) {
       for (let dz = -STREAM_RADIUS_CHUNKS; dz <= STREAM_RADIUS_CHUNKS; dz++) {
         needed.add(chunkKey(ccx + dx, ccz + dz));
@@ -228,15 +315,17 @@ function updatePhysicsChunks(extraFocusPoints) {
     }
   };
 
-  markAround(player.x, player.z);
+  markAround(player?.x, player?.z);
 
-  for (let i = 0; i < extraFocusPoints.length; i++) {
-    const pt = extraFocusPoints[i];
-    if (pt) markAround(pt.x, pt.z);
+  if (Array.isArray(extraFocusPoints)) {
+    for (let i = 0; i < extraFocusPoints.length; i++) {
+      const pt = extraFocusPoints[i];
+      if (pt) markAround(pt.x, pt.z);
+    }
   }
 
   for (const handle of trackedBodies) {
-    if (!handle.body || !handle.streamColliders) continue;
+    if (handle.destroyed || !handle.body || !handle.streamColliders) continue;
     const t = handle.body.translation();
     markAround(t.x, t.z);
   }
@@ -254,17 +343,37 @@ function updatePhysicsChunks(extraFocusPoints) {
   lastSolidsSig = solidsSig;
   solidsDirtyForced = false;
 
-  // Load new chunks or reconcile existing chunks when world solids change
+  // Reconcile loaded chunks now; build missing terrain colliders in bounded batches.
+  const missing = [];
   for (const key of needed) {
-    let chunk = activeChunks.get(key);
+    const chunk = activeChunks.get(key);
     if (!chunk) {
-      const cx = (key >>> 16) - 32768;
-      const cz = (key & 0xffff) - 32768;
-      chunk = loadChunk(cx, cz);
-      activeChunks.set(key, chunk);
-    } else if (solidsDirty) {
-      reconcileChunkSolids(chunk);
+      missing.push(key);
+    } else {
+      const boxes = colliderCell(chunk.cx, chunk.cz);
+      const sig = cellSignature(boxes);
+      if (solidsDirty || sig !== chunk.boxSig || boxes !== chunk.bucket) {
+        reconcileChunkSolids(chunk, boxes, sig);
+      }
     }
+  }
+
+  if (missing.length > maxNewChunks && Number.isFinite(sortX) && Number.isFinite(sortZ)) {
+    missing.sort((a, b) => {
+      const ax = ((a >>> 16) - 32768 + 0.5) * CHUNK_SIZE - sortX;
+      const az = ((a & 0xffff) - 32768 + 0.5) * CHUNK_SIZE - sortZ;
+      const bx = ((b >>> 16) - 32768 + 0.5) * CHUNK_SIZE - sortX;
+      const bz = ((b & 0xffff) - 32768 + 0.5) * CHUNK_SIZE - sortZ;
+      return ax * ax + az * az - (bx * bx + bz * bz);
+    });
+  }
+
+  const loadCount = Math.min(missing.length, maxNewChunks);
+  for (let i = 0; i < loadCount; i++) {
+    const key = missing[i];
+    const cx = (key >>> 16) - 32768;
+    const cz = (key & 0xffff) - 32768;
+    activeChunks.set(key, loadChunk(cx, cz));
   }
 }
 
@@ -296,26 +405,27 @@ function unloadChunk(chunk) {
  * Keeps Rapier static colliders in sync with worldBoxes and driveableRamps,
  * including interiors dynamically streamed in/out by updateWorldStreaming().
  */
-function reconcileChunkSolids(chunk) {
+function reconcileChunkSolids(chunk, candidates = colliderCell(chunk.cx, chunk.cz), sig = cellSignature(candidates)) {
+  chunk.bucket = candidates;
+  chunk.boxSig = sig;
   const minX = chunk.cx * CHUNK_SIZE;
   const maxX = minX + CHUNK_SIZE;
   const minZ = chunk.cz * CHUNK_SIZE;
   const maxZ = minZ + CHUNK_SIZE;
-  const centerX = minX + CHUNK_SIZE * 0.5;
-  const centerZ = minZ + CHUNK_SIZE * 0.5;
-
-  // 1. Reconcile worldBoxes overlapping this chunk
-  const candidates = queryNearbyBoxes(centerX, centerZ, CHUNK_SIZE * 1.25);
-  const currentBoxes = new Set();
+  const currentBoxes = _currentBoxes;
+  currentBoxes.clear();
 
   for (let i = 0; i < candidates.length; i++) {
     const b = candidates[i];
     if (!b || b.dead || b.lampPost) continue;
     if (b.maxX <= minX || b.minX >= maxX || b.maxZ <= minZ || b.minZ >= maxZ) continue;
+    const bSig = boxGeomSig(b);
     currentBoxes.add(b);
     if (!chunk.boxes.has(b)) {
       chunk.boxes.add(b);
-      acquireBoxRef(b);
+      acquireBoxRef(b, bSig);
+    } else {
+      refreshBoxEntry(b, bSig);
     }
   }
 
@@ -325,38 +435,62 @@ function reconcileChunkSolids(chunk) {
       releaseBoxRef(b);
     }
   }
+  currentBoxes.clear();
 
   // 2. Reconcile standalone driveableRamps overlapping this chunk
-  const currentRamps = new Set();
+  const currentRamps = _currentRamps;
+  currentRamps.clear();
+
   for (let i = 0; i < driveableRamps.length; i++) {
     const r = driveableRamps[i];
-    if (!r) continue;
-    if (r.maxX <= minX || r.minX >= maxX || r.maxZ <= minZ || r.minZ >= maxZ) continue;
+    if (!r || r.dead) continue;
+    const rx0 = r.x0 ?? r.minX;
+    const rx1 = r.x1 ?? r.maxX;
+    const rz0 = r.z0 ?? r.minZ;
+    const rz1 = r.z1 ?? r.maxZ;
+    if (!(Number.isFinite(rx0) && Number.isFinite(rx1) && Number.isFinite(rz0) && Number.isFinite(rz1))) continue;
+    const rMinX = Math.min(rx0, rx1);
+    const rMaxX = Math.max(rx0, rx1);
+    const rMinZ = Math.min(rz0, rz1);
+    const rMaxZ = Math.max(rz0, rz1);
+    if (rMaxX <= minX || rMinX >= maxX || rMaxZ <= minZ || rMinZ >= maxZ) continue;
+    const rSig = rampGeomSig(r);
     currentRamps.add(r);
     if (!chunk.ramps.has(r)) {
       chunk.ramps.add(r);
-      acquireRampRef(r);
+      acquireRampRef(r, rSig);
+    } else {
+      refreshRampEntry(r, rSig);
     }
   }
 
   for (const r of chunk.ramps) {
-    if (!currentRamps.has(r)) {
+    if (!currentRamps.has(r) || r.dead) {
       chunk.ramps.delete(r);
       releaseRampRef(r);
     }
   }
+  currentRamps.clear();
 }
 
-function acquireBoxRef(box) {
-  let entry = boxEntries.get(box);
+function acquireBoxRef(box, sig = boxGeomSig(box)) {
+  const entry = boxEntries.get(box);
   if (entry) {
     entry.refs++;
     return;
   }
   const collider = createStaticBoxOrRampCollider(box);
   if (collider) {
-    boxEntries.set(box, { collider, refs: 1 });
+    boxEntries.set(box, { collider, refs: 1, sig });
   }
+}
+
+function refreshBoxEntry(box, sig) {
+  const entry = boxEntries.get(box);
+  if (!entry || entry.sig === sig) return;
+  if (entry.collider) world.removeCollider(entry.collider, false);
+  entry.collider = createStaticBoxOrRampCollider(box);
+  entry.sig = sig;
 }
 
 function releaseBoxRef(box) {
@@ -364,21 +498,29 @@ function releaseBoxRef(box) {
   if (!entry) return;
   entry.refs--;
   if (entry.refs <= 0) {
-    world.removeCollider(entry.collider, false);
+    if (entry.collider) world.removeCollider(entry.collider, false);
     boxEntries.delete(box);
   }
 }
 
-function acquireRampRef(ramp) {
-  let entry = rampEntries.get(ramp);
+function acquireRampRef(ramp, sig = rampGeomSig(ramp)) {
+  const entry = rampEntries.get(ramp);
   if (entry) {
     entry.refs++;
     return;
   }
   const collider = createRampWedgeCollider(ramp);
   if (collider) {
-    rampEntries.set(ramp, { collider, refs: 1 });
+    rampEntries.set(ramp, { collider, refs: 1, sig });
   }
+}
+
+function refreshRampEntry(ramp, sig) {
+  const entry = rampEntries.get(ramp);
+  if (!entry || entry.sig === sig) return;
+  if (entry.collider) world.removeCollider(entry.collider, false);
+  entry.collider = createRampWedgeCollider(ramp);
+  entry.sig = sig;
 }
 
 function releaseRampRef(ramp) {
@@ -386,7 +528,7 @@ function releaseRampRef(ramp) {
   if (!entry) return;
   entry.refs--;
   if (entry.refs <= 0) {
-    world.removeCollider(entry.collider, false);
+    if (entry.collider) world.removeCollider(entry.collider, false);
     rampEntries.delete(ramp);
   }
 }
@@ -398,7 +540,7 @@ function releaseRampRef(ramp) {
 function buildTerrainChunkCollider(cx, cz) {
   const nrows = HF_SEGMENTS;
   const ncols = HF_SEGMENTS;
-  const heights = new Float32Array((nrows + 1) * (ncols + 1));
+  const heights = _hfHeights;
 
   const originX = cx * CHUNK_SIZE;
   const originZ = cz * CHUNK_SIZE;
@@ -413,7 +555,7 @@ function buildTerrainChunkCollider(cx, cz) {
     for (let row = 0; row <= nrows; row++) {
       const wz = originZ + row * step;
       const h = terrainH(wx, wz);
-      if (h > -90) {
+      if (Number.isFinite(h) && h > -90) {
         hasValidLand = true;
         heights[col * (nrows + 1) + row] = h;
       } else {
@@ -441,6 +583,10 @@ function createStaticBoxOrRampCollider(b) {
   if (b.ramp) {
     return createRampWedgeCollider(b);
   }
+
+  if (!(Number.isFinite(b.minX) && Number.isFinite(b.maxX)
+    && Number.isFinite(b.minY) && Number.isFinite(b.maxY)
+    && Number.isFinite(b.minZ) && Number.isFinite(b.maxZ))) return null;
 
   const hx = (b.maxX - b.minX) * 0.5;
   const hy = (b.maxY - b.minY) * 0.5;
@@ -471,9 +617,12 @@ function createRampWedgeCollider(r) {
   const y0 = r.y0 ?? r.startY ?? r.minY ?? 0;
   const y1 = r.y1 ?? r.endY ?? r.maxY ?? 0;
 
+  if (!(Number.isFinite(x0) && Number.isFinite(x1) && Number.isFinite(z0) && Number.isFinite(z1)
+    && Number.isFinite(y0) && Number.isFinite(y1))) return null;
   if (Math.abs(x1 - x0) <= 1e-4 || Math.abs(z1 - z0) <= 1e-4) return null;
 
-  const baseY = Math.min(r.minY ?? Math.min(y0, y1), y0, y1) - 0.35;
+  const rawMinY = Number.isFinite(r.minY) ? r.minY : Math.min(y0, y1);
+  const baseY = Math.min(rawMinY, y0, y1) - 0.35;
   const axis = r.axis || 'z';
 
   let verts;
@@ -508,15 +657,41 @@ function createRampWedgeCollider(r) {
   return world.createCollider(desc);
 }
 
-function syncSewerFloors() {
-  if (!world || sewerColliders.size === sRects.length) return;
-  for (let i = sewerColliders.size; i < sRects.length; i++) {
+function syncSewerFloors(force = false) {
+  if (!world) return;
+  let sig = sRects.length | 0;
+  for (let i = 0; i < sRects.length; i++) {
     const q = sRects[i];
-    const hx = (q[1] - q[0]) * 0.5;
-    const hz = (q[3] - q[2]) * 0.5;
-    if (hx <= 0 || hz <= 0) continue;
+    if (!q || q.length < 4) {
+      sig ^= (i + 1) * 40503;
+      continue;
+    }
+    sig = ((sig << 5) - sig + ((q[0] * 16) | 0)) | 0;
+    sig = ((sig << 5) - sig + ((q[1] * 16) | 0)) | 0;
+    sig = ((sig << 5) - sig + ((q[2] * 16) | 0)) | 0;
+    sig = ((sig << 5) - sig + ((q[3] * 16) | 0)) | 0;
+  }
+  if (!force && sig === lastSewerSig) return;
+  lastSewerSig = sig;
+
+  for (const col of sewerColliders.values()) {
+    world.removeCollider(col, false);
+  }
+  sewerColliders.clear();
+
+  for (let i = 0; i < sRects.length; i++) {
+    const q = sRects[i];
+    if (!q || q.length < 4) continue;
+    if (!(Number.isFinite(q[0]) && Number.isFinite(q[1]) && Number.isFinite(q[2]) && Number.isFinite(q[3]))) continue;
+    const minX = Math.min(q[0], q[1]);
+    const maxX = Math.max(q[0], q[1]);
+    const minZ = Math.min(q[2], q[3]);
+    const maxZ = Math.max(q[2], q[3]);
+    const hx = (maxX - minX) * 0.5;
+    const hz = (maxZ - minZ) * 0.5;
+    if (hx <= 1e-4 || hz <= 1e-4) continue;
     const desc = RAPIER.ColliderDesc.cuboid(hx, 0.25, hz)
-      .setTranslation((q[0] + q[1]) * 0.5, SFY - 0.25, (q[2] + q[3]) * 0.5)
+      .setTranslation((minX + maxX) * 0.5, SFY - 0.25, (minZ + maxZ) * 0.5)
       .setFriction(0.8)
       .setRestitution(0.0);
     sewerColliders.set(i, world.createCollider(desc));
@@ -525,7 +700,10 @@ function syncSewerFloors() {
 
 function syncWorldBoundaries(force) {
   if (!world) return;
-  const sig = `${WORLD_BOUNDS.minX}|${WORLD_BOUNDS.maxX}|${WORLD_BOUNDS.minZ}|${WORLD_BOUNDS.maxZ}`;
+  const { minX, maxX, minZ, maxZ } = WORLD_BOUNDS;
+  if (!(Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minZ) && Number.isFinite(maxZ)
+    && maxX > minX && maxZ > minZ)) return;
+  const sig = `${minX}|${maxX}|${minZ}|${maxZ}`;
   if (!force && sig === lastBoundsSig) return;
   lastBoundsSig = sig;
 
@@ -533,8 +711,6 @@ function syncWorldBoundaries(force) {
     world.removeCollider(col, false);
   }
   boundaryColliders.length = 0;
-
-  const { minX, maxX, minZ, maxZ } = WORLD_BOUNDS;
   const spanX = (maxX - minX) * 0.5 + 32;
   const spanZ = (maxZ - minZ) * 0.5 + 32;
   const cx = (minX + maxX) * 0.5;
@@ -594,12 +770,21 @@ export function createVehicleBody({
 } = {}) {
   if (!world) throw new Error('[physics] initPhysics() must resolve before creating bodies');
 
+  const sx = Number.isFinite(x) ? x : 0;
+  const sy = Number.isFinite(y) ? y : 1;
+  const sz = Number.isFinite(z) ? z : 0;
+  const syaw = Number.isFinite(yaw) ? yaw : 0;
+  const hx = Math.max(0.05, Number.isFinite(halfExtents?.x) ? halfExtents.x : 0.95);
+  const hy = Math.max(0.05, Number.isFinite(halfExtents?.y) ? halfExtents.y : 0.55);
+  const hz = Math.max(0.05, Number.isFinite(halfExtents?.z) ? halfExtents.z : 2.2);
+  const safeMass = Math.max(1, Number.isFinite(mass) ? mass : 1200);
+
   const bodyDesc = (kinematic
     ? RAPIER.RigidBodyDesc.kinematicPositionBased()
     : RAPIER.RigidBodyDesc.dynamic()
   )
-    .setTranslation(x, y, z)
-    .setRotation(yawToQuat(yaw))
+    .setTranslation(sx, sy, sz)
+    .setRotation(yawToQuat(syaw))
     .setLinearDamping(0.05)
     .setAngularDamping(2.5)
     .setCcdEnabled(true)
@@ -608,15 +793,12 @@ export function createVehicleBody({
   const body = world.createRigidBody(bodyDesc);
   body.setEnabledRotations(false, true, false, true); // Yaw only — prevents curb flips
 
-  const hx = halfExtents.x;
-  const hy = halfExtents.y;
-  const hz = halfExtents.z;
   const b1 = Math.min(hy * 0.24, 0.22);
   const b2 = Math.min(hy * 0.58, 0.52);
-  const kx = Math.max(0.08, hx * 0.46);
-  const kz = Math.max(0.08, hz * 0.44);
-  const mx = Math.max(kx + 0.04, hx * 0.84);
-  const mz = Math.max(kz + 0.04, hz * 0.80);
+  const kx = Math.min(hx * 0.72, Math.max(0.04, hx * 0.46));
+  const kz = Math.min(hz * 0.72, Math.max(0.04, hz * 0.44));
+  const mx = Math.min(hx * 0.96, Math.max(kx + Math.min(0.04, hx * 0.15), hx * 0.84));
+  const mz = Math.min(hz * 0.96, Math.max(kz + Math.min(0.04, hz * 0.15), hz * 0.80));
   const yBot = -hy;
   const yLow = -hy + b1;
   const yMid = -hy + b2;
@@ -644,55 +826,74 @@ export function createVehicleBody({
 
   const colliderDesc = (RAPIER.ColliderDesc.convexHull(sledVerts)
     || RAPIER.ColliderDesc.cuboid(hx, hy, hz))
-    .setMass(mass)
+    .setMass(safeMass)
     .setFriction(0.0)
     .setRestitution(0.0)
     .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
 
   const collider = world.createCollider(colliderDesc, body);
 
-  const initYaw = quatToYaw(yawToQuat(yaw));
+  const initYaw = quatToYaw(yawToQuat(syaw));
   const handle = {
     body,
     collider,
+    destroyed: false,
     streamColliders,
-    prev: { x, y, z, yaw: initYaw },
-    curr: { x, y, z, yaw: initYaw },
-    _interp: { x, y, z, yaw: initYaw },
+    prev: { x: sx, y: sy, z: sz, yaw: initYaw },
+    curr: { x: sx, y: sy, z: sz, yaw: initYaw },
+    _interp: { x: sx, y: sy, z: sz, yaw: initYaw },
+    syncPose() {
+      if (handle.destroyed || !handle.body) return handle._interp;
+      const t = handle.body.translation();
+      const yNow = quatToYaw(handle.body.rotation());
+      handle.prev.x = handle.curr.x = handle._interp.x = t.x;
+      handle.prev.y = handle.curr.y = handle._interp.y = t.y;
+      handle.prev.z = handle.curr.z = handle._interp.z = t.z;
+      handle.prev.yaw = handle.curr.yaw = handle._interp.yaw = yNow;
+      return handle._interp;
+    },
     getInterpolatedPose() {
-      const t = body.translation();
-      const rawYaw = quatToYaw(body.rotation());
-      if (body.bodyType() !== RAPIER.RigidBodyType.Dynamic) {
-        this._interp.x = t.x;
-        this._interp.y = t.y;
-        this._interp.z = t.z;
-        this._interp.yaw = rawYaw;
-        return this._interp;
+      if (handle.destroyed || !handle.body) return handle._interp;
+      if (handle.body.bodyType() !== RAPIER.RigidBodyType.Dynamic) {
+        const t = handle.body.translation();
+        handle._interp.x = t.x;
+        handle._interp.y = t.y;
+        handle._interp.z = t.z;
+        handle._interp.yaw = quatToYaw(handle.body.rotation());
+        return handle._interp;
       }
       const a = renderAlpha;
-      this._interp.x = this.prev.x + (this.curr.x - this.prev.x) * a;
-      this._interp.y = this.prev.y + (this.curr.y - this.prev.y) * a;
-      this._interp.z = this.prev.z + (this.curr.z - this.prev.z) * a;
-      let dy = this.curr.yaw - this.prev.yaw;
+      handle._interp.x = handle.prev.x + (handle.curr.x - handle.prev.x) * a;
+      handle._interp.y = handle.prev.y + (handle.curr.y - handle.prev.y) * a;
+      handle._interp.z = handle.prev.z + (handle.curr.z - handle.prev.z) * a;
+      let dy = handle.curr.yaw - handle.prev.yaw;
       while (dy > Math.PI) dy -= Math.PI * 2;
       while (dy < -Math.PI) dy += Math.PI * 2;
-      this._interp.yaw = this.prev.yaw + dy * a;
-      return this._interp;
+      handle._interp.yaw = handle.prev.yaw + dy * a;
+      return handle._interp;
     },
     setKinematic(isKin) {
+      if (handle.destroyed || !handle.body) return;
       const targetType = isKin
         ? RAPIER.RigidBodyType.KinematicPositionBased
         : RAPIER.RigidBodyType.Dynamic;
-      if (body.bodyType() !== targetType) {
-        body.setBodyType(targetType, true);
-        if (!isKin) body.setEnabledRotations(false, true, false, true);
+      if (handle.body.bodyType() !== targetType) {
+        handle.body.setBodyType(targetType, true);
+        if (!isKin) {
+          handle.body.setEnabledRotations(false, true, false, true);
+          handle.syncPose();
+        }
       }
     },
     destroy() {
+      if (handle.destroyed) return;
+      handle.destroyed = true;
       trackedBodies.delete(handle);
-      if (world && body) {
-        world.removeRigidBody(body);
+      if (world && handle.body) {
+        world.removeRigidBody(handle.body);
       }
+      handle.body = null;
+      handle.collider = null;
     }
   };
 
@@ -704,9 +905,10 @@ export function createVehicleBody({
  * Force physics chunk streaming around a position (for teleports/meteor landing).
  * Call after instantly moving the player/vehicle to avoid a frame of missing colliders.
  */
-export function forceChunkUpdateAt(x, z) {
-  if (!world) return;
-  updatePhysicsChunks([{ x, z }]);
+export function forceChunkUpdateAt(x, z, maxNewChunks = 25) {
+  if (!world || !Number.isFinite(x) || !Number.isFinite(z)) return;
+  const limit = (Number.isFinite(maxNewChunks) && maxNewChunks > 0) ? maxNewChunks : 25;
+  updatePhysicsChunks([{ x, z }], limit, x, z);
 }
 
 /**
@@ -715,24 +917,36 @@ export function forceChunkUpdateAt(x, z) {
  */
 let _groundRay = null;
 export function raycastGround(x, y, z, maxDist = 4.0, excludeCollider = null) {
-  if (!world) return null;
+  if (!world || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)
+    || !Number.isFinite(maxDist) || maxDist <= 0) return null;
   // one reusable Ray: this runs several times per driven vehicle every frame (no per-call allocation)
   if (!_groundRay) _groundRay = new RAPIER.Ray({ x, y, z }, { x: 0, y: -1, z: 0 });
   const ray = _groundRay;
   ray.origin.x = x; ray.origin.y = y; ray.origin.z = z;
+  ray.dir.x = 0; ray.dir.y = -1; ray.dir.z = 0;
+  const filterFlags = RAPIER.QueryFilterFlags ? RAPIER.QueryFilterFlags.EXCLUDE_SENSORS : undefined;
   const hit = world.castRayAndGetNormal(
     ray,
     maxDist,
     true,
-    undefined,
+    filterFlags,
     undefined,
     excludeCollider || undefined
   );
   if (!hit) return null;
+  const rawN = hit.normal;
+  const nLenSq = rawN ? (rawN.x * rawN.x + rawN.y * rawN.y + rawN.z * rawN.z) : 0;
+  let normal;
+  if (nLenSq > 1e-6 && Number.isFinite(nLenSq)) {
+    const inv = 1 / Math.sqrt(nLenSq);
+    normal = { x: rawN.x * inv, y: rawN.y * inv, z: rawN.z * inv };
+  } else {
+    normal = { x: 0, y: 1, z: 0 };
+  }
   return {
     distance: hit.timeOfImpact,
     y: y - hit.timeOfImpact,
-    normal: hit.normal,
+    normal,
     collider: hit.collider
   };
 }
@@ -743,10 +957,11 @@ export function raycastGround(x, y, z, maxDist = 4.0, excludeCollider = null) {
  * We position the body so its bottom sits at wheel/ground level (v.y).
  */
 export function computeVehicleHalfExtents(v) {
-  const scale = v.carScale || 1;
-  const hw = (v.isBus ? 1.20 : v.isTank ? 1.62 : (v.isSemiTruck || v.isTrailer) ? 1.26 : v.isMotorcycle ? 0.45 : 1.06) * scale;
-  const hl = (v.isBus ? 4.40 : v.isTank ? 2.90 : v.isSemiTruck ? 4.20 : v.isTrailer ? 6.30 : v.isMotorcycle ? 1.10 : 2.30) * scale;
-  const hh = (v.isBus ? 1.55 : v.isTank ? 1.10 : v.isSemiTruck ? 1.80 : v.isTrailer ? 2.00 : v.isMotorcycle ? 0.65 : 0.95) * scale;
+  const safe = v || {};
+  const scale = (Number.isFinite(safe.carScale) && safe.carScale > 0) ? safe.carScale : 1;
+  const hw = (safe.isBus ? 1.20 : safe.isTank ? 1.62 : (safe.isSemiTruck || safe.isTrailer) ? 1.26 : safe.isMotorcycle ? 0.45 : 1.06) * scale;
+  const hl = (safe.isBus ? 4.40 : safe.isTank ? 2.90 : safe.isSemiTruck ? 4.20 : safe.isTrailer ? 6.30 : safe.isMotorcycle ? 1.10 : 2.30) * scale;
+  const hh = (safe.isBus ? 1.55 : safe.isTank ? 1.10 : safe.isSemiTruck ? 1.80 : safe.isTrailer ? 2.00 : safe.isMotorcycle ? 0.65 : 0.95) * scale;
   return { x: hw, y: hh, z: hl };
 }
 
@@ -754,11 +969,16 @@ export function computeVehicleHalfExtents(v) {
  * Estimate vehicle mass for physics from its type and scale.
  */
 export function estimateVehicleMass(v) {
-  if (v.isTank) return 19000;
-  if (v.isSemiTruck) return 9500;
-  if (v.isTrailer) return 8500;
-  if (v.isBus) return 11500;
-  if (v.isMotorcycle) return 330;
-  if (v.isSupercar) return 1480;
-  return 1580;
+  const scale = (Number.isFinite(v?.carScale) && v.carScale > 0)
+    ? Math.min(Math.max(v.carScale, 0.25), 4)
+    : 1;
+  const scaleMul = scale * scale * scale;
+  let base = 1580;
+  if (v?.isTank) base = 19000;
+  else if (v?.isSemiTruck) base = 9500;
+  else if (v?.isTrailer) base = 8500;
+  else if (v?.isBus) base = 11500;
+  else if (v?.isMotorcycle) base = 330;
+  else if (v?.isSupercar) base = 1480;
+  return Math.round(base * scaleMul);
 }

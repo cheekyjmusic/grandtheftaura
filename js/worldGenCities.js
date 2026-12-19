@@ -8,6 +8,7 @@
 // =============================================================================
 import { addZone } from './worldPlan.js';
 import { HOUSE_PALETTE } from './worldObjects/cityKitData.js';
+import { stripShopKinds } from './worldObjects/interiors.js';
 
 function mk(seed) {
   let t = seed >>> 0;
@@ -34,6 +35,9 @@ class Out {
   bld(prefab, x, z, top, o) { return this.add({ id: this.id(prefab.replace('bld_', '')), prefab, at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, validate: false, ...o }); }
   tree(x, z, top, variant) { return this.add({ id: this.id('tree'), prefab: 'prop_tree', at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, variant, s: 0.85, validate: false }); }
   lamp(x, z, top) { return this.add({ id: this.id('lamp'), prefab: 'prop_lamppost', at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, validate: false }); }
+  prop(prefab, x, z, top, ry = 0, extra = {}) {
+    return this.add({ id: this.id(prefab.replace('prop_', 'p_')), prefab, at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, ry, validate: false, ...extra });
+  }
   bench(x, z, top, ry = 0) { return this.add({ id: this.id('bench'), prefab: 'prop_bench', at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, ry, validate: false }); }
 }
 
@@ -185,6 +189,163 @@ const A = {
   }
 };
 
+
+// ----------------------------------------------------------------------------- street life
+// Props are placed with their OWN rng (c.life) so adding or tuning them never reshuffles the
+// buildings/trees the main rng produces. All offsets are measured from the block edge so they
+// sit on the sidewalk strip / lot, not in the road. See also npcs.js (STREET_LIFE_PREFABS):
+// people are spawned relative to these props.
+const LIFE = {
+  houses(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const belt = d > 50 ? d * 0.26 : 0, depth = (d - belt) / 2, lt = top + 0.03;
+    const n = Math.max(2, Math.floor(w / 12));
+    for (const side of [1, -1]) for (let i = 0; i < n; i++) {
+      const hx = x - w / 2 + (i + 0.5) * (w / n);
+      const ez = z + side * (belt / 2 + depth - 0.95);
+      if (life() < 0.55) o.prop('prop_trashcan', hx + 3.4, ez, lt, 0);
+      if (life() < 0.18) o.prop('prop_hydrant_s', hx - 3.6, ez, lt, 0);
+      if (life() < 0.12) o.prop('prop_bikerack', hx - 2.6, z + side * (belt / 2 + depth - 4.2), lt, side > 0 ? 0 : PI);
+    }
+  },
+  rowhouses(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const hd = Math.min(12, d / 2 - 2.5), n = Math.max(3, Math.floor(w / 6.4)), hw = w / n;
+    for (const side of [1, -1]) {
+      const fz = z + side * (d / 2 - 0.55);
+      for (let i = 0; i < n; i++) {
+        const hx = x - w / 2 + (i + 0.5) * hw;
+        const roll = life();
+        if (roll < 0.28) o.prop('prop_trashcan', hx + hw * 0.36, fz, top, side > 0 ? 0 : PI);
+        else if (roll < 0.42) o.prop('prop_planter', hx - hw * 0.12, fz, top, side > 0 ? 0 : PI);
+        else if (roll < 0.52) o.prop('prop_hydrant_s', hx + hw * 0.4, fz, top, 0);
+        else if (roll < 0.6) o.prop('prop_newsbox', hx + hw * 0.4, fz, top, side > 0 ? 0 : PI);
+      }
+    }
+  },
+  midrise(c) {
+    const { o, x, z, w, d, top, life } = c;
+    for (const side of [1, -1]) {
+      const fz = z + side * (d / 2 - 0.2), ry = side > 0 ? 0 : PI;
+      const slots = [-w * 0.34, -w * 0.2, w * 0.2, w * 0.34];
+      const kinds = ['prop_trashcan', 'prop_newsbox', 'prop_parkmeter', 'prop_vending', 'prop_hydrant_s', 'prop_trashcan'];
+      for (const sx of slots) if (life() < 0.62) o.prop(kinds[Math.floor(life() * kinds.length)], x + sx, fz, top, ry);
+      if (life() < 0.5) o.bench(x + (life() < 0.5 ? -1 : 1) * w * 0.12, fz, top + 0.02, ry);
+    }
+  },
+  apartments(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const fz = z + d / 2 - 0.2;
+    o.prop('prop_planter', x - 3.8, fz, top + 0.03, 0); o.prop('prop_planter', x + 3.8, fz, top + 0.03, 0);
+    o.prop('prop_trashcan', x + w * 0.3, fz, top + 0.03, 0);
+    if (life() < 0.6) o.prop('prop_newsbox', x - w * 0.3, fz, top + 0.03, 0);
+    o.prop('prop_busstop', x + w * 0.3, z - d / 2 + 1.6, top + 0.03, PI, { route: 'LINE ' + (1 + Math.floor(life() * 9)) });
+    o.prop('prop_bikerack', x - w * 0.28, z - d / 2 + 12.2, top + 0.03, 0);
+    if (life() < 0.35) o.prop('prop_camp', x - w / 2 + 3.2, z - d / 2 + 3.4, top + 0.03, life() * PI);
+    o.prop('prop_trashcan', x - w * 0.1, z - d / 2 + 1.0, top + 0.03, 0);
+  },
+  strip(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const bw = r1(w - 3), n = Math.max(2, Math.floor(bw / 8)), unit = bw / n;
+    const kinds = stripShopKinds(bw, 12, n);
+    const frontZ = z - d / 2 + 13.5, lt = top + 0.03;
+    for (let i = 0; i < n; i++) {
+      const cx = x + (i - (n - 1) / 2) * unit;
+      if (kinds[i] === 0) {                      // cafe: tables spill onto the walkway
+        o.prop('prop_cafe_set', cx - unit * 0.18, frontZ + 1.9, lt, 0);
+        if (life() < 0.7) o.prop('prop_cafe_set', cx + unit * 0.2, frontZ + 1.9, lt, 0);
+      } else if (life() < 0.45) o.prop('prop_newsbox', cx + unit * 0.38, frontZ + 0.6, lt, 0);
+      else if (life() < 0.4) o.prop('prop_trashcan', cx - unit * 0.4, frontZ + 0.6, lt, 0);
+    }
+    o.prop('prop_vending', x - w / 2 + 3, frontZ + 0.7, lt, 0);
+    o.prop('prop_bikerack', x + w * 0.22, frontZ + 3.4, lt, 0);
+    if (life() < 0.7) o.prop('prop_food_cart', x + w / 2 - 5, z + d / 2 - 3.4, lt, PI * 0.5 * (life() < 0.5 ? 1 : 3));
+    for (const sx of [-0.3, 0.3]) o.prop('prop_trashcan', x + w * sx, z + d / 2 - 1.2, lt, 0);
+    if (life() < 0.45) { o.prop('prop_camp', x - w / 2 + 4.0, z + d / 2 - 4.2, lt, life() * PI); o.prop('prop_graffiti_wall', x - w / 2 + 6.2, z + d / 2 - 0.5, lt, PI); }
+  },
+  bigbox(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const sd = d * 0.3, frontZ = z - d / 2 + sd + 1.2, lt = top + 0.03;
+    for (const sx of [-1, 1]) {
+      o.bench(x + sx * 6, frontZ + 0.9, lt + 0.02, 0);
+      o.prop('prop_trashcan', x + sx * 4.2, frontZ + 0.7, lt, 0);
+      o.prop('prop_market_stall', x + sx * w * 0.3, frontZ + 3.6, lt, 0);
+      o.prop('prop_vending', x + sx * 9.4, frontZ + 0.7, lt, 0);
+    }
+    o.prop('prop_newsbox', x + 3.8, frontZ + 0.6, lt, 0);
+    o.prop('prop_food_cart', x + w * 0.42, frontZ + 2.6, lt, PI * 0.5);
+    for (const sx of [-1, 1]) o.prop('prop_crate_stack', x + sx * w * 0.42, frontZ + 7.0, lt, life() * PI);
+  },
+  park(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const lt = top + 0.05;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const px = x + sx * w * 0.27, pz = z + sz * d * 0.27;
+      if (life() < 0.7) o.prop('prop_picnic', px, pz, lt, life() * PI);
+      o.prop('prop_trashcan', px + 2.4, pz + 1.2, lt, 0);
+    }
+    o.prop('prop_food_cart', x + 7.2, z + 2.6, lt, PI * 1.5);
+    o.prop('prop_bikerack', x - 7.2, z - 2.8, lt, PI * 0.5);
+    o.bench(x - 3.2, z - 8.2, lt, 0); o.bench(x + 3.2, z + 8.2, lt, PI);
+    o.bench(x + 8.2, z - 3.2, lt, -PI / 2); o.bench(x - 8.2, z + 3.2, lt, PI / 2);
+    for (const px of [-1, 1]) o.prop('prop_planter', x + px * 4.4, z, lt + 0.02, PI / 2);
+    if (life() < 0.5) o.prop('prop_camp', x - w / 2 + 5.0, z + d / 2 - 5.0, lt - 0.02, life() * PI);
+  },
+  school(c) {
+    const { o, x, z, w, d, top } = c;
+    const lt = top + 0.03;
+    o.prop('prop_bikerack', x - w * 0.28, z + d * 0.33 - 8.2, lt, PI); o.prop('prop_bikerack', x + w * 0.28, z + d * 0.33 - 8.2, lt, PI);
+    for (const sx of [-1, 1]) { o.bench(x + sx * w * 0.32, z - d * 0.46 + 1.5, lt + 0.04, 0); o.prop('prop_trashcan', x + sx * (w * 0.32 + 1.6), z - d * 0.46 + 1.5, lt + 0.04, 0); }
+    o.prop('prop_vending', x + 6.5, z + d * 0.33 + 7.0, lt + 0.1, 0);
+  },
+  civic(c) {
+    const { o, x, z, w, d, top } = c;
+    const lt = top + 0.05;
+    for (const sx of [-1, 1]) {
+      o.bench(x + sx * 4.4, z + d * 0.25, lt, sx > 0 ? PI / 2 : -PI / 2);
+      o.prop('prop_planter', x + sx * 3.8, z - d * 0.18 + 6, lt, 0);
+      o.prop('prop_trashcan', x + sx * 4.4, z + d * 0.33, lt, 0);
+    }
+    o.prop('prop_phonebooth', x - 7.5, z + d * 0.08, top + 0.03, 0);
+  },
+  industrial(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const lt = top + 0.02;
+    o.prop('prop_camp', x + w / 2 - 3.0, z + (life() < 0.5 ? 0.2 : -0.2), lt, PI / 2 + life() * 0.6);
+    o.prop('prop_graffiti_wall', x - w / 2 + 3.2, z - 1.2, lt, 0);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) if (life() < 0.7) o.prop('prop_crate_stack', x + sx * w * 0.3, z + sz * 1.9, lt, life() * PI);
+    o.prop('prop_barrier', x + w * 0.1, z + 0.4, lt, 0);
+    o.prop('prop_trashcan', x - w * 0.12, z + 1.1, lt, 0);
+  },
+  plaza(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const lt = top + 0.03;
+    for (let i = 0; i < 4; i++) o.prop('prop_market_stall', x + (i - 1.5) * 7.0, z + d / 2 - 4.0, lt, PI);
+    o.prop('prop_food_cart', x - w / 2 + 4.4, z - 4, lt, PI / 2); o.prop('prop_food_cart', x + w / 2 - 4.4, z + 4, lt, -PI / 2);
+    for (const s of [-1, 1]) {
+      o.prop('prop_cafe_set', x + s * 11.5, z - d / 2 + 4.5, lt, 0); o.prop('prop_cafe_set', x + s * 14.5, z - d / 2 + 4.5, lt, 0);
+      o.prop('prop_planter', x + s * 5.5, z + 7.5, lt + 0.02, 0); o.prop('prop_planter', x + s * 5.5, z - 7.5, lt + 0.02, 0);
+      o.prop('prop_trashcan', x + s * 9.0, z + 3.0, lt, 0); o.prop('prop_phonebooth', x + s * 16, z + 6, lt, s > 0 ? -PI / 2 : PI / 2);
+    }
+    o.prop('prop_busstop', x + 4, z - d / 2 + 1.6, lt, PI, { route: 'LINE ' + (1 + Math.floor(life() * 9)) });
+  },
+  tower(c) {
+    const { o, x, z, w, d, top } = c;
+    const lt = top + 0.06;
+    for (const sx of [-1, 1]) { o.prop('prop_planter', x + sx * 7, z + d * 0.36 - 1, lt, 0); o.bench(x + sx * 11.0, z + d * 0.4, lt, 0); o.prop('prop_trashcan', x + sx * 13.5, z + d * 0.4, lt, 0); }
+    o.prop('prop_cafe_set', x - w * 0.3, z - d * 0.4, lt, 0); o.prop('prop_cafe_set', x + w * 0.3, z - d * 0.4, lt, 0);
+    o.prop('prop_bikerack', x, z + d / 2 - 1.0, lt, 0);
+  },
+  lot(c) {
+    const { o, x, z, w, d, top, life } = c;
+    const lt = top + 0.03;
+    o.prop('prop_trashcan', x + w * 0.35, z + d * 0.35, lt, 0);
+    if (life() < 0.55) { o.prop('prop_camp', x - w * 0.3, z - d * 0.32, lt, life() * PI); o.prop('prop_graffiti_wall', x - w * 0.3 + 3.0, z - d * 0.46, lt, 0); }
+    if (life() < 0.35) o.prop('prop_barrier', x + w * 0.1, z - d * 0.2, lt, 0);
+    if (life() < 0.5) o.prop('prop_food_cart', x + w * 0.3, z - d * 0.3, lt, PI * 0.5);
+  }
+};
+
 /** Fill a rectangular grid of blocks (z increases with j). */
 function zonedGrid(o, cfg) {
   const { x0, z0, nx, nz, px, pz, road, roadTop, zone, seed, dens0 } = cfg;
@@ -194,8 +355,9 @@ function zonedGrid(o, cfg) {
     const x = x0 + i * px, z = z0 + j * pz;
     const kind = zone(i, j);
     if (!kind || !A[kind]) continue;
-    const c = { o, x, z, w: px - road, d: pz - road, top, rng, dens: dens0 ? Math.min(1, Math.hypot(x - dens0.x, z - dens0.z) / dens0.r) : 0.5 };
+    const c = { o, x, z, w: px - road, d: pz - road, top, rng, life: mk(hashStr(`${seed}:life:${i},${j}`)), dens: dens0 ? Math.min(1, Math.hypot(x - dens0.x, z - dens0.z) / dens0.r) : 0.5 };
     A[kind](c);
+    LIFE[kind]?.(c);
     o.lamp(x - c.w / 2 - 1.1, z - c.d / 2 - 1.1, top); o.lamp(x + c.w / 2 + 1.1, z + c.d / 2 + 1.1, top);
   }
 }
@@ -229,7 +391,9 @@ function sunnyvaleSouth() {
     const bz = Number(zs);
     row.forEach((kind, i) => {
       const bx = -96 + i * 48;
-      A[kind]({ o, x: bx, z: bz, w: 36, d: 36, top, rng, dens: Math.min(1, (-bz - 192) / 340) });
+      const cc = { o, x: bx, z: bz, w: 36, d: 36, top, rng, life: mk(hashStr(`svsouth:life:${i},${bz}`)), dens: Math.min(1, (-bz - 192) / 340) };
+      A[kind](cc);
+      LIFE[kind]?.(cc);
       o.lamp(bx - 19.5, bz - 19.5, top); o.lamp(bx + 19.5, bz + 19.5, top);
     });
   }
@@ -248,7 +412,9 @@ function eastgate() {
   const rng = mk(hashStr('eastgate'));
   for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) {
     const x = 254 + i * 84, z = -164 - j * 84;
-    A[MAP[j][i]]({ o, x, z, w: 70, d: 70, top: 0.2, rng, dens: j / 4 });
+    const cc = { o, x, z, w: 70, d: 70, top: 0.2, rng, life: mk(hashStr(`eastgate:life:${i},${j}`)), dens: j / 4 };
+    A[MAP[j][i]](cc);
+    LIFE[MAP[j][i]]?.(cc);
     o.lamp(x - 37, z - 37, 0.2); o.lamp(x + 37, z + 37, 0.2);
   }
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [196, -424], y: 0.02, validate: false });

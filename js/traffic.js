@@ -11,7 +11,7 @@ import { coupleTrailerToTruck } from './vehicleModels.js';
 const trafficCars = [];
 const ejectedDrivers = [];
 
-const yieldFrame = () => new Promise((r) => requestAnimationFrame(r));
+import { yieldToMain as yieldFrame } from './yield.js';
 
 const TRAFFIC_LOD_DIST = 140;
 const TRAFFIC_LOD_DIST_SQ = TRAFFIC_LOD_DIST * TRAFFIC_LOD_DIST;
@@ -34,10 +34,12 @@ let _trafficGlass = null;
 function trafficGlassMaterial() {
   if (!_trafficGlass) {
     _trafficGlass = new THREE.MeshStandardMaterial({
-      color: 0xa5d8ff, emissive: 0x0ea5e9, emissiveIntensity: 0.12,
-      metalness: 0.85, roughness: 0.08, transparent: true, opacity: 0.34,
+      color: 0x355663, envMapIntensity: 1.95,
+      metalness: 0.30, roughness: 0.08, transparent: true, opacity: 0.49,
       depthWrite: false, side: THREE.DoubleSide
     });
+    _trafficGlass.userData.vehicleWindow = true;
+    _trafficGlass.userData.authoredPBR = true;
   }
   return _trafficGlass;
 }

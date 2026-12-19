@@ -141,6 +141,16 @@ export function registerCell(cell) {
     if (c.group && c.group.parent) c.group.parent.remove(c.group);
   }
 
+  // A cold start no longer reveals every cell just to capture the map.
+  // Establish the same far state without constructing distant interiors.
+  if(c.mode==='lod' && c.group && !c.active){
+    if(wantsActive(c,dist2(player.x,player.z,c.x,c.z))) activate(c);
+    else {
+      parkLights(c);c.group.visible=false;
+      if(c.proxyGroup)c.proxyGroup.visible=true;
+      if(c.legacyRef)c.legacyRef.active=false;
+    }
+  }
   cells.set(c.id, c);
   if (c.mode === 'inverse') {
     inverse.add(c);
@@ -576,3 +586,37 @@ export default {
   registerTowerFloors, revealAllCells, restoreCulling, resetWorldStream,
   streamStats, getCell, activeCells, prewarmLods
 };
+
+// Only suppress submissions for the main view. Nothing here changes simulation,
+// streaming membership, colliders, door state or the light/shadow configuration.
+const viewPlanes = new THREE.Frustum(), vp = new THREE.Matrix4();
+const skippedRooms = [];
+export function cullRooms(camera, shadows) {
+  if (revealAll) return;
+  camera.updateMatrixWorld();
+  viewPlanes.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  let tested=0;
+  for(const c of active) {
+    const g=c.group;
+    if(!g?.visible || c.tier!=='interior' || c.mode!=='stream') continue;
+    if(c._root!==g || c._children!==g.children.length) {
+      c._root=g; c._children=g.children.length;
+      c._casts=false; c._lit=false;
+      g.updateWorldMatrix(true,true);
+      g.traverse(o=>{ if(o.isLight)c._lit=true; if(o.castShadow)c._casts=true; });
+      // Include both sides of swinging doors and animated trim.
+      c._bounds=new THREE.Box3().setFromObject(g).expandByScalar(3);
+    }
+    if(c._lit || (shadows && c._casts) || c._bounds.isEmpty()) continue;
+    tested++;
+    if(viewPlanes.intersectsBox(c._bounds)) continue;
+    g.visible=false;
+    skippedRooms.push(g);
+  }
+  stats.testedRooms=tested;
+  stats.hiddenRooms=skippedRooms.length;
+}
+export function restoreRooms(){
+  for(const g of skippedRooms) g.visible=true;
+  skippedRooms.length=0;
+}

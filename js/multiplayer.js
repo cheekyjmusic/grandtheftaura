@@ -9,6 +9,7 @@ import { buildNpcMeshRaw, buildSleepZzzGroup, buildCopMesh, buildCopCarMesh, loo
 import { addLeftItemToBag, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
 import { knockOverLamppostBase, restoreLamppostVisuals } from './world.js';
 import { setCharacterLOD } from './characterModels.js';
+import { setDoorOpenRemote } from './doors.js';
 
 const _jqa = new THREE.Quaternion(), _jqc = new THREE.Quaternion();      
 const _rayOrigin = new THREE.Vector3();
@@ -199,7 +200,7 @@ function buildWorldStreamFor(id) {
     pcars: _wsPcars,
     rats: ratRows,
     jet: _wsJet,
-    heat: r2(AO.heat), lead: r2(hooks.mpFestivalLead()),
+    heat: r2(AO.heat), lead: r2(hooks.mpFestivalLead()), jobs:hooks.packJobs?.(),
   };
 }
 
@@ -472,6 +473,7 @@ function currentState() {
     moving,
     sprinting: !!(player.isSprinting || ((keys.ShiftLeft || keys.ShiftRight) && moving)),
     weapon: player.weapon || gameState.activeRightWeapon || 'fists',
+    guarding:player.guard>0, vault:!!(player.mantle.active&&player.mantle.vault),
     attacking: (player.attackTimer || 0) > 0,
     inCar,
     inAircraft,
@@ -935,7 +937,10 @@ export function updateRemotePlayers(dt) {
         remote.weaponMount = wm;
       }
     }
-    if (remote.attacking) limbs.tpArmR.rotation.x = -1.3;
+    if(remote.weapon==='relay')limbs.tpArmR.rotation.x=1.42;
+    if(remote.guarding)limbs.tpArmR.rotation.x=1.1;
+    if(remote.vault){limbs.tpLegR.rotation.x=1.15;limbs.tpKneeR.rotation.x=1.32;limbs.tpArmL.rotation.x=1.51;}
+    if (remote.attacking) limbs.tpArmR.rotation.x = remote.weapon==='relay'?1.62:-1.3;
     else if (remote.weapon === 'hotdog_shooter') limbs.tpArmR.rotation.x = -1.48;
   }
   updatePlayerTargetHud();
@@ -1034,7 +1039,7 @@ function buildDigest() {
     .map(p => ({ netId: p.netId, type: p.type, id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z) }));
   return {
     v: multiplayer.worldVersion, seq: getNetSeq(),
-    heat: r2(AO.heat), lead: r2(hooks.mpFestivalLead()),
+    heat: r2(AO.heat), lead: r2(hooks.mpFestivalLead()), jobs:hooks.packJobs?.(),
     npcsFull: npcs.map(npcFullRow),
     crates: destroyedCrates, barrels: destroyedBarrels, pickupsTaken: takenPickups, pickups: dynamicPickups,
     lamps: lampPosts.map((lp, i) => [i, lp.state, r3(lp.fallYaw || 0), r3(lp.fallAngle || 0), r2(lp.respawnTimer || 0)]),
@@ -1085,7 +1090,7 @@ function applyDigest(d, { fullReset = false } = {}) {
   lastStreamVersion = multiplayer.worldVersion;
   setNetSeq(d.seq || 0);
   AO.heat = d.heat || 0;
-  hooks.mpSetFestivalLead(d.lead);
+  hooks.mpSetFestivalLead(d.lead);hooks.receiveJobs?.(d.jobs);
   if (fullReset) {
     (d.npcsFull || []).forEach(applyNpcFull);
     npcBuf.clear();
@@ -1159,7 +1164,7 @@ function sampleBuf(b, renderT) {
 }
 function applyWorldStream(s) {
   AO.heat = s.heat || 0;
-  hooks.mpSetFestivalLead(s.lead);
+  hooks.mpSetFestivalLead(s.lead);hooks.receiveJobs?.(s.jobs);
   if (s.v !== lastStreamVersion && performance.now() - multiplayer.lastDigestReq > 1500) {
     multiplayer.lastDigestReq = performance.now();
     sendHost({ type: 'digest_req' });
@@ -1489,6 +1494,7 @@ function applyWorldEvent(ev) {
     }
     case 'lamp_up': applyLampRow([ev.i, 'standing', 0, 0, 0]); break;
     case 'manhole': manholeOpen[ev.i] = true; break;
+    case 'door': setDoorOpenRemote(ev.id, ev.open); break;
     case 'gate':
       if (aura.estates) aura.estates.applyGate(true);
       if (isHost() && ev.by !== me) AO.heat = Math.min(5, AO.heat + 0.35);

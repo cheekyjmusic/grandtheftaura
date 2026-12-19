@@ -1,11 +1,3 @@
-// =============================================================================
-// worldGenBiomes.js — desert, jungle and Japan: settlements, roads, landmarks, scatters.
-//
-// Every settlement sits on a terrain "pad" declared in worldPlan.js (so the ground is
-// flat where buildings stand) and hangs off a road that follows the land. Placement
-// logic is the same everywhere: pick the road, put the buildings on its frontage, push
-// utilities behind, and leave the rest to the scatters.
-// =============================================================================
 import PLAN, { addZone, planHeight as H, jungleRiverX, FUJI } from './worldPlan.js';
 import { Out, A, mk, hashStr, pick, r1, zonedGrid, gridRoad, SIDEWALK, LAWN, ASPHALT, CONCRETE, PAVER } from './worldGenCities.js';
 
@@ -20,20 +12,17 @@ const ribbon = (id, pts, o = {}) => ({
   uvScale: 8, color: o.color ?? 0x2f353e, center: o.center, name: o.name
 });
 
-/** Houses lined up on both sides of a straight street segment. axis: 'x' (street runs along x) or 'z'. */
 function frontage(o, { x, z, axis, len, gap, off, rng, mk: make, sideSkip = 0 }) {
   const n = Math.floor(len / gap);
   for (let i = 0; i < n; i++) for (const side of [-1, 1]) {
     if (rng() < sideSkip) continue;
     const t = (i - (n - 1) / 2) * gap + (rng() - 0.5) * 2;
     const px = axis === 'x' ? x + t : x + side * off, pz = axis === 'x' ? z + side * off : z + t;
-    // front faces the street: street is at the centre line
     const ry = axis === 'x' ? (side > 0 ? PI : 0) : (side > 0 ? -PI / 2 : PI / 2);
     make(px, pz, ry, i, side);
   }
 }
 
-// =============================================================================== DESERT
 function desert() {
   const o = new Out('de');
   const rng = mk(hashStr('desert'));
@@ -46,41 +35,36 @@ function desert() {
   roads.push(ribbon('rd/dz_oil', [[648, -246], [700, -214], [750, -180], [800, -150]], { halfW: 4.2, color: 0x4a4540, name: 'Oil Field Road' }));
   roads.push(ribbon('rd/dz_wind', [[520, 52], [540, 140], [560, 215], [640, 236], [760, 238], [880, 214]], { halfW: 4.2, color: 0x4a4540, name: 'Ridge Road' }));
   roads.push(ribbon('rd/dz_loop', [[762, 88], [750, 10], [732, -80], [700, -170], [664, -232]], { halfW: 4.8, center: 0xe9c33a, name: 'Desert Loop' }));
-  // oil-field service ring
   const ring = []; for (let a = 0; a < 12; a++) { const t = (a / 12) * PI * 2; ring.push([r1(810 + Math.cos(t) * 62), r1(-150 + Math.sin(t) * 62)]); } ring.push(ring[0]);
   roads.push(ribbon('rd/dz_oilring', ring, { halfW: 3.2, color: 0x4a4540, name: 'Oil Field Ring' }));
 
-  // ---- Redrock Junction: highway town on Route 40 -------------------------------------------
   frontage(o, { x: 424, z: 42, axis: 'x', len: 110, gap: 17, off: 15, rng, sideSkip: 0.15, mk: (px, pz, ry) => {
     o.bld('bld_adobe', px, pz, 0.02, { w: r1(8 + rng() * 3), d: r1(7 + rng() * 3), floors: rng() < 0.2 ? 2 : 1, wall: pick(rng, ADOBE), ry });
   } });
-  o.bld('bld_strip', 404, 74, 0.02, { w: 30, d: 12, wall: 0xd9b88a, ry: PI });   // motel
+  o.bld('bld_strip', 404, 74, 0.02, { w: 30, d: 12, wall: 0xd9b88a, ry: PI });    
   o.add({ id: o.id('gas'), prefab: 'gas_station', at: [466, 62], yaw: PI, name: 'ROUTE 40 FUEL', martColor: 0xf5e6cc, roofColor: 0x9a3412, canopyColor: 0xdc2626, pumps: 3, validate: false });
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [396, 18], y: 0.02, validate: false });
   addZone('REDROCK JUNCTION', 372, 480, 14, 82, 3);
 
-  // ---- Mirage Springs: an oasis town ------------------------------------------------------------
-  o.lot(760, 118, 46, 34, 0x4aa3c8, g(760, 118) + 0.03, { solid: false });                         // spring-fed pond
+  o.lot(760, 118, 46, 34, 0x4aa3c8, g(760, 118) + 0.03, { solid: false });                           
   o.lot(760, 118, 56, 44, 0x6f9a52, g(760, 118) + 0.01);
   for (let i = 0; i < 16; i++) { const a = i / 16 * PI * 2; o.add({ id: o.id('palm'), prefab: 'prop_palm', at: [r1(760 + Math.cos(a) * 29), r1(118 + Math.sin(a) * 23)], y: g(760, 118), s: 1.1, validate: false }); }
   frontage(o, { x: 760, z: 90, axis: 'x', len: 130, gap: 17, off: 14, rng, sideSkip: 0.1, mk: (px, pz, ry, i, side) => {
-    if (side > 0 && Math.abs(px - 760) < 36) return;               // keep the pond side open
+    if (side > 0 && Math.abs(px - 760) < 36) return;                    
     o.bld('bld_adobe', px, pz, g(px, pz), { w: r1(8 + rng() * 3), d: r1(7 + rng() * 2), floors: rng() < 0.3 ? 2 : 1, wall: pick(rng, ADOBE), ry });
   } });
-  o.bld('bld_adobe', 790, 74, g(790, 74), { w: 14, d: 11, floors: 2, wall: 0xf0e4cd, ry: 0 });      // chapel
+  o.bld('bld_adobe', 790, 74, g(790, 74), { w: 14, d: 11, floors: 2, wall: 0xf0e4cd, ry: 0 });       
   addZone('MIRAGE SPRINGS', 700, 830, 55, 150, 3);
 
-  // ---- Dustbowl: abandoned mining town + mine --------------------------------------------------
   frontage(o, { x: 645, z: -255, axis: 'z', len: 120, gap: 16, off: 14, rng, sideSkip: 0.25, mk: (px, pz, ry) => {
     o.bld('bld_adobe', px, pz, g(px, pz), { w: r1(8 + rng() * 3), d: r1(8 + rng() * 2), floors: 1, wall: pick(rng, [0xb08a5c, 0xa57b4f, 0x9a7048]), ry });
   } });
   o.add({ id: o.id('saloon'), prefab: 'house_walkin', at: [661, -228], w: 12, d: 9, wall: 0x8a5a3a, roof: 0x4a2f1f, name: 'DUSTBOWL SALOON', baseY: g(661, -228), validate: false });
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [676, -290], y: g(676, -290), validate: false });
-  o.bld('bld_warehouse', 712, -352, g(712, -352), { w: 26, d: 16, h: 9, wall: 0x7d6b55, doors: 2, ry: PI });   // mine works
+  o.bld('bld_warehouse', 712, -352, g(712, -352), { w: 26, d: 16, h: 9, wall: 0x7d6b55, doors: 2, ry: PI });     
   o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [740, -356], y: g(740, -356), color: 0x8c7a62, validate: false });
   addZone('DUSTBOWL', 585, 720, -330, -190, 3); addZone('DUSTBOWL MINE', 680, 760, -380, -320, 3);
 
-  // ---- Solar Flats --------------------------------------------------------------------------------
   for (let j = 0; j < 7; j++) for (let i = 0; i < 3; i++) {
     const x = 510 + i * 42, z = -394 - j * 13;
     o.add({ id: o.id('solar'), prefab: 'prop_solar_row', at: [x, z], n: 11, y: g(x, z), validate: false });
@@ -88,7 +72,6 @@ function desert() {
   o.bld('bld_warehouse', 590, -420, g(590, -420), { w: 18, d: 12, h: 6, wall: 0xdfe3e6, doors: 1, ry: 0 });
   addZone('SOLAR FLATS', 480, 640, -500, -380, 3);
 
-  // ---- Oil field -------------------------------------------------------------------------------------
   for (let i = 0; i < 14; i++) {
     const a = (i / 14) * PI * 2 + rng() * 0.3, r = 38 + (i % 3) * 26 + rng() * 10;
     const x = 810 + Math.cos(a) * r, z = -150 + Math.sin(a) * r;
@@ -97,16 +80,13 @@ function desert() {
   for (let i = 0; i < 4; i++) o.add({ id: o.id('tank'), prefab: 'prop_silo', at: [r1(798 + (i % 2) * 14), r1(-160 + Math.floor(i / 2) * 14)], y: g(800, -150), color: 0xcbd5e1, validate: false });
   addZone('REDROCK OIL FIELD', 715, 905, -245, -55, 3);
 
-  // ---- Wind farm along the ridge road ------------------------------------------------------------
   for (let i = 0; i < 9; i++) { const x = 560 + i * 38, z = 255 + Math.sin(i * 1.3) * 14; o.add({ id: o.id('turb'), prefab: 'prop_wind_turbine', at: [x, r1(z)], y: g(x, z), ry: 0, validate: false }); }
   addZone('ALTAMONT RIDGE WIND FARM', 520, 900, 200, 300, 3);
 
-  // ---- Dry lake ---------------------------------------------------------------------------------------
   o.lot(700, -540, 210, 120, 0xe9e4d4, g(700, -540) + 0.03, { solid: false });
-  o.lot(700, -540, 190, 8, 0xcfc8b0, g(700, -540) + 0.05);          // land-speed strip
+  o.lot(700, -540, 190, 8, 0xcfc8b0, g(700, -540) + 0.05);            
   addZone('MIRAGE DRY LAKE', 590, 810, -610, -470, 3);
 
-  // ---- Scatter: cacti, boulders, desert brush ---------------------------------------------------------
   const avoid = [
     { bounds: [372, 14, 480, 82], r: 6 }, { bounds: [700, 55, 830, 150], r: 8 }, { bounds: [585, -330, 720, -190], r: 6 },
     { bounds: [480, -500, 640, -380], r: 6 }, { bounds: [715, -245, 905, -55], r: 6 }, { bounds: [590, -610, 810, -470], r: 4 },
@@ -121,7 +101,6 @@ function desert() {
   return { rows: o.rows, roads, scat };
 }
 
-// =============================================================================== JUNGLE
 function jungle() {
   const o = new Out('jg');
   const rng = mk(hashStr('jungle'));
@@ -133,35 +112,31 @@ function jungle() {
   roads.push(ribbon('rd/jg_temple', [[1002, 40], [1010, -10], [1004, -60]], { halfW: 3.6, color: dirt, name: 'Temple Road' }));
   roads.push(ribbon('rd/jg_research', [[990, 40], [988, 70], [984, 92]], { halfW: 3.2, color: dirt, name: 'Research Station Track' }));
   roads.push(ribbon('rd/jg_coast', [[1080, 52], [1090, 140], [1098, 205], [1104, 262], [1108, 296]], { halfW: 4.4, color: 0x3e4249, name: 'Kapok Coast Road' }));
-  roads.push(ribbon('rd/jg_high', [[1010, -10], [1030, -90], [1020, -170], [1030, -250], [1100, -230], [1180, -200]], { halfW: 3.8, color: dirt, name: 'Highland Trail' }));
+  roads.push(ribbon('rd/jg_high', [[1010, -10], [1055, -55], [1055, -75], [1145, -75], [1155, -85], [1150, -90], [1180, -120], [1180, -200]], { halfW: 3.8, color: dirt, name: 'Highland Switchback Road' }));
+  roads.push(ribbon('rd/jg_highland_loop', [[1180, -200], [1205, -190], [1226, -218], [1205, -242], [1170, -252], [1137, -242], [1122, -220], [1122, -190], [1138, -166], [1170, -153], [1203, -164], [1223, -188], [1180, -200]], { halfW: 3.2, color: dirt, name: 'Highland Village Loop' }));
   roads.push(ribbon('rd/jg_ruins', [[1030, -250], [1070, -300], [1120, -330]], { halfW: 3.2, color: dirt, name: 'Ruins Path' }));
 
-  // river bridge (route 40) — same deck as the old plateau bridge, now over the valley river
   const bridge = { id: 'br/jg_main', prefab: 'bridge_deck', at: [946, 40], w: 14, d: 11.5, y: 1.71, rails: 0.85, tag: 'jungle_bridge' };
 
-  // ---- Kapok Landing: stilt-hut fishing village on the north coast ---------------------------------
   const kv = [[-34, -18], [-16, -26], [6, -24], [26, -16], [38, 2], [-38, 8], [-20, 20], [2, 24], [22, 20]];
   kv.forEach(([dx, dz], i) => o.bld('bld_stilt_hut', 1100 + dx, 245 + dz, 1.5, { w: r1(5 + rng() * 2), d: r1(5 + rng() * 2), ry: snap(Math.atan2(-dx, -dz)) }));
   o.lot(1100, 245, 12, 12, 0x8a7a5a, 1.52);
   for (let i = 0; i < 3; i++) o.add({ id: o.id('boat'), prefab: 'prop_rowboat', at: [1118 + i * 6, 322 - i * 4], y: -0.1, validate: false });
   addZone('KAPOK LANDING', 1048, 1152, 205, 290, 3);
 
-  // ---- Riverbend camp (anglers & guides) near the research station ---------------------------------
   for (let i = 0; i < 4; i++) o.bld('bld_stilt_hut', 1040 + (i % 2) * 22, 150 + Math.floor(i / 2) * 20, 1.5, { w: 5.2, d: 5.2, ry: (i % 4) * PI / 2 });
   o.add({ id: o.id('camp'), prefab: 'prop_campfire', at: [1051, 160], y: 1.5, validate: false });
   addZone('RIVERBEND CAMP', 1020, 1085, 130, 190, 3);
 
-  // ---- Highland village on the plateau -------------------------------------------------------------
   const hv = [[-30, -10], [-14, -24], [8, -26], [28, -14], [34, 8], [-34, 12], [-10, 22], [14, 24]];
-  hv.forEach(([dx, dz]) => o.bld('bld_stilt_hut', 1180 + dx, -200 + dz, 32, { w: r1(5 + rng() * 2), d: r1(5 + rng()), ry: snap(Math.atan2(-dx, -dz)) }));
+  const hvOuter = [[-50, -34], [-28, -52], [4, -56], [38, -42], [54, -12], [48, 22], [20, 46], [-18, 48], [-48, 22]];
+  [...hv, ...hvOuter].forEach(([dx, dz]) => o.bld('bld_stilt_hut', 1180 + dx, -200 + dz, 32, { w: r1(5 + rng() * 2), d: r1(5 + rng()), ry: snap(Math.atan2(-dx, -dz)) }));
   o.add({ id: o.id('totem'), prefab: 'prop_log', at: [1180, -200], y: 32, validate: false });
   addZone('HIGHLAND VILLAGE', 1130, 1230, -250, -150, 3);
 
-  // ---- Lost City: second temple, deep in the plateau ------------------------------------------------
   o.add({ id: o.id('ruins'), prefab: 'temple', at: [1020, -250], platW: 60, platD: 60, platH: 3, baseY: 30, ramp: { run: 12, w: 12 }, validate: false });
   addZone('LOST CITY RUINS', 975, 1065, -300, -200, 3);
 
-  // ---- Scatter -------------------------------------------------------------------------------------------
   const clear = [
     { bounds: [1048, 205, 1152, 290], r: 4 }, { bounds: [1020, 130, 1085, 190], r: 4 }, { bounds: [1130, -250, 1230, -150], r: 6 },
     { bounds: [975, -300, 1065, -200], r: 6 }, { bounds: [930, -120, 1040, -20], r: 6 }, { bounds: [950, 70, 1010, 125], r: 4 },
@@ -175,14 +150,12 @@ function jungle() {
   return { rows: o.rows, roads, bridge, scat };
 }
 
-// =============================================================================== JAPAN
 function japan() {
   const o = new Out('jx');
   const rng = mk(hashStr('japan'));
   const roads = [];
   const g = (x, z) => H(x, z);
 
-  // --- archetypes (Japanese street frontage: narrow lots, tile roofs, tight lanes)
   A.jhouses = (c) => {
     const { o: oo, x, z, w, d, top } = c; const r = c.rng;
     oo.lot(x, z, w + 0.6, d + 0.6, 0xb9b6ad, top);
@@ -216,26 +189,22 @@ function japan() {
   };
   A.jfactory = (c) => A.industrial(c);
 
-  // Greater Tokyo: rings north and south of the authored metropolis block (x 1890..2190, z 490..790)
   const zoneN = [['jshops', 'japartments', 'jhouses', 'jhouses', 'jgarden'], ['jhouses', 'jhouses', 'japartments', 'jshops', 'jhouses'], ['jhouses', 'jgarden', 'jhouses', 'jhouses', 'jfactory']];
   const N = { x0: 1920, z0: 836, nx: 5, nz: 3, px: 60, pz: 60, road: 10, roadTop: 0.3, seed: 'tokyoN' };
   zonedGrid(o, { ...N, zone: (i, j) => zoneN[j][i] });
   roads.push(gridRoad('rd/jx_north', N));
   const zoneS = [['jfactory', 'jhouses', 'jhouses', 'jgarden', 'jhouses'], ['jhouses', 'jshops', 'japartments', 'jhouses', 'jhouses'], ['jshops', 'japartments', 'jshops', 'japartments', 'jgarden']];
   const S = { x0: 1920, z0: 444, nx: 5, nz: 3, px: 60, pz: 60, road: 10, roadTop: 0.3, seed: 'tokyoS' };
-  // grid runs southward (z decreasing) - mirror the rows
   zonedGrid(o, { ...S, z0: 444 - 120, zone: (i, j) => zoneS[2 - j][i] });
   roads.push(gridRoad('rd/jx_south', { ...S, z0: 444 - 120 }));
   addZone('GREATER TOKYO NORTH', 1880, 2220, 800, 1000, 2); addZone('GREATER TOKYO SOUTH', 1880, 2220, 270, 480, 2);
 
-  // Expressways: Tokyo ring + island highway (all follow the land)
   roads.push(ribbon('rd/jx_ring', [[1862, 840], [1862, 1000], [1980, 1060], [2160, 1060], [2290, 1010], [2300, 880], [2252, 790], [2252, 500], [2290, 380], [2200, 250], [2000, 230], [1900, 300], [1862, 440]], { halfW: 6.5, color: 0x2e3238, center: 0xf5f5f5, name: 'Shuto Expressway' }));
   roads.push(ribbon('rd/jx_island', [[2252, 640], [2330, 690], [2420, 800], [2540, 880], [2640, 860], [2700, 790], [2692, 760]], { halfW: 5.2, color: 0x34383f, center: 0xe9c33a, name: 'Aurafuji Skyline Road' }));
   roads.push(ribbon('rd/jx_kyoto', [[2252, 880], [2262, 940], [2262, 1010], [2300, 1090]], { halfW: 4.4, color: 0x3a3e44, name: 'Kyoto Highway' }));
   roads.push(ribbon('rd/jx_fuji', [[2330, 700], [2366, 760], [2420, 770], [2470, 740], [2500, 700], [2490, 660], [2460, 630], [2430, 640]], { halfW: 3.4, color: 0x6e6659, name: 'Mt. Aurafuji Trail' }));
   roads.push(ribbon('rd/jx_paddy', [[2252, 500], [2230, 420], [2170, 380], [2160, 340], [2120, 300]], { halfW: 3.6, color: 0x4b4f55, name: 'Paddy Road' }));
 
-  // --- Kyoto highlands: temples, machiya lanes, onsen, bamboo, waterfall -------------------------------
   const kx = 2260, kz = 1010, ky = 12;
   roads.push(ribbon('rd/jx_machiya', [[2200, 1010], [2230, 1010], [2260, 1010], [2290, 1010], [2320, 1010]], { halfW: 3.2, color: 0x8b8578, dy: 0.1, name: 'Gion Lane' }));
   for (let i = 0; i < 5; i++) for (const s of [-1, 1]) {
@@ -257,12 +226,10 @@ function japan() {
   for (let i = 0; i < 14; i++) o.add({ id: o.id('maple'), prefab: i % 2 ? 'prop_cherry' : 'prop_maple', at: [r1(2170 + rng() * 190), r1(960 + rng() * 120)], validate: false });
   addZone('KYOTO HIGHLANDS', 2160, 2360, 950, 1110, 3);
 
-  // --- Mt. Aurafuji 5th station + summit shrine ------------------------------------------------------------
   o.add({ id: o.id('lodge'), prefab: 'house_walkin', at: [2330, 700], w: 11, d: 9, wall: 0xdad2c0, roof: 0x7c2d12, name: 'FUJI 5TH STATION', baseY: 18.0, validate: false });
   o.add({ id: o.id('torii'), prefab: 'prop_torii', at: [2318, 712], y: 18, ry: PI / 2, s: 1.2, validate: false });
   addZone('MT. AURAFUJI', 2260, 2680, 430, 850, 3);
 
-  // --- Rice terraces ---------------------------------------------------------------------------------------------
   for (let j = 0; j < 6; j++) for (let i = 0; i < 9; i++) {
     const x = 2060 + i * 24 + (j % 2) * 4, z = 292 + j * 22;
     o.add({ id: o.id('paddy'), prefab: 'prop_paddy', at: [x, z], w: 21, d: 19, y: 4, crop: (i + j) % 3 === 0 ? 'flooded' : (i + j) % 3 === 1 ? 0x6faa44 : 0x8bbd4e, validate: false });
@@ -270,7 +237,6 @@ function japan() {
   for (let i = 0; i < 4; i++) o.add({ id: o.id('farm'), prefab: 'kominka', at: [2050 + i * 34, 440], w: 9, d: 11, ry: 0, validate: false });
   addZone('AURAFUJI RICE TERRACES', 2040, 2290, 270, 430, 3);
 
-  // --- East-coast fishing village -------------------------------------------------------------------------------
   for (let i = 0; i < 7; i++) {
     const t = (i / 6 - 0.5) * 70;
     o.add({ id: o.id('kominka'), prefab: 'kominka', at: [r1(2692 + (i % 2 ? 14 : -14)), r1(760 + t)], w: 8, d: 10, ry: i % 2 ? -PI / 2 : PI / 2, validate: false });
@@ -279,7 +245,6 @@ function japan() {
   for (let i = 0; i < 3; i++) o.add({ id: o.id('boat'), prefab: 'prop_rowboat', at: [2784 + i * 4, 740 + i * 22], y: -0.1, validate: false });
   addZone('AURAFUJI FISHING VILLAGE', 2640, 2760, 700, 840, 3);
 
-  // --- Scatter ----------------------------------------------------------------------------------------------------------
   const clear = [
     { bounds: [1860, 270, 2260, 1000], r: 6 }, { bounds: [2160, 950, 2360, 1110], r: 6 }, { bounds: [2040, 270, 2290, 460], r: 6 },
     { bounds: [2640, 700, 2760, 840], r: 6 }, { bounds: [2310, 690, 2350, 720], r: 4 }
@@ -293,24 +258,34 @@ function japan() {
   return { rows: o.rows, roads, scat };
 }
 
-// =============================================================================== extra mountain forest (the southern range now spans the whole south coast)
 function range() {
   const avoid = [{ path: 'roadC', r: 12 }, { path: 'riverX', r: 8 }];
   return [
-    { id: 'sc/mt2_pines_w', prefab: 'prop_pine', tall: true, bounds: [-830, -1100, -190, -590], count: 3200, tries: 16000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
-    { id: 'sc/mt2_pines_e', prefab: 'prop_pine', tall: true, bounds: [416, -1100, 1530, -590], count: 5200, tries: 24000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
-    { id: 'sc/mt2_snow', prefab: 'prop_pine', tall: true, snow: true, bounds: [-830, -1100, 1530, -590], count: 1500, tries: 20000, s: [0.7, 1.6], yScale: [0.9, 1.3], filter: { hMin: 104, hMax: 195, slopeMax: 1.15, groveMin: 0.24, avoid } },
-    { id: 'sc/mt2_rocks', prefab: 'prop_boulder', bounds: [-830, -1100, 1530, -590], count: 500, tries: 9000, s: [0.6, 2.8], yScale: [0.7, 0.7], filter: { slopeMin: 0.28, avoid } },
-    // Los Aura Heights (north range) and the west coast hills
-    { id: 'sc/lx_heights', prefab: 'prop_pine', tall: true, bounds: [-850, 930, 905, 1490], count: 1400, tries: 9000, s: [0.7, 1.6], filter: { hMin: 6, hMax: 150, slopeMax: 1.0, groveMin: 0.3, avoid: [{ bounds: [-340, 930, 880, 1010], r: 0 }] } }
+    { id: 'sc/mt2_pines_w', prefab: 'prop_pine', tall: true, bounds: [-1480, -1830, -165, -485], count: 3800, tries: 19000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
+    { id: 'sc/mt2_pines_e', prefab: 'prop_pine', tall: true, bounds: [310, -1860, 1530, -635], count: 6300, tries: 29000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
+    { id: 'sc/mt2_snow', prefab: 'prop_pine', tall: true, snow: true, bounds: [-830, -1660, 1530, -590], count: 1800, tries: 23000, s: [0.7, 1.6], yScale: [0.9, 1.3], filter: { hMin: 104, hMax: 195, slopeMax: 1.15, groveMin: 0.24, avoid } },
+    { id: 'sc/mt2_rocks', prefab: 'prop_boulder', bounds: [-830, -1660, 1530, -590], count: 650, tries: 11000, s: [0.6, 2.8], yScale: [0.7, 0.7], filter: { slopeMin: 0.28, avoid } },
+    { id: 'sc/lx_heights', prefab: 'prop_pine', tall: true, bounds: [-1060, 710, 905, 1990], count: 2200, tries: 14000, s: [0.7, 1.6], filter: { hMin: 6, hMax: 150, slopeMax: 1.0, groveMin: 0.3, avoid: [{ bounds: [-340, 930, 880, 1010], r: 0 }] } },
+    { id: 'sc/west_coast_pines', prefab: 'prop_pine', tall: true, bounds: [-1420, -430, -850, 340], count: 1400, tries: 9000, s: [0.8, 1.8], filter: { hMin: 12, hMax: 105, slopeMax: 1.05, groveMin: 0.34, avoid } }
   ];
 }
 
 export function genBiomes() {
   const d = desert(), j = jungle(), t = japan();
-  const ROADS = [...d.roads, ...j.roads, j.bridge, ...t.roads];
+  const cityLinks = [
+    ribbon('rd/la_west_parkway', [[-234, 744], [-234, 773], [-245, 796], [-228, 822], [-228, 838]], { halfW: 5.8, name: 'West Park Avenue' }),
+    ribbon('rd/la_school_link', [[-60, 838], [-44, 820], [18, 802], [88, 780], [136, 760]], { halfW: 5.8, name: 'School Parkway' }),
+    ribbon('rd/la_east_parkway', [[152, 860], [172, 854], [188, 838]], { halfW: 5.8, name: 'Harbor Parkway' }),
+    ribbon('rd/la_dock_link', [[440, 838], [470, 836], [492, 824], [506, 816]], { halfW: 5.8, name: 'Dock Road' }),
+    ribbon('rd/la_north_connector', [[152, 910], [152, 860], [148, 808], [136, 760], [124, 732], [124, 660], [60, 660], [-12, 660], [-60, 660], [-108, 660], [-180, 660], [-234, 660]], { halfW: 6.2, center: 0xfacc15, name: 'Los Aura North Connector' }),
+    ribbon('rd/i88_exit14_downtown', [[141, 448], [136, 448], [131, 452], [127, 458], [128, 464], [124, 468]], { halfW: 5.2, dy: 0.16, center: 0xfacc15, name: 'I-88 Downtown Exit 14' }),
+    ribbon('rd/i88_exit16_airport', [[163, 534], [170, 535], [177, 540], [183, 548], [188, 556], [190, 564]], { halfW: 5.2, dy: 0.16, center: 0xfacc15, name: 'I-88 Airport Exit 16' }),
+    ribbon('rd/i88_exit18_port', [[163, 640], [170, 642], [179, 648], [186, 659], [192, 674], [203, 680]], { halfW: 5.5, dy: 0.16, center: 0xfacc15, name: 'I-88 Port District Exit 18' }),
+    ribbon('rd/la_port_arterial', [[190, 564], [194, 605], [198, 650], [203, 680], [220, 700], [270, 716], [340, 727], [432, 732], [548, 732]], { halfW: 6.5, dy: 0.16, center: 0xfacc15, name: 'Los Aura Airport and Port Arterial' })
+  ];
+  const ROADS = [...d.roads, ...j.roads, j.bridge, ...t.roads, ...cityLinks];
   const WATER = [{
-    id: 'wat/verdant_river', prefab: 'river_system', center: 'jungleRiverX', z: [-700, 300], halfW: 6, lift: 0.3, wave: 0.2,
+    id: 'wat/verdant_river', prefab: 'river_system', center: 'jungleRiverX', z: [-700, 300], halfW: 8, lift: 0.3, wave: 0.2,
     current: [0, 1.1], flow: 0.7, step: 3, shallow: 0x2dd4bf, deep: 0x0f766e, foam: 0xccfbf1, keepoutStep: 12
   }];
   return { ROADS, PLACEMENTS: [...d.rows, ...j.rows, ...t.rows], SCATTERS: [...d.scat, ...j.scat, ...t.scat, ...range()], WATER };

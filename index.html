@@ -4,29 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Grand Theft Aura</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-    <!-- Web fonts load without blocking first paint (system fallbacks cover the swap). -->
-    <link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@600;700&family=Chakra+Petch:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-    <noscript><link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@600;700&family=Chakra+Petch:wght@500;600;700&display=swap" rel="stylesheet" /></noscript>
+    <style>@font-face{font-family:"Chakra Petch";font-weight:600;font-display:swap;src:url("./vendor/chakra-petch600.woff2") format("woff2")}
+@font-face{font-family:"Chakra Petch";font-weight:700;font-display:swap;src:url("./vendor/chakra-petch700.woff2") format("woff2")}
+@font-face{font-family:"Archivo Narrow";font-weight:600;font-display:swap;src:url("./vendor/archivo-narrow600.woff2") format("woff2")}
+@font-face{font-family:"Archivo Narrow";font-weight:700;font-display:swap;src:url("./vendor/archivo-narrow700.woff2") format("woff2")}</style>
+    <link rel="icon" href="./assets/images/moon.png">
     <!-- Tailwind is now a prebuilt, minified stylesheet (styles/tailwind.css, linked at the end of <head>).
          The CDN script it replaces blocked rendering, needed the network to boot, and kept a
          MutationObserver running for the whole session, re-scanning the DOM on every HUD update. -->
-    <script defer src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <script defer src="./vendor/peerjs.min.js"></script>
     <!-- three.js is only discovered after several modules have loaded; start it immediately. -->
     <!-- three.js and Rapier are only discovered after several modules have loaded; start them immediately. -->
-    <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" crossorigin />
-    <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/+esm" crossorigin />
+    <link rel="modulepreload" href="./vendor/three.module.js" crossorigin />
+    <link rel="modulepreload" href="./vendor/rapier.js" crossorigin />
     <script type="importmap">
         {
           "imports": {
-            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-            "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/+esm"
+            "three": "./vendor/three.module.js",
+            "three/addons/": "./vendor/",
+            "@dimforge/rapier3d-compat": "./vendor/rapier.js"
           }
         }
     </script>
+    <link rel="modulepreload" href="./js/main.js" />
+    <link rel="modulepreload" href="./js/worldTerrain.js" />
+    <link rel="preload" href="./assets/terrain.bin" as="fetch" crossorigin />
     <link rel="stylesheet" href="styles/hud.css" />
     <link rel="stylesheet" href="styles/glass.css" />
     <style>
@@ -38,9 +40,10 @@
             transition: filter .35s ease, transform .35s ease;
         }
 
-        body.menu-active #game-canvas {
-            filter: blur(5px) brightness(.72);
-            transform: scale(1.025);
+        body.menu-active #game-canvas,
+        body.pause-active #game-canvas {
+            filter: blur(1px) brightness(.92) saturate(1.1);
+            transform: scale(1.01);
         }
 
         #loading-screen {
@@ -287,6 +290,456 @@
                 }
         }
 
+        /* ---- Start Menu: frameless upper-left title + floating stacked list ---- */
+        #start-menu.menu-shell {
+            flex-direction: column;
+            align-items: flex-start;
+            justify-content: flex-start;
+            gap: clamp(24px, 5vh, 48px);
+            padding: clamp(32px, 10vh, 96px) 5vw 6vh clamp(28px, 7.5vw, 112px);
+            background: transparent;
+        }
+
+        #start-menu.menu-shell.is-revealing {
+            animation: realityEmerge .9s cubic-bezier(.16, 1, .3, 1) backwards;
+        }
+
+        #start-menu .menu-title {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: flex-start;
+            justify-content: flex-start;
+            padding-left: 0;
+            width: min(380px, 34vw);
+            min-width: 210px;
+            max-width: 420px;
+        }
+
+        #start-menu .menu-title img {
+            display: block;
+            width: 100%;
+            max-width: 380px;
+            max-height: 34vh;
+            height: auto;
+            object-fit: contain;
+            object-position: left center;
+        }
+
+        #start-menu .menu-panel {
+            position: static !important;
+            flex: 0 0 auto !important;
+            width: auto !important;
+            height: auto !important;
+            padding: 0 !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: flex-start !important;
+            justify-content: flex-start !important;
+            gap: 6px !important;
+            background: none !important;
+            background-color: transparent !important;
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            border: none !important;
+            box-shadow: none !important;
+        }
+
+        #start-menu .start-menu-meta {
+            position: fixed;
+            top: 24px;
+            right: 32px;
+            z-index: 35;
+            pointer-events: none;
+            text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+        }
+
+        #start-menu .start-menu-meta > div {
+            color: rgba(255, 255, 255, 0.78) !important;
+            letter-spacing: 0.14em;
+        }
+
+        #start-menu #start-menu-buttons button.menu-line {
+            position: relative !important;
+            isolation: isolate;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            width: clamp(260px, 24vw, 350px) !important;
+            padding: 10px 58px 10px 18px !important;
+            background: none !important;
+            background-color: transparent !important;
+            background-image: none !important;
+            border: none !important;
+            box-shadow: none !important;
+            border-radius: 3px 0 0 3px !important;
+            outline: none !important;
+            text-align: left !important;
+            font-family: 'Chakra Petch', 'Helvetica Neue', sans-serif;
+            font-size: clamp(15px, 1.3vw, 18px);
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            line-height: 1.2;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.82);
+            text-shadow: 0 2px 10px rgba(0, 0, 0, 0.68);
+            cursor: pointer;
+            transform: none !important;
+            transition: color .14s ease, text-shadow .14s ease;
+        }
+
+        #start-menu #start-menu-buttons button.menu-line::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            border-radius: 3px 0 0 3px;
+            pointer-events: none;
+            background: linear-gradient(90deg, rgba(226, 48, 138, 0.88) 0%, rgba(236, 72, 153, 0.78) 62%, rgba(236, 72, 153, 0.36) 84%, rgba(236, 72, 153, 0) 100%);
+            opacity: 0;
+            transform: translateX(-8px);
+            transition: opacity .16s ease, transform .18s cubic-bezier(.16, 1, .3, 1);
+        }
+
+        #start-menu #start-menu-buttons button.menu-line::after {
+            content: "";
+            position: absolute;
+            right: 48px;
+            top: 50%;
+            width: 8px;
+            height: 8px;
+            border-top: 2px solid #ffffff;
+            border-right: 2px solid #ffffff;
+            transform: translate(-10px, -50%) rotate(45deg);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .16s ease, transform .18s cubic-bezier(.16, 1, .3, 1);
+        }
+
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled):hover,
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled).is-focused,
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled):focus-visible {
+            color: #ffffff;
+            text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+            transform: none !important;
+        }
+
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled):hover::before,
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled).is-focused::before,
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled):focus-visible::before {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled):hover::after,
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled).is-focused::after,
+        #start-menu:not(.is-loading) #start-menu-buttons button.menu-line:not(:disabled):focus-visible::after {
+            opacity: 1;
+            transform: translate(0, -50%) rotate(45deg);
+        }
+
+        #start-menu.is-loading #start-menu-buttons button.menu-line,
+        #start-menu #start-menu-buttons button.menu-line:disabled {
+            color: rgba(255, 255, 255, 0.36) !important;
+            text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45) !important;
+            cursor: default;
+            pointer-events: none;
+        }
+
+        #start-menu .menu-overlay {
+            position: fixed !important;
+            top: 0 !important;
+            right: 0 !important;
+            bottom: 0 !important;
+            left: auto !important;
+            width: min(440px, 92vw) !important;
+            z-index: 45;
+            padding: 36px 34px;
+            background: rgba(14, 10, 26, 0.82);
+            backdrop-filter: blur(20px) saturate(150%);
+            -webkit-backdrop-filter: blur(20px) saturate(150%);
+            border-left: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: -16px 0 48px rgba(0, 0, 0, 0.55);
+        }
+
+        #start-menu #start-menu-loading {
+            position: fixed;
+            left: clamp(28px, 7.5vw, 112px);
+            right: auto;
+            bottom: 5.5vh;
+            width: min(320px, 78vw);
+            text-align: left;
+            z-index: 35;
+        }
+
+        #start-menu .glass-load-track {
+            height: 6px;
+            background: rgba(255, 255, 255, 0.14);
+            border: none;
+            box-shadow: none;
+        }
+
+        #start-menu .glass-load-fill {
+            background: linear-gradient(90deg, #db2777, #ec4899, #fb7185);
+            box-shadow: 0 0 12px rgba(236, 72, 153, 0.65);
+        }
+
+        @media (max-width: 760px), (max-height: 580px) {
+            #start-menu.menu-shell {
+                padding: 5vh 5vw 4vh 6vw;
+                gap: 18px;
+            }
+
+            #start-menu .menu-title {
+                width: min(290px, 44vw);
+                min-width: 170px;
+            }
+
+            #start-menu .menu-title img {
+                max-height: 28vh;
+            }
+
+            #start-menu #start-menu-buttons button.menu-line {
+                width: min(260px, 70vw) !important;
+                padding: 7px 46px 7px 14px !important;
+                font-size: 14px;
+            }
+
+            #start-menu #start-menu-buttons button.menu-line::after {
+                right: 34px;
+                width: 7px;
+                height: 7px;
+            }
+
+            #start-menu .start-menu-meta {
+                top: 14px;
+                right: 18px;
+            }
+        }
+
+        /* ---- Pause Menu: matches frameless upper-left start menu ---- */
+        @keyframes pauseMenuReveal {
+            0% {
+                opacity: 0;
+            }
+
+            100% {
+                opacity: 1;
+            }
+        }
+
+        #pause-menu.menu-shell {
+            flex-direction: column;
+            align-items: flex-start;
+            justify-content: flex-start;
+            gap: clamp(24px, 5vh, 48px);
+            padding: clamp(32px, 10vh, 96px) 5vw 6vh clamp(28px, 7.5vw, 112px);
+            background: transparent;
+            animation: pauseMenuReveal .16s ease-out both;
+        }
+
+        #pause-menu .menu-title {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: flex-start;
+            justify-content: flex-start;
+            padding-left: 0;
+            width: min(380px, 34vw);
+            min-width: 210px;
+            max-width: 420px;
+        }
+
+        #pause-menu .menu-title img {
+            display: block;
+            width: 100%;
+            max-width: 380px;
+            max-height: 34vh;
+            height: auto;
+            object-fit: contain;
+            object-position: left center;
+        }
+
+        #pause-menu .menu-panel {
+            position: static !important;
+            flex: 0 0 auto !important;
+            width: auto !important;
+            height: auto !important;
+            padding: 0 !important;
+            display: flex !important;
+            flex-direction: column !important;
+            align-items: flex-start !important;
+            justify-content: flex-start !important;
+            gap: 6px !important;
+            background: none !important;
+            background-color: transparent !important;
+            backdrop-filter: none !important;
+            -webkit-backdrop-filter: none !important;
+            border: none !important;
+            box-shadow: none !important;
+        }
+
+        #pause-menu .pause-menu-meta {
+            position: fixed;
+            top: 24px;
+            right: 32px;
+            z-index: 35;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            pointer-events: none;
+            text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+        }
+
+        #pause-menu .pause-menu-meta > div,
+        #pause-menu .pause-menu-meta > span {
+            color: rgba(255, 255, 255, 0.78) !important;
+            letter-spacing: 0.14em;
+        }
+
+        #pause-menu #pause-key-hint {
+            padding: 2px 6px;
+            font-size: 10px;
+            font-weight: 700;
+            background: rgba(255, 255, 255, 0.12);
+            border: 1px solid rgba(255, 255, 255, 0.24);
+            border-radius: 3px;
+            letter-spacing: 0.1em;
+        }
+
+        #pause-menu .menu-panel > button.menu-line {
+            position: relative !important;
+            isolation: isolate;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            width: clamp(260px, 24vw, 350px) !important;
+            padding: 10px 58px 10px 18px !important;
+            background: none !important;
+            background-color: transparent !important;
+            background-image: none !important;
+            border: none !important;
+            box-shadow: none !important;
+            border-radius: 3px 0 0 3px !important;
+            outline: none !important;
+            text-align: left !important;
+            font-family: 'Chakra Petch', 'Helvetica Neue', sans-serif;
+            font-size: clamp(15px, 1.3vw, 18px);
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            line-height: 1.2;
+            text-transform: uppercase;
+            color: rgba(255, 255, 255, 0.82);
+            text-shadow: 0 2px 10px rgba(0, 0, 0, 0.68);
+            cursor: pointer;
+            transform: none !important;
+            transition: color .14s ease, text-shadow .14s ease;
+        }
+
+        #pause-menu .menu-panel > button.menu-line::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            border-radius: 3px 0 0 3px;
+            pointer-events: none;
+            background: linear-gradient(90deg, rgba(226, 48, 138, 0.88) 0%, rgba(236, 72, 153, 0.78) 62%, rgba(236, 72, 153, 0.36) 84%, rgba(236, 72, 153, 0) 100%);
+            opacity: 0;
+            transform: translateX(-8px);
+            transition: opacity .16s ease, transform .18s cubic-bezier(.16, 1, .3, 1);
+        }
+
+        #pause-menu .menu-panel > button.menu-line::after {
+            content: "";
+            position: absolute;
+            right: 48px;
+            top: 50%;
+            width: 8px;
+            height: 8px;
+            border-top: 2px solid #ffffff;
+            border-right: 2px solid #ffffff;
+            transform: translate(-10px, -50%) rotate(45deg);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .16s ease, transform .18s cubic-bezier(.16, 1, .3, 1);
+        }
+
+        #pause-menu .menu-panel > button.menu-line:not(:disabled):hover,
+        #pause-menu .menu-panel > button.menu-line:not(:disabled).is-focused,
+        #pause-menu .menu-panel > button.menu-line:not(:disabled):focus-visible {
+            color: #ffffff;
+            text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+            transform: none !important;
+        }
+
+        #pause-menu .menu-panel > button.menu-line:not(:disabled):hover::before,
+        #pause-menu .menu-panel > button.menu-line:not(:disabled).is-focused::before,
+        #pause-menu .menu-panel > button.menu-line:not(:disabled):focus-visible::before {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+        #pause-menu .menu-panel > button.menu-line:not(:disabled):hover::after,
+        #pause-menu .menu-panel > button.menu-line:not(:disabled).is-focused::after,
+        #pause-menu .menu-panel > button.menu-line:not(:disabled):focus-visible::after {
+            opacity: 1;
+            transform: translate(0, -50%) rotate(45deg);
+        }
+
+        #pause-menu .menu-panel > button.menu-line:disabled {
+            color: rgba(255, 255, 255, 0.36) !important;
+            text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45) !important;
+            cursor: default;
+            pointer-events: none;
+        }
+
+        #pause-menu .menu-overlay {
+            position: fixed !important;
+            top: 0 !important;
+            right: 0 !important;
+            bottom: 0 !important;
+            left: auto !important;
+            width: min(440px, 92vw) !important;
+            z-index: 45;
+            padding: 36px 34px;
+            background: rgba(14, 10, 26, 0.82);
+            backdrop-filter: blur(20px) saturate(150%);
+            -webkit-backdrop-filter: blur(20px) saturate(150%);
+            border-left: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: -16px 0 48px rgba(0, 0, 0, 0.55);
+        }
+
+        @media (max-width: 760px), (max-height: 640px) {
+            #pause-menu.menu-shell {
+                padding: 5vh 5vw 4vh 6vw;
+                gap: 18px;
+            }
+
+            #pause-menu .menu-title {
+                width: min(290px, 44vw);
+                min-width: 170px;
+            }
+
+            #pause-menu .menu-title img {
+                max-height: 26vh;
+            }
+
+            #pause-menu .menu-panel > button.menu-line {
+                width: min(260px, 70vw) !important;
+                padding: 7px 46px 7px 14px !important;
+                font-size: 14px;
+            }
+
+            #pause-menu .menu-panel > button.menu-line::after {
+                right: 34px;
+                width: 7px;
+                height: 7px;
+            }
+
+            #pause-menu .pause-menu-meta {
+                top: 14px;
+                right: 18px;
+            }
+        }
+
         #sun-lens-flare {
             position: fixed;
             inset: 0;
@@ -357,6 +810,7 @@
     <!-- Last in <head> on purpose: utilities must keep winning ties against component CSS, exactly as the
          runtime CDN build did (it appended its stylesheet after everything else). -->
     <link rel="stylesheet" href="styles/tailwind.css" />
+    <link rel="stylesheet" href="styles/nightshift.css">
 </head>
 <body class="menu-active">
     <!-- Loading uses the start menu itself; the right panel shows the bar and locked buttons -->
@@ -374,6 +828,8 @@
     <div id="error-banner" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 glass-panel-glossy-amber px-5 py-3 text-xs text-rose-300 max-w-md text-center"></div>
 
     <div id="hud" class="fixed inset-0 z-20 pointer-events-none">
+        <div id="street-card" hidden><strong></strong><span></span></div>
+        <div id="job-marker" hidden></div>
         <div class="fixed top-4 left-4 flex flex-col items-start gap-2">
             <div id="top-status-row" class="flex items-stretch gap-2">
                 <div class="glass-panel-glossy px-3.5 py-2 flex items-center gap-3">
@@ -399,7 +855,7 @@
 
             <div id="mantle-prompt" class="hidden glass-panel-glossy px-3 py-1.5 flex items-center gap-2 border-l-2 border-l-sky-400">
                 <span class="glass-panel-glossy px-1.5 py-0.5 bg-sky-400 text-slate-950 font-display text-[11px] font-bold">SPACE</span>
-                <span class="font-tactical text-xs font-bold uppercase text-sky-200">MANTLE LEDGE</span>
+                <span class="font-tactical text-xs font-bold uppercase text-sky-200">MANTLE  /  SPRINT TO VAULT</span>
             </div>
 
             <div id="feed-container" class="flex flex-col gap-1 mt-1"></div>
@@ -596,8 +1052,8 @@
         </div>
 
         <div class="menu-panel">
-            <div class="flex items-center justify-between">
-                <div class="text-[10px] font-tactical uppercase text-sky-300 font-bold">MAIN MENU</div>
+            <div class="start-menu-meta flex items-center justify-between">
+                <div class="text-[10px] font-tactical uppercase text-sky-300 font-bold">SUNNYVALE &nbsp; / &nbsp; V1.2</div>
             </div>
             <div id="start-menu-buttons" style="display: contents">
                 <button id="btn-start-play" class="menu-line" disabled>SINGLEPLAYER</button>
@@ -695,7 +1151,7 @@
         </div>
 
         <div class="menu-panel">
-            <div class="flex items-center justify-between">
+            <div class="pause-menu-meta flex items-center justify-between">
                 <div class="text-[10px] font-tactical uppercase text-sky-300 font-bold">SIMULATION PAUSED</div>
                 <span id="pause-key-hint" class="text-xs font-tactical text-slate-400">[TAB]</span>
             </div>
@@ -816,6 +1272,8 @@
                 <div class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-slate-300">
                     <div><span class="text-amber-300 font-bold">WASD</span> MOVE</div><div><span class="text-amber-300 font-bold">SHIFT</span> SPRINT</div>
                     <div><span class="text-amber-300 font-bold">SPACE / C</span> MANTLE / CROUCH</div><div><span class="text-amber-300 font-bold">G</span> PICKPOCKET</div>
+                    <div><span class="text-amber-300 font-bold">SHIFT + SPACE</span> LOW VAULT</div><div><span class="text-amber-300 font-bold">X + MOVE</span> STEP</div>
+                    <div><span class="text-amber-300 font-bold">RMB</span> MELEE GUARD</div><div><span class="text-amber-300 font-bold">Z</span> STREET JOB / BUY</div>
                     <div><span class="text-amber-300 font-bold">LMB / RMB</span> FIRE / AIM</div><div><span class="text-amber-300 font-bold">Q / SCROLL</span> WEAPON WHEEL</div>
                     <div><span class="text-amber-300 font-bold">F / V</span> VEHICLE / POV</div><div><span class="text-amber-300 font-bold">J</span> AIR BUNKER</div>
                     <div><span class="text-amber-300 font-bold">TAB</span> PAUSE</div>
@@ -935,10 +1393,64 @@
                     startMenuLoading.style.display = 'none';
                 }
                 if (startMenuButtons) {
-                    startMenuButtons.querySelectorAll('button').forEach(btn => {
+                    const buttons = Array.from(startMenuButtons.querySelectorAll('button.menu-line'));
+                    buttons.forEach(btn => {
                         btn.disabled = false;
                     });
+                    if (buttons.length > 0) {
+                        setFocusedStartBtn(buttons[0]);
+                    }
                 }
+            }
+
+            function setFocusedStartBtn(target) {
+                if (!startMenuButtons) return;
+                startMenuButtons.querySelectorAll('button.menu-line').forEach(btn => {
+                    btn.classList.toggle('is-focused', btn === target && !btn.disabled);
+                });
+            }
+
+            if (startMenuButtons) {
+                startMenuButtons.querySelectorAll('button.menu-line').forEach(btn => {
+                    btn.addEventListener('mouseenter', () => {
+                        if (!btn.disabled) {
+                            setFocusedStartBtn(btn);
+                            if (document.activeElement && document.activeElement !== btn && startMenuButtons.contains(document.activeElement)) {
+                                document.activeElement.blur();
+                            }
+                        }
+                    });
+                    btn.addEventListener('focus', () => {
+                        if (!btn.disabled) setFocusedStartBtn(btn);
+                    });
+                });
+
+                window.addEventListener('keydown', (e) => {
+                    if (!startMenu || startMenu.style.display === 'none' || startMenu.classList.contains('is-loading')) return;
+                    const settingsPanel = document.getElementById('start-settings-panel');
+                    const mpPanel = document.getElementById('start-mp-panel');
+                    if ((settingsPanel && settingsPanel.style.display === 'flex') || (mpPanel && mpPanel.style.display === 'flex')) return;
+                    const tag = document.activeElement && document.activeElement.tagName;
+                    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+                    const buttons = Array.from(startMenuButtons.querySelectorAll('button.menu-line:not(:disabled)'));
+                    if (!buttons.length) return;
+
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        const current = buttons.findIndex(b => b.classList.contains('is-focused'));
+                        const step = e.key === 'ArrowDown' ? 1 : -1;
+                        const nextIdx = current < 0 ? 0 : (current + step + buttons.length) % buttons.length;
+                        setFocusedStartBtn(buttons[nextIdx]);
+                        buttons[nextIdx].focus({ preventScroll: true });
+                    } else if (e.key === 'Enter' || e.key === ' ') {
+                        const focused = buttons.find(b => b.classList.contains('is-focused'));
+                        if (focused && document.activeElement !== focused) {
+                            e.preventDefault();
+                            focused.click();
+                        }
+                    }
+                });
             }
 
             // Show the start menu immediately in its loading state (title + locked right panel)

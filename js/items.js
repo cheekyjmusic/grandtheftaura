@@ -1,3 +1,4 @@
+import { hitWindow } from './glass.js';
 import * as THREE from 'three';
 import {
   addWorldBox, climb, flashEdge, gameState, hazardBarrels, hooks, inputState, lampPosts,
@@ -5,7 +6,7 @@ import {
   uprightFootprint, worldBoxes, worldPickups
 } from './state.js';
 import { camera, makeMat, scene, worldRoot } from './engine.js';
-import { removeSolidBox } from './worldkit.js';
+import { querySolidBoxes, removeSolidBox } from './worldkit.js';
 import { sfx } from './audio.js';
 
 export const RIGHT_WEAPONS = {
@@ -69,6 +70,16 @@ export const RIGHT_WEAPONS = {
     isRanged: true,
     desc: '7.62×39 assault rifle. 600 RPM full-auto, 30-round curved magazine. Right-click to shoulder-aim, [R] to reload. Recoil climbs — fire in bursts.',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M2 8h19v2.3h-2.5l-.6 1.6h-2.2l-.6-1.6h-3.2l-.5 3.5c-.1.9-.9 1.6-1.8 1.6H8.1l.5-3.3H6.3L4.8 15H2.5l1.2-3.1H2V8zm3.4 4.1-.5 1.6h1.6l.3-1.6H5.4zM16 5.6h4.4v1.7H16V5.6z"/></svg>`
+  },
+  switchback: {
+    id:'switchback',name:'Switchback',isRanged:false,reach:2.12,damage:24,cooldown:.30,
+    desc:'Tap twice with a short delay for a return strike. Right-click just before contact to deflect.',
+    svg:'<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M2 19L17 4l3 3L5 22zM16 2l2-2 6 6-2 2zM8 10l6 6-2 2-6-6z"/></svg>'
+  },
+  relay: {
+    id:'relay',name:'Relay',isRanged:true,reach:38,damage:16,cooldown:.84,magazineSize:4,reserveSize:16,
+    desc:'Tap to wind up a traveling pulse. Interrupt an incoming attack. Four cells per pack, R to reload.',
+    svg:'<svg viewBox="0 0 24 24" class="w-4 h-4" stroke="currentColor" stroke-width="2" fill="none"><circle cx="16" cy="10" r="6"/><circle cx="16" cy="10" r="2"/><path d="M10 7H2v6h3l-1 8h4l2-8"/></svg>'
   },
   pistol: {
     id: 'pistol', name: 'Service Pistol', damage: 26, cooldown: 0.28, reach: 90, isRanged: true,
@@ -478,7 +489,9 @@ export function buildPickupMesh(type, id) {
   let color = 0xf59e0b;
   let mesh;
   if (type === 'right') {
-    if (id === 'pistol' || id === 'smg' || id === 'shotgun') {
+    if (id==='switchback'||id==='relay') {
+      mesh=buildRightWeaponMesh(id);mesh.rotation.z=.42; color=id==='relay'?0x55e6dc:0xffb84a;
+    } else if (id === 'pistol' || id === 'smg' || id === 'shotgun') {
       mesh = buildFirearmModel(id);
       mesh.scale.setScalar(1.25);
       mesh.rotation.set(0.22, 0.62, 0.3);
@@ -771,6 +784,7 @@ export function grantRightWeapon(id, { equip = false, announce = true } = {}) {
   if (id === 'ak47') ensureAK47State();
   if (id === 'hotdog_shooter') gameState.hotdogAmmo = Math.max(gameState.hotdogAmmo || 0, 60);
   if (equip) gameState.activeRightWeapon = id;
+  if(RIGHT_WEAPONS[id].magazineSize && id!=='ak47')ensureFirearmAmmo(id);
   if (hooks.syncEquippedMeshes) hooks.syncEquippedMeshes();
   if (hooks.updateHUD) hooks.updateHUD();
   if (announce) pushFeed(`ACQUIRED ${RIGHT_WEAPONS[id].name.toUpperCase()}`, 'border-l-amber-400');
@@ -819,8 +833,7 @@ export function destroyCrate(rec, spawnLoot) {
   if (i < 0) return null;
   worldRoot.remove(rec.mesh);
   freeGeo(rec.mesh);
-  const bi = worldBoxes.indexOf(rec.box);
-  if (bi !== -1) worldBoxes.splice(bi, 1);
+  removeSolidBox(rec.box);
   smashableCrates.splice(i, 1);
   let lootRec = null;
   if (spawnLoot && rec.loot) lootRec = spawnWorldPickup(rec.loot.type, rec.loot.id, rec.x, rec.y, rec.z);
@@ -832,8 +845,7 @@ export function destroyBarrel(rec) {
   if (i < 0) return false;
   worldRoot.remove(rec.mesh);
   freeGeo(rec.mesh);
-  const bi = worldBoxes.indexOf(rec.box);
-  if (bi !== -1) worldBoxes.splice(bi, 1);
+  removeSolidBox(rec.box);
   hazardBarrels.splice(i, 1);
   return true;
 }
@@ -888,7 +900,7 @@ function makeGrenadeMesh() {
 }
 
 export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener', fuse, weaponId = 'ak47', damage = RIGHT_WEAPONS.ak47.damage, duration = 1.8) {
-  const mesh = kind === 'bullet' ? makeTracerMesh() : kind === 'grenade' ? makeGrenadeMesh() : makeWienerMesh();
+  const mesh = weaponId==='relay'?pulseMesh():kind === 'bullet' ? makeTracerMesh() : kind === 'grenade' ? makeGrenadeMesh() : makeWienerMesh();
   mesh.position.set(x, y, z);
   worldRoot.add(mesh);
   const life = kind === 'bullet' ? Math.min(1.8, Math.max(0.1, Number(duration) || 1.8))
@@ -898,7 +910,23 @@ export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener', fuse, w
 
 export function buildRightWeaponMesh(id) {
   const g = new THREE.Group();
-  if (id === 'bat') {
+  if(id==='switchback'||id==='relay'){
+    const graphite=weaponMat('grip21',0x222a36,{roughness:.61});
+    const bronze=weaponMat('anod21',0xcb7338,{roughness:.44,metalness:.55});
+    const band=basicMat('phosphor21',0x68f5e1);
+    part(g,cylGeo(.033,.031,.245,10),graphite,0,.052,0);
+    if(id==='switchback'){
+      part(g,cylGeo(.032,.05,.54,10),bronze,0,.405,0);
+      part(g,boxGeo(.186,.044,.068),graphite,.03,.166,0);
+      for(const y of [.215,.57,.635])part(g,cylGeo(.047,.047,.026,12),band,0,y,0);
+      part(g,cylGeo(.05,.05,.071,10),graphite,0,.70,0);g.rotation.x=-.36;
+    }else{
+      part(g,boxGeo(.142,.145,.36),graphite,0,.172,-.097);
+      part(g,boxGeo(.155,.086,.21),bronze,0,.20,-.028);
+      for(let j=0;j<3;j++)part(g,sharedGeo('coil21',()=>new THREE.TorusGeometry(.116,.019,6,18)),j===1?band:bronze,0,.17,-.305-j*.067);
+      for(let j=0;j<4;j++)part(g,boxGeo(.021,.008,.056),band,.043-j*.029,.251,.01);
+    }
+  }else if (id === 'bat') {
     part(g, cylGeo(0.024, 0.032, 0.24, 8), weaponMat('hwBatGrip', 0x1e293b), 0, 0.08, 0);
     part(g, cylGeo(0.048, 0.026, 0.56, 8), weaponMat('pkBat', 0xd97706, { texType: 'wood' }), 0, 0.46, 0);
     g.rotation.x = -0.32;
@@ -1004,12 +1032,30 @@ function ensureAK47State() {
   gameState.ak47Reserve = Math.max(0, Math.floor(gameState.ak47Reserve));
 }
 
+function pulseMesh(){
+  const g=new THREE.Group();
+  const ring=sharedGeo('relayWave',()=>new THREE.TorusGeometry(.33,.024,6,26));
+  const a=basicMat('relayGlow',0x45f8ef,{toneMapped:false}),b=basicMat('relayCore',0xfff4cc,{toneMapped:false});
+  part(g,ring,a,0,0,0,0,0,0,false);
+  part(g,ring,b,0,0,-.18,0,0,0,false).scale.setScalar(.65);
+  return g;
+}
+export function weaponReadout(id){
+  const s=genericGuns[id], a=gameState.weaponAmmo?.[id];
+  if(!s||!a)return '';
+  return s.reload>0?'RELOADING':player.pulseCharge>0?'CHARGING':a.magazine+' / '+a.reserve+(a.magazine===0?(a.reserve?'  R':'  EMPTY'):'');
+}
 const genericGuns = {
+  relay:{cooldown:0,reload:0},
   pistol: { cooldown: 0, reload: 0, dryWarned: false, emptyWarned: false },
   smg: { cooldown: 0, reload: 0, dryWarned: false, emptyWarned: false },
   shotgun: { cooldown: 0, reload: 0, dryWarned: false, emptyWarned: false }
 };
 
+hooks.resetWeapons=()=>{
+  for(const gun of Object.values(genericGuns))gun.cooldown=gun.reload=0;
+  ak.cooldown=ak.reload=0;
+};
 function ensureFirearmAmmo(id) {
   const weapon = RIGHT_WEAPONS[id];
   if (!weapon?.magazineSize) return null;
@@ -1237,7 +1283,8 @@ function fireGenericRound(weapon) {
   if (!ammo || !state || ammo.magazine <= 0) return false;
   ammo.magazine--;
   const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-  const spread = weapon.id === 'shotgun' ? 0.038 : weapon.id === 'smg' ? 0.012 : 0.004;
+  const pulse=weapon.id==='relay';
+  const spread = pulse ? 0 : weapon.id === 'shotgun' ? 0.038 : weapon.id === 'smg' ? 0.012 : 0.004;
   dir.x += (Math.random() - 0.5) * spread;
   dir.y += (Math.random() - 0.5) * spread;
   dir.z += (Math.random() - 0.5) * spread;
@@ -1248,10 +1295,15 @@ function fireGenericRound(weapon) {
     hooks.getRightMountWorldPosition(muzzle);
     muzzle.addScaledVector(dir, 0.62);
   }
-  const mesh = makeTracerMesh();
+  if(pulse){
+    // Launch at the eye line, inside the player's collision footprint.
+    muzzle.set(player.x,player.y+(player.crouching?1.02:1.46),player.z);
+    player.attackTimer=player.attackDuration=.24;player.hitApplied=true;
+  }
+  const mesh = pulse?pulseMesh():makeTracerMesh();
   mesh.position.copy(muzzle);
   worldRoot.add(mesh);
-  const speed = weapon.id === 'shotgun' ? 145 : weapon.id === 'pistol' ? 175 : 190;
+  const speed = pulse?29:weapon.id === 'shotgun' ? 145 : weapon.id === 'pistol' ? 175 : 190;
   const vx = dir.x * speed, vy = dir.y * speed, vz = dir.z * speed;
   projectileWieners.push({
     mesh, kind: 'bullet', weaponId: weapon.id, damage: weapon.damage,
@@ -1259,7 +1311,8 @@ function fireGenericRound(weapon) {
     by: hooks.mpLocalId()
   });
   hooks.mpWorldEvent({ t: 'wiener', kind: 'bullet', weaponId: weapon.id, damage: weapon.damage, life: weapon.reach / speed, x: muzzle.x, y: muzzle.y, z: muzzle.z, vx, vy, vz });
-  sfx.tone(weapon.id === 'shotgun' ? 125 : 190, 65, weapon.id === 'shotgun' ? 0.16 : 0.08, 'square', 0.045);
+  if(pulse)sfx.tone(810,100,.27,'sine',.09);
+  else sfx.tone(weapon.id === 'shotgun' ? 125 : 190, 65, weapon.id === 'shotgun' ? 0.16 : 0.08, 'square', 0.045);
   hooks.updateHUD();
   return true;
 }
@@ -1329,7 +1382,18 @@ function fireAK47Round() {
   return true;
 }
 
+export function strikeWindow(reach, bat=false) {
+  const origin = new THREE.Vector3(player.x, player.y + (player.crouching ? 1.02 : 1.46), player.z);
+  const cosPitch = Math.cos(player.pitch);
+  const dir = new THREE.Vector3(-Math.sin(player.yaw)*cosPitch, Math.sin(player.pitch), -Math.cos(player.yaw)*cosPitch);
+  const end = origin.clone().addScaledVector(dir,reach);
+  const {nearestT} = traceSolid(origin.x,origin.y,origin.z,end.x,end.y,end.z);
+  // Facade colliders sit just outside the recessed glazing.
+  return Number.isFinite(hitWindow(origin,dir,Math.min(reach,reach*nearestT+.3),bat));
+}
+
 function macheteCleave(w) {
+  if (strikeWindow(w.reach)) return;
   const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
   const reach = w.reach, reach2 = reach * reach;
   const guest = hooks.mpIsGuest();
@@ -1540,7 +1604,15 @@ function stepWeaponSystems(dt) {
     ak.fov = 72;
   }
 
+  const tap=inputState.fireTap;
+  inputState.fireTap=null;
+  if(blocked || w.id!=='relay' || genericGuns.relay.reload>0)player.pulseCharge=0;
+  if(player.pulseCharge>0){
+    player.pulseCharge=Math.max(0,player.pulseCharge-dt);
+    if(!player.pulseCharge && fireGenericRound(w))genericGuns.relay.cooldown=w.cooldown;
+  }
   for (const [id, state] of Object.entries(genericGuns)) {
+    if(id!==w.id || gameState.inCar || meteorDrop.active)state.reload=0;
     const weapon = RIGHT_WEAPONS[id];
     const ammo = ensureFirearmAmmo(id);
     state.cooldown = Math.max(0, state.cooldown - dt);
@@ -1555,12 +1627,14 @@ function stepWeaponSystems(dt) {
         sfx.shift();
         hooks.updateHUD();
       }
-    } else if (id === w.id && !blocked && inputState.isPrimaryFireHeld && state.cooldown <= 0) {
+    } else if (id===w.id && !blocked && (tap===id || (id!=='relay' && id!=='pistol' && inputState.isPrimaryFireHeld)) && state.cooldown<=0) {
       if (ammo.magazine <= 0) {
         if (!startGenericReload(id) && ammo.reserve > 0 && !state.emptyWarned) {
           state.emptyWarned = true;
           pushFeed(`${weapon.name.toUpperCase()} EMPTY — [R] RELOAD`, 'border-l-rose-500');
         }
+      } else if(id==='relay'){
+        if(!player.pulseCharge){player.pulseCharge=.21;sfx.tone(190,730,.2,'sine',.055);}
       } else if (fireGenericRound(weapon)) {
         state.cooldown = weapon.cooldown;
       }
@@ -1646,6 +1720,18 @@ export function throwGrenade(cookTime = 0) {
   hooks.updateHUD();
 }
 
+export function traceSolid(x,y,z,X,Y,Z,source) {
+  const candidates = source || querySolidBoxes(Math.min(x,X)-.01,Math.max(x,X)+.01,Math.min(z,Z)-.01,Math.max(z,Z)+.01);
+  let nearestBox=null, nearestT=Infinity;
+  for (const b of candidates) {
+    if (b.dead) continue;
+    const t=segmentBoxFraction(x,y,z,X,Y,Z,b);
+    if(t!==null && (t<nearestT || (t===nearestT && b.order<nearestBox.order))) {
+      nearestT=t; nearestBox=b;
+    }
+  }
+  return {nearestBox,nearestT};
+}
 function segmentBoxFraction(x0, y0, z0, x1, y1, z1, box) {
   let enter = 0, exit = 1;
   for (const [start, end, min, max] of [[x0, x1, box.minX, box.maxX], [y0, y1, box.minY, box.maxY], [z0, z1, box.minZ, box.maxZ]]) {
@@ -1663,36 +1749,7 @@ function segmentBoxFraction(x0, y0, z0, x1, y1, z1, box) {
   return enter >= 0 && enter <= 1 ? enter : null;
 }
 
-const _glassInstanceMatrix = new THREE.Matrix4();
-const _glassWorldMatrix = new THREE.Matrix4();
-const _glassPosition = new THREE.Vector3();
-const _glassQuaternion = new THREE.Quaternion();
-const _glassScale = new THREE.Vector3();
-const _glassWorldPosition = new THREE.Vector3();
-function hideGlassPaneAt(box) {
-  const cx = (box.minX + box.maxX) * 0.5;
-  const cy = (box.minY + box.maxY) * 0.5;
-  const cz = (box.minZ + box.maxZ) * 0.5;
-  worldRoot.updateMatrixWorld(true);
-  let hidden = false;
-  worldRoot.traverse((object) => {
-    if (hidden || !object.isInstancedMesh) return;
-    const materials = Array.isArray(object.material) ? object.material : [object.material];
-    if (!materials.some((material) => material?.transparent && material.opacity < 0.9)) return;
-    for (let i = 0; i < object.count; i++) {
-      object.getMatrixAt(i, _glassInstanceMatrix);
-      _glassWorldMatrix.multiplyMatrices(object.matrixWorld, _glassInstanceMatrix);
-      _glassWorldPosition.setFromMatrixPosition(_glassWorldMatrix);
-      if (Math.abs(_glassWorldPosition.x - cx) > 0.16 || Math.abs(_glassWorldPosition.y - cy) > 0.16 || Math.abs(_glassWorldPosition.z - cz) > 0.16) continue;
-      _glassInstanceMatrix.decompose(_glassPosition, _glassQuaternion, _glassScale);
-      _glassInstanceMatrix.compose(_glassPosition, _glassQuaternion, new THREE.Vector3(0, 0, 0));
-      object.setMatrixAt(i, _glassInstanceMatrix);
-      object.instanceMatrix.needsUpdate = true;
-      hidden = true;
-      break;
-    }
-  });
-}
+const glassOrigin = new THREE.Vector3(), glassDirection = new THREE.Vector3();
 
 export function updateProjectileWieners(dt) {
   stepWeaponSystems(dt);
@@ -1707,7 +1764,8 @@ export function updateProjectileWieners(dt) {
     const bullet = w.kind === 'bullet';
     const damage = Number.isFinite(w.damage) ? w.damage : akDamage;
     const weaponName = RIGHT_WEAPONS[w.weaponId]?.name || 'AK-47';
-    const gravity = bullet ? 9.2 : 15.8;
+    const pulse=w.weaponId==='relay';
+    const gravity = pulse?0:bullet ? 9.2 : 15.8;
     w.life -= dt;
     w.vy -= gravity * dt;
     w.x += w.vx * dt;
@@ -1717,24 +1775,41 @@ export function updateProjectileWieners(dt) {
     w.mesh.lookAt(w.x + w.vx, w.y + w.vy, w.z + w.vz);
 
     let impacted = false;
-
+    const {nearestBox,nearestT}=traceSolid(x0,y0,z0,w.x,w.y,w.z);
+    const dxs=w.x-x0, dzs=w.z-z0, span=dxs*dxs+dzs*dzs;
+    let first=null, firstT=nearestT;
     for (let n = 0; n < npcs.length; n++) {
       const npc = npcs[n];
       if (!npc.spawned || npc.asleep) continue;
-      const dx = w.x - npc.x, dz = w.z - npc.z;
-      if (dx * dx + dz * dz >= 0.5184) continue;
-      const npcY = Number.isFinite(npc.y) ? npc.y : (npc.mesh ? npc.mesh.position.y : 0.18);
-      if (w.y < npcY || w.y > npcY + 1.95) continue;
+      const t=span<1e-8?0:Math.min(1,Math.max(0,((npc.x-x0)*dxs+(npc.z-z0)*dzs)/span));
+      if (t>=firstT) continue;
+      const dx=x0+dxs*t-npc.x, dz=z0+dzs*t-npc.z;
+      if(dx*dx+dz*dz>=.5184) continue;
+      const ny=npc.y??npc.mesh?.position.y??.18, hitY=y0+(w.y-y0)*t;
+      if(hitY<ny||hitY>ny+1.95) continue;
+      first=npc; firstT=t;
+    }
+    if(first){
+      const npc=first;
+      w.x=x0+dxs*firstT; w.z=z0+dzs*firstT; w.y=y0+(w.y-y0)*firstT;
       if (authority) {
         const wasAwake = !npc.asleep;
+        const prevStun=npc.stunTimer || 0;
         hooks.damageNpc(npc, bullet ? damage : 48, Math.atan2(w.vx, w.vz));
+        if(pulse && !npc.asleep){
+          if(npc.relayLock>0)npc.stunTimer=prevStun;
+          else {npc.punchTimer=0;npc.commit=null;npc.stunTimer=.76;npc.relayLock=2.5;}
+        }
         if (bullet) {
           if (wasAwake && npc.asleep) pushFeed(`${npc.name} DOWN — ${weaponName.toUpperCase()}`, 'border-l-amber-400');
         } else if (!npc.asleep) {
           pushFeed(`WIENER HIT ${npc.name}!`, 'border-l-amber-400');
         }
       }
-      if (bullet) {
+      if(pulse){
+        spawnParticles(w.x,w.y,w.z,0x64e9e3,9,3);
+        sfx.tone(350,125,.16,'triangle',.07);
+      }else if (bullet) {
         spawnParticles(w.x, w.y, w.z, 0xb91c1c, 6, 5.0);
         spawnParticles(w.x, w.y, w.z, 0xf8fafc, 2, 3.2);
         sfx.tone(320, 140, 0.05, 'square', 0.03);
@@ -1744,7 +1819,6 @@ export function updateProjectileWieners(dt) {
         spawnParticles(w.x, w.y, w.z, 0xfacc15, 5, 4.5);
       }
       impacted = true;
-      break;
     }
 
     if (!impacted) {
@@ -1823,7 +1897,7 @@ export function updateProjectileWieners(dt) {
 
     if (!impacted && authority) {
       for (const t of hooks.mpTargets()) {
-        if (t.inCar) continue;
+        if (t.inCar || t.id===w.by || nearestT<=1) continue;
         const dx = w.x - t.x, dz = w.z - t.z;
         if (dx * dx + dz * dz >= 0.5625) continue;
         if (w.y < t.y || w.y > t.y + 1.95) continue;
@@ -1848,14 +1922,11 @@ export function updateProjectileWieners(dt) {
           spawnParticles(w.x, 0.24, w.z, 0xfacc15, 4, 3.5);
         }
       } else {
-        let nearestBox = null, nearestT = Infinity;
-        for (let k = 0; k < worldBoxes.length; k++) {
-          const wb = worldBoxes[k];
-          if (wb.dead) continue;
-          const t = segmentBoxFraction(x0, y0, z0, w.x, w.y, w.z, wb);
-          if (t !== null && t < nearestT) { nearestT = t; nearestBox = wb; }
-        }
         if (bullet && hooks.hitVehicleWithProjectile?.(x0, y0, z0, w.x, w.y, w.z, damage, nearestT)) {
+          impacted = true;
+        } else if (Number.isFinite(hitWindow(
+          glassOrigin.set(x0,y0,z0), glassDirection.set(dxs,w.y-y0,dzs).normalize(),
+          Math.hypot(dxs,w.y-y0,dzs)*(nearestBox ? nearestT : 1)+(nearestBox ? .3 : 0), false, false))) {
           impacted = true;
         } else if (nearestBox) {
           w.x = x0 + (w.x - x0) * nearestT;
@@ -1863,16 +1934,13 @@ export function updateProjectileWieners(dt) {
           w.z = z0 + (w.z - z0) * nearestT;
           w.mesh.position.set(w.x, w.y, w.z);
           impacted = true;
-          if (bullet && nearestBox.tag === 'window_glass') {
-            hideGlassPaneAt(nearestBox);
-            removeSolidBox(nearestBox);
-            spawnParticles(w.x, w.y, w.z, 0xbfe6ff, 14, 6.0);
-            spawnParticles(w.x, w.y, w.z, 0xffffff, 8, 4.0);
-            sfx.smash();
+          if(pulse){
+            spawnParticles(w.x,w.y,w.z,0x5be9e3,8,3.4);sfx.tone(460,120,.16,'sine',.05);
           } else if (bullet) {
-            spawnParticles(w.x, w.y, w.z, 0xfbbf24, 5, 5.5);
-            spawnParticles(w.x, w.y, w.z, 0x9ca3af, 3, 2.4);
-            sfx.tone(900, 260, 0.035, 'square', 0.022);
+            const timber=/wood|tree|crate|bench|door/.test(nearestBox.tag);
+            const metal=/lamp|hydrant|rail|metal|gate/.test(nearestBox.tag);
+            spawnParticles(w.x,w.y,w.z,timber?0xbc8555:metal?0xffca5c:0xb6b2a8,metal?6:4,metal?5.5:2.7);
+            sfx.tone(metal?1210:timber?260:510,metal?620:96,metal?.09:.045,metal?'sine':'triangle',.046);
           } else {
             sfx.wienerSplat();
             spawnParticles(w.x, w.y, w.z, 0xb91c1c, 6, 4.2);

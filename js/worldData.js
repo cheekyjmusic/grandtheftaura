@@ -3,7 +3,7 @@ export const WORLD = {
   chunkSize: 128,
   spawn: [-11.5, 18.5],
   spawnKeepout: 26,
-  cameraFar: 1150,
+  cameraFar: 2600,
   stream: { lodOn: 54, lodOff: 66, loadPerFrame: 3, unloadPerFrame: 6, urgentRadius: 14 }
 };
 
@@ -33,15 +33,12 @@ export const BOOT = [
   'recomputeBounds'
 ];
 
-// Water footprints (x0, x1, z0, z1) that dry ground must not cover. Keep in sync with WATER rows below.
 const WATER_HOLES = {
   cove: [28, 138, 168, 208],
   northW: [-50, 164, 208, 320],
   northE: [164, 368, 220, 320]
 };
 
-// Split a flat ground row into rectangles that avoid the given holes. Pieces keep the
-// original tile density so textures don't stretch. Returns [row] unchanged if no hole touches it.
 function carvePlane(row, holes) {
   const x0 = row.at[0] - row.w / 2, x1 = row.at[0] + row.w / 2;
   const z0 = row.at[2] - row.d / 2, z1 = row.at[2] + row.d / 2;
@@ -77,9 +74,6 @@ function carvePlane(row, holes) {
 }
 
 const L_TERRAIN = [
-  // City + desert ground used to run straight over the sunset-cove pool and out past the
-  // north shoreline, so dry sand sat 2-10 cm under the (transparent) water and fought
-  // with the real seabed. Carve the water footprints out of them.
   ...carvePlane(
     { id: 'gnd/city', prefab: 'terrain_plane', at: [-16, 0, -200], w: 360, d: 800,
       surface: 'grass', repeat: [52, 116], roughness: 0.94, name: 'City ground' },
@@ -151,13 +145,13 @@ const L_TERRAIN = [
 
 const L_WATER = [
   { id: 'wat/frostpine_creek', prefab: 'river_system', center: 'frostCreekX',
-    z: [136, 312], halfW: 3.2, lift: 0.24, wave: 0.12, current: [0, 0.7], flow: 0.55,
+    z: [136, 312], halfW: 5, lift: 0.24, wave: 0.12, current: [0, 0.7], flow: 0.55,
     shallow: 0x7dd3fc, deep: 0x0369a1, foam: 0xe0f2fe, keepoutStep: 12 },
-  { id: 'wat/emerald_w', prefab: 'water_surface', bounds: [240, 261, 147.5, 152.5],
-    y: 0.19, bed: 'woods', wave: 0.12, current: [0.7, 0], seg: 3,
+  { id: 'wat/emerald_w', prefab: 'water_surface', bounds: [240, 268, 146, 154],
+    y: 0.14, landAware: true, bed: 'woods', wave: 0.12, current: [0.7, 0], seg: 3,
     shallow: 0x67e8f9, deep: 0x0e7490, foam: 0xe0f2fe },
-  { id: 'wat/emerald_e', prefab: 'water_surface', bounds: [275, 320, 147.5, 152.5],
-    y: 0.19, bed: 'woods', wave: 0.12, current: [0.7, 0], seg: 3,
+  { id: 'wat/emerald_e', prefab: 'water_surface', bounds: [268, 320, 146, 154],
+    y: 0.14, landAware: true, bed: 'woods', wave: 0.12, current: [0.7, 0], seg: 3,
     shallow: 0x67e8f9, deep: 0x0e7490, foam: 0xe0f2fe },
   { id: 'wat/sunset_cove', prefab: 'water_surface', bounds: [28, 138, 168, 208],
     y: 0.15, bed: 'ocean', wave: 0.5, current: [0.15, 0], ocean: true, seg: 3,
@@ -172,7 +166,7 @@ const L_WATER = [
   { id: 'wat/ocean_strait', prefab: 'water_surface', bounds: [-260, 562, 320, 380],
     y: 0.10, bed: 'ocean', wave: 0.4, current: [0.55, 0], ocean: true, seg: 4 },
   { id: 'wat/aura_river', prefab: 'river_system', center: 'riverX',
-    z: [-999, -591], halfW: 5, lift: 0.24, wave: 0.14, current: [0, 0.9], flow: 0.5,
+    z: [-999, -591], halfW: 7, lift: 0.24, wave: 0.14, current: [0, 0.9], flow: 0.5,
     shallow: 0x67e8f9, deep: 0x0c4a6e, foam: 0xe0f2fe, mapStep: 60, keepoutStep: 12 },
   { id: 'wat/tk_sea_w', prefab: 'water_surface', bounds: [562, 1060, 220, 1060],
     y: 0.10, bed: 'ocean', wave: 0.55, current: [0.35, 0.1], ocean: true, seg: 7,
@@ -214,9 +208,9 @@ const L_ROADS = [
       { z: 44, y: 'ground', text: 'I-88 NORTH  •  REDROCK DESERT EXIT 40' },
       { z: 206, y: 'deck+', text: 'OCEAN BRIDGE  •  KEEP RIGHT', bg: '#0f172a', fg: '#facc15' },
       { z: 362, y: 'bridge', text: 'WELCOME TO LOS AURA  •  DOWNTOWN / LAX / SPEEDWAY', w: 17.5 },
-      { z: 462, y: 'north', text: 'DOWNTOWN LOS AURA   EXIT 14' },
-      { z: 556, y: 'north', text: 'LOS AURA INTL AIRPORT   EXIT 16' },
-      { z: 730, y: 'north', text: 'MOTOR SPEEDWAY   EXIT 18' }
+      { z: 432, y: 'north', text: 'DOWNTOWN LOS AURA   EXIT 14' },
+      { z: 518, y: 'north', text: 'LOS AURA INTL AIRPORT   EXIT 16' },
+      { z: 624, y: 'north', text: 'LOS AURA PORT   EXIT 18' }
     ] },
 
   { id: 'rd/desert_link_s', prefab: 'road_run', at: [0, -24], w: 46, d: 12,
@@ -251,6 +245,9 @@ const L_ROADS = [
   { id: 'rd/frost_spur', prefab: 'road_ribbon', at: [0, 0], halfW: 4.0, dy: 0.12,
     samples: 24, uvScale: 8, color: 0x2b3138, name: 'Frostpine park spur',
     pts: [[-76, 184], [-58, 190], [-40, 196], [-26, 198]] },
+  { id: 'rd/frost_cathedral_path', prefab: 'road_ribbon', at: [0, 0], halfW: 2.3, dy: 0.08,
+    samples: 40, uvScale: 5, surface: 'dirt', color: 0x594a3b, name: 'Cathedral Forest Track',
+    pts: [[-612, 286], [-598, 270], [-579, 255], [-560, 242], [-550, 235]] },
   { id: 'rd/lodge_drive', prefab: 'road_ribbon', at: [0, 0], halfW: 2.4, dy: 0.11,
     uvScale: 6, color: 0x3a4048, name: 'Ski lodge driveway',
     pts: ['loopNearest:-70,139', [-80, 152], [-71, 148]] },
@@ -310,7 +307,7 @@ const L_ROADS = [
   { id: 'rd/lax_curb', prefab: 'road_run', at: [216, 565], w: 12, d: 178, top: 0.26, thick: 0.08,
     tag: 'lax_curb_lane', map: ['#334155', '#facc15'], zebra: [500, 565, 630],
     dash: { from: 482, to: 648, step: 8, y: 0.27 } },
-  { id: 'rd/lax_access', prefab: 'road_run', at: [194, 564], w: 64, d: 14, top: 0.26, thick: 0.08,
+  { id: 'rd/lax_access', prefab: 'road_run', at: [194, 564], w: 44, d: 14, top: 0.26, thick: 0.08,
     tag: 'lax_access', map: false },
 
   { id: 'rd/nuclear_access', prefab: 'road_run', at: [91, 738], w: 102, d: 16, top: 0.26, thick: 0.08, tag: 'nuclear_access', map: ['#334155', '#facc15'],
@@ -366,6 +363,10 @@ const L_SCATTERS = [
   { id: 'sc/frost_pines', prefab: 'prop_pine', bounds: [-700, 108, -50, 320],
     count: 340, tries: 1400, s: [0.7, 1.3], snow: 'random', keepout: 1.2,
     filter: { groveMin: 0.34, groveFreq: 0.035, avoid: 'keepouts' } },
+  { id: 'sc/frost_cathedral_pines', prefab: 'prop_pine', bounds: [-660, 130, -430, 300],
+    count: 145, tries: 1200, s: [0.75, 1.35], y: 'terrain', snow: 'random', keepout: 1.2,
+    filter: { groveMin: 0.28, groveFreq: 0.04, slopeMax: 0.8,
+      avoid: [{ bounds: [-572, 182, -528, 238], r: 24 }, { bounds: [-618, 226, -542, 292], r: 2 }] } },
   { id: 'sc/frost_rocks', prefab: 'prop_boulder', bounds: [-640, 116, -120, 312],
     count: 45, tries: 45, s: [2.5, 6.5], yScale: [0.5, 1.0], mat: 'snowrock', keepout: 'r',
     filter: { avoid: 'keepouts' } },
@@ -419,8 +420,6 @@ const sub = (id, at, wall, roof, ry = 0) =>
   ({ id, prefab: 'house_suburban', at, wall, roof, ry });
 const umb = (id, at, color, towel) => ({ id, prefab: 'prop_umbrella', at, color, towel });
 
-// Sunnyvale residential layout: one house per non-special block, deterministic
-// colors/orientation so blocks never overlap and the grid stays regular.
 const SV_BLOCK_XS = [-96, -48, 0, 48, 96];
 const SV_BLOCK_ZS = [-528, -480, -432, -384, -336, -288, -240, -192, -144, -96, -48, 0, 48];
 const SV_SPECIAL = new Set([
@@ -429,8 +428,6 @@ const SV_SPECIAL = new Set([
   '0,-144', '-48,-144', '48,-144', '-96,-144', '96,-144',
   '96,48', '-96,48', '-48,-192'
 ]);
-// Neighborhood palettes (city-planner zoning): warm townhomes near the civic core,
-// cool midtown tones through the middle blocks, and green suburban shades to the north.
 const SV_NEIGHBORHOODS = [
   { until: 2, walls: [0xfef3c7, 0xffedd5, 0xfce7f3, 0xfed7aa], roofs: [0x9a3412, 0xc2410c, 0x831843, 0x7c2d12] },
   { until: 5, walls: [0xdbeafe, 0xe0e7ff, 0xdcfce7, 0xcffafe], roofs: [0x1e40af, 0x3730a3, 0x1e3a8a, 0x0f766e] },
@@ -484,6 +481,8 @@ const L_PLACEMENTS = [
   { id: 'fp/creek_log', prefab: 'prop_log', at: ['frostCreekX+0.6', 240] },
   { id: 'fp/creek_falls', prefab: 'prop_boulder', at: ['frostCreekX', 313.5], y: 'terrain',
     cluster: 3, spacing: 1.6, r: 1.1, foam: true, foamY: 0.3 },
+  { id: 'fp/cathedral', prefab: 'cathedral', at: [-550, 210], w: 38, d: 50,
+    baseY: 'maxTerrain+0.12', name: 'ST. AURA CATHEDRAL', cullR: 150 },
 
   walk('ew/ranger', [296, 128], 10.4, 8.6, 0x854d0e, 0x166534, 'EMERALD RANGER STATION'),
   { id: 'ew/log_1', prefab: 'prop_boulder', at: [252, 128], y: 0.17, kind: 'log', ry: 0.3 },
@@ -536,10 +535,10 @@ const L_PLACEMENTS = [
   { id: 'sv/bench_2', prefab: 'prop_bench', at: [0, -5.8], ry: 0 },
   { id: 'sv/bench_3', prefab: 'prop_bench', at: [5.8, 0], ry: -PI / 2 },
   { id: 'sv/bench_4', prefab: 'prop_bench', at: [-5.8, 0], ry: PI / 2 },
-  { id: 'sv/tree_1', prefab: 'prop_tree', at: [-10.5, -10.5], s: 1.1 },
-  { id: 'sv/tree_2', prefab: 'prop_tree', at: [10.5, -10.5], s: 1.1 },
-  { id: 'sv/tree_3', prefab: 'prop_tree', at: [-10.5, 10.5], s: 1.1 },
-  { id: 'sv/tree_4', prefab: 'prop_tree', at: [10.5, 10.5], s: 1.1 },
+  { id: 'sv/tree_1', prefab: 'prop_tree', variant: 'oak', at: [-10.5, -10.5], s: 1.1 },
+  { id: 'sv/tree_2', prefab: 'prop_tree', variant: 'birch', at: [10.5, -10.5], s: 1.1 },
+  { id: 'sv/tree_3', prefab: 'prop_tree', variant: 'birch', at: [-10.5, 10.5], s: 1.1 },
+  { id: 'sv/tree_4', prefab: 'prop_tree', variant: 'oak', at: [10.5, 10.5], s: 1.1 },
   { id: 'sv/cart', prefab: 'prop_cart', at: [11.8, 12.2] },
   { id: 'sv/hotdog', prefab: 'shop_hotdog', at: [-39.5, -39.5] },
   { id: 'sv/dealer', prefab: 'shop_dealer', at: [24, -48] },
@@ -559,20 +558,14 @@ const L_PLACEMENTS = [
       [3.2, 2.3, 6.4, 37.5, 1.33, 45, 0x0d9488]],
     catwalk: { w: 5.2, d: 1.8, at: [40.8, 45], y: 2.48 } },
 
-  // Gas station on the southeast gateway corner (block 96,48), pumps facing the
-  // east-west collector road — a deliberate commercial anchor at the city entrance.
   { id: 'sv/gas_station', prefab: 'gas_station', at: [96, 48], yaw: 0,
     name: 'SUNNYVALE FUEL', martColor: 0xf5f0e1, roofColor: 0x166534,
     canopyColor: 0x16a34a, pumps: 2 },
 
-  // Second Sunnyvale station on the west gateway corner (block -96,48), pumps
-  // facing the collector road — a matching commercial anchor at the west entrance.
   { id: 'sv/gas_station_w', prefab: 'gas_station', at: [-96, 48], yaw: PI,
     name: 'SUNNYVALE FUEL WEST', martColor: 0xf5f0e1, roofColor: 0x1e40af,
     canopyColor: 0x2563eb, pumps: 2 },
 
-  // Neighborhood pocket park (block -48,-192) with crossing paths, benches, and a
-  // ring of shade trees — green space zoned into the northern residential grid.
   { id: 'sv/park_lawn', prefab: 'slab', at: [-48, -192], w: 40, d: 40, y: 0.21, h: 0.06,
     surface: 'grass', color: 0x5a9a4e, repeat: [12, 12], roughness: 0.94, solid: false, reserve: false },
   { id: 'sv/park_path_ns', prefab: 'slab', at: [-48, -192], w: 4.2, d: 40, y: 0.24, h: 0.04,
@@ -590,9 +583,7 @@ const L_PLACEMENTS = [
     SV_BLOCK_ZS.map((bz, zi) => ({ bx, bz, xi, zi }))
       .filter(({ bx, bz }) => !SV_SPECIAL.has(`${bx},${bz}`))
       .map(({ bx, bz, xi, zi }) => {
-        // Zoned palette by neighborhood band (south townhomes -> midtown -> north suburb).
         const hood = SV_NEIGHBORHOODS.find((n) => zi <= n.until) || SV_NEIGHBORHOODS[SV_NEIGHBORHOODS.length - 1];
-        // Houses front the central north-south corridor: west blocks face east, east blocks face west.
         const ry = bx < 0 ? PI / 2 : bx > 0 ? -PI / 2 : (zi % 2 ? PI : 0);
         return sub(
           `sv/house_${bx < 0 ? 'w' : bx > 0 ? 'e' : 'c'}${Math.abs(bx)}_${bz}`,

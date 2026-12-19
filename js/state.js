@@ -1,6 +1,6 @@
 import { terrainHeightOffset } from './levelData.js';
 import { querySolidBoxes } from './worldkit.js';
-import PLAN from './worldPlan.js';
+import PLAN, { vnoise } from './worldPlan.js';
 
 export const noop = () => {};
 
@@ -223,9 +223,9 @@ export const I88 = Object.freeze({
   rampDownStart: 364,
   rampDownEnd: 394,
   northEnd: 910,
-  westOpenings: [-24, 72, 428, 468, 564, 660, 738],
-  eastOpenings: [40, 564],
-  openingHalf: 10
+  westOpenings: [-24, 72, 428, 448, 468, 738],
+  eastOpenings: [40, 534, 640],
+  openingHalf: 8
 });
 
 export function onFreeway(x, z, pad = 0) {
@@ -398,10 +398,9 @@ function hasDetectedMapRegionAt(x, z, pad = 28) {
   return false;
 }
 
-let _badBoxWarned = 0;
+let _badBoxWarned = 0, boxOrder = 0;
 export function addWorldBox(minX, maxX, minY, maxY, minZ, maxZ, tag = 'solid', climbable = true) {
   if (!(Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY) && Number.isFinite(minZ) && Number.isFinite(maxZ))) {
-    // A NaN/Infinity bound fails every AABB comparison and behaves like an infinite invisible wall.
     if (_badBoxWarned++ < 8) console.warn('[collision] rejected non-finite box', tag, minX, maxX, minY, maxY, minZ, maxZ);
     return { minX: 0, maxX: 0, minY: 0, maxY: 0, minZ: 0, maxZ: 0, tag, climbable: false, dead: true };
   }
@@ -409,10 +408,9 @@ export function addWorldBox(minX, maxX, minY, maxY, minZ, maxZ, tag = 'solid', c
   if (minY > maxY) { const t = minY; minY = maxY; maxY = t; }
   if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
   const box = { minX, maxX, minY, maxY, minZ, maxZ, tag, climbable };
+  box.order = ++boxOrder;
   worldBoxes.push(box);
-  // Do NOT expand WORLD_BOUNDS here: a tall thin prop (lamp, mast, tower) would
-  // push the invisible playable boundary far past anything the player can see.
-  // recomputeWorldBounds() is the single authority and pads by WORLD_BOUNDS_PAD.
+  hooks.indexAddedSolid?.(box);
   return box;
 }
 
@@ -420,7 +418,6 @@ export function addDriveableRamp({ minX, maxX, minZ, maxZ, startY, endY, axis = 
   if (minX > maxX) { const t = minX; minX = maxX; maxX = t; }
   if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
   const ramp = { minX, maxX, minZ, maxZ, startY, endY, axis, dir };
-  // Add slope metadata for precise collision
   ramp.ramp = true;
   ramp.x0 = minX; ramp.x1 = maxX; ramp.z0 = minZ; ramp.z1 = maxZ;
   ramp.y0 = startY; ramp.y1 = endY;
@@ -469,18 +466,15 @@ export const inputState = { isDraggingLook: false, isPrimaryFireHeld: false, las
 export function computeSupportFloor(x, z, footY, radius) {
   if (footY < -1.0 && !isInWater(x, z)) return sewerFloor(x, z);
 
-  // The terrain is one continuous plan-driven surface (land AND seabed), so it is the floor.
   const groundH = terrainH(x, z);
   let highest = groundH > -90 ? groundH : 0;
 
-  // Check driveable ramps with precise slope height
   for (let r = 0; r < driveableRamps.length; r++) {
     const rm = driveableRamps[r];
     if (x + radius > rm.minX && x - radius < rm.maxX && z + radius > rm.minZ && z - radius < rm.maxZ) {
       const surfaceY = rm.heightAt ? rm.heightAt(x, z) : (rm.axis === 'z'
         ? rm.startY + (rm.endY - rm.startY) * Math.max(0, Math.min(1, (z - rm.minZ) / (rm.maxZ - rm.minZ)))
         : rm.startY + (rm.endY - rm.startY) * Math.max(0, Math.min(1, (x - rm.minX) / (rm.maxX - rm.minX))));
-      // Accept ramp surface if within step-up range (0.85 for vehicles/player ascent)
       if (surfaceY <= footY + 0.85 && surfaceY > highest) highest = surfaceY;
     }
   }
@@ -489,12 +483,10 @@ export function computeSupportFloor(x, z, footY, radius) {
   for (let i = 0; i < cands.length; i++) {
     const b = cands[i];
     if (x + radius > b.minX && x - radius < b.maxX && z + radius > b.minZ && z - radius < b.maxZ) {
-      // For ramp-tagged boxes, use precise surface height instead of AABB maxY
       let surfaceY = b.maxY;
       if (b.ramp && b.heightAt) {
         surfaceY = b.heightAt(x, z);
       }
-      // Accept surface if within step-up range (0.42 for player, 0.85 for ramps)
       const stepUp = b.ramp ? 0.85 : 0.42;
       if (surfaceY <= footY + stepUp && surfaceY > highest) highest = surfaceY;
     }
@@ -513,8 +505,6 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius, stepUp = 0.42
   if (footY > -0.5) {
     const th = terrainH(nx, nz);
     if (th <= -90) {
-      // Void cell: walkable only where an authored solid (slab / patch / deck / ramp)
-      // supplies the floor below the entity.
       const vc = boxCandidates(nx, nz, radius);
       let authored = false;
       for (let i = 0; i < vc.length; i++) {
@@ -536,28 +526,22 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius, stepUp = 0.42
       }
       if (!authored) return true;
     } else if (th - footY > stepUp) {
-      // Smooth heightfield hills (desert dunes, etc.) are walkable if the local
-      // terrain slope is gentle enough (~55-60 deg / rise-over-run <= 1.5).
-      // Near-vertical cliffs still block because their slope exceeds the limit.
       const eps = 0.5;
       const slopeX = Math.abs(terrainH(nx + eps, nz) - th) / eps;
       const slopeZ = Math.abs(terrainH(nx, nz + eps) - th) / eps;
-      if (Math.max(slopeX, slopeZ) > 1.5) return true;
+      if (Math.hypot(slopeX, slopeZ) > 1.5) return true;
     }
   }
 
   const cands = boxCandidates(nx, nz, radius);
   for (let i = 0; i < cands.length; i++) {
     const b = cands[i];
-    // For ramp-tagged boxes, compute precise surface height at (nx, nz)
     let surfaceY = b.maxY;
     let bottomY = b.minY;
     if (b.ramp && b.heightAt) {
       surfaceY = b.heightAt(nx, nz);
-      // Ramp bottom follows the slope too (approximate)
       bottomY = surfaceY - (b.maxY - b.minY);
     }
-    // Block only if surface is above step-up threshold OR head clearance fails
     const rampStepUp = b.ramp ? 0.85 : stepUp;
     if (surfaceY <= footY + rampStepUp || bottomY >= footY + bodyH - 0.08) continue;
     if (nx + radius > b.minX && nx - radius < b.maxX && nz + radius > b.minZ && nz - radius < b.maxZ) {
@@ -567,7 +551,6 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius, stepUp = 0.42
   return false;
 }
 
-/** Push a player cylinder out of any solid it is embedded in. */
 export function resolvePlayerOverlap(pos, bodyH, radius) {
   const candidates = boxCandidates(pos.x, pos.z, radius + 0.25);
   const minY = pos.y + 0.42, maxY = pos.y + bodyH - 0.08;
@@ -576,7 +559,6 @@ export function resolvePlayerOverlap(pos, bodyH, radius) {
     const b = candidates[i];
     const minX = pos.x - radius, maxX = pos.x + radius;
     const minZ = pos.z - radius, maxZ = pos.z + radius;
-    // For ramp boxes, use precise surface height at player position
     let boxMaxY = b.maxY;
     let boxMinY = b.minY;
     if (b.ramp && b.heightAt) {
@@ -617,29 +599,22 @@ export const inJapanIsland = (x, z) =>
   x >= JAPAN_ISLAND.minX && x <= JAPAN_ISLAND.maxX && z >= JAPAN_ISLAND.minZ && z <= JAPAN_ISLAND.maxZ
   && PLAN.landSDF(x, z) > 0;
 
-// Water zones are big rectangles; the coast is the terrain itself. A point only counts as
-// "in the water" when the ground there is actually below the surface of the zone.
 export function isInWater(x, z) {
   for (let i = 0; i < waterZones.length; i++) {
     const w = waterZones[i];
     if (x >= w.minX && x <= w.maxX && z >= w.minZ && z <= w.maxZ) {
-      if (w.landAware === false) return true;
-      return terrainH(x, z) < (w.surfaceY ?? PLAN.SEA) - 0.015;
+      if (w.contains) {
+        if (w.contains(x, z)) return true;
+      } else if (w.landAware === false || terrainH(x, z) < (w.surfaceY ?? PLAN.SEA) - .015) return true;
     }
   }
   return false;
 }
 
 export function surfaceGrip(x, z) {
-  for (let i = 0; i < iceZones.length; i++) {
-    const ic = iceZones[i];
-    const dx = x - ic.x, dz = z - ic.z;
-    if (dx * dx + dz * dz < ic.r * ic.r) return 1.5;
-  }
   if (isInWater(x, z)) return 7;
   if (onFreeway(x, z, 1)) return 14;
   const b = biomeAt(x, z);
-  if (b === 'alpine') return 3.6;
   if (b === 'jungle') return (Math.abs(z - 40) < 6 && x < 478) ? 13 : 9;
   if (b === 'woods') return Math.abs(x + 24) < 6 ? 14 : 11;
   if (b === 'cove') return Math.abs(x - 72) < 6 ? 14 : 10;
@@ -656,25 +631,35 @@ export function hsh(i, j) {
   return s - Math.floor(s);
 }
 
-export function vnoise(x, z) {
-  const i = Math.floor(x), j = Math.floor(z), fx = x - i, fz = z - j;
-  const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
-  return hsh(i, j) * (1 - u) * (1 - v)
-    + hsh(i + 1, j) * u * (1 - v)
-    + hsh(i, j + 1) * (1 - u) * v
-    + hsh(i + 1, j + 1) * u * v;
-}
+export { vnoise };
 
 export function fbm(x, z, o) {
   let a = .5, f = 1, s = 0;
-  for (let k = 0; k < (o || 5); k++) { s += a * vnoise(x * f, z * f); f = 2.03; a *= .5; }
+  for (let k = 0; k < (o || 5); k++) { s += a * vnoise(x * f, z * f); f *= 2.03; a *= .5; }
   return s;
 }
 
 export function ridge(x, z, o) {
   let a = .5, f = 1, s = 0;
-  for (let k = 0; k < (o || 5); k++) { s += a * (1 - Math.abs(vnoise(x * f, z * f) * 2 - 1)); f = 2.1; a *= .5; }
+  for (let k = 0; k < (o || 5); k++) { s += a * (1 - Math.abs(vnoise(x * f, z * f) * 2 - 1)); f *= 2.1; a *= .5; }
   return s;
+}
+
+export function ridgedFbm(x, z, o = 4, smooth = 0.06) {
+  let s = 0, amp = 0.55, f = 1, w = 1, norm = 0;
+  const sq = Math.sqrt(smooth);
+  const denom = Math.sqrt(1 + smooth) - sq;
+  for (let k = 0; k < o; k++) {
+    const d = vnoise(x * f, z * f) * 2 - 1;
+    let n = 1 - (Math.sqrt(d * d + smooth) - sq) / denom;
+    n = n * n * w;
+    w = Math.min(1, Math.max(0.25, n * 1.7));
+    s += n * amp;
+    norm += amp;
+    f *= 2.05;
+    amp *= 0.45;
+  }
+  return s / norm;
 }
 
 export function roadC(z) { const t = -585 - z; return 116 + 64 * Math.sin(t * 0.019) + 24 * Math.sin(t * 0.052 + 1); }
@@ -706,7 +691,20 @@ function airfieldMask(x, z) {
 
 export function hillsH(x, z) {
   const env = sstep(0, 110, -196 - x);
-  const hm = env * (6 + fbm(x * .007 + 20, z * .007, 4) * 85 + fbm(x * .03, z * .03, 3) * 7);
+  const wx = x + (fbm(x * 0.0036 + 14.3, z * 0.0036 - 6.1, 3) - 0.5) * 88;
+  const wz = z + (fbm(x * 0.0036 - 9.7, z * 0.0036 + 17.8, 3) - 0.5) * 88;
+  const mass = fbm(wx * 0.0048 + 20, wz * 0.0048, 4);
+  const spine = ridgedFbm(wx * 0.0046 + 5.2, wz * 0.0046 - 3.4, 4, 0.065);
+  const crest = Math.pow(spine, 1.25) * 78;
+  const gully = (1 - ridgedFbm(wx * 0.0115, wz * 0.0115, 3, 0.07)) * 8.5;
+  const raw = 6 + mass * 34 + crest - gully * sstep(0.18, 0.72, mass);
+  const bench = Math.sin(raw * 0.16 + mass * 3) * 1.1 * sstep(18, 52, raw);
+  let hm = env * Math.max(0, raw + bench + fbm(x * 0.024, z * 0.024, 3) * 4.5);
+
+  const fieldGrade = 1 - sstep(0, 62, distanceToRect(x, z, -412, -206, -135, -78));
+  if (fieldGrade > 0) {
+    hm = hm * (1 - fieldGrade * 0.72) + (AIRFIELD.y * env) * (fieldGrade * 0.72);
+  }
   const pl = 1 - sstep(70, 118, Math.hypot(x - AHC.px, z - AHC.pz));
   let h = hm * (1 - pl) + 38 * pl;
 
@@ -727,56 +725,52 @@ export function hillsH(x, z) {
   return h;
 }
 
-export function riverX(z) { return roadC(z) - 72 + 14 * Math.sin(z * .04); }
+export function riverX(z) { return PLAN.auraRiverX(z); }
 
 export function alpineH(x, z) {
   return 0.02 + Math.max(0, 8 + Math.sin(x * 0.02) * 3 + Math.cos(z * 0.03) * 2);
 }
 
-// Single source of truth for the Aura Hills authored footprint. terrainBaseH()
-// and the player collision guard MUST use these same numbers or the player can
-// walk off the heightfield into the -99 void.
 export const HILLS_BOUNDS = Object.freeze({ minX: -600, maxX: 248, minZ: -502, maxZ: 320 });
 
-// Southern mountains (hand-authored legacy formula). Used by worldPlan for z < -505.
 export function legacyMountainsH(x, z) {
-  const t = Math.max(0, -585 - z), env = sstep(0, 120, t);
-  const wx = x + (fbm(x * .006 + 9, z * .006) - .5) * 90;
-  const wz = z + (fbm(x * .006, z * .006 + 4) - .5) * 90;
-  const rise = .3 + .7 * sstep(30, 320, t);
-  const mass = fbm(wx * .0042, wz * .0042, 4);
-  const pk = Math.pow(fbm(wx * .0036 + 3, wz * .0036, 5), 3);
+  const t = Math.max(0, -585 - z);
+  const roadDist = Math.hypot(x - roadC(Math.max(-999, z)), Math.max(-999 - z, 0));
+  const wx = x + (fbm(x * 0.0022 + 13.1, z * 0.0022 - 4.7, 3) - 0.5) * 135;
+  const wz = z + (fbm(x * 0.0022 - 8.3, z * 0.0022 + 19.2, 3) - 0.5) * 135;
+  const rise = 0.28 + 0.72 * sstep(30, 320, t);
+  const mass = fbm(wx * 0.0030, wz * 0.0030, 4);
+  const spine = ridgedFbm(wx * 0.0022 + 3.0, wz * 0.0022 - 2.1, 4, 0.07);
+  const subRidge = ridgedFbm(wx * 0.0056 - 5.4, wz * 0.0056 + 7.2, 3, 0.08);
+  const peaks = Math.pow(spine, 1.30) * 195 + Math.pow(mass, 1.55) * 52;
+  const spurs = Math.pow(subRidge, 1.2) * 24 * sstep(30, 130, t);
+  let raw = 8 + (peaks + spurs) * rise;
 
-  let m = env * (8
-    + (mass * mass * 60 + pk * 300) * rise
-    + fbm(x * .025, z * .025, 4) * 9
-    + ridge(x * .018, z * .018, 3) * 8 * sstep(40, 120, t));
-  m = Math.max(m, roadH(z) * .85);
+  const roadPass = 0.34 + 0.66 * sstep(36, 145, roadDist);
+  const rTarget = roadH(z) + 18;
+  raw = rTarget + (raw - rTarget) * roadPass;
 
-  const w = sstep(8, 64, Math.abs(x - roadC(z)));
-  const hh = roadH(z) * (1 - w) + (0.2 + m) * w;
-  const cv = 5 * (1 - sstep(3, 18, Math.abs(x - riverX(z)))) * sstep(20, 120, t);
-  return cv > 0.01 ? Math.max(.3, hh - cv) : hh;
+  const bench = Math.sin(raw * 0.11 + mass * 4) * 1.4 * sstep(35, 120, raw);
+  const crag = (fbm(x * 0.020, z * 0.020, 3) - 0.35) * 7;
+  let m = Math.max(0, raw + bench + crag);
+  m = Math.max(m, roadH(z) * .85 * (1 - sstep(32, 180, roadDist)));
+
+  const w = sstep(8, 64, roadDist);
+  const pass = sstep(-585, -705, z);
+  const shoulder = m * (1 - (1 - pass) * (1 - sstep(10, 140, roadDist)));
+  return roadH(z) * (1 - w) + (0.2 + shoulder) * w;
 }
 
-// The old rectangle-by-rectangle height table is gone: worldPlan.js owns the geography
-// (coastlines, seabed, biomes, pads). The three hand-built regions are injected here.
-PLAN.setLegacy({ hills: hillsH, alpine: alpineH, mountains: legacyMountainsH });
+PLAN.setLegacy({ roadC, hills: hillsH, alpine: alpineH, mountains: legacyMountainsH });
 
 export function terrainBaseH(x, z) {
   return PLAN.planHeight(x, z);
 }
 
-/** Exact (uncached) terrain height — mesh generation & exact-placement callers. */
 export function terrainHRaw(x, z) {
   return terrainBaseH(x, z) + terrainHeightOffset(x, z);
 }
 
-/**
- * Runtime terrain height. Routes through the worldTerrain tile cache once that
- * module is loaded (physics/AI/grass hot path); falls back to the exact value
- * during early boot before the cache hook is registered.
- */
 export function terrainH(x, z) {
   return hooks.sampleTerrainCached ? hooks.sampleTerrainCached(x, z) : terrainHRaw(x, z);
 }
@@ -804,20 +798,14 @@ export function sewerOK(x, z, r) {
   return false;
 }
 
-// "Underground" (black sky, no sun, sewer fog) only when something is actually overhead.
-// Previously any dry spot below y=-1.2 blacked out the whole screen, e.g. on a low shoreline
-// or seabed that a water zone didn't quite cover.
 let _underState = false;
 let _underCandidateSince = 0;
 const UNDER_ENTER_HYSTERESIS = 400;
 const UNDER_EXIT_HYSTERESIS = 400;
-// Sewer interior ceiling: tunnels are ~4.6 m tall above the SFY floor.
 const SEWER_CEILING = SFY + 4.6;
 
 export function under() {
   const t = now();
-  // Containment, not just altitude: below the sewer ceiling AND inside the sewer
-  // footprint. A fall into the void must never enable sewer rendering.
   const belowSewer = player.y < SEWER_CEILING && sewerOK(player.x, player.z, 0.2);
   if (belowSewer) {
     if (!_underState) {
@@ -854,6 +842,7 @@ export function crime(a) {
 }
 
 export function resetWorldState() {
+  hooks.restoreJobs?.();
   worldBoxes.length = 0;
   driveableRamps.length = 0;
   mapShapes.length = 0;

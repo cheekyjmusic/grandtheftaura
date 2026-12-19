@@ -1,0 +1,83 @@
+﻿// Bake the stock HUD relief layer with the same terrain and road rows as gameplay.
+import {deflateSync, crc32} from 'node:zlib';
+import {writeFileSync} from 'node:fs';
+import {state,world,ground} from './terrain-check.mjs';
+import PLAN,{EXTENT as e,sstep,vnoise} from '../js/worldPlan.js';
+
+const w=1024,h=888,dx=(e.maxX-e.minX)/w,dz=(e.maxZ-e.minZ)/h;
+const pixels=Buffer.alloc(w*h*4), heights=new Float32Array(w*h);
+const X=i=>e.minX+(i+.5)*dx, Z=j=>e.minZ+(j+.5)*dz;
+const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+const clamp=v=>Math.min(255,Math.max(0,Math.round(v)));
+function paint(i,j,c,alpha=255){
+  const k=(j*w+i)*4;
+  pixels[k]=clamp(c[0]); pixels[k+1]=clamp(c[1]); pixels[k+2]=clamp(c[2]); pixels[k+3]=clamp(alpha);
+}
+for(let j=0;j<h;j++)for(let i=0;i<w;i++) heights[j*w+i]=ground(X(i),Z(j));
+for(let j=1;j<h-1;j++)for(let i=1;i<w-1;i++){
+  const k=j*w+i,y=heights[k],x=X(i),z=Z(j);
+  if(y<PLAN.SEA){
+    if(y>-6.4)paint(i,j,[50,154,166],205*(1-sstep(-.2,6.4,-y)));
+    continue;
+  }
+  const a=(heights[k+1]-heights[k-1])/(2*dx), b=(heights[k+w]-heights[k-w])/(2*dz);
+  const slope=Math.hypot(a,b), R=PLAN.regionWeights(x,z,y);
+  const noise=vnoise(x*.018,z*.018),grain=vnoise(i*.8,j*.8);
+  let c=mix([63,98,66],[132,147,85],noise);
+  c=mix(c,[42,99,67],R.jungle);
+  c=mix(c,[209,168,104],R.desert);
+  c=mix(c,[100,127,105],R.alpine);
+  c=mix(c,[112,105,90],Math.max(sstep(.45,1.3,slope),sstep(112,163,y)));
+  c=mix(c,[225,232,226],sstep(R.jp?106:155,R.jp?148:192,y+noise*13)*(1-sstep(.7,1.6,slope)));
+  c=mix(c,[222,203,153],R.shore);
+  const light=.85+(.53*a+.38*b+.1)/Math.hypot(1,a,b)+(grain-.5)*.19;
+  paint(i,j,c.map(v=>v*light));
+}
+function rect(x,z,width,depth,c){
+  if(![x,z,width,depth].every(Number.isFinite))return;
+  const i=Math.floor((x-e.minX)/dx),j=Math.floor((z-e.minZ)/dz);
+  const a=Math.max(1,Math.round(width/dx)),b=Math.max(1,Math.round(depth/dz));
+  for(let u=0;u<a;u++)for(let v=0;v<b;v++)paint(i+u-Math.floor(a/2),j+v-Math.floor(b/2),c);
+}
+function line(points,c,width=6){
+  for(let i=1;i<points.length;i++){
+    const [x,z]=points[i-1], [u,v]=points[i];
+    const n=Math.ceil(Math.hypot(u-x,v-z)/3);
+    for(let j=0;j<n;j++)rect(x+(u-x)*j/n,z+(v-z)*j/n,width,width,c);
+  }
+}
+for(const r of Object.values(PLAN.channels))
+  for(let z=r.start;z<=r.end;z++)rect(r.x(z),z,r.width*1.55,5,[63,159,173]);
+const street=[72,75,73],road=[192,180,146];
+for(const r of world.ROADS){
+  if(r.ns)for(const x of r.ns.at)rect(x,r.ns.c,r.ns.w,r.ns.d,street);
+  if(r.ew)for(const z of r.ew.at)rect(r.ew.c,z,r.ew.d,r.ew.w,street);
+  if(r.pts)line(r.pts,road);
+  if(r.at)rect(...r.at,r.w,r.d,street);
+}
+for(const r of world.PLACEMENTS){
+  if(!r.prefab.startsWith('bld_')||!r.at)continue;
+  const [x,z]=r.at;
+  const c=125+vnoise(x,z)*75;
+  rect(x+4,z+5,r.w||10,r.d||10,[56,62,58]);
+  rect(x,z,r.w||10,r.d||10,[c,c*.96,c*.87]);
+}
+for(let z=-999;z<=-583;z++)rect(state.roadC(z),z,8,6,road);
+for(let x=-470;x<=-196;x++)rect(x,state.ahRz(x),6,6,road);
+const {x,southEnd,northEnd}=state.I88;
+rect(x,(southEnd+northEnd)/2,18,northEnd-southEnd,street);
+rect(x,(southEnd+northEnd)/2,6,northEnd-southEnd,road);
+
+// Unfiltered RGBA scanlines.
+const uint=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b;};
+function chunk(tag,data){
+  const body=Buffer.concat([Buffer.from(tag),data]);
+  return Buffer.concat([uint(data.length),body,uint(crc32(body))]);
+}
+const rows=Buffer.alloc(h*(4*w+1));
+for(let j=0;j<h;j++)pixels.copy(rows,j*(4*w+1)+1,j*4*w,(j+1)*4*w);
+writeFileSync('assets/relief.png',Buffer.concat([
+  Buffer.from('89504e470d0a1a0a','hex'),
+  chunk('IHDR',Buffer.concat([uint(w),uint(h),Buffer.from([8,6,0,0,0])])),
+  chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))
+]));

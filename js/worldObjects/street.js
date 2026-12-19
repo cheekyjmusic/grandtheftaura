@@ -24,7 +24,7 @@ import { loadTexture } from '../assets.js';
 import { sfx } from '../audio.js';
 import { spawnParticles } from '../items.js';
 import { vehicles } from '../vehicles.js';
-import { addSolidBox, dist2, makeBox, signBoxMaterials } from '../worldkit.js';
+import { geo, addSolidBox, dist2, makeBox, signBoxMaterials } from '../worldkit.js';
 import { buildGantry } from '../worldRoads.js';
 import { groundYForProp } from '../worldTerrain.js';
 import { barkMaterial, leafMaterial } from './foliage.js';
@@ -84,21 +84,32 @@ function lampGeos() {
 }
 
 // -----------------------------------------------------------------------------
-// NIGHT LIGHTING FOR STREET LAMPS (zero real-time lights)
-// The project keeps the scene's light count constant (changing it recompiles every shader),
-// so lamp light is faked: bulbs ramp their emissive with the time of day, and ONE instanced,
-// additive, depth-write-free quad per lamp lays a warm pool of light on the ground.
-// All pools share a single draw call and a single material whose opacity is the night factor.
-// -----------------------------------------------------------------------------
-let lampGlow = 0.95;
+// One instanced pool draw for the streets and four nearby lights for moving objects.
+let lampGlow = 0.12;
+let lampNight = 0;
+let lampLightRefresh = 0;
+let streetExposure = 1;
 let poolMesh = null, poolMat = null;
 const POOL_MAX = 1024;
+const LAMP_LIGHT_COUNT = 4;
+const LAMP_LIGHT_RANGE = 17;
+const nearestLamps = new Array(LAMP_LIGHT_COUNT);
+const lampDistances = new Float64Array(LAMP_LIGHT_COUNT);
+const lampLights = [];
 const _poolM = new THREE.Matrix4();
 const _poolZero = new THREE.Matrix4().makeScale(0, 0, 0);
 const _poolPos = new THREE.Vector3(), _poolQuat = new THREE.Quaternion(), _poolScale = new THREE.Vector3();
 
 function ensureLampPools() {
   if (poolMesh) return;
+  for (let i = 0; i < LAMP_LIGHT_COUNT; i++) {
+    const light = new THREE.PointLight(0xffd39a, 0, LAMP_LIGHT_RANGE, 2);
+    light.name = `StreetLampFill${i}`;
+    light.userData.persistentFX = true;
+    light.userData.studioSelectable = false;
+    worldRoot.add(light);
+    lampLights.push(light);
+  }
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d');
@@ -135,21 +146,66 @@ function setLampPool(lp, on) {
 
 /** Restore a lamp's lit look after it stands back up (local respawn or multiplayer sync). */
 export function restoreLamppostVisuals(lp) {
-  lp.lampMat.emissiveIntensity = lampGlow;
-  lp.lampMat.color.setHex(0xfef08a);
-  setLampPool(lp, true);
+  lp.outage = !!hooks.gridDown?.(lp.x, lp.z);
+  lp.lampMat.emissiveIntensity = lp.outage ? 0 : lampGlow;
+  lp.lampMat.color.setHex(0xffeccb);
+  setLampPool(lp, !lp.outage);
 }
 
 /** Called from the time cycle. night: 0 (day) .. 1 (full night). Cheap: only touches standing lamps. */
 export function setLampNightGlow(night) {
-  lampGlow = 0.35 + night * 2.05;
+  lampNight = THREE.MathUtils.clamp(night, 0, 1);
+  lampGlow = 0.12 + lampNight * 2.65;
   for (let i = 0; i < lampPosts.length; i++) {
     const lp = lampPosts[i];
-    if (lp.state === 'standing') lp.lampMat.emissiveIntensity = lampGlow;
+    if(lp.state==='standing'){
+      const off=hooks.gridDown?.(lp.x,lp.z) || false;
+      if(off!==!!lp.outage){lp.outage=off;setLampPool(lp,!off);}
+      lp.lampMat.emissiveIntensity=off?0:lampGlow;
+    }
   }
   if (poolMat) {
-    poolMat.opacity = night * 0.62;
-    poolMesh.visible = night > 0.02 && poolMesh.count > 0;
+    poolMat.opacity = lampNight * 0.23;
+    poolMesh.visible = lampNight > 0.02 && poolMesh.count > 0;
+  }
+}
+
+export function setStreetExposure(value) {
+  streetExposure = value;
+}
+
+function updateLampLights(dt) {
+  if (!lampLights.length) return;
+  lampLightRefresh += dt;
+  if (lampLightRefresh < 0.10) return;
+  lampLightRefresh %= 0.10;
+  const strength = lampNight * streetExposure;
+  if (strength <= 0.01) {
+    for (const light of lampLights) light.intensity = 0;
+    return;
+  }
+
+  // Keep the closest four in a single scan without sorting or allocating.
+  lampDistances.fill(24 * 24);
+  nearestLamps.fill(null);
+  for (const lp of lampPosts) {
+    const dx = player.x - lp.x, dz = player.z - lp.z - 0.62;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= lampDistances[LAMP_LIGHT_COUNT - 1] || lp.state !== 'standing' || lp.outage) continue;
+    let j = LAMP_LIGHT_COUNT - 1;
+    while (j > 0 && d2 < lampDistances[j - 1]) {
+      lampDistances[j] = lampDistances[j - 1];
+      nearestLamps[j] = nearestLamps[j - 1];
+      j--;
+    }
+    lampDistances[j] = d2;
+    nearestLamps[j] = lp;
+  }
+  for (let i = 0; i < lampLights.length; i++) {
+    const light = lampLights[i], lp = nearestLamps[i];
+    if (!lp) { light.intensity = 0; continue; }
+    light.position.set(lp.x, 4.18, lp.z + 0.62);
+    light.intensity = 32 * strength * (1 - THREE.MathUtils.smoothstep(lampDistances[i], 14 * 14, 24 * 24));
   }
 }
 
@@ -159,10 +215,11 @@ export function buildKnockableLamppost(x, z) {
   const poleMat = sm(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.20, flatShading: false });
   // Bulb material is UNIQUE per post — updateLampposts flickers it individually.
   const bulbMat = new THREE.MeshStandardMaterial({
-    color: 0xfef08a, emissive: 0xfacc15, emissiveIntensity: lampGlow
+    color: 0xffeccb, emissive: 0xffce88, emissiveIntensity: lampGlow
   });
   const pivot = new THREE.Group();
   pivot.userData.studioName = 'Streetlight';
+  pivot._viewRadius = 6; // Includes the full swing when knocked over.
   pivot.position.set(x, 0.18, z);
   const lg = lampGeos();
   const baseFlange = new THREE.Mesh(lg.flange, poleMat);
@@ -186,7 +243,7 @@ export function buildKnockableLamppost(x, z) {
   if (poolMesh.count < POOL_MAX) {
     // Pool is centred slightly toward the lamp head (the arm points +z) and sits just above the ground.
     _poolPos.set(x, 0.24, z + 0.55);
-    _poolScale.set(15, 1, 15);
+    _poolScale.set(14, 1, 15);
     lp.poolMatrix = new THREE.Matrix4().compose(_poolPos, _poolQuat.identity(), _poolScale);
     lp.poolIndex = poolMesh.count++;
     poolMesh.setMatrixAt(lp.poolIndex, lp.poolMatrix);
@@ -219,6 +276,7 @@ export function knockOverLamppost(lp, yaw, speed) {
 
 export function updateLampposts(dt, elapsed) {
   const guest = hooks.mpIsGuest ? hooks.mpIsGuest() : false;
+  updateLampLights(dt);
   for (let i = 0; i < lampPosts.length; i++) {
     const lp = lampPosts[i];
     if (lp.state === 'standing') continue;
@@ -269,39 +327,28 @@ export function createTree(x, z, scale = 1, baseY = 0.18) {
   const g = new THREE.Group();
   g.position.set(x, baseY, z);
   g.scale.setScalar(scale);
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.35, 1.8, 6), barkM);
-  trunk.position.y = 0.9;
-  trunk.castShadow = true;
-  const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.6, 2.3, 6), leafM);
-  c1.position.y = 2.4;
-  c1.castShadow = true;
-  const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.2, 1.9, 6), leafM);
-  c2.position.y = 3.65;
-  c2.castShadow = true;
-  const c3 = regHigh(new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.5, 6), leafM));
-  c3.position.y = 4.7;
-  c3.castShadow = true;
-  g.add(trunk, c1, c2, c3);
+  const trunk=new THREE.Mesh(geo('cyl'),barkM);
+  trunk.scale.set(.54,2.9,.54);trunk.position.y=1.45;trunk.castShadow=true;g.add(trunk);
+  const seed=Math.sin(x*37+z*11)*3;
+  for(let i=0;i<5;i++){
+    const crown=new THREE.Mesh(geo('dodeca'),leafM),a=seed+i*1.61;
+    const r=i===4?.09:1.05,d=i===4?3.2:2.35;
+    crown.position.set(Math.cos(a)*r,i===4?4:2.91+Math.sin(a*3)*.3,Math.sin(a)*r);
+    crown.scale.set(d,d*.81,d*.86);
+    crown.rotation.set(.23,a,.18);crown.castShadow=true;
+    g.add(crown);
+  }
   worldRoot.add(g);
   addSolidBox(x - 0.38 * scale, x + 0.38 * scale, baseY, baseY + 2.2 * scale,
     z - 0.38 * scale, z + 0.38 * scale, 'tree', false);
   return g;
 }
 
+import { hydrantGroup } from './hydrant.js';
 export function createHydrant(x, z) {
-  const h = new THREE.Group();
+  const h = hydrantGroup();
   h.position.set(x, 0.18, z);
   h.userData.studioName = 'Hydrant';
-  const red = sm(0xdc2626, { metalness: 0.82, roughness: 0.24, clearcoat: 0.6, flatShading: false });
-  const chrome = sm(0xe2e8f0, { metalness: 0.94, roughness: 0.15, flatShading: false });
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 0.65, 10), red);
-  body.position.y = 0.325;
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), chrome);
-  cap.position.y = 0.66;
-  const side = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.42, 8), chrome);
-  side.rotation.z = Math.PI / 2;
-  side.position.y = 0.46;
-  h.add(body, cap, side);
   worldRoot.add(h);
   const box = addSolidBox(x - 0.2, x + 0.2, 0.18, 0.88, z - 0.2, z + 0.2, 'hydrant', true);
   return { object: h, boxes: [box] };
@@ -771,6 +818,18 @@ export const streetFX = { fire: null, waterfall: null, wheel: null };
 /** Per-rebuild. lampPosts/iceZones are state-owned (resetWorldState clears them).
  *  Shared materials survive rebuilds; nothing else accumulates here. */
 export function resetStreet() {
+  streetExposure = 1;
+  nearestLamps.fill(null);
+  if (poolMesh) {
+    poolMesh.removeFromParent();
+    poolMesh.dispose();
+    poolMesh.geometry.dispose();
+    poolMat.map.dispose();
+    poolMat.dispose();
+    poolMesh = poolMat = null;
+  }
+  for (const light of lampLights) light.removeFromParent();
+  lampLights.length = 0;
   streetFX.fire = null;
   streetFX.waterfall = null;
   streetFX.wheel = null;

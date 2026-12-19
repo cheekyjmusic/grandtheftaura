@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { getCurrentEffectiveRD } from './renderDistance.js';
 import { gameState } from './state.js';
 import { applyWetnessShader } from './weather.js';
-import { isBrightnessBumpEnabled, setBrightnessBumpEnabled, syncBrightnessBump } from './assets.js';
+import { isBrightnessBumpEnabled, setBrightnessBumpEnabled, syncBrightnessBump, loadTexture, onTextureUpgrade } from './assets.js';
+import { applyWallDetail, applyGlassDetail, setWallDetailQuality } from './wallDetail.js';
 
 export const PIXEL_RENDER_SCALE = 1.0;
 
@@ -17,8 +18,8 @@ export function setDynamicResolution(f) {
   const next = Math.max(0.6, Math.min(1, f));
   if (Math.abs(next - renderScale.dyn) < 1e-3 || !renderer) return false;
   renderScale.dyn = next;
+  // setPixelRatio already resizes the drawing buffer at the current CSS size.
   renderer.setPixelRatio(effectivePixelRatio(gameState.settings.graphics));
-  resizeRenderer();
   return true;
 }
 
@@ -116,6 +117,7 @@ export function updateSunPosition(targetPos) {
     lastChildShadowAt = nowMs;
     invalidateShadows();
   } else if (_tierNow === 'high' && renderer && renderer.shadowMap.enabled && (++_shadowFrame & 3) === 0) {
+    // HIGH: refresh at 1/4 frame rate so moving cars, pedestrians and trees cast live shadows
     renderer.shadowMap.needsUpdate = true;
   }
 }
@@ -269,7 +271,9 @@ export const skyShaderMaterial = new THREE.ShaderMaterial({
       vec3 haloColor = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.93, 0.76), clamp(vSunDir.y * 2.2, 0.0, 1.0));
       skyCol += haloColor * sunHalo;
 
-      gl_FragColor = vec4(skyCol, 1.0);
+      // Break up dark gradient bands before the linear RGBA8 target quantizes them.
+      float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.005837))));
+      gl_FragColor = vec4(skyCol + (noise - 0.5) / 255.0, 1.0);
     }
   `,
   side: THREE.BackSide,
@@ -613,7 +617,7 @@ export function buildTexture(type) {
     }
     ctx.putImageData(img, 0, 0);
 
-        // Tire wear tracks
+    // Tire wear tracks
     ctx.strokeStyle = 'rgba(10,12,15,0.20)';
     ctx.lineWidth = 1.4;
     for (let i = 0; i < 4; i++) {
@@ -933,7 +937,7 @@ export function buildTexture(type) {
       }
     }
     ctx.putImageData(img, 0, 0);
-    } else if (type === 'concrete') {
+  } else if (type === 'concrete') {
     const img = ctx.createImageData(256, 256);
     const d = img.data;
     let s = 0x24681357;
@@ -957,7 +961,7 @@ export function buildTexture(type) {
       }
     }
     ctx.putImageData(img, 0, 0);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
     ctx.fillRect(0, 62.5, 128, 1.5);
     ctx.fillRect(62.5, 0, 1.5, 128);
     for (let i = 0; i < 30; i++) {
@@ -1024,7 +1028,7 @@ export function buildTexture(type) {
       d[i + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
-        ctx.strokeStyle = 'rgba(146, 64, 14, 0.18)';
+    ctx.strokeStyle = 'rgba(146, 64, 14, 0.18)';
     ctx.lineWidth = 1.8;
     for (let y = 12; y < 128; y += 24) {
       ctx.beginPath();
@@ -1051,7 +1055,7 @@ export function buildTexture(type) {
       d[i] = v; d[i + 1] = v; d[i + 2] = v; d[i + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
-    } else if (type === 'grass') {
+  } else if (type === 'grass') {
     const img = ctx.createImageData(256, 256);
     const d = img.data;
     let s = 0xc2b2ae35;
@@ -1080,7 +1084,7 @@ export function buildTexture(type) {
       }
     }
     ctx.putImageData(img, 0, 0);
-    } else if (type === 'siding') {
+  } else if (type === 'siding') {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, 128, 128);
     ctx.fillStyle = 'rgba(15, 23, 42, 0.14)';
@@ -1380,7 +1384,7 @@ export function makeMat(hex, opts = {}) {
 
   const params = {
     color: hex,
-    flatShading: opts.flatShading ?? (gameState.settings.graphics !== 'high'),
+    flatShading: opts.flatShading ?? true,
     roughness: defaultRoughness,
     metalness,
     emissive: emissiveVal,
@@ -1442,7 +1446,20 @@ export function makeMat(hex, opts = {}) {
     trackMaterial(mat, opts, defaultBumpScales);
   }
 
-  if (opts.texType !== 'water') {
+  // Window glass: fresnel, reflection sheen, smudges, warm night glow (shared night uniform).
+  if (opts.glass) applyGlassDetail(mat);
+
+  // World-space wall texturing + procedural grain/grime/bump (brick always; others opt in).
+  if (opts.wallDetail || opts.texType === 'brick') {
+    applyWallDetail(mat, {
+      kind: opts.wallKind || opts.texType,
+      tile: opts.wallTile, grime: opts.wallGrime, grain: opts.wallGrain, bump: opts.wallBump
+    });
+  }
+
+  if (opts.isCarMetal || opts.characterSurface) mat.userData.authoredPBR = true;
+  if (opts.characterSurface) mat.userData.noBump = true;
+  if (!opts.characterSurface && opts.texType !== 'water') {
     const surfaceType = opts.texType
       || (opts.isCarMetal ? 'metallicflake' : (opts.transparent && (opts.opacity ?? 1) < 0.6 ? 'glass' : 'default'));
     applyWetnessShader(mat, surfaceType, { isCarMetal: opts.isCarMetal });
@@ -1481,6 +1498,8 @@ export const realWindowGlassMat = new THREE.MeshPhysicalMaterial({
   side: THREE.FrontSide
 });
 
+applyGlassDetail(realWindowGlassMat);
+
 export function regHigh(obj) {
   obj.visible = gameState.settings.graphics === 'high';
   if (highDetailSeen) {
@@ -1504,13 +1523,34 @@ function quantizeRepeat(v) {
   return TIER_REPEAT_STEPS[TIER_REPEAT_STEPS.length - 1];
 }
 
+// Procedural texture types that are replaced by a real image from assets/textures/. These are
+// mapped from WORLD SPACE (see wallDetail.js), so their repeat is irrelevant and one shared
+// texture object serves every material. Brightness drives a bump map exactly like dirt.png does
+// (assets.js syncBrightnessBump), so brick walls get real mortar relief in raking light.
+const ASSET_TEXTURE_TYPES = {
+  brick: { path: 'assets/textures/brick.png', tint: 0.62 }   // tint: how far the wall colour is pulled toward white
+};
+export const isAssetTexType = (t) => Object.prototype.hasOwnProperty.call(ASSET_TEXTURE_TYPES, t);
+const assetBaseTex = new Map();
+const _WHITE = new THREE.Color(0xffffff);
+function assetBase(texType) {
+  let t = assetBaseTex.get(texType);
+  if (!t) {
+    t = loadTexture(ASSET_TEXTURE_TYPES[texType].path, { repeatX: 1, repeatY: 1 });
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    assetBaseTex.set(texType, t);
+  }
+  return t;
+}
+
 function tierTexture(texType, repeatX, repeatY, anisotropy) {
-  repeatX = quantizeRepeat(repeatX);
-  repeatY = quantizeRepeat(repeatY);
+  const isAsset = isAssetTexType(texType);
+  if (isAsset) { repeatX = 1; repeatY = 1; }
+  else { repeatX = quantizeRepeat(repeatX); repeatY = quantizeRepeat(repeatY); }
   const key = texType + '|' + repeatX + '|' + repeatY;
   let tex = tierTexCache.get(key);
   if (!tex) {
-    const baseTex = procTextures[texType];
+    const baseTex = isAsset ? assetBase(texType) : procTextures[texType];
     if (!baseTex) return null;
     if (baseTex.anisotropy < anisotropy) {
       baseTex.anisotropy = anisotropy;
@@ -1520,13 +1560,25 @@ function tierTexture(texType, repeatX, repeatY, anisotropy) {
     tex.repeat.set(repeatX, repeatY);
     tex.anisotropy = anisotropy;
     tex.updateMatrix();
-    // Do NOT set tex.needsUpdate = true on clones (bumps shared source.version & re-uploads mipmaps!).
+    if (isAsset) {
+      tex.needsUpdate = true;
+      // clone() shares the THREE.Source: when the real image replaces the placeholder the clone
+      // must free/recreate its own GL storage too (same dance groundMat() does for ground kinds).
+      const clone = tex;
+      onTextureUpgrade(baseTex, (img, realloc) => {
+        clone.flipY = baseTex.flipY;
+        if (realloc) clone.dispose();
+        clone.needsUpdate = true;
+      });
+    }
+    // Procedural clones intentionally omit tex.needsUpdate = true (avoids bumping shared source.version & re-uploading mipmaps).
     tierTexCache.set(key, tex);
     _perfMetrics.texClones++;
     return tex;
   }
   if (tex.anisotropy !== anisotropy) {
     tex.anisotropy = anisotropy;
+    if (isAsset) tex.needsUpdate = true;
   }
   return tex;
 }
@@ -1542,6 +1594,8 @@ export function applyGraphicsTier(tier) {
   // Anisotropic filtering costs near-zero GPU time and keeps roads/sidewalks crisp at oblique angles
   const targetAniso = isHigh ? Math.min(8, maxAniso) : (useTextures ? Math.min(4, maxAniso) : 1);
 
+  const assetEntries = [];
+  setWallDetailQuality(tier);
   for (let i = registeredMaterials.length - 1; i >= 0; i--) {
     const entry = registeredMaterials[i];
     const mat = entry.mat;
@@ -1550,10 +1604,22 @@ export function applyGraphicsTier(tier) {
     const wantMap = useTextures && PROC_TEXTURE_SET.has(entry.texType)
       ? tierTexture(entry.texType, entry.repeatX, entry.repeatY, targetAniso)
       : null;
-    const wantBump = isHigh && entry.bumpScale > 0 ? wantMap : null;
-    const wantFlat = (isHigh || entry.keepSmooth) ? false : true;
+    const assetBacked = isAssetTexType(entry.texType);
+    // Asset-backed textures get their bump from the brightness pass below (like dirt), not from
+    // the colour map itself.
+    const wantBump = !assetBacked && isHigh && entry.bumpScale > 0 ? wantMap : null;
+    const wantFlat = entry.keepSmooth ? false : true;
 
     let changed = false;
+    if (assetBacked) {
+      assetEntries.push(mat);
+      // The photo already carries brick colour: pull the wall tint toward white so the two do not
+      // multiply into mud. Flat (low tier) keeps the full tint. Original is remembered once.
+      // (own property, not userData: userData is JSON-cloned with the material and Colors do not survive that)
+      if (mat.__baseColorHex === undefined) mat.__baseColorHex = mat.color.getHex();
+      const k = wantMap ? ASSET_TEXTURE_TYPES[entry.texType].tint : 0;
+      mat.color.setHex(mat.__baseColorHex).lerp(_WHITE, k);
+    }
     if (mat.map !== wantMap) { mat.map = wantMap; changed = true; }
     if (mat.bumpMap !== wantBump) {
       mat.bumpMap = wantBump;
@@ -1576,6 +1642,9 @@ export function applyGraphicsTier(tier) {
       });
     }
   }
+  // Brick (and any other asset-backed procedural type): (re)derive the brightness bump from the
+  // texture that was just assigned. Cheap + idempotent; also strips it again on the low tier.
+  for (let i = 0; i < assetEntries.length; i++) syncBrightnessBump(assetEntries[i]);
 
   const wantGlassClearcoat = isHigh ? 1.0 : 0.0;
   if (realWindowGlassMat.clearcoat !== wantGlassClearcoat) {
@@ -1610,9 +1679,8 @@ export function applyGraphicsTier(tier) {
     resizeRenderer();
   }
 
-  const _tierChanged = _tierNow !== tier;
   _tierNow = tier;
-  applySmoothShading(scene, tier, _tierChanged);
+  applySmoothShading(scene, tier, true);
   for (const cb of _tierListeners) { try { cb(tier); } catch (_) { /* ignore */ } }
 }
 
@@ -1703,7 +1771,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
   renderer.toneMappingExposure = 1.15;
 
   // Pre-filter studio cubemap via PMREM so wet asphalt, puddles, glass, and car paint get smooth roughness mip reflections
-  if (!envRenderTarget) {
+  if (!envRenderTarget && providedCanvas) {
     const _pm0 = performance.now();
     const rawEnv = scene.environment && scene.environment.isCubeTexture ? scene.environment : buildStudioEnvMap();
     const pmrem = new THREE.PMREMGenerator(renderer);

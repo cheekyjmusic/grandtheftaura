@@ -1,27 +1,3 @@
-// =============================================================================
-// worldObjects/concertHall.js — WALT AURA CONCERT HALL (full-block landmark)
-//
-// Occupies the entire downtown block at (-84, 588): 32×32 on the plaza,
-// 16 m volume, cascading stainless-steel Gehry sails to ~34 m.
-//
-// PLAN (local space, +Z = front/south, inner wall bounds ±15.75)
-//   z +5.25..+15.75  GRAND FOYER   red cloth runner · under-stair box office (west)
-//                                  lounge bar & trophy gallery (east) · chandelier
-//   z -15.75..+4.75  HALL A        vineyard terraces, 112 seats, clear aisles & steps,
-//                                  proscenium stage, grand piano & pipe organ
-//   x +6.75..+15.75  HALL B        intimate recital hall, 36 seats, clear side-aisle steps
-//   x +6.75..+15.75  CORRIDOR      foyer ↔ recital gallery walk with cloth runner
-//   y 8.0            BALCONY       28 seats, clear stair landing & front promenade
-//
-// PERF (Part 1):
-//   • Repetitive boxes (walls, terraces, stairs, trim, cases) batch through
-//     makeBoxBatcher() -> ONE InstancedMesh per (parent, material, shadow policy).
-//     Every S(...) collider is preserved verbatim.
-//   • Seats / steps / trim / props never cast shadows.
-//   • All four interior PointLights replaced by emissive fixtures (warmGlow)
-//     + the shared sky environment map — zero dynamic-light toggles, zero
-//     shader recompiles on approach.
-// =============================================================================
 import * as THREE from 'three';
 import { aura } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
@@ -34,12 +10,6 @@ import { mapRect, neon, zone } from './shell.js';
 
 const M = (hex, opts) => makeMat(hex, opts);
 
-/**
- * Static box batcher — identical contract to the airport one. Accumulates
- * unit-box transforms keyed by (parent, material, cast, recv, renderOrder)
- * and flushes each bucket into a single InstancedMesh. Colliders are NEVER
- * created here; callers keep their explicit S(...) calls.
- */
 function makeBoxBatcher() {
   const buckets = new Map();
   return {
@@ -89,8 +59,8 @@ export function buildConcertHall(row) {
   const Y = row.baseY ?? 0.32;
   const WALL_H = row.h ?? 16.0;
   const T = 0.5;
-  const IN_X = HW - T / 2; // 15.75 — exact inner face of perimeter X walls
-  const IN_Z = HD - T / 2; // 15.75 — exact inner face of perimeter Z walls
+  const IN_X = HW - T / 2;          
+  const IN_Z = HD - T / 2;          
   const rng = rngFor(row.id || 'la/concert');
 
   const g = new THREE.Group();
@@ -109,8 +79,6 @@ export function buildConcertHall(row) {
   const S = (x0, x1, y0, y1, z0, z1, tag, climb) => boxes.push(addSolidBox(
     X + x0, X + x1, Y + y0, Y + y1, Z + z0, Z + z1, tag, climb));
 
-  // --- Cloth Carpet Texture (assets/textures/cloth.png via assets.js) ------
-  // Single shared texture; per-material tiling via mapTransform (no clones).
   const baseClothTex = loadTexture('assets/textures/cloth.png', { repeatX: 1, repeatY: 1 });
   baseClothTex.wrapS = THREE.RepeatWrapping;
   baseClothTex.wrapT = THREE.RepeatWrapping;
@@ -118,12 +86,10 @@ export function buildConcertHall(row) {
   baseClothTex.anisotropy = 8;
   const makeCarpetMat = (hex, rx, ry) => {
     const mat = M(hex, { map: baseClothTex, roughness: 0.92, metalness: 0.02 });
-    // Use mapTransform to scale UVs per material without cloning the texture.
     mat.mapTransform = new THREE.Matrix3().makeScale(rx, ry);
     return mat;
   };
 
-  // --- Materials -----------------------------------------------------------
   const limestone    = M(0xf8fafc, { texType: 'concrete', repeatX: 8, repeatY: 6, roughness: 0.72 });
   const steel        = resolveMat('steel');
   const sail         = M(0xe2e8f0, { texType: 'brushedsteel', repeatX: 8, repeatY: 12, metalness: 0.92, roughness: 0.14, flatShading: false });
@@ -131,28 +97,22 @@ export function buildConcertHall(row) {
   curtain.side = THREE.DoubleSide; curtain.depthWrite = false;
   const marble       = M(0xf8fafc, { texType: 'marble', repeatX: 16, repeatY: 16, roughness: 0.14, clearcoat: 0.92, flatShading: false });
   const darkMarble   = M(0x1e293b, { texType: 'marble', repeatX: 10, repeatY: 10, roughness: 0.18, clearcoat: 0.85 });
-  // Dedicated cloth-textured carpet materials with proportioned UV repeats
-  const carpetRunner  = makeCarpetMat(0x7f1d1d, 4, 10);  // Grand Foyer crimson runner
-  const carpetLounge  = makeCarpetMat(0x581c24, 5, 5);   // Foyer lounge & gallery carpets
-  const carpetCorridor= makeCarpetMat(0x6b1d28, 4, 8);   // East recital corridor runner
-  const carpetHallA   = makeCarpetMat(0x581c24, 18, 2);  // Hall A stepped terraces
-  const carpetHallB   = makeCarpetMat(0x581c24, 8, 2);   // Hall B stepped terraces
-  const carpetBalcony = makeCarpetMat(0x581c24, 14, 3);  // Upper balcony deck
-  const seatMat      = makeCarpetMat(0x991b1b, 2, 2);   // Plush cloth upholstery
+  const carpetRunner  = makeCarpetMat(0x7f1d1d, 4, 10);      
+  const carpetLounge  = makeCarpetMat(0x581c24, 5, 5);        
+  const carpetCorridor= makeCarpetMat(0x6b1d28, 4, 8);       
+  const carpetHallA   = makeCarpetMat(0x581c24, 18, 2);      
+  const carpetHallB   = makeCarpetMat(0x581c24, 8, 2);       
+  const carpetBalcony = makeCarpetMat(0x581c24, 14, 3);     
+  const seatMat      = makeCarpetMat(0x991b1b, 2, 2);      
   const firWood      = M(0xb47b44, { texType: 'wood', repeatX: 8, repeatY: 6, roughness: 0.45 });
   const stageWood    = M(0x784822, { texType: 'wood', repeatX: 8, repeatY: 6, roughness: 0.55 });
   const pianoBlack   = M(0x09090b, { roughness: 0.08, metalness: 0.15, clearcoat: 1.0 });
   const organ        = M(0xdbeafe, { texType: 'brushedsteel', metalness: 0.94, roughness: 0.18, flatShading: false });
-  // Emissive fixtures replace ALL interior PointLights (Part 1.3): the warm
-  // glow reads as stage/foyer lighting with zero dynamic-light shader cost.
   const warmGlow     = M(0xfef3c7, { emissive: 0xfbbf24, emissiveIntensity: 1.7, roughness: 0.2 });
   const gold         = resolveMat('gold');
   const brass        = resolveMat('brass');
   const glass        = M(0xbfe6ff, { transparent: true, opacity: 0.20, roughness: 0.04, metalness: 0.10, side: THREE.DoubleSide, depthWrite: false, emissive: 0x1e3a5f, emissiveIntensity: 0.20 });
 
-  // =========================================================================
-  // SHELL — perimeter walls, flush wall-to-wall floor, roof & facade
-  // =========================================================================
   const wallX = (z, x0, x1, y0 = 0, y1 = WALL_H, mat = limestone) => {
     B(g, x1 - x0, y1 - y0, T, (x0 + x1) / 2, (y0 + y1) / 2, z, mat, { cast: true, recv: true });
     S(x0, x1, y0, y1, z - T / 2, z + T / 2, 'wall', false);
@@ -161,15 +121,14 @@ export function buildConcertHall(row) {
     B(g, T, y1 - y0, z1 - z0, x, (y0 + y1) / 2, (z0 + z1) / 2, mat, { cast: true, recv: true });
     S(x - T / 2, x + T / 2, y0, y1, z0, z1, 'wall', false);
   };
-  wallX(-HD, -HW - T / 2, HW + T / 2);       // north (back of house, sealed corners)
-  wallZ(-HW, -HD - T / 2, HD + T / 2);       // west
-  wallZ(HW, -HD - T / 2, HD + T / 2);        // east
-  wallX(HD, -HW - T / 2, -3.0);              // south, west of grand doors
-  wallX(HD, 3.0, HW + T / 2);                // south, east of grand doors
+  wallX(-HD, -HW - T / 2, HW + T / 2);             
+  wallZ(-HW, -HD - T / 2, HD + T / 2);        
+  wallZ(HW, -HD - T / 2, HD + T / 2);         
+  wallX(HD, -HW - T / 2, -3.0);                   
+  wallX(HD, 3.0, HW + T / 2);                     
   B(g, 6.0, WALL_H - 4.8, T, 0, 4.8 + (WALL_H - 4.8) / 2, HD, limestone);
   S(-3.0, 3.0, 4.8, WALL_H, HD - T / 2, HD + T / 2, 'wall', false);
 
-  // Exterior architectural pilasters — thin decorative elements, no shadow cast
   for (let px = -HW + 2; px <= HW - 2; px += 4.0) {
     if (Math.abs(px) > 3.2) B(g, 0.36, WALL_H, 0.32, px, WALL_H / 2, HD + 0.16, limestone, { cast: false });
     B(g, 0.36, WALL_H, 0.32, px, WALL_H / 2, -HD - 0.16, limestone, { cast: false });
@@ -179,7 +138,6 @@ export function buildConcertHall(row) {
     B(g, 0.32, WALL_H, 0.36, HW + 0.16, WALL_H / 2, pz, limestone, { cast: false });
   }
 
-  // Front curtain glazing + mullions
   for (const [a, b] of [[-HW + 0.4, -3.2], [3.2, HW - 0.4]]) {
     B(g, b - a, WALL_H - 2.4, 0.14, (a + b) / 2, 1.2 + (WALL_H - 2.4) / 2, HD + 0.28, curtain, { order: 3 });
     for (let x = a + 1.6; x < b - 0.8; x += 3.2) {
@@ -190,7 +148,6 @@ export function buildConcertHall(row) {
     }
   }
 
-  // Grand Portal Framing & Cantilevered Steel Canopy — no shadow cast (high, decorative)
   for (const s of [-1, 1]) {
     B(g, 0.45, 4.8, 0.65, s * 3.0, 2.4, HD + 0.25, steel, { cast: false });
     B(g, 0.22, 4.4, 0.22, s * 1.5, 2.2, HD + 0.10, brass);
@@ -199,11 +156,9 @@ export function buildConcertHall(row) {
   B(g, 13.0, 0.32, 2.4, 0, 5.6, HD + 1.1, sail, { cast: false, name: 'Entrance canopy' });
   B(g, 11.6, 0.06, 0.14, 0, 5.42, HD + 2.0, warmGlow);
 
-  // Full Wall-to-Wall Interior Floor Slab
   B(g, W, 0.10, D, 0, 0.05, 0, marble, { recv: true, name: 'Concert floor' });
   S(-IN_X, IN_X, 0, 0.10, -IN_Z, IN_Z, 'concert_floor', true);
 
-  // Roof deck + clerestory light band — no shadow cast (high, non-gameplay)
   B(g, W + 0.8, 0.5, D + 0.8, 0, WALL_H + 0.25, 0, sail, { cast: false, recv: true });
   S(-HW, HW, WALL_H, WALL_H + 0.5, -HD, HD, 'concert_roof', true);
   for (const s of [-1, 1]) {
@@ -211,8 +166,6 @@ export function buildConcertHall(row) {
     B(g, 0.12, 1.2, D - 1.6, s * (HW + 0.24), WALL_H - 0.9, 0, curtain, { order: 3 });
   }
 
-  // --- Sculptural Gehry Sails (Decor only — solids stay axis-aligned) --------
-  // Sails are high architectural accents; disable shadow cast to save shadow map bandwidth.
   const sails = row.sails || [
     { w: 14.5, h: 18.0, d: 0.45, at: [-9.5, 18.2, 9.5],  rot: [0.24, 0.36, -0.28] },
     { w: 16.0, h: 20.5, d: 0.45, at: [7.5, 19.4, 8.0],   rot: [-0.22, -0.38, 0.30] },
@@ -229,42 +182,33 @@ export function buildConcertHall(row) {
   neon(g, row.name || 'WALT AURA CONCERT HALL', 0, 13.8, HD + 0.42, '#0f172a', '#e0f2fe', 20.0, 1.8);
   neon(g, row.marquee || 'AURA PHILHARMONIC · LIVE IN CONCERT', 0, 6.4, HD + 0.42, '#0f172a', '#fde047', 14.0, 0.85);
 
-  // =========================================================================
-  // INTERNAL PARTITIONS (Sealed flush to perimeter walls & floor)
-  // =========================================================================
-  const HALL_A_EAST  = 6.25;  // Inner west face of wallZ(6.5)
-  const HALL_B_WEST  = 6.75;  // Inner east face of wallZ(6.5)
-  const FOYER_NORTH  = 5.25;  // Inner north face of wallX(5.0)
-  const HALL_A_SOUTH = 4.75;  // Inner south face of wallX(5.0)
-  const CORR_NORTH   = -1.75; // Inner north face of wallX(-2.0)
-  const HALL_B_SOUTH = -2.25; // Inner south face of wallX(-2.0)
-  wallZ(6.5, -IN_Z, FOYER_NORTH);           // Hall A ↔ east wing
-  wallX(5.0, -11.4, -8.5);                  // Foyer ↔ Hall A (west flank)
-  wallX(5.0, -1.5, HALL_B_WEST);            // Foyer ↔ Hall A (east flank)
-  wallX(5.0, HALL_B_WEST, 9.2);             // Foyer ↔ corridor west jamb
-  wallX(5.0, 13.8, IN_X);                   // Foyer ↔ corridor east jamb
-  wallX(-2.0, HALL_B_WEST, 9.2);            // Corridor ↔ Hall B west jamb
-  wallX(-2.0, 13.8, IN_X);                  // Corridor ↔ Hall B east jamb
+  const HALL_A_EAST  = 6.25;       
+  const HALL_B_WEST  = 6.75;       
+  const FOYER_NORTH  = 5.25;       
+  const HALL_A_SOUTH = 4.75;       
+  const CORR_NORTH   = -1.75;      
+  const HALL_B_SOUTH = -2.25;      
+  wallZ(6.5, -IN_Z, FOYER_NORTH);                
+  wallX(5.0, -11.4, -8.5);                        
+  wallX(5.0, -1.5, HALL_B_WEST);                  
+  wallX(5.0, HALL_B_WEST, 9.2);                  
+  wallX(5.0, 13.8, IN_X);                        
+  wallX(-2.0, HALL_B_WEST, 9.2);                  
+  wallX(-2.0, 13.8, IN_X);                        
 
-  // Portal trim & wayfinding headers
   for (const px of [-8.4, -1.6]) B(inn, 0.24, 4.6, 0.64, px, 2.3, 5.0, firWood);
   B(inn, 7.2, 0.28, 0.64, -5.0, 4.6, 5.0, firWood);
   neon(inn, 'HALL A · MAIN AUDITORIUM', -5.0, 5.2, 5.34, '#0f172a', '#38bdf8', 6.4, 0.55);
   neon(inn, 'HALL B · RECITAL', 11.5, 4.4, 5.34, '#0f172a', '#fde047', 4.2, 0.50);
 
-  // =========================================================================
-  // HALL A — wall-to-wall vineyard terraces, clear aisles, stage, piano & organ
-  // =========================================================================
-  const HA_W = HALL_A_EAST - (-IN_X); // 22.0 m exact wall-to-wall width
-  const HA_CX = (-IN_X + HALL_A_EAST) / 2; // -4.75
+  const HA_W = HALL_A_EAST - (-IN_X);      
+  const HA_CX = (-IN_X + HALL_A_EAST) / 2;  
 
-  // Acoustic Douglas fir wall cladding
   for (let wz = -14.2; wz <= 3.8; wz += 2.5) {
     B(inn, 0.12, 11.5, 2.2, -IN_X + 0.06, 6.5, wz, firWood, { recv: true });
     B(inn, 0.12, 11.5, 2.2, HALL_A_EAST - 0.06, 6.5, wz, firWood, { recv: true });
   }
 
-  // Cloth carpeting across Hall A level floor zones
   B(inn, HA_W, 0.02, HALL_A_SOUTH - 1.60, HA_CX, 0.11, (1.60 + HALL_A_SOUTH) / 2, carpetHallA, { recv: true });
   B(inn, HA_W, 0.02, 1.70, HA_CX, 0.11, -8.35, carpetHallA, { recv: true });
 
@@ -285,7 +229,6 @@ export function buildConcertHall(row) {
   };
   const BANKS_A = [[-13.9, -6.3], [-3.2, 4.4]];
 
-  // 7 Stepped Vineyard Terraces spanning full wall-to-wall width
   for (let i = 0; i < 7; i++) {
     const zc = -6.85 + i * 1.30;
     const ty = 0.35 + i * 0.25;
@@ -295,7 +238,6 @@ export function buildConcertHall(row) {
     seatBank(0.10 + ty, zc, BANKS_A);
   }
 
-  // Walkable Aisle Stairs
   const AISLES_A = [[-IN_X, -14.1], [-6.1, -3.4], [4.6, HALL_A_EAST]];
   for (let s = 0; s < 7; s++) {
     const stepH = (s + 1) * 0.25;
@@ -306,7 +248,6 @@ export function buildConcertHall(row) {
     }
   }
 
-  // Stage (Wall-to-Wall) + Access Steps
   B(inn, HA_W, 1.0, 6.55, HA_CX, 0.60, -12.475, stageWood, { cast: true, recv: true, name: 'Hall A stage' });
   B(inn, HA_W, 0.10, 0.22, HA_CX, 1.12, -9.25, brass);
   S(-IN_X, HALL_A_EAST, 0.10, 1.10, -IN_Z, -9.20, 'stage', true);
@@ -317,12 +258,10 @@ export function buildConcertHall(row) {
     S(HA_CX - 1.7, HA_CX + 1.7, 0.10, 0.10 + stepH, sz - 0.21, sz + 0.21, 'stage_stair', true);
   }
 
-  // Conductor's Podium & Music Stand
   B(inn, 1.4, 0.20, 1.2, HA_CX, 1.20, -10.1, firWood);
   B(inn, 0.06, 0.95, 0.06, HA_CX, 1.75, -10.4, brass);
   B(inn, 0.65, 0.04, 0.42, HA_CX, 2.22, -10.4, firWood, { rx: 0.45 });
 
-  // Concert Grand Piano (Stage Left) — bespoke geometry stays a real group
   const pianoA = new THREE.Group();
   pianoA.position.set(-8.8, 1.10, -11.6);
   pianoA.rotation.y = 0.48;
@@ -343,7 +282,6 @@ export function buildConcertHall(row) {
   }
   inn.add(pianoA);
 
-  // Pipe Organ (Flush against North Wall behind Stage)
   B(inn, 17.6, 1.2, 1.2, HA_CX, 1.70, -15.1, firWood);
   B(inn, 17.8, 0.22, 1.3, HA_CX, 2.38, -15.1, brass);
   const pipeT = [];
@@ -356,7 +294,6 @@ export function buildConcertHall(row) {
   }
   flushInstances(inn, geo('cyl'), organ, pipeT, { name: 'Organ pipes' });
 
-  // Sculpted Acoustic Cloud Reflectors
   for (const s of [
     { w: 9.5, h: 0.24, d: 4.8, at: [-9.0, 12.6, -4.5], rot: [0.18, 0.08, -0.12] },
     { w: 9.5, h: 0.24, d: 4.8, at: [-0.5, 12.6, -4.5], rot: [0.18, -0.08, 0.12] },
@@ -366,12 +303,8 @@ export function buildConcertHall(row) {
   ]) {
     B(inn, s.w, s.h, s.d, s.at[0], s.at[1], s.at[2], firWood, { cast: true, rx: s.rot[0], ry: s.rot[1], rz: s.rot[2] });
   }
-  // Emissive light strips (replace the former Hall A PointLight)
   for (const lx of [-10.2, HA_CX, 0.7]) B(inn, 0.6, 0.10, 14, lx, WALL_H - 1.2, -3.5, warmGlow);
 
-  // =========================================================================
-  // BALCONY + GRAND WEST FOYER STAIR
-  // =========================================================================
   const STAIR_X0 = -IN_X;
   const STAIR_X1 = -11.40;
   const STAIR_W  = STAIR_X1 - STAIR_X0;
@@ -424,9 +357,6 @@ export function buildConcertHall(row) {
   flushInstances(inn, UNIT_BOX, seatMat, backT, { name: 'Seat backs' });
   flushInstances(inn, UNIT_BOX, firWood, armT, { name: 'Seat armrests' });
 
-  // =========================================================================
-  // HALL B — intimate recital hall
-  // =========================================================================
   const HB_W  = IN_X - HALL_B_WEST;
   const HB_CX = (HALL_B_WEST + IN_X) / 2;
   B(inn, HB_W, 0.02, HALL_B_SOUTH - (-4.00), HB_CX, 0.11, (-4.00 + HALL_B_SOUTH) / 2, carpetHallB, { recv: true });
@@ -462,10 +392,8 @@ export function buildConcertHall(row) {
   }
   flushInstances(inn, UNIT_BOX, seatMat, rSeatT, { recv: true, name: 'Recital seats' });
   flushInstances(inn, UNIT_BOX, seatMat, rBackT, { name: 'Recital seat backs' });
-  // Emissive strip (replaces the former Hall B PointLight)
   B(inn, 0.6, 0.10, 10, HB_CX, 7.4, -8, warmGlow);
 
-  // Gallery Corridor Cloth Carpet Runner + Framed Posters
   B(inn, 4.4, 0.02, FOYER_NORTH - CORR_NORTH, 11.5, 0.11, (CORR_NORTH + FOYER_NORTH) / 2, carpetCorridor, { recv: true, cast: false });
   B(inn, 0.10, 0.024, FOYER_NORTH - CORR_NORTH, 9.28, 0.112, (CORR_NORTH + FOYER_NORTH) / 2, brass, { cast: false });
   B(inn, 0.10, 0.024, FOYER_NORTH - CORR_NORTH, 13.72, 0.112, (CORR_NORTH + FOYER_NORTH) / 2, brass, { cast: false });
@@ -474,9 +402,6 @@ export function buildConcertHall(row) {
     neon(inn, txt, HALL_B_WEST + 0.10, 2.4, pz, '#0f172a', '#fde047', 1.25, 1.65, { ry: Math.PI / 2 });
   }
 
-  // =========================================================================
-  // GRAND FOYER — plush cloth carpets, open concourse, concierge & lounge bar
-  // =========================================================================
   const RUNNER_Z0 = FOYER_NORTH;
   const RUNNER_Z1 = IN_Z;
   const RUNNER_D  = RUNNER_Z1 - RUNNER_Z0;
@@ -496,14 +421,12 @@ export function buildConcertHall(row) {
     B(inn, 0.04, 0.04, 1.6, sx, 0.88, 6.4, carpetRunner);
   }
 
-  // Concierge & Box Office (West niche beside stairs)
   B(inn, 5.2, 0.02, 4.2, -8.4, 0.11, 13.65, carpetLounge, { recv: true });
   B(inn, 3.8, 1.12, 1.1, -8.4, 0.66, 14.3, firWood);
   B(inn, 4.0, 0.10, 1.25, -8.4, 1.27, 14.3, darkMarble);
   S(-10.4, -6.4, 0.10, 1.32, 13.7, 14.9, 'box_office', true);
   neon(inn, 'CONCIERGE & TICKETS', -8.4, 2.6, 15.4, '#0f172a', '#fde047', 3.8, 0.55);
 
-  // Foyer Champagne & Espresso Bar (East-south alcove)
   B(inn, 5.8, 0.02, 4.2, 9.6, 0.11, 13.65, carpetLounge, { recv: true });
   B(inn, 4.4, 1.10, 1.2, 9.6, 0.65, 14.1, firWood);
   B(inn, 4.6, 0.12, 1.35, 9.6, 1.26, 14.1, darkMarble);
@@ -516,8 +439,6 @@ export function buildConcertHall(row) {
     inn.add(glassStem);
   }
 
-  // Architectural Concentric Ring & Crystal Chandelier
-  // (emissive crystals replace the former foyer PointLight) — no shadow cast
   const chGroup = new THREE.Group();
   chGroup.position.set(0, 11.8, 10.2);
   const chT = [];
@@ -536,9 +457,6 @@ export function buildConcertHall(row) {
   flushInstances(inn, geo('cyl'), warmGlow, chT, { name: 'Foyer chandelier crystals', cast: false });
   B(inn, 0.08, 3.6, 0.08, 0, 14.2, 10.2, brass, { cast: false });
 
-  // =========================================================================
-  // TROPHY GALLERY — flush against east foyer wall, carpeted viewing gallery
-  // =========================================================================
   B(inn, 2.8, 0.02, 7.6, IN_X - 1.4, 0.11, 9.8, carpetLounge, { recv: true, cast: false });
   const trophies = [];
   const CASE_X = IN_X - 0.425;
@@ -598,12 +516,8 @@ export function buildConcertHall(row) {
   });
   neon(inn, 'PHILHARMONIC ARCHIVE', IN_X - 0.90, 3.2, 9.85, '#0f172a', '#fbbf24', 5.6, 0.55, { ry: -Math.PI / 2 });
 
-  // Materialise every batched static box BEFORE registering the interior cull.
   batcher.flush();
 
-  // =========================================================================
-  // ZONES · MAP · CULL · RESERVATION
-  // =========================================================================
   (aura.culls || (aura.culls = [])).push({ g: inn, x: X, z: Z, r: row.cullR ?? 115 });
   zone('WALT AURA CONCERT HALL — GRAND FOYER', X - IN_X, X + IN_X, Z + FOYER_NORTH, Z + IN_Z);
   zone('WALT AURA CONCERT HALL — HALL A', X - IN_X, X + HALL_A_EAST, Z - IN_Z, Z + HALL_A_SOUTH);

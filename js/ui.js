@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import PLAN_FULL, { EXTENT as PLAN_EXT } from './worldPlan.js';
 import { revealAllCells, restoreCulling } from './worldStream.js';
 import { withoutDetailCull } from './perfCull.js';
-import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, riverX, roadC, sausageRefillZones, under } from './state.js';
+import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, roadC, sausageRefillZones, under } from './state.js';
 import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
 import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
 import { sfx } from './audio.js';
-import { LEFT_ITEMS, RIGHT_WEAPONS, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
+import { weaponReadout, LEFT_ITEMS, RIGHT_WEAPONS, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
 import { GEAR_CAPS_MPH, GEAR_LABELS, exitCurrentCar, vehicles } from './vehicles.js';
 import { torqueShape } from './vehicleDynamics.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
@@ -24,8 +24,6 @@ function getEl(id) {
 }
 
 const _txt = new WeakMap(), _html = new WeakMap(), _cls = new WeakMap(), _disp = new WeakMap(), _attr = new WeakMap();
-// When true (the updateHUD force pass), every setter writes through and refreshes
-// its cache so a forced refresh is byte-for-byte identical to a cold render.
 let _hudForce = false;
 function setText(el, v) { if (el && (_hudForce || _txt.get(el) !== v)) { _txt.set(el, v); el.textContent = v; } }
 function setHTML(el, v) { if (el && (_hudForce || _html.get(el) !== v)) { _html.set(el, v); el.innerHTML = v; } }
@@ -34,8 +32,6 @@ function setDisp(el, v) { if (el && (_hudForce || _disp.get(el) !== v)) { _disp.
 function setAttr(el, k, v) { if (!el) return; const m = _attr.get(el) || {}; if (_hudForce || m[k] !== v) { m[k] = v; _attr.set(el, m); el.setAttribute(k, v); } }
 function setWidth(el, v) { if (el && (_hudForce || el.__w !== v)) { el.__w = v; el.style.width = v; } }
 
-// Parse each distinct SVG markup string into DOM nodes exactly once, then swap the
-// node list only when the icon changes. Keeps innerHTML out of the per-frame path.
 const _svgTpl = new Map();
 function setSvgIcon(el, svg) {
   if (!el || (!_hudForce && el.__svg === svg)) return;
@@ -151,13 +147,10 @@ function writePixelsToCanvas(pixels, w, h, ctx, imgData, convertLinearToSrgb, sk
   if (!skipPut) ctx.putImageData(imgData, 0, 0);
 }
 
-// Replaces the flat pale water mesh with transparency via O(N) border-seeded BFS
-// and adds a smooth turquoise coastal halo around shorelines.
 function clearOceanAndAddCoastline(dst, w, h) {
   const total = w * h;
   const ocean = new Uint8Array(total);
 
-  // Sample all four edges to detect the dominant rendered ocean color.
   const bins = new Map();
   let transparentBorder = 0;
   let totalBorder = 0;
@@ -225,7 +218,6 @@ function clearOceanAndAddCoastline(dst, w, h) {
     return true;
   };
 
-  // Preallocated Int32Array queue keeps flood-fill strictly linear time.
   const queue = new Int32Array(total);
   let qHead = 0, qTail = 0;
   const trySeed = (x, y) => {
@@ -274,7 +266,6 @@ function clearOceanAndAddCoastline(dst, w, h) {
     if (y + 1 < h) visit(p + w, cr, cg, cb, ca);
   }
 
-  // Two-pass chamfer distance (2 = ortho, 3 = diagonal) for a smooth circular shoreline rim.
   const maxShore = 26;
   const dist = new Uint8Array(total);
   for (let p = 0; p < total; p++) dist[p] = ocean[p] ? maxShore : 0;
@@ -361,7 +352,6 @@ function drawOceanBackdrop(ctx, W, H, originX, originZ, scale) {
   }
   ctx.stroke();
 
-  // Subtle horizontal ocean swell lines
   const waveStep = step * 0.5;
   ctx.strokeStyle = 'rgba(186, 230, 253, 0.06)';
   ctx.beginPath();
@@ -445,6 +435,8 @@ function ensureFramelessMapStyles() {
     '  justify-content: center !important;',
     '  border: none !important;',
     '  box-shadow: none !important;',
+    '  touch-action: none !important;',
+    '  overscroll-behavior: none !important;',
     '}',
     '#fullmap-canvas {',
     '  display: block !important;',
@@ -456,6 +448,8 @@ function ensureFramelessMapStyles() {
     '  max-width: 96vw !important;',
     '  max-height: 94vh !important;',
     '  margin: 0 auto !important;',
+    '  touch-action: none !important;',
+    '  overscroll-behavior: none !important;',
     '}'
   ].join('\n');
   document.head.appendChild(style);
@@ -467,7 +461,6 @@ function applyFramelessMapModal() {
   const cv = getEl('fullmap-canvas');
   if (!modal || !cv) return;
 
-  // Walk from canvas up to modal: strip box chrome and hide header/legend/close siblings
   let node = cv;
   while (node && node !== modal) {
     const parent = node.parentElement;
@@ -543,8 +536,6 @@ function sizeFullMapCanvas(cv) {
   cv.style.setProperty('width', cw + 'px', 'important');
   cv.style.setProperty('height', ch + 'px', 'important');
 }
-// Rasterize the static mapShapes once in world space so the per-frame minimap only
-// blits this layer instead of re-filling hundreds of rects every frame.
 let staticShapesCanvas = null;
 function getStaticShapesCanvas() {
   if (staticShapesCanvas) return staticShapesCanvas;
@@ -578,13 +569,273 @@ const WHEEL_STEP = WHEEL_CARD_H + WHEEL_GAP;
 const WHEEL_VIEW_H = 148;
 const WHEEL_REST_Y = -30;
 
-// The whole plan (both mainlands, the strait and the Japan island) - see worldPlan.js EXTENT.
 const MAP_WORLD = { minX: PLAN_EXT.minX, maxX: PLAN_EXT.maxX, minZ: PLAN_EXT.minZ, maxZ: PLAN_EXT.maxZ };
 
 const FULL_MAP_EDGE_INSET = 0.85;
-function getFullMapTransform(W, H) {
+const FULL_MAP_MIN_ZOOM = 1;
+const FULL_MAP_MAX_ZOOM = 8;
+const fullMapView = { zoom: 1, panX: 0, panZ: 0 };
+let _fullMapLastGestureScale = 1;
+let _fullMapGestureActive = false;
+let _fullMapLastTouchPinchDist = 0;
+let _fullMapDrag = null;
+
+function getBaseFullMapTransform(W, H) {
   const t = PLAN_FULL.fullMapTransform(W, H);
   return { ...t, scale: t.scale * FULL_MAP_EDGE_INSET };
+}
+
+function clampFullMapPan(W, H) {
+  if (!Number.isFinite(fullMapView.zoom) || fullMapView.zoom <= FULL_MAP_MIN_ZOOM + 0.0001) {
+    fullMapView.zoom = FULL_MAP_MIN_ZOOM;
+    fullMapView.panX = 0;
+    fullMapView.panZ = 0;
+    return;
+  }
+  fullMapView.zoom = Math.min(FULL_MAP_MAX_ZOOM, fullMapView.zoom);
+  const spanX = Math.max(0, MAP_WORLD.maxX - MAP_WORLD.minX);
+  const spanZ = Math.max(0, MAP_WORLD.maxZ - MAP_WORLD.minZ);
+  const panRatio = Math.min(0.5, 0.5 * (1 - 1 / fullMapView.zoom) * 1.15);
+  const maxPanX = spanX * panRatio;
+  const maxPanZ = spanZ * panRatio;
+  fullMapView.panX = Number.isFinite(fullMapView.panX)
+    ? Math.max(-maxPanX, Math.min(maxPanX, fullMapView.panX))
+    : 0;
+  fullMapView.panZ = Number.isFinite(fullMapView.panZ)
+    ? Math.max(-maxPanZ, Math.min(maxPanZ, fullMapView.panZ))
+    : 0;
+}
+
+function getFullMapTransform(W, H) {
+  const base = getBaseFullMapTransform(W, H);
+  clampFullMapPan(W, H);
+  return {
+    ...base,
+    scale: base.scale * fullMapView.zoom,
+    refX: base.refX + fullMapView.panX,
+    refZ: base.refZ + fullMapView.panZ
+  };
+}
+
+function updateFullMapCursor(cv) {
+  if (!cv) return;
+  if (_fullMapDrag) {
+    cv.style.cursor = 'grabbing';
+  } else if (fullMapView.zoom > FULL_MAP_MIN_ZOOM + 0.001) {
+    cv.style.cursor = 'grab';
+  } else {
+    cv.style.cursor = 'zoom-in';
+  }
+}
+
+function resetFullMapView() {
+  fullMapView.zoom = FULL_MAP_MIN_ZOOM;
+  fullMapView.panX = 0;
+  fullMapView.panZ = 0;
+  _fullMapDrag = null;
+  _fullMapLastGestureScale = 1;
+  _fullMapGestureActive = false;
+  _fullMapLastTouchPinchDist = 0;
+  updateFullMapCursor(getEl('fullmap-canvas'));
+}
+
+function zoomFullMapByFactor(factor, clientX, clientY) {
+  if (!gameState.mapOpen || !Number.isFinite(factor) || factor <= 0 || factor === 1) return;
+  const cv = getEl('fullmap-canvas');
+  if (!cv || cv.width <= 0 || cv.height <= 0) return;
+
+  const W = cv.width;
+  const H = cv.height;
+  const cx = W * 0.5;
+  const cy = H * 0.5;
+  const base = getBaseFullMapTransform(W, H);
+  if (!Number.isFinite(base.scale) || base.scale <= 0) return;
+
+  const oldZoom = fullMapView.zoom;
+  const newZoom = Math.max(FULL_MAP_MIN_ZOOM, Math.min(FULL_MAP_MAX_ZOOM, oldZoom * factor));
+  if (Math.abs(newZoom - oldZoom) < 1e-6) return;
+
+  // Anchor zoom on the cursor position when inside the map canvas; otherwise zoom on center.
+  let mx = cx;
+  let my = cy;
+  const rect = cv.getBoundingClientRect();
+  if (rect.width > 0 && rect.height > 0 && Number.isFinite(clientX) && Number.isFinite(clientY)) {
+    const inside = clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+    if (inside) {
+      mx = (clientX - rect.left) * (W / rect.width);
+      my = (clientY - rect.top) * (H / rect.height);
+    }
+  }
+
+  const oldScale = base.scale * oldZoom;
+  const newScale = base.scale * newZoom;
+  const worldX = (base.refX + fullMapView.panX) + (mx - cx) / oldScale;
+  const worldZ = (base.refZ + fullMapView.panZ) + (my - cy) / oldScale;
+
+  fullMapView.zoom = newZoom;
+  fullMapView.panX = (worldX - (mx - cx) / newScale) - base.refX;
+  fullMapView.panZ = (worldZ - (my - cy) / newScale) - base.refZ;
+  clampFullMapPan(W, H);
+  updateFullMapCursor(cv);
+  renderMapCanvas(cv, false);
+}
+
+function normalizeMapWheelDeltaY(e) {
+  let dy = e.deltaY;
+  if (e.deltaMode === 1) dy *= 32;
+  else if (e.deltaMode === 2) dy *= Math.max(window.innerHeight || 600, 300);
+  return dy;
+}
+
+function getTouchPinchInfo(touches) {
+  if (!touches || touches.length < 2) return null;
+  const a = touches[0];
+  const b = touches[1];
+  const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+  if (!Number.isFinite(dist) || dist <= 0) return null;
+  return {
+    dist,
+    clientX: (a.clientX + b.clientX) * 0.5,
+    clientY: (a.clientY + b.clientY) * 0.5
+  };
+}
+
+function bindFullMapZoomControls() {
+  if (!window._fullMapZoomControlsBound) {
+    window._fullMapZoomControlsBound = true;
+
+    window.addEventListener('wheel', (e) => {
+      const isZoomWheel = Boolean(e.ctrlKey || e.metaKey);
+
+      // Always block browser webpage zoom from trackpad pinch (ctrl+wheel / meta+wheel).
+      if (isZoomWheel) {
+        e.preventDefault();
+      }
+
+      if (!gameState.mapOpen) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (isZoomWheel && _fullMapGestureActive) return;
+
+      const rawDy = normalizeMapWheelDeltaY(e);
+      if (!Number.isFinite(rawDy) || rawDy === 0) return;
+
+      // Trackpad pinch sends small continuous deltas; mouse wheel notches send larger discrete steps.
+      const isDiscreteStep = Math.abs(rawDy) >= 50;
+      const sens = (isZoomWheel && !isDiscreteStep) ? 0.012 : 0.0022;
+      const expArg = Math.max(-0.45, Math.min(0.45, -rawDy * sens));
+      zoomFullMapByFactor(Math.exp(expArg), e.clientX, e.clientY);
+    }, { passive: false, capture: true });
+
+    // Safari macOS/iPadOS trackpad pinch-to-zoom events.
+    window.addEventListener('gesturestart', (e) => {
+      e.preventDefault();
+      _fullMapGestureActive = true;
+      _fullMapLastGestureScale = Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
+    }, { passive: false, capture: true });
+
+    window.addEventListener('gesturechange', (e) => {
+      e.preventDefault();
+      const nextScale = Number.isFinite(e.scale) && e.scale > 0 ? e.scale : 1;
+      const prevScale = _fullMapLastGestureScale > 0 ? _fullMapLastGestureScale : 1;
+      _fullMapLastGestureScale = nextScale;
+      if (!gameState.mapOpen) return;
+      zoomFullMapByFactor(nextScale / prevScale, e.clientX, e.clientY);
+    }, { passive: false, capture: true });
+
+    window.addEventListener('gestureend', (e) => {
+      e.preventDefault();
+      _fullMapGestureActive = false;
+      _fullMapLastGestureScale = 1;
+    }, { passive: false, capture: true });
+
+    // Multi-touch pinch fallback (touchscreens / tablets).
+    window.addEventListener('touchstart', (e) => {
+      if (e.touches && e.touches.length >= 2) {
+        e.preventDefault();
+        _fullMapDrag = null;
+        const info = getTouchPinchInfo(e.touches);
+        _fullMapLastTouchPinchDist = info ? info.dist : 0;
+      }
+    }, { passive: false, capture: true });
+
+    window.addEventListener('touchmove', (e) => {
+      if (e.touches && e.touches.length >= 2) {
+        e.preventDefault();
+        if (!gameState.mapOpen) return;
+        const info = getTouchPinchInfo(e.touches);
+        if (!info) return;
+        if (_fullMapLastTouchPinchDist > 0) {
+          zoomFullMapByFactor(info.dist / _fullMapLastTouchPinchDist, info.clientX, info.clientY);
+        }
+        _fullMapLastTouchPinchDist = info.dist;
+      }
+    }, { passive: false, capture: true });
+
+    const resetTouchPinch = (e) => {
+      if (!e.touches || e.touches.length < 2) {
+        _fullMapLastTouchPinchDist = 0;
+      }
+    };
+    window.addEventListener('touchend', resetTouchPinch, { capture: true });
+    window.addEventListener('touchcancel', resetTouchPinch, { capture: true });
+  }
+
+  const cv = getEl('fullmap-canvas');
+  if (cv && !cv._fullMapDragBound) {
+    cv._fullMapDragBound = true;
+    updateFullMapCursor(cv);
+
+    cv.addEventListener('pointerdown', (e) => {
+      if (!gameState.mapOpen || e.button !== 0 || fullMapView.zoom <= FULL_MAP_MIN_ZOOM + 0.001) return;
+      _fullMapDrag = {
+        pointerId: e.pointerId,
+        lastX: e.clientX,
+        lastY: e.clientY
+      };
+      if (typeof cv.setPointerCapture === 'function') {
+        try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      updateFullMapCursor(cv);
+    });
+
+    cv.addEventListener('pointermove', (e) => {
+      if (!_fullMapDrag || e.pointerId !== _fullMapDrag.pointerId) return;
+      if (!gameState.mapOpen) {
+        _fullMapDrag = null;
+        updateFullMapCursor(cv);
+        return;
+      }
+      const rect = cv.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const dxPx = (e.clientX - _fullMapDrag.lastX) * (cv.width / rect.width);
+      const dyPx = (e.clientY - _fullMapDrag.lastY) * (cv.height / rect.height);
+      _fullMapDrag.lastX = e.clientX;
+      _fullMapDrag.lastY = e.clientY;
+
+      const { scale } = getFullMapTransform(cv.width, cv.height);
+      if (!Number.isFinite(scale) || scale <= 0) return;
+      fullMapView.panX -= dxPx / scale;
+      fullMapView.panZ -= dyPx / scale;
+      clampFullMapPan(cv.width, cv.height);
+      renderMapCanvas(cv, false);
+    });
+
+    const endDrag = (e) => {
+      if (!_fullMapDrag || (e && e.pointerId !== undefined && e.pointerId !== _fullMapDrag.pointerId)) return;
+      _fullMapDrag = null;
+      updateFullMapCursor(cv);
+    };
+    cv.addEventListener('pointerup', endDrag);
+    cv.addEventListener('pointercancel', endDrag);
+    cv.addEventListener('dblclick', () => {
+      if (!gameState.mapOpen) return;
+      resetFullMapView();
+      renderMapCanvas(cv, false);
+    });
+  }
 }
 
 function ensureLocalMinimapResources() {
@@ -608,12 +859,10 @@ function ensureLocalMinimapResources() {
   }
   if (!_localMini.cam) {
     _localMini.cam = new THREE.OrthographicCamera(-220, 220, 220, -220, 1, 1600);
-    _localMini.cam.up.set(0, 0, -1); // -Z (North) stays at top
+    _localMini.cam.up.set(0, 0, -1);      
   }
 }
 
-// Fast local top-down capture using ONLY already-loaded cells around the player.
-// Preserves scene.fog and shadowMap.enabled so Three.js performs zero shader recompilation.
 function captureLocalMinimap(W, H, scale) {
   if (_localMini.disabled || !renderer || !scene || gameState.screen !== 'playing' || meteorDrop.active) {
     return _localMini.canvas ? _localMini : null;
@@ -774,7 +1023,7 @@ export function captureSatelliteSnapshot(force = false) {
 
     const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 10, 4000);
     orthoCam.position.set(centerX, 1800, centerZ);
-    orthoCam.up.set(0, 0, -1); // -Z (North) always points to the top of the map
+    orthoCam.up.set(0, 0, -1);           
     orthoCam.lookAt(centerX, 0, centerZ);
     orthoCam.updateProjectionMatrix();
 
@@ -786,8 +1035,6 @@ export function captureSatelliteSnapshot(force = false) {
       magFilter: THREE.LinearFilter
     });
 
-    // Restore withoutDetailCull so terrain meshes across the full map render,
-    // while keeping fog flattened and shadowMap.autoUpdate=false (zero shader recompile).
     const pixels = new Uint8Array(w * h * 4);
     revealAllCells();
     if (typeof scene.updateMatrixWorld === 'function') scene.updateMatrixWorld();
@@ -866,7 +1113,31 @@ export function captureSatelliteSnapshot(force = false) {
   }
 }
 
+// Reuse the shipped orthographic capture. Edited worlds keep the live path.
+let triedSnapshot=false, useShapeMap=false;
 export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
+  if (useShapeMap) return;
+  if(!triedSnapshot && !satelliteMapCanvas){
+    triedSnapshot=true;
+    let stock=false;
+    try{stock=!localStorage.getItem('gta_aura_studio_level')&&!localStorage.getItem('gta_aura_studio_assets');}catch{}
+    if(stock && !new URLSearchParams(location.search).has('liveMap')){
+      _snapshotScheduled=true;
+      const image=new Image();
+      image.onload=()=>{
+        _snapshotScheduled=false;
+        if(image.naturalWidth!==1024 || image.naturalHeight!==888){useShapeMap=true;return;}
+        satelliteMapCanvas=image;
+        _miniLastT=0;
+        if(gameState.mapOpen)renderMapCanvas(getEl('fullmap-canvas'),false);
+      };
+      // Avoid a synchronous full-world render/readback when the stock
+      // capture is missing. The existing vector map remains interactive.
+      image.onerror=()=>{_snapshotScheduled=false;useShapeMap=true;};
+      image.src=new URL('../assets/relief.png',import.meta.url).href;
+      return;
+    }
+  }
   if (satelliteMapCanvas || _snapshotScheduled || _snapshotInFlight) return;
   if (!force && _snapshotAttempts >= MAX_SNAPSHOT_ATTEMPTS) return;
   _snapshotScheduled = true;
@@ -1094,7 +1365,8 @@ export function updateHUD(force) {
 
   const rw = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
   setSvgIcon(getEl('hud-rhand-icon'), rw.svg);
-  setText(getEl('hud-rhand-name'), rw.name);
+  const detail=player.guard>0?'GUARD':player.counter>0?'COUNTER':player.combo>0&&player.combo<.48?'RETURN':weaponReadout(rw.id);
+  setText(getEl('hud-rhand-name'),detail?rw.name+' · '+detail:rw.name);
 
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
   const lItem = lSlot ? LEFT_ITEMS[lSlot.id] : null;
@@ -1709,7 +1981,6 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
 
     drawOceanBackdrop(ctx, W, H, player.x - cx / scale, player.z - cy / scale, scale);
 
-    // North-up: always keep -Z (North) at the top without rotating by player.yaw
     ctx.save();
     ctx.translate(cx - player.x * scale, cy - player.z * scale);
 
@@ -1724,11 +1995,8 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       ctx.drawImage(shapes, MAP_WORLD.minX * scale, MAP_WORLD.minZ * scale, mapW, mapH);
     }
 
-    // All minimap dots (vehicles, refills, clan NPCs) and live localMini stalls removed
-
     ctx.restore();
 
-    // Rotate only the player FOV cone and heading arrow (map stays North-up)
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(player.yaw);
@@ -1758,7 +2026,6 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
 
     ctx.restore();
 
-    // Fixed North marker centered at the top edge
     const nx = cx;
     const ny = 12;
 
@@ -1798,8 +2065,6 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       ctx.drawImage(shapes, toCanvasX(MAP_WORLD.minX), toCanvasY(MAP_WORLD.minZ), mapW, mapH);
     }
 
-    // All full-map dots (vehicles, refills, clan NPCs) removed
-
     const px = toCanvasX(player.x);
     const py = toCanvasY(player.z);
     ctx.save();
@@ -1826,14 +2091,34 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
   }
 }
 
+function setFocusedPauseBtn(target) {
+  const menu = getEl('pause-menu');
+  if (!menu) return;
+  menu.querySelectorAll('.menu-panel > button.menu-line').forEach((btn) => {
+    btn.classList.toggle('is-focused', btn === target && !btn.disabled);
+  });
+}
+
 export function setScreen(nextScreen) {
+  hooks.releaseControls?.();
   gameState.screen = nextScreen;
   document.body.classList.toggle('menu-active', nextScreen === 'start');
+  hooks.syncFpVisibility?.(nextScreen);
+  document.body.classList.toggle('pause-active', nextScreen === 'paused');
   closeSubModals();
   hooks.setAircraftScreen(nextScreen);
   setDisp(getEl('start-menu'), nextScreen === 'start' ? 'flex' : 'none');
   setDisp(getEl('hud'), nextScreen === 'playing' ? 'block' : 'none');
   setDisp(getEl('pause-menu'), nextScreen === 'paused' ? 'flex' : 'none');
+  if (nextScreen === 'paused') {
+    const pauseSettings = getEl('pause-settings-panel');
+    if (pauseSettings) pauseSettings.style.display = 'none';
+    const pauseMenu = getEl('pause-menu');
+    if (pauseMenu && document.activeElement && pauseMenu.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    setFocusedPauseBtn(getEl('btn-pause-resume'));
+  }
 
   if (nextScreen !== 'playing') {
     inputState.isPrimaryFireHeld = false;
@@ -1862,6 +2147,7 @@ export function openInventoryModal() {
   if (gameState.screen !== 'playing' || gameState.inCar || meteorDrop.active) return;
   closeSubModals();
   hideWeaponWheel();
+  hooks.releaseControls?.();
   gameState.inventoryOpen = true;
   gameState.inspectedLeftSlot = gameState.activeLeftSlot;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -2055,7 +2341,6 @@ function getItemEffectText(item) {
   }
 }
 
-// Keeps both render-distance sliders (start menu + in-game) and their labels in sync.
 function syncRenderDistanceControls() {
   const v = clampRenderDistance(gameState.settings.renderDistance);
   gameState.settings.renderDistance = v;
@@ -2068,6 +2353,7 @@ function syncRenderDistanceControls() {
 
 export function openSettingsModal() {
   closeSubModals();
+  hooks.releaseControls?.();
   gameState.settingsOpen = true;
   const sensSlider = getEl('setting-sens');
   if (sensSlider) sensSlider.value = gameState.settings.sensitivity;
@@ -2136,9 +2422,12 @@ export function openMapModal() {
   if (gameState.screen !== 'playing' || meteorDrop.active) return;
   closeSubModals();
   hideWeaponWheel();
+  hooks.releaseControls?.();
   gameState.mapOpen = true;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   applyFramelessMapModal();
+  resetFullMapView();
+  bindFullMapZoomControls();
   const mapCv = getEl('fullmap-canvas');
   sizeFullMapCanvas(mapCv);
   renderMapCanvas(mapCv, false);
@@ -2150,13 +2439,17 @@ export function openMapModal() {
 
 export function closeMapModal() {
   gameState.mapOpen = false;
+  _fullMapDrag = null;
+  _fullMapLastGestureScale = 1;
+  _fullMapGestureActive = false;
+  _fullMapLastTouchPinchDist = 0;
   setDisp(getEl('map-modal'), 'none');
 }
 
 export function exportSaveFile() {
   const payload = {
     title: 'Grand Theft Aura',
-    version: 7,
+    version: 8,
     timestamp: new Date().toISOString(),
     player: { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch },
     state: {
@@ -2166,6 +2459,7 @@ export function exportSaveFile() {
       hotdogAmmo: gameState.hotdogAmmo,
       ak47Ammo: Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30,
       ak47Reserve: Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270,
+      jobs: hooks.saveJobs?.(),
       weaponAmmo: gameState.weaponAmmo,
       rightWeapons: gameState.rightWeapons,
       activeRightWeapon: gameState.activeRightWeapon,
@@ -2215,7 +2509,7 @@ export function importSaveFromFile(file) {
       player.y = Number.isFinite(py) ? Math.max(-50, Math.min(1000, py)) : 0.18;
       player.z = Number.isFinite(pz) ? pz : 18.5;
       player.yaw = Number.isFinite(pyaw) ? pyaw : 0;
-      player.pitch = Number.isFinite(ppitch) ? ppitch : 0;
+      player.pitch = Number.isFinite(ppitch) ? Math.min(1.42,Math.max(-1.42,ppitch)) : 0;
       player.vy = 0;
       player.pvx = 0;
       player.pvz = 0;
@@ -2223,9 +2517,12 @@ export function importSaveFromFile(file) {
       player.peakAirY = player.y;
 
       const st = data.state;
+      player.mantle.active=false;
+      player.attackTimer=player.slideTimer=player.stepCD=player.guardCD=player.combo=player.counter=player.pulseCharge=0;
+      hooks.resetWeapons?.();hooks.releaseControls?.();hooks.restoreJobs?.(st.jobs);
       gameState.hp = Math.min(gameState.maxHp, Math.max(10, Number(st.hp) || gameState.maxHp));
       gameState.stamina = Math.min(100, Math.max(0, Number.isFinite(Number(st.stamina)) ? Number(st.stamina) : 100));
-      gameState.cash = Math.max(0, Number.isFinite(Number(st.cash)) ? Number(st.cash) : 0);
+      gameState.cash = Math.min(1e9,Math.max(0,Number.isFinite(+st.cash)?+st.cash:0));
       gameState.hotdogAmmo = st.hotdogAmmo !== undefined && Number.isFinite(Number(st.hotdogAmmo))
         ? Math.max(0, Math.min(MAX_HOTDOG_AMMO, Number(st.hotdogAmmo)))
         : MAX_HOTDOG_AMMO;
@@ -2233,7 +2530,7 @@ export function importSaveFromFile(file) {
         gameState.ak47Ammo = Math.max(0, Math.min(30, Math.floor(Number(st.ak47Ammo))));
       }
       if (Number.isFinite(Number(st.ak47Reserve))) {
-        gameState.ak47Reserve = Math.max(0, Math.floor(Number(st.ak47Reserve)));
+        gameState.ak47Reserve = Math.min(99999,Math.max(0,Math.floor(Number(st.ak47Reserve))));
       }
       gameState.weaponAmmo = {};
       for (const [id, weapon] of Object.entries(RIGHT_WEAPONS)) {
@@ -2242,20 +2539,20 @@ export function importSaveFromFile(file) {
         if (!savedAmmo || typeof savedAmmo !== 'object') continue;
         gameState.weaponAmmo[id] = {
           magazine: Math.max(0, Math.min(weapon.magazineSize, Math.floor(Number(savedAmmo.magazine) || 0))),
-          reserve: Math.max(0, Math.floor(Number(savedAmmo.reserve) || 0))
+          reserve: Math.min(id==="relay"?16:99999,Math.max(0, Math.floor(Number(savedAmmo.reserve) || 0)))
         };
       }
       const validRightWeapons = Array.isArray(st.rightWeapons)
-        ? st.rightWeapons.filter((id) => Boolean(RIGHT_WEAPONS[id]))
+        ? [...new Set(st.rightWeapons.filter(id=>typeof id==='string' && Object.hasOwn(RIGHT_WEAPONS,id)))]
         : [];
       gameState.rightWeapons = validRightWeapons.length ? validRightWeapons : ['fists', 'bat'];
-      gameState.activeRightWeapon = RIGHT_WEAPONS[st.activeRightWeapon] ? st.activeRightWeapon : 'fists';
+      gameState.activeRightWeapon=gameState.rightWeapons.includes(st.activeRightWeapon)?st.activeRightWeapon:gameState.rightWeapons[0];
       if (Array.isArray(st.leftHotbar) && st.leftHotbar.length === 5) {
         gameState.leftHotbar = st.leftHotbar.map((slot) => {
-          if (!slot || typeof slot !== 'object' || !LEFT_ITEMS[slot.id]) return null;
+          if (!slot || typeof slot !== 'object' || !Object.hasOwn(LEFT_ITEMS,slot.id)) return null;
           return {
             id: slot.id,
-            count: Math.max(1, Math.floor(Number(slot.count) || 1))
+            count: Math.min(9999,Math.max(1, Math.floor(Number(slot.count) || 1)))
           };
         });
       }
@@ -2429,13 +2726,9 @@ let _miniLastT = 0;
 export function renderMapCanvas(cv, center) {
   if (!cv) return;
   if (center) {
-    // Skip the live minimap entirely while paused or in any full-screen menu:
-    // it is not visible then, so re-rasterizing it is pure waste.
     if (gameState.screen !== 'playing' || gameState.inventoryOpen
       || gameState.mapOpen || gameState.settingsOpen) return;
     const now = performance.now();
-    // Throttle the live minimap to ~12 Hz; the full map (center=false) still
-    // renders immediately on open.
     if (cv.__miniReady && now - _miniLastT < 83) return;
     _miniLastT = now;
     cv.__miniReady = true;
@@ -2454,17 +2747,25 @@ export function renderMapCanvas(cv, center) {
   if (!center) {
     if (!satelliteMapCanvas) {
       ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let q = 0; q <= 274; q += 6) { const x = -196 - q; q ? ctx.lineTo(X(x), Y(ahRz(x))) : ctx.moveTo(X(x), Y(ahRz(x))); } ctx.stroke();
-      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -176; z > -584; z -= 8) { z === -176 ? ctx.moveTo(X(riverX(z)), Y(z)) : ctx.lineTo(X(riverX(z)), Y(z)); } ctx.stroke();
-      ctx.strokeStyle = '#e9c33a'; ctx.lineWidth = 2; ctx.beginPath(); for (let z = -170; z > -584; z -= 8) { const px = X(roadC(z)), py = Y(z); z === -170 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); } ctx.stroke();
+      for (const r of Object.values(PLAN_FULL.channels)) {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(X(r.x(r.start)), Y(r.start));
+        for (let z = r.start + 4; z <= r.end; z += 4) ctx.lineTo(X(r.x(z)), Y(z));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#e9c33a';
+      ctx.beginPath();
+      ctx.moveTo(X(roadC(-583)), Y(-583));
+      for (let z = -587; z >= -999; z -= 4) ctx.lineTo(X(roadC(z)), Y(z));
+      ctx.stroke();
     }
-    // Hospital icon, region titles, cops, cop cars, and manhole dots removed
     ctx.save();
     ctx.globalCompositeOperation = 'destination-in';
     ctx.drawImage(getFullMapEdgeMask(cv.width, cv.height), 0, 0);
     ctx.restore();
   }
 
-  // External overlay hooks disabled so no stray circles, dots, icons, or labels appear.
 }
 
 export function initUI() {
@@ -2601,6 +2902,53 @@ export function initUI() {
     setScreen('start');
   };
 
+  const pauseMenuEl = getEl('pause-menu');
+  if (pauseMenuEl) {
+    const pauseButtons = Array.from(pauseMenuEl.querySelectorAll('.menu-panel > button.menu-line'));
+    pauseButtons.forEach((btn) => {
+      btn.addEventListener('mouseenter', () => {
+        if (!btn.disabled) {
+          setFocusedPauseBtn(btn);
+          if (document.activeElement && document.activeElement !== btn && pauseMenuEl.contains(document.activeElement)) {
+            document.activeElement.blur();
+          }
+        }
+      });
+      btn.addEventListener('focus', () => {
+        if (!btn.disabled) setFocusedPauseBtn(btn);
+      });
+    });
+
+    if (!window._pauseMenuKeyBound) {
+      window._pauseMenuKeyBound = true;
+      window.addEventListener('keydown', (e) => {
+        if (gameState.screen !== 'paused') return;
+        const settingsPanel = getEl('pause-settings-panel');
+        if (settingsPanel && settingsPanel.style.display === 'flex') return;
+        const tag = document.activeElement && document.activeElement.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+        const buttons = Array.from(pauseMenuEl.querySelectorAll('.menu-panel > button.menu-line:not(:disabled)'));
+        if (!buttons.length) return;
+
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const current = buttons.findIndex((b) => b.classList.contains('is-focused'));
+          const step = e.key === 'ArrowDown' ? 1 : -1;
+          const nextIdx = current < 0 ? 0 : (current + step + buttons.length) % buttons.length;
+          setFocusedPauseBtn(buttons[nextIdx]);
+          buttons[nextIdx].focus({ preventScroll: true });
+        } else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) {
+          const focused = buttons.find((b) => b.classList.contains('is-focused'));
+          if (focused && document.activeElement !== focused) {
+            e.preventDefault();
+            focused.click();
+          }
+        }
+      });
+    }
+  }
+
   getEl('btn-settings-close').onclick = () => { sfx.uiClick(); closeSettingsModal(); };
 
   getEl('setting-sens').oninput = (e) => {
@@ -2658,6 +3006,7 @@ export function initUI() {
   };
 
   applyFramelessMapModal();
+  bindFullMapZoomControls();
   if (!window._fullMapResizeBound) {
     window._fullMapResizeBound = true;
     window.addEventListener('resize', () => {
@@ -2669,7 +3018,6 @@ export function initUI() {
     });
   }
 
-  // Pre-render the satellite map while the start screen is visible so it's ready immediately.
   scheduleSatelliteSnapshot(false, 350);
 }
 

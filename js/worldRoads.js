@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  I88, ahRy, ahRz, aviationBeacons, mapShapes, terrainH
+  I88, ahRy, ahRz, aviationBeacons, mapShapes, roadC, terrainH
 } from './state.js';
 import { makeMat, worldRoot, procTextures } from './engine.js';
 import {
@@ -246,7 +246,17 @@ export function buildRoadRibbon(row) {
   }
 
   let pts;
-  if (row.path === 'hills') {
+  if (row.path === 'mountain') {
+    pts = [];
+    for (let z = row.to; z < row.from; z += row.step) {
+      const x = roadC(z);
+      pts.push(new THREE.Vector3(x, terrainH(x, z), z));
+    }
+    // Join Sunnyvale's last north-south street without a gap at the pass.
+    for (const [x, z] of [[roadC(row.from), row.from], [123, -574], [120, -564]]) {
+      pts.push(new THREE.Vector3(x, terrainH(x, z), z));
+    }
+  } else if (row.path === 'hills') {
     pts = [];
     const from = num(row.from, -196), to = num(row.to, -470), step = num(row.step, 3);
     for (let x = from; x >= to; x -= step) pts.push(new THREE.Vector3(x, ahRy(x), ahRz(x)));
@@ -261,7 +271,7 @@ export function buildRoadRibbon(row) {
   if (pts.length < 2) return { object: g, boxes };
 
   const mat = surfaceMat({ ...row, surface: row.surface || 'asphalt' }, halfW * 2, 40);
-  ribbonMesh(g, pts, halfW, dy, mat, row.name || 'Scenic road', { uvScale: row.uvScale ?? 8 });
+  ribbonMesh(g, pts, halfW, dy, mat, row.name || 'Scenic road', { uvScale: row.uvScale ?? 8, alongX: row.path === 'mountain' });
   if (row.center !== undefined) {
     const centerMat = row.center === 0xfacc15 ? yellowLineMat() : (row.center === 0xf8fafc ? whiteLineMat() : paint(row.center));
     ribbonMesh(g, pts, 0.12, dy + 0.04, centerMat, 'Centre line');

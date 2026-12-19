@@ -1,13 +1,3 @@
-// =============================================================================
-// worldObjects/estates.js — AURA ESTATES (GRAND MANSION & GROUNDS), HOSPITAL, WESTSIDE
-//
-// Builders own GEOMETRY + COLLIDERS and publish handles. Behaviour (gate
-// animation, safe cracking, zone names, [F] hooks) lives in
-// worldSystems/estates.js, which reads them via getPlacement(id).data.
-//
-// COORDINATE NOTE: `y` on estate_wall / estate_gate is the CENTRE height, not
-// the base — matching the original wb() helper. Estate houses use baseY.
-// =============================================================================
 import * as THREE from 'three';
 import { aura, enterableZones, hillsH } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
@@ -17,7 +7,6 @@ import { createWaterSurface } from '../water.js';
 import { barkMaterial, foliageDarkMaterial, leafMaterial } from './foliage.js';
 import { neon } from './shell.js';
 
-// --- palette (module-owned; kit disposal skips shared materials) -------------
 const matCache = new Map(), ownedMats = [];
 function em(hex, roughness = 0.9, emissive = 0, metalness = 0.05) {
   const key = `${hex}|${roughness}|${emissive}|${metalness}`;
@@ -71,7 +60,6 @@ const K = {
   screen: em(0x0f172a, 0.2, 0x1e3a8a)
 };
 
-// Shared primitive geometries for architectural columns, pitched roofs & trees
 const geoCache = new Map();
 function sharedGeo(key, factory) {
   if (!geoCache.has(key)) geoCache.set(key, factory());
@@ -81,9 +69,6 @@ function sharedGeo(key, factory) {
 let mansionBuilt = false;
 let lastGatePos = null;
 
-// =============================================================================
-// ESTATE WALL / GATE
-// =============================================================================
 export function buildEstateWall(row) {
   const { x, z } = resolveRowXZ(row);
   const w = row.w ?? 96, d = row.d ?? 0.8, y = row.y ?? 39.7, h = row.h ?? 3.4;
@@ -92,10 +77,6 @@ export function buildEstateWall(row) {
   return { object: m, boxes: [box] };
 }
 
-/**
- * Two sliding leaves + header + sign. `gate.closedZ` are LOCAL leaf offsets;
- * the system animates toward closedZ ∓ travel and removes `boxes` on force.
- */
 export function buildEstateGate(row) {
   const { x, z } = resolveRowXZ(row);
   const y = row.y ?? 39.5, travel = row.travel ?? 4;
@@ -125,16 +106,10 @@ export function buildEstateGate(row) {
   };
 }
 
-// =============================================================================
-// AURA ESTATES — ONE SINGLE GRAND MANSION + FULL COMPOUND GROUNDS
-// =============================================================================
 export function buildEstateHouse(row) {
   const { x: cx, z: cz } = resolveRowXZ(row);
   const Y = row.baseY ?? 38.18;
 
-  // Aura Estates has ONE mansion. Any secondary estate_house entries in
-  // levelData return an empty non-visual stub so system scripts keep valid
-  // handles without spawning extra buildings on the lawn.
   if (mansionBuilt && !row.forceMansion) {
     const stub = new THREE.Group();
     stub.position.set(cx, Y, cz);
@@ -149,14 +124,11 @@ export function buildEstateHouse(row) {
   }
   mansionBuilt = true;
 
-  // Resolve foliage.js shared materials lazily at build time
   const barkMat = barkMaterial();
   const leafMat = leafMaterial();
   const hedgeMat = foliageDarkMaterial();
 
-  // Determine cardinal orientation so local +Z (the front portico & motor court)
-  // faces directly toward the Aura Estates entrance gate.
-  let rotSteps = 0; // 0: +Z (South), 1: +X (East), 2: -Z (North), 3: -X (West)
+  let rotSteps = 0;             
   if (typeof row.yaw === 'number') {
     rotSteps = ((Math.round(row.yaw / (Math.PI / 2)) % 4) + 4) % 4;
   } else if (lastGatePos) {
@@ -183,8 +155,6 @@ export function buildEstateHouse(row) {
 
   const boxes = [];
 
-  // Cardinal-rotated transform helpers: local +Z is ALWAYS the front entrance,
-  // and all world AABB colliders stay 100% exact.
   const mapXZ = (lx, lz) => {
     if (rotSteps === 1) return [lz, -lx];
     if (rotSteps === 2) return [-lx, -lz];
@@ -212,7 +182,6 @@ export function buildEstateHouse(row) {
     B(p, m, lx, ly, lz, a, b, d, cast);
     S(lx, ly, lz, a, b, d);
   };
-  // Animated water surface backed by water.js shader & swimming/wake system
   const Water = (id, lx, ly, lz, a, d, opts = {}) => {
     const [rx, rz] = mapXZ(lx, lz);
     const [ra, rd] = mapAD(a, d);
@@ -266,7 +235,6 @@ export function buildEstateHouse(row) {
     p.add(mesh);
     return mesh;
   };
-  // Volumetric foliage trees using foliage.js barkMaterial / leafMaterial / foliageDarkMaterial
   const Tree = (p, lx, lz, scale = 1, cypress = false) => {
     if (cypress) {
       Cyl(p, barkMat, lx, 0.75 * scale, lz, 0.14 * scale, 0.22 * scale, 1.5 * scale, 7);
@@ -279,21 +247,16 @@ export function buildEstateHouse(row) {
     }
   };
 
-  // --- MANSION DIMENSIONS (36m wide x 24m main body + forward U-wings) -----
   const MW = 36, MD = 24, MH = 7.8, F2 = 4.0, T = 0.45;
 
-  // Marble Plinth Foundation
   B(g, K.stone, 0, 0.12, 0, MW + 1.6, 0.24, MD + 1.6);
 
-  // Front Facade (lz = +12) with 4.0m Grand Double Entrance
-  const frontWingW = (MW - 4.0) / 2; // 16.0m each side
+  const frontWingW = (MW - 4.0) / 2;    
   for (const sd of [-1, 1]) {
     const wx = sd * (2.0 + frontWingW / 2);
     BS(g, K.wall, wx, MH / 2, MD / 2, frontWingW, MH, T, true);
-    // Stone corner quoins & belt course trim
     B(g, K.trim, sd * (MW / 2 + 0.05), MH / 2, MD / 2 + 0.06, 0.7, MH, 0.35);
     B(g, K.trim, wx, F2, MD / 2 + 0.22, frontWingW, 0.26, 0.22);
-    // Tall framed French windows (Ground + Upper)
     for (const winX of [sd * 6.0, sd * 10.2, sd * 14.4]) {
       for (const wy of [2.05, 5.85]) {
         B(g, K.trim, winX, wy, MD / 2 + 0.22, 2.4, 2.55, 0.12);
@@ -303,16 +266,13 @@ export function buildEstateHouse(row) {
       }
     }
   }
-  // Entrance Header (y = 3.8 to 7.8) + Arched Window + Gold Architrave
   BS(g, K.wall, 0, 5.8, MD / 2, 4.0, 4.0, T, true);
   B(g, K.trim, 0, 5.85, MD / 2 + 0.22, 2.8, 2.6, 0.12);
   B(g, K.windowLit, 0, 5.85, MD / 2 + 0.26, 2.4, 2.25, 0.06);
   B(g, K.gold, 0, 3.85, MD / 2 + 0.26, 4.3, 0.2, 0.22);
-  // Open Mahogany Double Entrance Doors swung inward
   B(g, K.woodDark, -1.85, 1.85, MD / 2 - 0.95, 0.14, 3.6, 1.7);
   B(g, K.woodDark, 1.85, 1.85, MD / 2 - 0.95, 0.14, 3.6, 1.7);
 
-  // Rear Facade (lz = -12) with 3.8m Pool Terrace Doorway
   const rearWingW = (MW - 3.8) / 2;
   for (const sd of [-1, 1]) {
     const wx = sd * (1.9 + rearWingW / 2);
@@ -325,7 +285,6 @@ export function buildEstateHouse(row) {
   }
   BS(g, K.wall, 0, 5.7, -MD / 2, 3.8, 4.2, T, true);
 
-  // Side Walls (lx = ±18)
   for (const sd of [-1, 1]) {
     BS(g, K.wall, sd * MW / 2, MH / 2, 0, T, MH, MD, true);
     B(g, K.trim, sd * (MW / 2 + 0.22), F2, 0, 0.22, 0.26, MD);
@@ -335,7 +294,6 @@ export function buildEstateHouse(row) {
     }
   }
 
-  // Forward Projecting Side Pavilions / Portico Wings (create a grand U-court)
   for (const sd of [-1, 1]) {
     const px = sd * 14.2, pz = MD / 2 + 3.2;
     BS(g, K.wall, px, 2.2, pz, 7.6, 4.4, 6.4, true);
@@ -345,14 +303,11 @@ export function buildEstateHouse(row) {
     B(g, K.trim, px, 2.15, pz + 3.22, 3.5, 2.5, 0.1);
   }
 
-  // Grand Double-Height Columned Portico & Upper Balcony (center front)
   B(g, K.marble, 0, 0.16, MD / 2 + 2.5, 11.2, 0.32, 5.0);
   B(g, K.trim, 0, 4.15, MD / 2 + 2.5, 11.4, 0.36, 5.2);
-  // Balcony balustrade on 2nd floor
   B(g, K.trim, 0, 4.82, MD / 2 + 4.95, 11.2, 0.95, 0.18);
   B(g, K.trim, -5.5, 4.82, MD / 2 + 2.5, 0.18, 0.95, 5.0);
   B(g, K.trim, 5.5, 4.82, MD / 2 + 2.5, 0.18, 0.95, 5.0);
-  // Portico Roof Canopy & 4 Classical Fluted Columns
   B(g, K.trim, 0, 7.65, MD / 2 + 2.5, 11.6, 0.42, 5.4);
   HipRoof(g, K.terracottaRoof, 0, 7.85, MD / 2 + 2.5, 11.8, 2.0, 5.6);
   for (const colX of [-4.6, -2.1, 2.1, 4.6]) {
@@ -363,34 +318,24 @@ export function buildEstateHouse(row) {
   }
   B(g, K.lamp, 0, 3.92, MD / 2 + 2.5, 2.6, 0.1, 1.6);
 
-  // Main Sloped Terracotta Hip Roof, Skylight Atrium & Twin Chimneys
   B(g, K.trim, 0, MH + 0.18, 0, MW + 1.4, 0.38, MD + 1.4);
   HipRoof(g, K.terracottaRoof, 0, MH + 0.36, 0, MW + 1.8, 3.4, MD + 1.8);
-  // Central Glass Skylight Lantern atop roof
   B(g, K.gold, 0, MH + 2.8, 4.0, 6.4, 0.45, 5.4);
   B(g, K.glass, 0, MH + 3.06, 4.0, 6.0, 0.12, 5.0);
-  // Twin Stone Chimneys on West & East Roof Ridges
   for (const chX of [-15.8, 15.8]) {
     B(g, K.stone, chX, MH + 2.4, 0, 1.5, 3.8, 1.8);
     B(g, K.trim, chX, MH + 4.35, 0, 1.8, 0.25, 2.1);
   }
 
-  // ===========================================================================
-  // ESTATE COMPOUND GROUNDS (Motor Court, Fountain, Tennis Court, Pool, Trees)
-  // ===========================================================================
-  // 1. Grand Circular Motor Court & Entrance Boulevard (lz = +12 to +38)
   B(g, K.paver, 0, 0.05, MD / 2 + 11.5, 20.0, 0.1, 17.0);
   B(g, K.drive, 0, 0.05, MD / 2 + 25.0, 8.0, 0.1, 16.0);
 
-  // Centerpiece Three-Tier Marble Fountain in Motor Court (water.js shader)
   const fz = MD / 2 + 12.5;
-  // Recessed basin floor + 4 perimeter marble coping walls
   B(g, K.basinTile, 0, 0.1, fz, 5.8, 0.14, 5.8);
   BS(g, K.marble, 0, 0.39, fz + 2.69, 5.8, 0.78, 0.42);
   BS(g, K.marble, 0, 0.39, fz - 2.69, 5.8, 0.78, 0.42);
   BS(g, K.marble, -2.69, 0.39, fz, 0.42, 0.78, 4.96);
   BS(g, K.marble, 2.69, 0.39, fz, 0.42, 0.78, 4.96);
-  // Lower fountain basin water (renders via water.js shader with ripples & wake)
   Water('aura_fountain_lower', 0, 0.68, fz, 5.04, 5.04, {
     depth: 0.72,
     waveScale: 0.11,
@@ -399,14 +344,12 @@ export function buildEstateHouse(row) {
     segmentSize: 0.35,
     registerZone: true
   });
-  // Central pedestal + recessed upper tier basin
   Cyl(g, K.marble, 0, 1.05, fz, 0.48, 0.68, 1.75, 14);
   B(g, K.basinTile, 0, 1.76, fz, 2.7, 0.1, 2.7);
   B(g, K.marble, 0, 1.89, fz + 1.23, 2.7, 0.34, 0.24);
   B(g, K.marble, 0, 1.89, fz - 1.23, 2.7, 0.34, 0.24);
   B(g, K.marble, -1.23, 1.89, fz, 0.24, 0.34, 2.22);
   B(g, K.marble, 1.23, 1.89, fz, 0.24, 0.34, 2.22);
-  // Upper fountain bowl water (renders via water.js shader)
   Water('aura_fountain_upper', 0, 1.98, fz, 2.28, 2.28, {
     depth: 0.62,
     waveScale: 0.06,
@@ -417,11 +360,9 @@ export function buildEstateHouse(row) {
   });
   Cyl(g, K.gold, 0, 2.45, fz, 0.18, 0.3, 0.95, 12);
 
-  // 2. Rear Luxury Resort Pool & Sun Deck (lz = -12 to -23, water.js shader)
   const pz = -MD / 2 - 5.2;
   B(g, K.trim, 0, 0.12, pz, 32, 0.24, 10.4);
   B(g, K.basinTile, 0, 0.16, pz, 17.6, 0.12, 6.4);
-  // Raised marble pool coping walls framing the 16.6m x 5.6m water basin
   B(g, K.marble, 0, 0.26, pz + 3.1, 18.0, 0.32, 0.6);
   B(g, K.marble, 0, 0.26, pz - 3.1, 18.0, 0.32, 0.6);
   B(g, K.marble, -8.65, 0.26, pz, 0.7, 0.32, 5.6);
@@ -439,30 +380,25 @@ export function buildEstateHouse(row) {
     B(g, K.white, lx, 0.62, -MD / 2 - 3.5, 0.9, 0.45, 0.55);
   }
 
-  // 3. West Grounds: Private Championship Tennis Court (lx = -27, lz = +4)
   const tcx = -27.5, tcz = 4.0;
   B(g, K.courtGreen, tcx, 0.05, tcz, 13.0, 0.1, 24.0);
   B(g, K.courtBlue, tcx, 0.06, tcz, 10.4, 0.1, 20.6);
-  // Court boundary lines & Net
   B(g, K.white, tcx, 0.115, tcz + 10.3, 10.4, 0.02, 0.12);
   B(g, K.white, tcx, 0.115, tcz - 10.3, 10.4, 0.02, 0.12);
   B(g, K.white, tcx - 5.2, 0.115, tcz, 0.12, 0.02, 20.6);
   B(g, K.white, tcx + 5.2, 0.115, tcz, 0.12, 0.02, 20.6);
   B(g, K.white, tcx, 0.115, tcz, 0.1, 0.02, 12.8);
   BS(g, K.white, tcx, 0.52, tcz, 11.2, 0.9, 0.08);
-  // Hedges framing Tennis Court (rendered with foliage.js)
   BS(g, hedgeMat, tcx - 7.2, 0.65, tcz, 0.8, 1.3, 25.0);
   BS(g, hedgeMat, tcx, 0.65, tcz + 12.8, 15.2, 1.3, 0.8);
   BS(g, hedgeMat, tcx, 0.65, tcz - 12.8, 15.2, 1.3, 0.8);
 
-  // 4. East Grounds: Sculpture Garden, Hedge Parterre & Gazebo Lounge (lx = +27.5, lz = +4)
   const egx = 27.5, egz = 4.0;
   B(g, K.paver, egx, 0.05, egz, 13.0, 0.1, 22.0);
   for (const [hxOff, hzOff] of [[-3.5, -5.5], [3.5, -5.5], [-3.5, 5.5], [3.5, 5.5]]) {
     B(g, hedgeMat, egx + hxOff, 0.45, egz + hzOff, 4.2, 0.9, 6.2);
     CanopyBlob(g, leafMat, egx + hxOff, 1.15, egz + hzOff, 0.85, 0.65, 0.85);
   }
-  // Garden Pavilion Pergola
   B(g, K.marble, egx, 0.12, egz, 5.4, 0.24, 5.4);
   B(g, K.woodDark, egx, 3.2, egz, 5.8, 0.22, 5.8);
   for (const px of [-2.3, 2.3]) for (const pz of [-2.3, 2.3]) {
@@ -471,7 +407,6 @@ export function buildEstateHouse(row) {
   B(g, K.sofa, egx, 0.42, egz - 1.2, 2.8, 0.75, 0.95);
   B(g, K.gold, egx, 0.95, egz, 0.6, 1.2, 0.6);
 
-  // 5. Avenue of Cypress & Shade Trees framing the Mansion & Driveway
   for (const tz of [18, 24, 30, 36]) {
     Tree(g, -6.2, tz, 1.15, true);
     Tree(g, 6.2, tz, 1.15, true);
@@ -485,30 +420,24 @@ export function buildEstateHouse(row) {
     Tree(g, tx, tz, sc, false);
   }
 
-  // ===========================================================================
-  // INTERIOR: GROUND FLOOR (y = 0 to 4.0)
-  // ===========================================================================
   B(inn, K.marble, 0, 0.03, 0, MW - 0.5, 0.06, MD - 0.5);
   B(inn, K.marbleDark, -11.8, 0.04, 0, 11.8, 0.05, MD - 0.8);
   B(inn, K.marbleDark, 11.8, 0.04, 0, 11.8, 0.05, MD - 0.8);
   B(inn, K.crimson, 0, 0.07, 8.5, 3.0, 0.03, 6.4);
   B(inn, K.gold, 0, 0.075, 8.5, 3.2, 0.02, 6.6);
 
-  // Wing divider walls at lx = ±5.8 with wide 3.6m archways at lz = +6.7
   for (const sd of [-1, 1]) {
     BS(inn, K.wall, sd * 5.8, 2.0, 10.2, 0.35, 4.0, 3.4);
     BS(inn, K.wall, sd * 5.8, 2.0, -3.5, 0.35, 4.0, 17.0);
     B(inn, K.wall, sd * 5.8, 3.45, 6.7, 0.35, 1.1, 3.6);
     B(inn, K.gold, sd * 5.8, 2.92, 6.7, 0.42, 0.12, 3.6);
   }
-  // Cross-partition walls at lz = 0 in West & East wings (3.4m doorways at x = ±11.8)
   for (const sd of [-1, 1]) {
     BS(inn, K.wall, sd * 7.95, 2.0, 0, 4.3, 4.0, 0.35);
     BS(inn, K.wall, sd * 15.65, 2.0, 0, 4.5, 4.0, 0.35);
     B(inn, K.wall, sd * 11.8, 3.45, 0, 3.4, 1.1, 0.35);
   }
 
-  // Grand Atrium Staircase (lz = 1.8 to 6.8, rising from y=0 to y=4.0)
   const steps = 14;
   for (let i = 0; i < steps; i++) {
     const t = (i + 1) / steps;
@@ -520,13 +449,11 @@ export function buildEstateHouse(row) {
   for (const sd of [-1, 1]) {
     BS(inn, K.brass, sd * 1.75, 2.5, 4.2, 0.12, 1.0, 5.2);
   }
-  // Multi-Tier Crystal & Gold Chandelier
   B(inn, K.gold, 0, 6.9, 7.0, 0.18, 1.8, 0.18);
   B(inn, K.gold, 0, 6.0, 7.0, 2.6, 0.16, 2.6);
   B(inn, K.lamp, 0, 5.88, 7.0, 2.3, 0.14, 2.3);
   B(inn, K.lamp, 0, 5.42, 7.0, 1.3, 0.14, 1.3);
 
-  // 1. WEST-FRONT WING: Formal Living Salon & Baby Grand Piano
   BS(inn, K.stone, -17.3, 1.3, 6.0, 0.8, 2.6, 2.8);
   B(inn, K.ember, -16.95, 0.65, 6.0, 0.25, 0.8, 1.4);
   B(inn, K.gold, -17.15, 3.1, 6.0, 0.12, 1.1, 1.8);
@@ -534,7 +461,6 @@ export function buildEstateHouse(row) {
   BS(inn, K.sofa, -11.8, 0.42, 3.6, 2.4, 0.84, 1.1);
   BS(inn, K.marble, -11.4, 0.28, 6.0, 1.3, 0.56, 2.4);
   B(inn, K.gold, -11.4, 0.58, 6.0, 0.5, 0.08, 0.8);
-  // Baby Grand Piano
   BS(inn, K.black, -9.0, 0.68, 9.5, 1.8, 0.34, 2.2);
   for (const [px, pz] of [[-9.7, 10.3], [-8.3, 10.3], [-9.0, 8.6]]) {
     B(inn, K.black, px, 0.34, pz, 0.14, 0.68, 0.14);
@@ -545,7 +471,6 @@ export function buildEstateHouse(row) {
   BS(inn, K.woodDark, -17.3, 1.5, 10.4, 0.55, 3.0, 2.0);
   B(inn, K.lamp, -11.8, 3.88, 6.0, 2.6, 0.1, 2.6);
 
-  // 2. WEST-REAR WING: Formal Dining Room & Gourmet Kitchen
   BS(inn, K.woodDark, -11.8, 0.42, -3.4, 4.6, 0.14, 1.5);
   for (const lx of [-13.7, -9.9]) for (const lz of [-4.0, -2.8]) {
     B(inn, K.woodDark, lx, 0.21, lz, 0.16, 0.42, 0.16);
@@ -561,7 +486,6 @@ export function buildEstateHouse(row) {
   B(inn, K.chrome, -12.0, 2.6, -11.2, 2.4, 0.5, 0.9);
   B(inn, K.lamp, -11.8, 3.88, -6.0, 3.0, 0.1, 3.0);
 
-  // 3. EAST-FRONT WING: Billiards Lounge, Wet Bar & Home Cinema
   BS(inn, K.woodDark, 9.8, 0.45, 8.2, 1.7, 0.9, 3.0);
   B(inn, K.emerald, 9.8, 0.92, 8.2, 1.45, 0.06, 2.75);
   B(inn, K.lamp, 9.8, 2.7, 8.2, 0.6, 0.18, 2.2);
@@ -576,7 +500,6 @@ export function buildEstateHouse(row) {
   BS(inn, K.sofa, 11.8, 0.45, 3.2, 4.6, 0.9, 1.1);
   BS(inn, K.sofa, 11.8, 0.55, 5.0, 4.6, 1.1, 1.1);
 
-  // 4. EAST-REAR WING: Indoor Heated Spa & Private Gym (water.js shader)
   B(inn, K.basinTile, 13.2, 0.08, -8.2, 5.2, 0.08, 4.2);
   BS(inn, K.marble, 13.2, 0.32, -6.12, 5.6, 0.64, 0.45);
   BS(inn, K.marble, 13.2, 0.32, -10.28, 5.6, 0.64, 0.45);
@@ -596,27 +519,21 @@ export function buildEstateHouse(row) {
   BS(inn, K.black, 8.6, 0.45, -8.5, 1.0, 0.9, 2.1);
   B(inn, K.mirror, 6.3, 1.7, -6.5, 0.08, 2.6, 5.5);
 
-  // Central Rear Hallway leading to Pool Terrace (foliage.js indoor planter)
   BS(inn, K.marble, -4.0, 0.45, -5.5, 0.9, 0.9, 0.9);
   B(inn, K.gold, -4.0, 1.25, -5.5, 0.45, 0.7, 0.45);
   BS(inn, K.marble, 4.0, 0.45, -5.5, 0.9, 0.9, 0.9);
   CanopyBlob(inn, leafMat, 4.0, 1.38, -5.5, 0.55, 0.55, 0.55);
   B(inn, K.lamp, 0, 3.88, -5.5, 2.4, 0.1, 4.0);
 
-  // ===========================================================================
-  // INTERIOR: SECOND FLOOR MEZZANINE, MASTER SUITE & VAULT STUDY (y = 4.0)
-  // ===========================================================================
   BS(inn, K.wood, -11.9, F2 - 0.1, 0, 11.7, 0.2, MD - 0.5);
   BS(inn, K.wood, 11.9, F2 - 0.1, 0, 11.7, 0.2, MD - 0.5);
   BS(inn, K.wood, 0, F2 - 0.1, -4.75, 12.1, 0.2, 14.1);
 
-  // Atrium Balcony Brass Railings
   BS(inn, K.brass, -3.75, F2 + 0.52, 2.35, 4.1, 1.04, 0.16);
   BS(inn, K.brass, 3.75, F2 + 0.52, 2.35, 4.1, 1.04, 0.16);
   BS(inn, K.brass, -5.7, F2 + 0.52, 7.0, 0.16, 1.04, 9.4);
   BS(inn, K.brass, 5.7, F2 + 0.52, 7.0, 0.16, 1.04, 9.4);
 
-  // Upper Floor Partition Walls (y = 4.0 to 7.8)
   BS(inn, K.wall, -5.8, F2 + 1.9, -6.5, 0.35, 3.8, 11.0);
   BS(inn, K.wall, -7.2, F2 + 1.9, -1.0, 3.2, 3.8, 0.35);
   BS(inn, K.wall, -15.1, F2 + 1.9, -1.0, 5.6, 3.8, 0.35);
@@ -627,16 +544,13 @@ export function buildEstateHouse(row) {
   BS(inn, K.wall, 15.1, F2 + 1.9, -1.0, 5.6, 3.8, 0.35);
   B(inn, K.wall, 10.5, F2 + 3.25, -1.0, 3.4, 1.1, 0.35);
 
-  // Vault Alcove Divider
   BS(inn, K.metal, 13.4, F2 + 1.9, -10.6, 0.4, 3.8, 2.8);
   B(inn, K.gold, 13.4, F2 + 3.0, -8.2, 0.45, 0.25, 2.2);
 
-  // Upper Mezzanine Gallery Lounge
   BS(inn, K.sofa, 0, F2 + 0.42, -3.5, 4.4, 0.84, 1.1);
   BS(inn, K.marble, 0, F2 + 0.28, -5.2, 2.2, 0.56, 1.1);
   B(inn, K.lamp, 0, MH - 0.15, -4.5, 2.8, 0.1, 2.8);
 
-  // Master Bedroom Suite
   BS(inn, K.woodDark, -13.2, F2 + 0.35, -8.4, 3.2, 0.7, 3.6);
   B(inn, K.white, -13.2, F2 + 0.76, -8.4, 2.95, 0.22, 3.35);
   B(inn, K.crimson, -13.2, F2 + 0.88, -7.7, 2.98, 0.08, 1.9);
@@ -646,7 +560,6 @@ export function buildEstateHouse(row) {
     BS(inn, K.woodDark, nx, F2 + 0.35, -9.6, 0.7, 0.7, 0.7);
     B(inn, K.lamp, nx, F2 + 0.92, -9.6, 0.32, 0.42, 0.32);
   }
-  // En-suite Marble Soaking Tub (water.js shader)
   B(inn, K.basinTile, -8.2, F2 + 0.06, -9.8, 2.3, 0.08, 1.2);
   BS(inn, K.marble, -8.2, F2 + 0.4, -9.12, 2.6, 0.8, 0.24);
   BS(inn, K.marble, -8.2, F2 + 0.4, -10.48, 2.6, 0.8, 0.24);
@@ -662,7 +575,6 @@ export function buildEstateHouse(row) {
   });
   B(inn, K.lamp, -11.8, MH - 0.15, -6.5, 2.6, 0.1, 2.6);
 
-  // Executive Study & Walk-In Vault
   BS(inn, K.woodDark, 9.2, F2 + 0.42, -5.2, 2.8, 0.84, 1.3);
   B(inn, K.black, 9.2, F2 + 0.55, -6.4, 0.85, 1.1, 0.85);
   B(inn, K.screen, 8.8, F2 + 1.1, -5.0, 0.9, 0.52, 0.08);
@@ -695,9 +607,6 @@ export function buildEstateHouse(row) {
   };
 }
 
-// =============================================================================
-// HOSPITAL — auto-sited on the first clear lot in the scan window
-// =============================================================================
 export function buildHospital(row) {
   let W = row.w ?? 42, D = row.d ?? 30;
   const HH = row.h ?? 8.2, T = 0.5;
@@ -747,7 +656,6 @@ export function buildHospital(row) {
     S(lx, ly, lz, a, b, d);
   };
 
-  // --- EXTERIOR ARCHITECTURE, AMBULANCE BAY & ROOFTOP HELIPAD --------------
   BS(g, K.white, 0, HH / 2, -D / 2, W, HH, T, true);
   for (const sd of [-1, 1]) {
     BS(g, K.white, sd * W / 2, HH / 2, 0, T, HH, D, true);
@@ -794,7 +702,6 @@ export function buildHospital(row) {
   neon(g, 'AURA GENERAL HOSPITAL', 0, 7.1, D / 2 + 0.32, '#ffffff', '#dc2626', 14, 1.5);
   neon(g, 'EMERGENCY ENTRANCE', 0, 5.45, D / 2 + 6.45, '#dc2626', '#ffffff', 7.5, 0.75);
 
-  // --- INTERIOR FLOOR PLAN -------------------------------------------------
   B(inn, K.terrazzo, 0, 0.03, 0, W - 0.6, 0.06, D - 0.6);
   B(inn, K.blue, -8 * sx, 0.065, 4 * sz, 0.5, 0.02, 14 * sz);
   B(inn, K.emerald, 12 * sx, 0.065, 6 * sz, 0.5, 0.02, 10 * sz);
@@ -821,7 +728,6 @@ export function buildHospital(row) {
   BS(inn, K.white, 10.2 * sx, PH / 2, -3.2 * sz, 5.4 * sx, PH, 0.35);
   BS(inn, K.white, 18.8 * sx, PH / 2, -3.2 * sz, 5.8 * sx, PH, 0.35);
 
-  // 1. MAIN LOBBY & TRIAGE RECEPTION
   BS(inn, K.wood, 0, 0.55, 7.2 * sz, 8.6 * sx, 1.1, 1.3);
   B(inn, K.white, 0, 1.14, 7.2 * sz, 8.9 * sx, 0.08, 1.5);
   B(inn, K.glass, 0, 1.65, 7.75 * sz, 7.8 * sx, 0.9, 0.06);
@@ -848,7 +754,6 @@ export function buildHospital(row) {
   BS(inn, K.red, -19.8 * sx, 1.1, 12.0 * sz, 1.1, 2.2, 1.4);
   B(inn, K.screen, -15.0 * sx, 2.6, 3.45 * sz, 3.4, 1.8, 0.12);
 
-  // 2. PHARMACY & DISPENSARY
   BS(inn, K.white, 13.2 * sx, 0.55, 10.5 * sz, 1.1, 1.1, 5.8 * sz);
   B(inn, K.wood, 13.2 * sx, 1.13, 10.5 * sz, 1.3, 0.08, 6.0 * sz);
   BS(inn, K.white, 19.8 * sx, 1.4, 9.5 * sz, 0.7, 2.8, 8.5 * sz);
@@ -858,7 +763,6 @@ export function buildHospital(row) {
   }
   neon(inn, 'PHARMACY', 15.2 * sx, 3.3, 14.4 * sz, '#064e3b', '#4ade80', 4.5, 0.6);
 
-  // 3. EMERGENCY TRAUMA & ICU WARD
   for (const bx of [-18.2 * sx, -14.2 * sx, -10.2 * sx]) {
     const bz = -11.4 * sz;
     BS(inn, K.chrome, bx, 0.38, bz, 1.25, 0.45, 2.5);
@@ -880,7 +784,6 @@ export function buildHospital(row) {
   BS(inn, K.red, -9.2 * sx, 0.55, -5.8 * sz, 1.1, 1.1, 0.8);
   neon(inn, 'TRAUMA & ICU', -14.2 * sx, 3.3, -14.4 * sz, '#7f1d1d', '#fca5a5', 5.2, 0.6);
 
-  // 4. SURGICAL OPERATING THEATER
   BS(inn, K.chrome, -4.8 * sx, 0.52, -5.2 * sz, 0.85, 1.04, 2.4);
   B(inn, K.mirror, -5.9 * sx, 1.65, -5.2 * sz, 0.08, 1.1, 2.2);
   BS(inn, K.metal, 0.6 * sx, 0.45, -9.5 * sz, 1.1, 0.9, 2.5);
@@ -896,7 +799,6 @@ export function buildHospital(row) {
   B(inn, K.cyanGlow, 0.6 * sx, 1.85, -14.4 * sz, 3.2, 1.2, 0.1);
   neon(inn, 'OPERATING ROOM 1', 0.6 * sx, 3.3, -14.4 * sz, '#0f172a', '#38bdf8', 5.5, 0.6);
 
-  // 5. RADIOLOGY & MRI IMAGING SUITE
   BS(inn, K.white, 15.2 * sx, 1.45, -10.8 * sz, 3.2, 2.9, 2.4);
   B(inn, K.black, 15.2 * sx, 1.35, -10.8 * sz, 1.4, 1.4, 2.46);
   B(inn, K.cyanGlow, 15.2 * sx, 1.35, -9.56 * sz, 1.65, 1.65, 0.06);
@@ -924,9 +826,6 @@ export function buildHospital(row) {
   };
 }
 
-// =============================================================================
-// WESTSIDE DISTRICT — lit-facade towers + plain low blocks on the hill shelf
-// =============================================================================
 const rr = (n) => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
 const facadeCache = new Map();
 const TINTS = [0x9ab5c5, 0xb7c4cc, 0x829eaf];

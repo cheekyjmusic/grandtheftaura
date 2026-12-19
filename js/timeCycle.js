@@ -18,6 +18,7 @@ import {
 } from './engine.js';
 import { gameState, hooks } from './state.js';
 import { weatherUniforms } from './weather.js';
+import { glassUniforms } from './wallDetail.js';
 
 export const timeUniforms = {
   uTimeOfDay:   { value: 15.5 }, // 0..24 hours (starts mid-afternoon)
@@ -43,8 +44,9 @@ export const dayNightBase = {
 const cycle = {
   initialized: false,
   hours: 15.5,                   // Current time in 0..24 hours
-  defaultTimeScale: 24 / 960,    // 1 full 24h cycle = 16 real minutes (960s)
+  defaultTimeScale: 24 / 960,    // Base daytime pace (12h day ~8 real min)
   timeScale: 24 / 960,
+  nightSpeedMultiplier: 3.5,     // Night passes ~3.5x faster (~2.4 real min vs ~8 min)
   paused: false,
   lastShadowSunDir: new THREE.Vector3(),
   starPoints: null,
@@ -59,15 +61,14 @@ const cycle = {
 // Atmospheric keyframes indexed by solar elevation (-1 to +1)
 const SKY_KEYS = [
   {
-    // Deep night. Previously hemiSky 0x1e293b @0.30 (~0.005 linear) and a 0.34 moon: effectively black.
-    // Now a readable, cool moonlit baseline: ambient fill + a clear moon key, still clearly "night".
+    // Deep night keeps a cool, readable ambient fill while preserving strong contrast with daylight.
     elev: -0.35,
-    top: 0x0a1330, hor: 0x1a2a4d, haze: 0x25365a, bg: 0x16233f,
-    sunCol: 0x9db6ff, sunInt: 1.05, hemiSky: 0x4a5f92, hemiGnd: 0x1a2234, hemiInt: 1.00, rim: 0.40
+    top: 0x080f24, hor: 0x273449, haze: 0x354057, bg: 0x1d293d,
+    sunCol: 0xb8ceff, sunInt: 0.68, hemiSky: 0x7186aa, hemiGnd: 0x413938, hemiInt: 1.02, rim: 0.24
   },
   {
     elev: -0.06,
-    top: 0x1a2750, hor: 0x9a3412, haze: 0xd97706, bg: 0x5a2f35,
+    top: 0x1a2750, hor: 0x995664, haze: 0xc47c63, bg: 0x604359,
     sunCol: 0xfb923c, sunInt: 0.90, hemiSky: 0x6577a0, hemiGnd: 0x262a40, hemiInt: 0.66, rim: 0.32
   },
   {
@@ -132,8 +133,10 @@ function sampleAtmosphere(elev) {
 export function initTimeCycle(options = {}) {
   const hasStartHour = options && Object.prototype.hasOwnProperty.call(options, 'startHour') && Number.isFinite(Number(options.startHour));
   const hasDuration = options && Object.prototype.hasOwnProperty.call(options, 'dayDurationSeconds') && Number.isFinite(Number(options.dayDurationSeconds));
+  const hasNightMult = options && Object.prototype.hasOwnProperty.call(options, 'nightSpeedMultiplier') && Number.isFinite(Number(options.nightSpeedMultiplier));
   const startHour = hasStartHour ? Number(options.startHour) : 15.5;
   const dayDurationSeconds = hasDuration ? Number(options.dayDurationSeconds) : 960;
+  const nightSpeedMultiplier = hasNightMult ? Math.max(0.25, Number(options.nightSpeedMultiplier)) : 3.5;
 
   if (cycle.initialized) {
     if (hasStartHour || options?.reset) {
@@ -144,6 +147,9 @@ export function initTimeCycle(options = {}) {
       cycle.timeScale = cycle.defaultTimeScale;
     } else if (cycle.timeScale <= 0) {
       cycle.timeScale = cycle.defaultTimeScale;
+    }
+    if (hasNightMult) {
+      cycle.nightSpeedMultiplier = nightSpeedMultiplier;
     }
     cycle.paused = false;
     cycle.lastShadowSunDir.set(0, 0, 0);
@@ -232,11 +238,62 @@ export function initTimeCycle(options = {}) {
   starPoints.userData.noDetailCull = true;
   skyGroup.add(starPoints);
 
-  // 2. Moon disc + soft atmospheric halo opposite the sun
+  // 2. Soft radial moon halo + textured moon disc (assets/images/moon.png) opposite the sun
+  // Halo is added before moonDisc so painter's order keeps the moon sharp on top.
+  let moonHaloMat;
+  if (typeof document !== 'undefined') {
+    const haloCanvas = document.createElement('canvas');
+    haloCanvas.width = 128;
+    haloCanvas.height = 128;
+    const haloCtx = haloCanvas.getContext('2d');
+    if (haloCtx) {
+      const grad = haloCtx.createRadialGradient(64, 64, 18, 64, 64, 64);
+      grad.addColorStop(0.0, 'rgba(180, 210, 255, 0.85)');
+      grad.addColorStop(0.45, 'rgba(96, 165, 250, 0.28)');
+      grad.addColorStop(1.0, 'rgba(96, 165, 250, 0.0)');
+      haloCtx.fillStyle = grad;
+      haloCtx.fillRect(0, 0, 128, 128);
+    }
+    const moonHaloTex = new THREE.CanvasTexture(haloCanvas);
+    moonHaloTex.colorSpace = THREE.SRGBColorSpace;
+    moonHaloMat = new THREE.MeshBasicMaterial({
+      map: moonHaloTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+  } else {
+    moonHaloMat = new THREE.MeshBasicMaterial({
+      color: 0x60a5fa,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false
+    });
+  }
+
+  const moonHalo = new THREE.Mesh(
+    new THREE.CircleGeometry(38, 32),
+    moonHaloMat
+  );
+  moonHalo.renderOrder = -1;
+  moonHalo.userData.noDetailCull = true;
+  skyGroup.add(moonHalo);
+
+  const moonTexture = new THREE.TextureLoader().load('assets/images/moon.png');
+  moonTexture.colorSpace = THREE.SRGBColorSpace;
+  moonTexture.wrapS = THREE.ClampToEdgeWrapping;
+  moonTexture.wrapT = THREE.ClampToEdgeWrapping;
+  moonTexture.anisotropy = 4;
+
   const moonDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(14, 24),
+    new THREE.CircleGeometry(18, 32),
     new THREE.MeshBasicMaterial({
-      color: 0xe2ecff,
+      map: moonTexture,
+      color: 0xffffff,
       transparent: true,
       opacity: 0,
       fog: false,
@@ -246,20 +303,6 @@ export function initTimeCycle(options = {}) {
   moonDisc.renderOrder = -1;
   moonDisc.userData.noDetailCull = true;
   skyGroup.add(moonDisc);
-
-  const moonHalo = new THREE.Mesh(
-    new THREE.CircleGeometry(34, 24),
-    new THREE.MeshBasicMaterial({
-      color: 0x60a5fa,
-      transparent: true,
-      opacity: 0,
-      fog: false,
-      depthWrite: false
-    })
-  );
-  moonHalo.renderOrder = -1;
-  moonHalo.userData.noDetailCull = true;
-  skyGroup.add(moonHalo);
 
   cycle.starPoints = starPoints;
   cycle.starMat = starMat;
@@ -295,7 +338,11 @@ export function setTimePreset(preset) {
 
 export function setTimeScale(hoursPerSecond, options = {}) {
   const hasPaused = options && Object.prototype.hasOwnProperty.call(options, 'paused');
+  const hasNightMult = options && Object.prototype.hasOwnProperty.call(options, 'nightSpeedMultiplier') && Number.isFinite(Number(options.nightSpeedMultiplier));
   const nextPaused = hasPaused ? Boolean(options.paused) : cycle.paused;
+  if (hasNightMult) {
+    cycle.nightSpeedMultiplier = Math.max(0.25, Number(options.nightSpeedMultiplier));
+  }
 
   if (hoursPerSecond === undefined || hoursPerSecond === null) {
     if (!nextPaused && cycle.timeScale <= 0) {
@@ -335,7 +382,12 @@ export function updateTimeCycle(dt, elapsed = 0) {
 
   if (!Number.isFinite(cycle.hours)) cycle.hours = 15.5;
   if (!cycle.paused && Number.isFinite(dt) && dt > 0 && Number.isFinite(cycle.timeScale) && cycle.timeScale > 0) {
-    cycle.hours = (((cycle.hours + dt * cycle.timeScale) % 24) + 24) % 24;
+    // Ramp smoothly from 1x daytime pace to nightSpeedMultiplier below the horizon.
+    const preSolarAngle = ((cycle.hours - 6.0) / 24.0) * Math.PI * 2.0;
+    const preSunElev = Math.sin(preSolarAngle);
+    const nightRamp = 1.0 - THREE.MathUtils.smoothstep(preSunElev, -0.12, 0.04);
+    const speedMult = THREE.MathUtils.lerp(1.0, cycle.nightSpeedMultiplier || 1.0, nightRamp);
+    cycle.hours = (((cycle.hours + dt * cycle.timeScale * speedMult) % 24) + 24) % 24;
   }
 
   timeUniforms.uTimeOfDay.value = cycle.hours;
@@ -411,7 +463,7 @@ export function updateTimeCycle(dt, elapsed = 0) {
     if (moonVisible) {
       cycle.moonDisc.position.copy(_moonDir).multiplyScalar(352);
       cycle.moonDisc.lookAt(0, 0, 0);
-      cycle.moonDisc.material.opacity = moonVis * 0.92;
+      cycle.moonDisc.material.opacity = moonVis * 0.96;
 
       cycle.moonHalo.position.copy(_moonDir).multiplyScalar(354);
       cycle.moonHalo.lookAt(0, 0, 0);
@@ -424,7 +476,7 @@ export function updateTimeCycle(dt, elapsed = 0) {
     if (skyGroup && cycle.starPoints.parent !== skyGroup) skyGroup.add(cycle.starPoints);
     const cloudCover = weatherUniforms?.uCloudCover?.value ?? 0;
     const cloudBlock = 1.0 - THREE.MathUtils.smoothstep(cloudCover, 0.45, 0.88);
-    const starAlpha = THREE.MathUtils.smoothstep(sunElev, 0.04, -0.16) * cloudBlock;
+    const starAlpha = (1.0 - THREE.MathUtils.smoothstep(sunElev, -0.16, 0.04)) * cloudBlock;
     const starVisible = starAlpha > 0.01;
     cycle.starPoints.visible = starVisible;
     cycle.starMat.uniforms.uStarAlpha.value = starAlpha;
@@ -441,8 +493,8 @@ export function updateTimeCycle(dt, elapsed = 0) {
   //  - exposure eases up so ACES doesn't crush the (now brighter) night ambient
   //  - a little more image-based ambient from the sky environment
   //  - street lamps ramp up and lay down their ground light pools
-  if (renderer) renderer.toneMappingExposure = 1.15 + 0.24 * nightFactor;
-  scene.environmentIntensity = 0.45 + 0.28 * nightFactor;
+  if (renderer) renderer.toneMappingExposure = 1.15 + 0.30 * nightFactor;
+  scene.environmentIntensity = 0.45 + 0.08 * nightFactor;
   const nightQ = Math.round(nightFactor * 20) / 20;
   if (nightQ !== cycle.lastLampNight) {
     cycle.lastLampNight = nightQ;
@@ -451,15 +503,12 @@ export function updateTimeCycle(dt, elapsed = 0) {
   }
 
   // Subtle warm interior window glow on skyscrapers at night
-  if (realWindowGlassMat) {
-    const winGlow = THREE.MathUtils.smoothstep(nightFactor, 0.25, 0.85);
-    if (winGlow > 0.01) {
-      realWindowGlassMat.emissive.setHex(0xfbbf24);
-      realWindowGlassMat.emissiveIntensity = winGlow * 0.85;
-    } else if (realWindowGlassMat.emissiveIntensity !== 0) {
-      realWindowGlassMat.emissiveIntensity = 0;
-    }
+  {
+    // Drives the per-window "lit room" glow in the shared glass shader (wallDetail.js).
+    glassUniforms.uWdNight.value = THREE.MathUtils.smoothstep(nightFactor, 0.2, 0.8);
   }
+  // (uniform emissive removed: the glass shader lights a random ~half of the panes instead)
+  if (realWindowGlassMat && realWindowGlassMat.emissiveIntensity !== 0) realWindowGlassMat.emissiveIntensity = 0;
 
   // If weather.js isn't running or AT.on is false, apply baseline directly
   if (!AT.on) {

@@ -24,7 +24,7 @@ const shiftAt = (row, dx, dz = 0) => {
 const groundJg = (r) => ((r.prefab === 'prop_log' || r.prefab === 'prop_boulder') ? { ...r, y: Math.round(PLAN.planHeight(r.at[0], r.at[1]) * 100) / 100 } : r);
 
 // ----------------------------------------------------------------------------- terrain tiles
-const TILES_X = 14, TILES_Z = 10;
+const TILES_X = 22, TILES_Z = 19;
 function terrainTiles() {
   const out = [];
   const tw = (EXTENT.maxX - EXTENT.minX) / TILES_X, td = (EXTENT.maxZ - EXTENT.minZ) / TILES_Z;
@@ -36,18 +36,22 @@ function terrainTiles() {
     for (let a = 0; a <= 6 && !land; a++) for (let b = 0; b <= 6; b++) {
       if (PLAN.landSDF(x0 + (tw * a) / 6, z0 + (td * b) / 6) > -60) { land = true; break; }
     }
-    let cell = 16;
-    if (land) {
-      let lo = 1e9, hi = -1e9;
-      for (let a = 0; a <= 8; a++) for (let b = 0; b <= 8; b++) { const h = PLAN.planHeight(x0 + (tw * a) / 8, z0 + (td * b) / 8); if (h < lo) lo = h; if (h > hi) hi = h; }
-      const rel = hi - lo;
-      cell = rel < 0.45 ? 11 : rel < 8 ? 6 : 4;       // flat plains need few vertices; mountains keep 4 m
-    }
+    // Nested grids keep banks resolvable without spending vertices offshore.
+    const intersects = (l, r, t, b) => x0 < r && x0 + tw > l && z0 < b && z0 + td > t;
+    const channel = intersects(-30, 110, -1010, -580) || intersects(-480, -360, 125, 325)
+      || intersects(860, 1035, -710, 300) || intersects(235, 325, 140, 160);
+    const cells = channel ? 128 : land ? 64 : 8;
     out.push({
-      id: `gnd/w_${i}_${j}`, prefab: 'terrain_heightfield', at: [r1(cx), 0, r1(cz)], w: tw, d: td,
-      seg: [Math.ceil(tw / cell), Math.ceil(td / cell)], mode: 'world', roughness: 0.95,
+      id: `gnd/w_${i}_${j}`, prefab: 'terrain_heightfield', at: [cx, 0, cz], w: tw, d: td,
+      seg: [cells, cells], mode: 'world', roughness: 0.95,
       name: `World terrain ${i},${j}`
     });
+  }
+  for (let i = 0; i < out.length; i++) {
+    const row = out[i];
+    if (row.seg[0] !== 128) continue;
+    row.matchEdges = [i - TILES_Z, i + TILES_Z, i - 1, i + 1]
+      .map(j => out[j]?.seg[0] === 64);
   }
   return out;
 }
@@ -55,8 +59,9 @@ function terrainTiles() {
 // ----------------------------------------------------------------------------- sea
 function seaRows() {
   const rows = [];
-  const tw = (EXTENT.maxX - EXTENT.minX) / 8, td = (EXTENT.maxZ - EXTENT.minZ) / 6;
-  for (let i = 0; i < 8; i++) for (let j = 0; j < 6; j++) {
+  const SEA_TILES_X = 12, SEA_TILES_Z = 10;
+  const tw = (EXTENT.maxX - EXTENT.minX) / SEA_TILES_X, td = (EXTENT.maxZ - EXTENT.minZ) / SEA_TILES_Z;
+  for (let i = 0; i < SEA_TILES_X; i++) for (let j = 0; j < SEA_TILES_Z; j++) {
     const x0 = EXTENT.minX + i * tw, x1 = x0 + tw, z0 = EXTENT.minZ + j * td, z1 = z0 + td;
     let sea = false;
     for (let a = 0; a <= 8 && !sea; a++) for (let b = 0; b <= 8; b++) {
@@ -67,7 +72,7 @@ function seaRows() {
     rows.push({
       id: `wat/sea_${i}_${j}`, prefab: 'water_surface', bounds: [r1(x0), r1(x1), r1(z0), r1(z1)],
       y: SEA, bed: 'ocean', wave: 0.5, current: [0.3, 0.15], ocean: true, landAware: true,
-      seg: nearStrait ? 4 : 8,
+      seg: nearStrait ? 4 : 16,
       shallow: 0x22d3ee, deep: 0x04436b, foam: 0xf0f9ff
     });
   }

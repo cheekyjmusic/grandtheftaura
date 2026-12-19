@@ -1,19 +1,3 @@
-// =============================================================================
-// worldObjects/index.js — PREFAB LIBRARY
-//
-// The vocabulary worldData.js writes against. Importing this file registers the
-// palette and every data prefab. worldRuntime then calls registerLegacyBuilders
-// once to expose the big extracted builders (buildings, towers, roads, street).
-//
-// THREE KINDS OF PREFAB
-//   fixed shape        -> data prefab. Batched into InstancedMeshes. Free.
-//   needs the row      -> data prefab with build(ctx). ctx carries the whole
-//                         row plus w/d/rng/xf. Still batched.
-//   owns runtime state -> registerBuilder (lampPosts, iceZones, vehicles…).
-//
-// Nothing here touches THREE directly except the few builders that must emit
-// real meshes or lights. Geometry is described; worldKit compiles it.
-// =============================================================================
 import {
   definePalette, definePrefab, definePrefabs, registerBuilder, getPrefab,
   makeBox, resolveMat, groundMat, signBoxMaterials,
@@ -24,9 +8,51 @@ import {
 } from '../state.js';
 import { towerMetrics, towerFloorY } from './towers.js';
 import './cityKit.js';
+import './streetLife.js';
 import { registerFoliage } from './foliage.js';
 import { gameState } from '../state.js';
 const HI_FOLIAGE = () => gameState?.settings?.graphics === 'high';
+
+function treeLimb(from, to, width, material = 'bark') {
+  const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
+  const length = Math.hypot(dx, dy, dz);
+  return {
+    g: HI_FOLIAGE() ? 'htrunk' : 'cyl', m: material,
+    p: [(from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5, (from[2] + to[2]) * 0.5],
+    s: [width, length, width],
+    r: [Math.atan2(dz, dy), 0, Math.atan2(-dx, Math.hypot(dy, dz))],
+    cast: true
+  };
+}
+
+// [PATCHED: tree-helpers-v8]
+function treeRoots(rng, widthScale = 1, material = 'bark') {
+  const count = 3;
+  return Array.from({ length: count }, (_, i) => {
+    const angle = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.55;
+    const length = 0.44 + rng() * 0.22;
+    return {
+      ...treeLimb([0, 0.34, 0], [Math.cos(angle) * length, -0.24, Math.sin(angle) * length],
+        (0.16 + rng() * 0.06) * widthScale, material),
+      cast: false,
+      tier: 'near'
+    };
+  });
+}
+
+function foliagePad(pos, scale, rot = [0, 0, 0], material = 'leaf', cast = true, tier) {
+  const part = {
+    g: HI_FOLIAGE() ? 'hcanopy' : 'ico',
+    m: material,
+    p: pos,
+    s: scale,
+    r: rot,
+    cast
+  };
+  if (tier) part.tier = tier;
+  return part;
+}
+
 import { groundYForProp } from '../worldTerrain.js';
 import { makeSlicer } from '../yield.js';
 import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
@@ -35,11 +61,7 @@ import { JP_HILLTOWN_BUILDERS } from './jpHillTown.js';
 import { TOKYO_BUILDERS } from './tokyoMetropolis.js';
 import './policeStation.js';
 
-// =============================================================================
-// 1 — PALETTE  (named materials; the kit caches and owns them)
-// =============================================================================
 definePalette({
-  // --- structure -----------------------------------------------------------
   asphalt:      { hex: 0x313946, texType: 'asphalt', repeatX: 2, repeatY: 24, roughness: 0.86, bumpScale: 0.015 },
   concrete:     { hex: 0xcbd5e1, texType: 'concrete', repeatX: 12, repeatY: 12, roughness: 0.85 },
   concreteDark: { hex: 0x94a3b8, texType: 'concrete', repeatX: 14, repeatY: 14, roughness: 0.82 },
@@ -57,7 +79,6 @@ definePalette({
   crosswalk:    { hex: 0xffffff, texType: 'crosswalk', repeatX: 1, repeatY: 4, roughness: 0.85 },
   tactilePaving:{ hex: 0xffcc00, texType: 'tactile', repeatX: 4, repeatY: 2, roughness: 0.9 },
 
-  // --- metals --------------------------------------------------------------
   steel:        { hex: 0xe2e8f0, texType: 'brushedsteel', metalness: 0.92, roughness: 0.18, flatShading: false },
   chrome:       { hex: 0xf8fafc, texType: 'brushedsteel', metalness: 0.94, roughness: 0.15, flatShading: false },
   steelDull:    { hex: 0x94a3b8, texType: 'brushedsteel', metalness: 0.85, roughness: 0.32, flatShading: false },
@@ -74,7 +95,6 @@ definePalette({
   metalDark:    { hex: 0x444444, texType: 'brushedsteel', metalness: 0.85, roughness: 0.3 },
   chainLink:    { hex: 0x888888, metalness: 0.9, roughness: 0.2 },
 
-  // --- interiors -----------------------------------------------------------
   deskDark:     { hex: 0x1c1917, texType: 'wood', repeatX: 2, repeatY: 1, roughness: 0.6 },
   deskTop:      { hex: 0xe2e8f0, texType: 'brushedsteel', metalness: 0.8, roughness: 0.25, flatShading: false },
   chairBlue:    { hex: 0x2563eb, texType: 'fabric', roughness: 0.9 },
@@ -90,7 +110,6 @@ definePalette({
   vendingBody:  { hex: 0xcc0000, texType: 'metal', roughness: 0.3, metalness: 0.7 },
   vendingGlass: { hex: 0x88ccff, metalness: 0.9, roughness: 0.05, transparent: true, opacity: 0.3 },
 
-  // --- shell / misc --------------------------------------------------------
   dark:         { hex: 0x0f172a, roughness: 0.45, metalness: 0.35 },
   carbon:       { hex: 0x1c1917, roughness: 0.6 },
   white:        { hex: 0xf8fafc, roughness: 0.55 },
@@ -134,7 +153,6 @@ definePalette({
   boatYellow:   { hex: 0xfbbf24, roughness: 0.3, metalness: 0.2 },
   boatGreen:    { hex: 0x166534, roughness: 0.3, metalness: 0.2 },
 
-  // --- roofing -------------------------------------------------------------
   roofMetal:    { hex: 0x666666, texType: 'corrugated', repeatX: 8, repeatY: 4, metalness: 0.7, roughness: 0.4 },
   roofTile:     { hex: 0x8b2a1a, texType: 'kawara', repeatX: 5, repeatY: 3, roughness: 0.7 },
   roofMembrane: { hex: 0x1a1a1a, texType: 'roofing', repeatX: 10, repeatY: 10, roughness: 0.9 },
@@ -150,7 +168,6 @@ definePalette({
   runwaySurface:{ hex: 0x3a3a3a, texType: 'asphalt', repeatX: 20, repeatY: 100, roughness: 0.85 },
   taxiwayMark:  { hex: 0xffff00, emissive: 0xffff00, emissiveIntensity: 0.4 },
 
-  // --- Japanese traditional ------------------------------------------------
   hinoki:       { hex: 0xc9b896, texType: 'wood', repeatX: 2, repeatY: 4, roughness: 0.7 },
   sugi:         { hex: 0xb8956a, texType: 'wood', repeatX: 2, repeatY: 3, roughness: 0.75 },
   kiri:         { hex: 0xd4c4a8, texType: 'wood', repeatX: 3, repeatY: 2, roughness: 0.8 },
@@ -172,7 +189,6 @@ definePalette({
   copper:       { hex: 0xb87333, metalness: 0.7, roughness: 0.35 },
   copperPatina: { hex: 0x5a8a7a, metalness: 0.4, roughness: 0.5 },
 
-  // --- stone & ground ------------------------------------------------------
   stoneDark:    { hex: 0x3a3a3a, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.9 },
   stoneMoss:    { hex: 0x4a5a3a, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.95 },
   ishi:         { hex: 0x6b6b6b, texType: 'stone', repeatX: 3, repeatY: 3, roughness: 0.9 },
@@ -186,7 +202,6 @@ definePalette({
   sandDry:      { hex: 0xe8d3a2, texType: 'sand', repeatX: 6, repeatY: 6, roughness: 0.96 },
   dirt:         { hex: 0x8a7a58, texType: 'dirt', repeatX: 4, repeatY: 4, roughness: 0.95 },
 
-  // --- bamboo & vegetation -------------------------------------------------
   bamboo:       { hex: 0x8fbc8f, texType: 'bamboo', repeatX: 1, repeatY: 6, roughness: 0.6 },
   bambooDark:   { hex: 0x5a7d5a, texType: 'bamboo', repeatX: 1, repeatY: 6, roughness: 0.65 },
   bambooYoung:  { hex: 0xa8d5a8, texType: 'bamboo', repeatX: 1, repeatY: 8, roughness: 0.55 },
@@ -217,20 +232,17 @@ definePalette({
   crabRed:      { hex: 0xcc3333, roughness: 0.9, flatShading: true },
   crabBlue:     { hex: 0x3366cc, roughness: 0.9, flatShading: true },
 
-  // --- water & marine ------------------------------------------------------
   waterClear:   { hex: 0x2aa8d8, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.6 },
   waterDeep:    { hex: 0x1a3a5a, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.8 },
   waterShallow: { hex: 0x4ecdc4, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.5 },
   waterKoi:     { hex: 0x1a3a4a, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.6 },
   waterfall:    { hex: 0xe0f0ff, metalness: 0.1, roughness: 0.8, transparent: true, opacity: 0.7, emissive: 0x88ccff, emissiveIntensity: 0.3 },
 
-  // --- marine life ---------------------------------------------------------
   koiOrange:    { hex: 0xff6b2a, roughness: 0.3, metalness: 0.1 },
   koiWhite:     { hex: 0xfafafa, roughness: 0.3, metalness: 0.1 },
   koiBlack:     { hex: 0x1a1a1a, roughness: 0.3, metalness: 0.1 },
   lanternFire:  { hex: 0xffaa00, emissive: 0xff6600, emissiveIntensity: 1.2 },
 
-  // --- nature (existing) ---------------------------------------------------
   bark:         { hex: 0x78350f, texType: 'wood', repeatX: 1, repeatY: 3, roughness: 0.92, flatShading: true },
   barkBirch:    { hex: 0xf1f5f9, roughness: 0.92, flatShading: true },
   foliage:      { hex: 0x16a34a, roughness: 0.88, flatShading: true },
@@ -244,17 +256,10 @@ definePalette({
   ice:          { hex: 0x9bdcf5, metalness: 0.5, roughness: 0.08, transparent: true, opacity: 0.7 },
   foam:         { hex: 0xe0f2fe, roughness: 0.4 },
 
-  // --- Japanese harbor / coastal -------------------------------------------
   glassClear:       { hex: 0x88ccff, metalness: 0.9, roughness: 0.05, transparent: true, opacity: 0.25 },
 
-  // --- Japanese bamboo / shrine --------------------------------------------
-
-  // --- Japanese hill town --------------------------------------------------
-
-  // --- Tokyo Metropolis ----------------------------------------------------
   ginkgoLeaf:       { hex: 0xffeb3b, roughness: 0.85, flatShading: true },
 
-  // --- Japan / Tokyo variants (named apart so they never override base-game materials) ---
   jpAsphalt:      { hex: 0x2a2a2a, texType: 'asphalt', repeatX: 15, repeatY: 15, roughness: 0.9, bumpScale: 0.02 },
   jpSidewalk:     { hex: 0xcccccc, texType: 'sidewalk', repeatX: 8, repeatY: 8, roughness: 0.85 },
   jpConcreteDark: { hex: 0x3d3d3d, texType: 'concrete', repeatX: 8, repeatY: 8, roughness: 0.85 },
@@ -263,13 +268,9 @@ definePalette({
   bronze:         { hex: 0x8c6a3b, metalness: 0.8, roughness: 0.35 },
   neonWhite:      { hex: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2.0 },
   woodDark:       { hex: 0x4a3322, texType: 'wood', repeatX: 2, repeatY: 2, roughness: 0.8 },
-}, { override: true }); // base kit entries (bark, foliage) are intentionally refined here
+}, { override: true });          
 registerFoliage();
 
-// =============================================================================
-// 2 — INTERIOR KITS  (the multi-floor tower payload)
-//     Local space: origin at floor slab level, +Z toward the front facade.
-// =============================================================================
 const DESK_POD = {
   id: 'office_desk_pod', kind: 'prop', validate: false,
   params: ['at', 'ry', 's'], footprint: [1.8, 2.2],
@@ -325,7 +326,6 @@ definePrefabs({
   office_printer_bay: PRINTER_BAY
 });
 
-/** Shared core: lift lobby, risers, washroom block. Every floor has one. */
 function floorCore(w, d) {
   const cz = -d / 2 + 2.4;
   return {
@@ -346,7 +346,6 @@ function floorCore(w, d) {
   };
 }
 
-/** Slab + ceiling + perimeter glazing shared by every floor program. */
 function floorShell(w, d, floorMat = 'carpet') {
   return {
     parts: [
@@ -486,15 +485,10 @@ const FLOOR_RETAIL = {
   }
 };
 
-// Parametric floors are DATA prefabs with build(). worldKit calls build(ctx)
-// with the row (or the streamer's {w,d} shim) and compiles the returned spec.
 for (const def of [FLOOR_OFFICE, FLOOR_RESIDENTIAL, FLOOR_MECH, FLOOR_PENTHOUSE, FLOOR_RETAIL]) {
   definePrefab(def.id, def);
 }
 
-// =============================================================================
-// 3 — DETAIL KITS + NATURE + STREET PROPS
-// =============================================================================
 definePrefabs({
   kit_roof_hvac: {
     kind: 'prop', validate: false, params: ['at', 'ry', 's', 'tier'], footprint: [3.0, 2.4],
@@ -541,104 +535,165 @@ definePrefabs({
     solids: [{ b: [-1.10, 1.10, 0, 0.70, -0.38, 0.38], tag: 'bench', climb: true }]
   },
 
-  // --- trees ---------------------------------------------------------------
-  prop_tree: {
+  // [PATCHED: prop-tree-v8]
+prop_tree: {
   kind: 'prop', validate: false, params: ['at', 's', 'y', 'variant'], footprint: [0.8, 0.8],
-  doc: 'variant: omit = conifer | oak | birch | pine',
+  doc: 'variant: omit = spruce/conifer | oak | birch | pine. Shingled notched conifer skirts or branching broadleaf crowns.',
   build(ctx) {
     const v = ctx.variant;
     if (v === 'pine') return getPrefab('prop_pine').build({ ...ctx, snow: false, tall: false });
+    const rng = ctx.rng;
+    const height = 0.88 + rng() * 0.34;
+    const crown = 0.86 + rng() * 0.32;
+    const hi = HI_FOLIAGE();
+    const gCone = hi ? 'hcone' : 'cone';
+
     if (v === 'oak' || v === 'birch') {
-      const birch = v === 'birch', k = birch ? 0.72 : 1;
-      if (HI_FOLIAGE()) {
-        const lean = (ctx.rng() - 0.5) * 0.10;
-        const barkM = birch ? 'barkBirch' : 'bark';
-        const br = (yaw, up, len, th, y) => ({
-          g: 'htrunk', m: barkM, p: [Math.cos(yaw) * len * 0.34, y + Math.sin(up) * len * 0.5, Math.sin(yaw) * len * 0.34],
-          s: [th, len, th], r: [Math.sin(yaw) * (Math.PI / 2 - up), -yaw, -Math.cos(yaw) * (Math.PI / 2 - up)], cast: true
-        });
-        return {
-          parts: [
-            { g: 'htrunk', m: barkM, p: [0, 1.65, 0], s: [birch ? 0.40 : 0.74, 3.3, birch ? 0.40 : 0.74], r: [0, 0, lean], cast: true },
-            br(0.4, 1.0, 1.6, birch ? 0.16 : 0.26, 2.7),
-            br(2.5, 0.95, 1.5, birch ? 0.15 : 0.24, 2.9),
-            br(4.6, 1.1, 1.4, birch ? 0.14 : 0.22, 2.6),
-            { g: 'hcanopy', m: 'leaf', p: [0, 3.9, 0],        s: [4.0 * k, 3.6 * k, 4.0 * k], r: [0, ctx.rng() * 6.28, 0], cast: true },
-            { g: 'hcanopy', m: 'leaf', p: [1.0, 3.3, 0.5],    s: [3.0 * k, 2.8 * k, 3.0 * k], r: [0, 1.7, 0], cast: true },
-            { g: 'hcanopy', m: 'leaf', p: [-0.9, 3.4, -0.6],  s: [3.2 * k, 2.9 * k, 3.2 * k], r: [0, 3.9, 0], cast: true },
-            { g: 'hcanopy', m: 'leaf', p: [0.1, 4.7, -0.3],   s: [2.4 * k, 2.1 * k, 2.4 * k], r: [0, 0.8, 0], cast: true, tier: 'near' },
-            { g: 'hcanopy', m: 'foliageDark', p: [-0.2, 2.9, 0.9], s: [2.2 * k, 1.7 * k, 2.2 * k], r: [0, 2.2, 0], tier: 'near' }
-          ],
-          solids: [{ b: [-0.4, 0.4, 0, 3.0, -0.4, 0.4], tag: 'tree', climb: false }]
-        };
+      const birch = v === 'birch', k = birch ? 0.76 : 1.0;
+      const barkM = birch ? 'barkBirch' : 'bark';
+      const lean = (rng() - 0.5) * 0.08;
+      const topY = 3.25 * height;
+      const parts = [
+        ...treeRoots(rng, k * 0.90, barkM),
+        { g: hi ? 'htrunk' : 'cyl', m: barkM, p: [0, topY * 0.5 - 0.15, 0], s: [birch ? 0.40 : 0.68, topY + 0.3, birch ? 0.40 : 0.68], r: [0, 0, lean], cast: true }
+      ];
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + (rng() - 0.5) * 0.55;
+        const y = (1.75 + rng() * 0.85) * height;
+        const reach = (1.25 + rng() * 0.55) * k * crown;
+        const end = [Math.cos(a) * reach, y + (0.75 + rng() * 0.6) * height, Math.sin(a) * reach];
+        parts.push({ ...treeLimb([0, y, 0], end, (birch ? 0.13 : 0.19) + rng() * 0.05, barkM), cast: false });
+        parts.push(foliagePad(end, [(2.35 + rng() * 0.55) * k * crown, (1.7 + rng() * 0.4) * k, (2.15 + rng() * 0.55) * k * crown],
+          [(rng() - 0.5) * 0.2, rng() * 6.28, (rng() - 0.5) * 0.2], 'leaf', i < 2));
       }
+      parts.push(foliagePad([0, (3.85 + rng() * 0.25) * height, 0], [2.8 * k * crown, 1.95 * k, 2.6 * k * crown], [0, rng() * 6.28, 0], 'leaf', true));
+      parts.push(foliagePad([0, 3.05 * height, 0], [2.3 * k * crown, 1.3 * k, 2.2 * k * crown], [0, rng() * 6.28, 0], 'foliageDark', false));
       return {
-        parts: [
-          { g: 'cyl', m: birch ? 'barkBirch' : 'bark', p: [0, 1.6, 0],
-            s: [birch ? 0.38 : 0.68, 3.2, birch ? 0.38 : 0.68], cast: true },
-          { g: 'ico', m: 'leaf', p: [0, 3.8, 0],       s: [3.80 * k, 3.80 * k, 3.80 * k], cast: true },
-          { g: 'ico', m: 'leaf', p: [0.9, 3.3, 0.4],   s: [2.85 * k, 2.85 * k, 2.85 * k], cast: true },
-          { g: 'ico', m: 'leaf', p: [-0.8, 3.4, -0.5], s: [3.04 * k, 3.04 * k, 3.04 * k], cast: true }
-        ],
+        parts,
         solids: [{ b: [-0.4, 0.4, 0, 3.0, -0.4, 0.4], tag: 'tree', climb: false }]
       };
     }
-    if (HI_FOLIAGE()) {
-      return {
-        parts: [
-          { g: 'htrunk', m: 'bark', p: [0, 1.0, 0], s: [0.64, 2.0, 0.64], cast: true },
-          { g: 'hcone', m: 'leaf', p: [0, 2.35, 0], s: [3.30, 2.40, 3.30], r: [0, ctx.rng() * 6.28, 0], cast: true },
-          { g: 'hcone', m: 'leaf', p: [0, 3.60, 0], s: [2.50, 2.00, 2.50], r: [0, ctx.rng() * 6.28, 0], cast: true },
-          { g: 'hcone', m: 'leaf', p: [0, 4.65, 0], s: [1.70, 1.60, 1.70], r: [0, ctx.rng() * 6.28, 0], cast: true, tier: 'near' }
-        ],
-        solids: [{ b: [-0.38, 0.38, 0, 2.20, -0.38, 0.38], tag: 'tree', climb: false }]
-      };
+
+    const trunkH = 5.95 * height;
+    const parts = [
+      ...treeRoots(rng, 0.80),
+      { g: 'cone', m: 'bark', p: [0, trunkH * 0.5 - 0.25, 0], s: [0.48, trunkH, 0.48], cast: true }
+    ];
+    const baseYaw = rng() * Math.PI * 2;
+    for (let s = 0; s < 2; s++) {
+      const sa = baseYaw + s * 2.9 + (rng() - 0.5) * 0.6;
+      const stubY = (1.15 + s * 0.30) * height;
+      const sr = (0.50 + rng() * 0.22) * crown;
+      parts.push({
+        ...treeLimb([0, stubY, 0], [Math.cos(sa) * sr, stubY - 0.20 * height, Math.sin(sa) * sr], 0.065),
+        tier: 'near', cast: false
+      });
+    }
+    const tiers = [
+      { y: 1.95, w: 3.30, h: 1.75, m: 'pineBoughDark', cast: true },
+      { y: 2.75, w: 2.92, h: 1.70, m: 'pineBoughDark', cast: false },
+      { y: 3.55, w: 2.46, h: 1.65, m: 'pineBough',     cast: true },
+      { y: 4.30, w: 1.94, h: 1.55, m: 'pineBough',     cast: false },
+      { y: 5.00, w: 1.40, h: 1.45, m: 'pineBough',     cast: false },
+      { y: 5.65, w: 0.84, h: 1.38, m: 'pineBough',     cast: false }
+    ];
+    for (const [idx, t] of tiers.entries()) {
+      const wJit = t.w * crown * (0.90 + rng() * 0.22);
+      const offX = (rng() - 0.5) * 0.12;
+      const offZ = (rng() - 0.5) * 0.12;
+      parts.push({
+        g: gCone, m: t.m,
+        p: [offX, t.y * height, offZ],
+        s: [wJit, t.h * height, wJit * (0.92 + rng() * 0.16)],
+        r: [(rng() - 0.5) * 0.06, baseYaw + idx * 2.39996 + (rng() - 0.5) * 0.35, (rng() - 0.5) * 0.06],
+        cast: t.cast
+      });
     }
     return {
-      parts: [
-        { g: 'cyl',  m: 'bark', p: [0, 0.90, 0], s: [0.60, 1.80, 0.60], cast: true },
-        { g: 'cone', m: 'leaf', p: [0, 2.40, 0], s: [3.20, 2.30, 3.20], cast: true },
-        { g: 'cone', m: 'leaf', p: [0, 3.65, 0], s: [2.40, 1.90, 2.40], cast: true },
-        { g: 'cone', m: 'leaf', p: [0, 4.70, 0], s: [1.60, 1.50, 1.60], cast: true, tier: 'near' }
-      ],
+      parts,
       solids: [{ b: [-0.38, 0.38, 0, 2.20, -0.38, 0.38], tag: 'tree', climb: false }]
     };
   }
 },
+// [PATCHED: prop-pine-v8]
 prop_pine: {
   kind: 'prop', validate: false, params: ['at', 's', 'sy', 'snow', 'tall'], footprint: [1.2, 1.2],
-  doc: 'snow: true | false | "random". tall: true = northern-range silhouette.',
+  doc: 'snow: true | false | "random". tall: true = northern-range spruce (10 distant / 15 near parts, opaque cutout skirts).',
   build(ctx) {
     const snow = ctx.snow === true || (ctx.snow === 'random' && ctx.rng() > 0.5);
-    const sy = Number.isFinite(ctx.sy) ? ctx.sy : 1;
-    const parts = [];
+    const sy = (Number.isFinite(ctx.sy) ? ctx.sy : 1) * (ctx.tall ? 0.85 + ctx.rng() * 0.40 : 0.82 + ctx.rng() * 0.42);
+    const crownScale = 0.86 + ctx.rng() * 0.32;
+    const baseYaw = ctx.rng() * Math.PI * 2;
+    const gCone = HI_FOLIAGE() ? 'hcone' : 'cone';
     const solids = [{ b: [-0.6, 0.6, 0, 4.8, -0.6, 0.6], tag: 'pine_tree', climb: false }];
-    const hi = HI_FOLIAGE();
-    const gCyl = hi ? 'htrunk' : 'cyl', gCone = hi ? 'hcone' : 'cone';
-    if (ctx.tall) {
-      parts.push({ g: gCyl, m: 'bark', p: [0, 1.2, 0], s: [0.66, 2.4, 0.66], cast: true });
-      if (snow) {
-        parts.push({ g: gCone, m: 'leaf', p: [0, 4.2, 0], s: [3.6, 6.4, 3.6], cast: true });
-        parts.push({ g: gCone, m: 'snow', p: [0, 6.6, 0], s: [2.5, 2.6, 2.5] });
-      } else {
-        parts.push({ g: gCone, m: 'leaf', p: [0, 5.0, 0], s: [4.2, 8.0, 4.2], cast: true });
-      }
-    } else {
-      parts.push({ g: gCyl, m: 'bark', p: [0, 0.8, 0], s: [0.50, 1.60, 0.50], cast: true });
-      for (const [y, dia, h] of [[2.2, 3.4, 2.2], [3.4, 2.6, 1.9], [4.5, 1.8, 1.6]]) {
-        parts.push({ g: gCone, m: 'leaf', p: [0, y, 0], s: [dia, h, dia], cast: true });
-        if (snow && ctx.rng() > 0.5) {
-          parts.push({ g: gCone, m: 'snow', p: [0, y + 0.22, 0], s: [dia * 0.86, h * 0.86, dia * 0.86] });
-        }
-      }
-      if (snow) parts.push({ g: 'sphere', m: 'snow', p: [0, 5.76, 0], s: [1.0, 0.7, 1.0] });
+
+    const trunkH = (ctx.tall ? 9.15 : 5.95) * sy;
+    const trunkW = ctx.tall ? 0.58 : 0.46;
+    const parts = [
+      ...treeRoots(ctx.rng, ctx.tall ? 0.82 : 0.72),
+      { g: 'cone', m: 'bark', p: [0, trunkH * 0.5 - 0.25, 0], s: [trunkW, trunkH, trunkW], cast: true }
+    ];
+
+    const stubCount = ctx.tall ? 2 : 1;
+    for (let s = 0; s < stubCount; s++) {
+      const sa = baseYaw + s * 2.7 + (ctx.rng() - 0.5) * 0.7;
+      const stubY = (ctx.tall ? 1.45 + s * 0.42 : 1.15) * sy;
+      const sr = (0.52 + ctx.rng() * 0.22) * crownScale;
+      parts.push({
+        ...treeLimb([0, stubY, 0], [Math.cos(sa) * sr, stubY - 0.24 * sy, Math.sin(sa) * sr], 0.068),
+        tier: 'near', cast: false
+      });
     }
-    return {
-      parts: parts.map((p) => ({
-        ...p, p: [p.p[0], p.p[1] * sy, p.p[2]], s: [p.s[0], p.s[1] * sy, p.s[2]]
-      })),
-      solids
-    };
+
+    const tiers = ctx.tall
+      ? [
+          { y: 2.65, w: 4.15, h: 2.05, m: 'pineBoughDark', cast: true },
+          { y: 3.55, w: 3.80, h: 2.00, m: 'pineBoughDark', cast: false },
+          { y: 4.45, w: 3.40, h: 1.95, m: 'pineBough',     cast: true },
+          { y: 5.30, w: 2.95, h: 1.90, m: 'pineBoughDark', cast: false },
+          { y: 6.10, w: 2.52, h: 1.85, m: 'pineBough',     cast: true },
+          { y: 6.85, w: 2.05, h: 1.75, m: 'pineBough',     cast: false },
+          { y: 7.55, w: 1.60, h: 1.65, m: 'pineBough',     cast: false },
+          { y: 8.20, w: 1.18, h: 1.50, m: 'pineBough',     cast: false },
+          { y: 8.80, w: 0.72, h: 1.45, m: 'pineBough',     cast: false }
+        ]
+      : [
+          { y: 1.95, w: 3.25, h: 1.75, m: 'pineBoughDark', cast: true },
+          { y: 2.75, w: 2.86, h: 1.70, m: 'pineBoughDark', cast: false },
+          { y: 3.55, w: 2.40, h: 1.65, m: 'pineBough',     cast: true },
+          { y: 4.30, w: 1.88, h: 1.55, m: 'pineBough',     cast: false },
+          { y: 5.00, w: 1.36, h: 1.45, m: 'pineBough',     cast: false },
+          { y: 5.65, w: 0.80, h: 1.38, m: 'pineBough',     cast: false }
+        ];
+
+    for (const [idx, t] of tiers.entries()) {
+      const wJit = t.w * crownScale * (0.90 + ctx.rng() * 0.22);
+      const dJit = wJit * (0.92 + ctx.rng() * 0.16);
+      const offX = (ctx.rng() - 0.5) * 0.14;
+      const offZ = (ctx.rng() - 0.5) * 0.14;
+      const rot = [
+        (ctx.rng() - 0.5) * 0.06,
+        baseYaw + idx * 2.39996 + (ctx.rng() - 0.5) * 0.35,
+        (ctx.rng() - 0.5) * 0.06
+      ];
+      parts.push({
+        g: gCone, m: t.m,
+        p: [offX, t.y * sy, offZ],
+        s: [wJit, t.h * sy, dJit],
+        r: rot,
+        cast: t.cast
+      });
+      if (snow && idx >= 1 && (idx === tiers.length - 1 || idx % 2 === 0)) {
+        parts.push({
+          g: gCone, m: 'pineSnow',
+          p: [offX, (t.y + 0.08) * sy, offZ],
+          s: [wJit * 0.94, t.h * 0.92 * sy, dJit * 0.94],
+          r: rot,
+          cast: false
+        });
+      }
+    }
+    return { parts, solids };
   }
 },
 prop_palm: {
@@ -665,38 +720,65 @@ prop_palm: {
         solids: [{ b: [-0.35, 0.35, 0, 4.0, -0.35, 0.35], tag: 'tree', climb: false }]
       };
     }
+    // [PATCHED: prop-palm-v5]
+    const topX = -Math.sin(lean) * 5.0;
+    const topY = Math.cos(lean) * 5.0;
+    const fronds = [];
+    const n = 6;
+    for (let i = 0; i < n; i++) {
+      const yaw = (i / n) * Math.PI * 2 + (ctx.rng() - 0.5) * 0.25;
+      const lift = (i % 2 ? 0.20 : 0.40) + (ctx.rng() - 0.5) * 0.12;
+      const len = 1.65 + ctx.rng() * 0.30;
+      const midX = topX + Math.cos(yaw) * len * 0.9;
+      const midZ = Math.sin(yaw) * len * 0.9;
+      const midY = topY + Math.sin(lift) * len * 0.65;
+      fronds.push(
+        { g: 'box', m: i % 3 ? 'leaf' : 'foliageDark', p: [topX + Math.cos(yaw) * len * 0.46, topY + Math.sin(lift) * len * 0.32, Math.sin(yaw) * len * 0.46], s: [len, 0.06, 0.56], r: [0, -yaw, lift], cast: i % 2 === 0 },
+        { g: 'box', m: 'leaf', p: [midX + Math.cos(yaw) * len * 0.46, midY - 0.36, midZ + Math.sin(yaw) * len * 0.46], s: [len * 0.95, 0.05, 0.46], r: [0, -yaw, -0.58], cast: false }
+      );
+    }
     return {
       parts: [
-        { g: 'cyl', m: 'bark', p: [0, 2.5, 0], s: [0.40, 5.0, 0.40], r: [0, 0, lean], cast: true },
-        ...[0, 1, 2, 3, 4, 5].map((i) => ({
-          g: 'box', m: 'leaf',
-          p: [tx + Math.cos(i * 1.047) * 1.3, 5.0, Math.sin(i * 1.047) * 1.3],
-          s: [3.0, 0.06, 0.70], r: [0, -i * 1.047, -0.35], cast: true
-        }))
+        treeLimb([0, -0.05, 0], [topX, topY, 0], 0.40),
+        ...fronds
       ],
       solids: [{ b: [-0.35, 0.35, 0, 4.0, -0.35, 0.35], tag: 'tree', climb: false }]
     };
   }
 },
+// [PATCHED: prop-kapok-v8]
 prop_kapok: {
   kind: 'prop', validate: false, params: ['at', 's', 'baseY'], footprint: [3.0, 3.0],
-  parts: [
-    { g: 'cyl', m: 'bark', p: [0, 7.0, 0], s: [1.30, 14.0, 1.30], cast: true },
-    ...[0, 1, 2, 3].map((i) => ({
-      g: 'box', m: 'bark',
-      p: [Math.cos(i * 1.571 + 0.4) * 0.8, 1.5, Math.sin(i * 1.571 + 0.4) * 0.8],
-      s: [0.40, 3.0, 2.0], r: [0, -(i * 1.571 + 0.4), 0]
-    })),
-    { g: 'dodeca', m: 'leaf', p: [0, 14.0, 0],      s: [11.0, 4.5, 11.0], cast: true },
-    { g: 'dodeca', m: 'leaf', p: [1.8, 15.5, -1.2], s: [8.0, 4.0, 8.0], cast: true },
-    { g: 'dodeca', m: 'leaf', p: [-1.5, 14.8, 1.4], s: [7.4, 4.0, 7.4], cast: true },
-    ...[0, 1, 2, 3].map((v) => ({
-      g: 'cyl', m: 'foliageDark',
-      p: [Math.cos(v * 1.8) * 2.8, 12.0 - (v % 2) * 0.8, Math.sin(v * 1.8) * 2.8],
-      s: [0.10, 3.2 + (v % 2) * 1.6, 0.10]
-    }))
-  ],
-  solids: [{ b: [-1.5, 1.5, 0, 9.8, -1.5, 1.5], tag: 'jungle_tree', climb: false }]
+  build(ctx) {
+    const rng = ctx.rng;
+    const gCap = HI_FOLIAGE() ? 'hcanopy' : 'dodeca';
+    const parts = [
+      { g: HI_FOLIAGE() ? 'htrunk' : 'cyl', m: 'bark', p: [0, 6.2, 0], s: [1.24, 12.6, 1.24], cast: true },
+      ...[0, 1, 2, 3].map((i) => ({
+        g: 'box', m: 'bark',
+        p: [Math.cos(i * 1.571 + 0.4) * 0.8, 1.5, Math.sin(i * 1.571 + 0.4) * 0.8],
+        s: [0.40, 3.0, 2.0], r: [0, -(i * 1.571 + 0.4), 0]
+      }))
+    ];
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + (rng() - 0.5) * 0.4;
+      const end = [Math.cos(a) * (3.8 + rng() * 1.2), 13.0 + rng() * 1.4, Math.sin(a) * (3.8 + rng() * 1.2)];
+      parts.push({ ...treeLimb([0, 9.2 + rng() * 1.2, 0], end, 0.42), cast: false });
+      parts.push({ g: gCap, m: i === 0 ? 'foliageDark' : 'leaf', p: end, s: [6.4, 2.9, 6.0], r: [0, rng() * 6.28, 0], cast: i < 2 });
+    }
+    parts.push({ g: gCap, m: 'leaf', p: [0, 14.6, 0], s: [8.8, 3.4, 8.4], r: [0, rng() * 6.28, 0], cast: true });
+    for (let v = 0; v < 3; v++) {
+      parts.push({
+        g: 'cyl', m: 'foliageDark',
+        p: [Math.cos(v * 2.1) * 3.0, 11.4 - (v % 2) * 0.9, Math.sin(v * 2.1) * 3.0],
+        s: [0.10, 3.4 + (v % 2) * 1.4, 0.10]
+      });
+    }
+    return {
+      parts,
+      solids: [{ b: [-1.5, 1.5, 0, 9.8, -1.5, 1.5], tag: 'jungle_tree', climb: false }]
+    };
+  }
 },
 
   prop_cactus: {
@@ -741,8 +823,6 @@ prop_kapok: {
           g: 'cyl', m: 'bark', p: [0, 0.32, 0], s: [r * 2, 4, r * 2],
           r: [0, 0, Math.PI / 2], cast: true
         });
-        // Three near-square segments instead of one 4 x 1.2 slab: the placement yaw is
-        // arbitrary, and a rotated long solid inflates to a huge axis-aligned box.
         for (const [x0, x1] of [[-2, -0.67], [-0.67, 0.67], [0.67, 2]]) {
           solids.push({ b: [x0, x1, 0, 0.73, -0.6, 0.6], tag: 'log', climb: true });
         }
@@ -800,7 +880,6 @@ prop_kapok: {
     }
   },
 
-  // --- street / beach ------------------------------------------------------
   prop_mailbox: {
     kind: 'prop', validate: false, params: ['at', 'bin'], footprint: [0.6, 0.6],
     build(ctx) {
@@ -864,9 +943,6 @@ prop_kapok: {
   }
 });
 
-// =============================================================================
-// 4 — PARAMETRIC BUILDERS  (real meshes, lights, or runtime state)
-// =============================================================================
 registerBuilder('slab', (row, k) => {
   const w = row.w || 10, d = row.d || 10, h = row.h || 0.12, y = row.y ?? 0.18;
   const rep = row.repeat || [Math.max(1, Math.round(w / 3)), Math.max(1, Math.round(d / 3))];
@@ -968,12 +1044,6 @@ registerBuilder('prop_ice_lake', (row, k) => {
   };
 }, { params: ['at', 'w', 'd', 'y'] });
 
-// =============================================================================
-// 5 — LEGACY BUILDER SLOTS
-//     worldRuntime calls registerLegacyBuilders({...}) once at boot. Every key
-//     below is a prefab id worldData.js already uses. Missing keys are simply
-//     not registered — worldKit logs and skips those rows, never crashes.
-// =============================================================================
 export const LEGACY_SLOTS = [
   'terrain_plane', 'terrain_heightfield', 'terrain_bed', 'terrain_skirt', 'ground_patch', 'backstop',
   'water_surface', 'river_system', 'ocean_seabed',
@@ -981,7 +1051,7 @@ export const LEGACY_SLOTS = [
   'bridge_river', 'bridge_deck', 'ramp_driveable', 'pullout',
   'tower', 'house_walkin', 'house_suburban', 'shop_hotdog', 'shop_bank', 'shop_dealer',
   'shop_armory', 'shop_diner', 'apartment_block', 'container_stack', 'hospital',
-  'concert_hall', 'nuclear_facility', 'nuclear', 'arena', 'hangar', 'terminal_lax', 'theme_building', 'atc_tower',
+  'concert_hall', 'cathedral', 'gothic_cathedral', 'nuclear_facility', 'nuclear', 'arena', 'hangar', 'terminal_lax', 'theme_building', 'atc_tower',
   'temple', 'hideout', 'estate_house', 'estate_wall', 'estate_gate', 'mesa',
   'westside_tower', 'westside_low', 'runway', 'speedway_track', 'speedway_pit',
   'prop_lamppost', 'prop_hydrant', 'prop_shelter', 'prop_cart', 'prop_fountain',
@@ -989,26 +1059,21 @@ export const LEGACY_SLOTS = [
   'prop_rowboat', 'prop_sailboat', 'prop_ferris_wheel', 'prop_jet', 'prop_service',
   'prop_cliff', 'prop_sign_arch', 'prop_gantry', 'prop_dumpster', 'prop_fire_escape',
   'ice_zones', 'sewer_network', 'vehicle',
-  // Japanese harbor / coastal prefabs
   'seawall', 'retaining_wall', 'boat_slips', 'shop_marina',
   'prop_harbor_crane', 'prop_lighthouse', 'prop_tidepool', 'prop_seaweed',
   'prop_harbor_warehouse', 'prop_fish_market', 'prop_breakwater',
-  // Japanese bamboo / shrine prefabs
   'prop_bamboo', 'bamboo_walk', 'stone_stepping_path', 'prop_waterfall',
   'shrine', 'tea_house', 'prop_torii', 'prop_stone_lantern',
   'bamboo_fence', 'prop_tsukubai', 'prop_shishi_odoshi',
   'bamboo_forest', 'bamboo_cluster',
-  // Japanese hill town prefabs
   'machiya', 'kominka', 'shop_cafe', 'shop_kimono', 'shop_pottery', 'shop_izakaya',
   'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond',
-  // Tokyo Metropolis & coastal airstrip prefabs
   'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing',
   'department_store', 'train_station', 'airstrip_terminal', 'helipad',
   'konbini', 'prop_neon_sign', 'prop_traffic_light', 'prop_street_light',
   'vending_row', 'pedestrian_bridge', 'elevated_walkway', 'power_substation'
 ];
 
-/** worldTerrain.registerTerrainPrefabs() owns these. Never overwrite them. */
 const TERRAIN_OWNED = new Set([
   'terrain_plane', 'terrain_heightfield', 'terrain_bed', 'terrain_skirt', 'ground_patch',
   'backstop', 'water_surface', 'river_system', 'ocean_seabed', 'bridge_river',
@@ -1019,19 +1084,15 @@ const ADAPTED = new Set([
   'house_walkin', 'house_suburban', 'shop_hotdog', 'shop_bank', 'shop_dealer',
   'shop_armory', 'tower', 'prop_lamppost', 'prop_hydrant', 'prop_shelter',
   'prop_cart', 'prop_fountain', 'vehicle',
-  // Japanese harbor / coastal
   'seawall', 'retaining_wall', 'boat_slips', 'shop_marina',
   'prop_harbor_crane', 'prop_lighthouse', 'prop_tidepool', 'prop_seaweed',
   'prop_harbor_warehouse', 'prop_fish_market', 'prop_breakwater',
-  // Japanese bamboo / shrine
   'prop_bamboo', 'bamboo_walk', 'stone_stepping_path', 'prop_waterfall',
   'shrine', 'tea_house', 'prop_torii', 'prop_stone_lantern',
   'bamboo_fence', 'prop_tsukubai', 'prop_shishi_odoshi',
   'bamboo_forest', 'bamboo_cluster',
-  // Japanese hill town
   'machiya', 'kominka', 'shop_cafe', 'shop_kimono', 'shop_pottery', 'shop_izakaya',
   'japanese_garden', 'onsen', 'prop_cherry', 'prop_maple', 'prop_gingko', 'prop_zelkova', 'prop_koi_pond',
-  // Tokyo Metropolis & coastal airstrip
   'tokyo_tower', 'tokyo_tower_block', 'scramble_crossing',
   'department_store', 'train_station', 'airstrip_terminal', 'helipad', 'tokyo_hangar',
   'konbini', 'prop_neon_sign', 'prop_traffic_light', 'prop_street_light',
@@ -1044,7 +1105,6 @@ export function registerLegacyBuilders(B = {}) {
     if (fn && !TERRAIN_OWNED.has(id)) registerBuilder(id, fn, meta);
   };
 
-  // --- buildings -----------------------------------------------------------
   reg('house_walkin', (r) => B.house_walkin({
     ...at(r), w: r.w, d: r.d, h: r.h, wallColor: r.wall, roofColor: r.roof,
     label: r.name, baseY: r.baseY, foundation: r.foundation
@@ -1060,7 +1120,6 @@ export function registerLegacyBuilders(B = {}) {
   reg('shop_dealer', (r) => B.shop_dealer(r.at[0], r.at[1]), { footprint: [15.6, 12.6], params: ['at'] });
   reg('shop_armory', (r) => B.shop_armory(r), { footprint: [20, 22], params: ['at', 'w', 'd', 'h', 'baseY', 'ammo'] });
 
-  // --- tower: metrics drive height AND per-floor vertical streaming ---------
   reg('tower', (r) => {
     const m = towerMetrics(r);
     const rec = B.tower({
@@ -1078,14 +1137,12 @@ export function registerLegacyBuilders(B = {}) {
                 'glass', 'frame', 'name', 'pad', 'baseY'],
        doc: 'h = lobbyH + (floors-1)·floorH. Program streams furnished floors.' });
 
-  // --- street systems (builders: they own runtime state) -------------------
   reg('prop_lamppost', (r) => B.prop_lamppost(r.at[0], r.at[1]), { footprint: [0.4, 0.4], params: ['at'] });
   reg('prop_hydrant',  (r) => B.prop_hydrant(r.at[0], r.at[1]),  { footprint: [0.4, 0.4], params: ['at'] });
   reg('prop_shelter',  (r) => B.prop_shelter(r.at[0], r.at[1], r.ry || 0), { footprint: [3.8, 1.5], params: ['at', 'ry'] });
   reg('prop_cart',     (r) => B.prop_cart(r.at[0], r.at[1]),     { footprint: [2.2, 1.3], params: ['at'] });
   reg('prop_fountain', (r) => B.prop_fountain(r.at[0], r.at[1]), { footprint: [7.2, 7.2], params: ['at'] });
 
-  // --- vehicles ------------------------------------------------------------
   reg('vehicle', (r) => {
     const cfg = {
       name: r.name, bodyHex: r.body, accentHex: r.accent,
@@ -1097,27 +1154,22 @@ export function registerLegacyBuilders(B = {}) {
     return { object: v?.root || null };
   }, { params: ['at', 'y', 'ry', 'name', 'body', 'accent', 'coupe', 'super', 'tank', 'bus'] });
 
-  // --- Japanese harbor / coastal builders ----------------------------------
   for (const [id, fn] of Object.entries(JP_HARBOR_BUILDERS)) {
     if (fn) registerBuilder(id, fn, { params: ['at', 'y', 'baseY'], scoped: true, bake: true });
   }
 
-  // --- Japanese bamboo / shrine builders -----------------------------------
   for (const [id, fn] of Object.entries(JP_BAMBOO_BUILDERS)) {
     if (fn) registerBuilder(id, fn, { params: ['at', 'y', 'baseY'], scoped: true, bake: true });
   }
 
-  // --- Japanese hill town builders -----------------------------------------
   for (const [id, fn] of Object.entries(JP_HILLTOWN_BUILDERS)) {
     if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'variant', 'name', 'y', 'baseY'], scoped: true, bake: true });
   }
 
-  // --- Tokyo Metropolis & coastal airstrip builders ------------------------
   for (const [id, fn] of Object.entries(TOKYO_BUILDERS)) {
     if (fn) registerBuilder(id, fn, { params: ['at', 'w', 'd', 'h', 'ry', 's', 'color', 'text', 'style', 'count', 'spacing', 'enclosed', 'doors', 'lit', 'brand', 'name', 'y', 'baseY'], scoped: true, bake: true });
   }
 
-  // --- everything else: pass the row straight through ----------------------
   for (const id of LEGACY_SLOTS) {
     if (ADAPTED.has(id) || TERRAIN_OWNED.has(id)) continue;
     if (B[id]) registerBuilder(id, (r, k) => B[id](r, k), { params: ['at'] });
@@ -1125,11 +1177,6 @@ export function registerLegacyBuilders(B = {}) {
   return LEGACY_SLOTS.filter((id) => B[id] && !TERRAIN_OWNED.has(id)).length;
 }
 
-// =============================================================================
-// 6 — KEEP-OUTS
-//     Published to worldTerrain through a hook so rivers can add keep-outs
-//     without a static import cycle (index -> towers -> shell -> worldTerrain).
-// =============================================================================
 const keepouts = [];
 
 export function addKeepout(x, z, r, tag = '') {
@@ -1153,17 +1200,6 @@ export function keepoutClear(x, z, r = 0) {
 }
 hooks.addScatterKeepout = addKeepout;
 
-// =============================================================================
-// 7 — SCATTER EXPANSION  (spec -> deterministic placement rows)
-//
-//   bounds  [x0, z0, x1, z1]
-//   avoid   { at:[x,z], r }              disc  (at:'AHC' resolves the plateau)
-//           { x:-24, r:8 }               vertical corridor, all z
-//           { z:150, r:5 }               horizontal corridor, all x
-//           { path:'roadC', r }          centreline (ahRz uses perpendicular)
-//           { bounds:[x0,z0,x1,z1], r? } rect, r pads it
-//           'keepouts' | 'jungleClear'
-// =============================================================================
 const PATHS = {
   roadC: (x, z) => roadC(z),
   riverX: (x, z) => riverX(z),
@@ -1213,17 +1249,6 @@ function avoidClear(x, z, spec, pad = 0) {
   return true;
 }
 
-/**
- * ONE implementation of the scatter algorithm, written as a generator that
- * yields once per placement attempt (a "checkpoint"). expandScatters() drives it
- * to completion synchronously; expandScattersAsync() drives the very same code
- * but yields to the browser between checkpoints once a time budget is spent.
- *
- * (Previously the async path was a hand-copied duplicate that had drifted from
- * the sync one: it sorted `every` keys ascending and tested `i % k` instead of
- * `(placed + 1) % k`, so the mixed-prefab ratios were wrong, and it skipped the
- * slope-on-Z test, so trees climbed cliffs the sync path rejected.)
- */
 function* scatterGen(spec, rows) {
   const rng = rngFor(spec.id);
   const [x0, z0, x1, z1] = spec.bounds;
@@ -1234,6 +1259,7 @@ function* scatterGen(spec, rows) {
   const everyKeys = spec.every
     ? Object.keys(spec.every).map(Number).sort((a, b) => b - a)
     : null;
+  const treeScatter = ['prop_tree', 'prop_pine', 'prop_kapok', 'prop_palm'].includes(spec.prefab);
   let placed = 0;
 
   for (let i = 0; i < (spec.tries || spec.count * 8) && placed < spec.count; i++) {
@@ -1251,11 +1277,13 @@ function* scatterGen(spec, rows) {
     }
     if (f.slopeMax !== undefined && slope > f.slopeMax) continue;
     if (f.slopeMin !== undefined && slope < f.slopeMin) continue;
-    if (f.groveMin !== undefined &&
-        fbm(x * (f.groveFreq || 0.05), z * (f.groveFreq || 0.05), 2) < f.groveMin) continue;
+    const grove = f.groveMin === undefined ? 1 : fbm(x * (f.groveFreq || 0.05), z * (f.groveFreq || 0.05), 2);
+    if (grove < f.groveMin) continue;
     if (!avoidClear(x, z, spec, spec.pad || 0)) continue;
 
-    const s = sMin + rng() * (sMax - sMin);
+    const patchGrowth = f.groveMin === undefined ? 1 : Math.max(0, Math.min(1, (grove - f.groveMin) / Math.max(0.001, 1 - f.groveMin)));
+    const size = sMin + rng() * (sMax - sMin);
+    const s = size * (treeScatter ? 0.62 + 0.38 * Math.sqrt(patchGrowth) : 1);
     const sy = yMin + rng() * (yMax - yMin);
     const y = (spec.y === 'terrain' || spec.y === 'hillsH' || spec.y === undefined) ? h : spec.y;
 
@@ -1285,7 +1313,7 @@ function* scatterGen(spec, rows) {
 export function expandScatters(specs = []) {
   const rows = [];
   for (const spec of specs) {
-    for (const _ of scatterGen(spec, rows)) { /* run to completion */ }
+    for (const _ of scatterGen(spec, rows)) {      }
   }
   return rows;
 }
@@ -1296,28 +1324,23 @@ export async function expandScattersAsync(specs = [], onChunk) {
   let n = 0;
   for (const spec of specs) {
     for (const _ of scatterGen(spec, rows)) {
-      // Check the clock every 32 attempts; yielding itself is time-gated by the slicer.
       if ((++n & 31) === 0 && await slice() && typeof onChunk === 'function') await onChunk();
     }
   }
   return rows;
 }
 
-// =============================================================================
-// 8 — DISTRICT EXPANSION  (blocks, pads, surfaces, detail rules -> rows)
-// =============================================================================
 function layerValue(v, bw) {
   if (typeof v === 'number') return v;
   if (v === 'bw') return bw;
-  const m = /^bw\s*-\s*(\d+(?:\.\d+)?)$/.exec(String(v || ''));
-  if (m) return bw - Number(m[1]);
+  const m = /^bw\s*([+-])\s*(\d+(?:\.\d+)?)$/.exec(String(v || ''));
+  if (m) return bw + (m[1]==='-'?-1:1)*Number(m[2]);
   return 10;
 }
 
 export function expandDistricts(districts = []) {
   const rows = [];
   for (const D of districts) {
-    // --- explicit surfaces -------------------------------------------------
     for (const s of D.surfaces || []) {
       rows.push({
         id: s.id, prefab: 'slab', at: s.at, w: s.w, d: s.d, y: s.y, h: s.h ?? 0.2,
@@ -1326,7 +1349,6 @@ export function expandDistricts(districts = []) {
       });
     }
 
-    // --- pads --------------------------------------------------------------
     for (const p of D.pads?.at || []) {
       rows.push({
         id: `${D.id}/pad_${p[0]}_${p[1]}`, prefab: 'slab', at: p,
@@ -1344,17 +1366,19 @@ export function expandDistricts(districts = []) {
       }
     }
 
-    // --- grid blocks -------------------------------------------------------
     const B = D.blocks;
     if (B) {
       for (const bx of B.xs) for (const bz of B.zs) {
-        const bw = B.widthRule === 'bx===104 ? 28 : 36' ? (bx === 104 ? 28 : 36) : 36;
+        const bw = B.widthRule==='bx<=-96 ? 40 : bx>=96 ? 44 : (bz<=-96 ? 40 : 42)'
+          ? (bx<=-96 ? 40 : bx>=96 ? 44 : bz<=-96 ? 40 : 42)
+          : B.widthRule === 'bx===104 ? 28 : 36' && bx===104 ? 28 : 36;
 
         B.layers.forEach((L, li) => {
           let surface = L.surface, color = L.color;
-          if (L.rule === 'bz<=-72 ? plaza : lawn') {
+          if (L.rule === 'bz<=-72 ? plaza : lawn' || L.rule === 'bz<=-72 ? plaza : (bz>=0 ? sand : lawn)') {
             if (bz <= -72) { surface = 'concrete'; color = 0x94a3b8; }
-            else { surface = 'grass'; color = 0x5ca450; }
+            else if (bz >= 0 && L.rule.includes('sand')) { surface='sand'; color=0xeee3cd; }
+            else { surface = 'grass'; color = 0xe2e1c1; }
           }
           rows.push({
             id: `${D.id}/blk_${bx}_${bz}_${li}`, prefab: 'slab', at: [bx, bz],
@@ -1393,7 +1417,6 @@ export function expandDistricts(districts = []) {
       }
     }
 
-    // --- street trees ------------------------------------------------------
     const trees = D.detail?.trees;
     if (trees?.rule === 'along') {
       for (let x = trees.from, i = 0; x <= trees.to; x += trees.step, i++) {
@@ -1408,10 +1431,6 @@ export function expandDistricts(districts = []) {
   return rows;
 }
 
-// =============================================================================
-// 9 — TOWER FLOOR PROGRAM  (run-length -> per-floor stream cell descriptors)
-//     Floor 0 is the built lobby. Floor i sits at lobbyH + (i-1)*floorH.
-// =============================================================================
 const PROGRAM_KIND = {
   lobby: null, office: 'floor_office', mech: 'floor_mech',
   residential: 'floor_residential', penthouse: 'floor_penthouse', retail: 'floor_retail'

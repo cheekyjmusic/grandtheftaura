@@ -3,8 +3,9 @@ import { MAX_HOTDOG_AMMO, aura, climb, flashEdge, gameState, hooks, inputState, 
 import { canvas } from './engine.js';
 import { sfx } from './audio.js';
 import { RIGHT_WEAPONS, tryToggleNearbyFridge, useLeftHandItem } from './items.js';
+import { tryToggleNearbyDoor } from './doors.js';
 import { enterVehicle, exitCurrentCar, getNearestVehicle, shiftVehicleGear, vehicles } from './vehicles.js';
-import { findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack } from './player.js';
+import { tryStep, tryVault, findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack } from './player.js';
 import { savePrefs } from './prefs.js';
 
 export function applyLookDelta(dx, dy) {
@@ -41,7 +42,11 @@ canvas.addEventListener('mousedown', (e) => {
 
     if (e.button === 2) {
     e.preventDefault();
-    if (!gameState.inCar && !meteorDrop.active && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
+    if(!gameState.inCar && !meteorDrop.active && !climb.on && !player.mantle.active && !player.ragdoll &&
+       !RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && !(player.guardCD>0) &&
+       !player.attackTimer && !player.stepTime && gameState.stamina>=12){
+      player.guard=.46;player.guardCD=.93;gameState.stamina-=12;sfx.tone(220,355,.09,'triangle',.045);
+    }else if (!gameState.inCar && !meteorDrop.active && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
       gameState.isAiming = !gameState.isAiming;
       sfx.uiClick();
       hooks.updateHUD();
@@ -61,6 +66,8 @@ canvas.addEventListener('mousedown', (e) => {
   inputState.lastMouseY = e.clientY;
 
   if (e.button === 0 && !meteorDrop.active) {
+    if(player.stepTime>0||player.guard>0||player.mantle.active||climb.on||player.ragdoll)return;
+    inputState.fireTap=gameState.activeRightWeapon;
     inputState.isPrimaryFireHeld = true;
     if (gameState.inCar) sfx.horn();
     else triggerRightHandAttack();
@@ -95,8 +102,9 @@ window.addEventListener('wheel', (e) => {
 
 window.addEventListener('keydown', (e) => {
   const code = e.code;
-  keys[code] = true;
+  if(gameState.screen==='playing' && !gameState.inventoryOpen && !gameState.mapOpen && !gameState.settingsOpen)keys[code]=true;
 
+  if(code==='Space' && gameState.screen==='playing') e.preventDefault();
   if (code === 'Tab' || code === 'Escape') {
     if (gameState.screen === 'playing') {
       e.preventDefault();
@@ -165,6 +173,8 @@ window.addEventListener('keydown', (e) => {
 
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
 
+  if(code==='KeyX' && !e.repeat){tryStep();return;}
+  if(code==='KeyZ' && !e.repeat && !gameState.inCar && !meteorDrop.active){hooks.streetUse?.();return;}
   if (code === 'KeyV') {
     gameState.thirdPerson = !gameState.thirdPerson;
     if (gameState.thirdPerson && !gameState.inCar) {
@@ -184,8 +194,11 @@ window.addEventListener('keydown', (e) => {
     }
   } else if (code === 'Space') {
     if (gameState.inCar || player.mantle.active || meteorDrop.active) return;
+    if(e.repeat || player.stepTime>0 || climb.on || player.ragdoll) return;
+    if(tryVault()) return;
     const mTarget = findMantleTarget();
     if (mTarget) {
+      player.mantle.vault=false; player.mantle.duration=.45;
       player.mantle.active = true;
       player.mantle.timer = 0;
       player.mantle.startX = player.x;
@@ -200,18 +213,24 @@ window.addEventListener('keydown', (e) => {
       sfx.mantle();
       pushFeed('MANTLED LEDGE', 'border-l-sky-400');
     } else if ((player.grounded || player.coyote > 0) && gameState.stamina >= 5) {
+      player.jumpBuffer=0;
+      if(player.crouching || player.slideTimer>0){player.crouchJumped=true;player.slideTimer=0;}
       player.vy = levelData.params.player.jumpForce;
       player.coyote = 0;
       player.grounded = false;
       player.peakAirY = player.y;
       gameState.stamina = Math.max(0, gameState.stamina - 5);
-    }
+    } else if(!player.grounded)player.jumpBuffer=.15;
   } else if (code === 'KeyI' && gameState.inCar) {
     shiftVehicleGear(1);
   } else if (code === 'KeyK' && gameState.inCar) {
     shiftVehicleGear(-1);
   } else if (code === 'KeyF') {
     if (e.repeat) return;
+    if (!gameState.inCar && !climb.on && tryToggleNearbyDoor()) {
+      e.preventDefault();
+      return;
+    }
     if (!gameState.inCar && !climb.on && tryToggleNearbyFridge()) {
       e.preventDefault();
       return;
@@ -267,9 +286,12 @@ window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
 });
 
-window.addEventListener('blur', () => {
+hooks.releaseControls=()=>{
+  player.jumpBuffer=player.guard=player.stepTime=0;
+  inputState.fireTap=null;player.pulseCharge=0;
   for (const code of Object.keys(keys)) keys[code] = false;
   inputState.isDraggingLook = false;
   inputState.isPrimaryFireHeld = false;
-});
+};
+window.addEventListener('blur',hooks.releaseControls);
 }

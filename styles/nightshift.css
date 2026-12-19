@@ -1,0 +1,53 @@
+/* Night Shift – keep the existing screens, keyboard flow and settings panels. */
+#start-menu,#pause-menu {
+  --mint:#82efda;
+  background:linear-gradient(97deg,#08182138 0%,#08182110 45%,#09151df0 68%,#071016fa);
+}
+#start-menu.is-loading {
+  background:radial-gradient(ellipse at 28% 76%,#914f44 0%,#4e3d4b 21%,#182d39 47%,#07121d 78%);
+}
+#start-menu .menu-title img,#pause-menu .menu-title img{
+  width:min(100%,48vw);height:auto;max-height:74vh;filter:drop-shadow(0 14px 20px #06121d65)
+}
+#start-menu .menu-panel,#pause-menu .menu-panel{
+  background:linear-gradient(165deg,#0d1a23d4,#0a101ac9);
+  border-left:1px solid #c2fafa29;
+  box-shadow:none;backdrop-filter:blur(10px);
+  gap:clamp(12px,3.1vh,36px);padding:4.8vw;
+}
+#start-menu .menu-panel>div:first-child>div:first-child{
+  color:var(--mint);font:700 12px "Chakra Petch",sans-serif;letter-spacing:.22em
+}
+#start-menu #start-menu-buttons button.menu-line,#pause-menu button.menu-line{
+  font-weight:700;font-size:clamp(18px,2.1vw,35px);letter-spacing:.045em;
+  text-align:left;line-height:1.23;transition:color .16s,transform .16s;
+  color:#f4efe4;position:relative;
+}
+#start-menu #start-menu-buttons button.menu-line:not(:disabled):is(:hover,:focus-visible),#pause-menu button.menu-line:hover{
+  color:var(--mint)!important;transform:translateX(9px);
+}
+#start-menu #start-menu-buttons button.menu-line:not(:disabled):is(:hover,:focus-visible):before,#pause-menu button.menu-line:hover:before{
+  content:"";width:.19em;height:1em;display:block;background:#ffb366;
+  left:-.65em;top:calc(50% - .5em);position:absolute;transform:skewX(-10deg);
+}
+#street-card,#job-marker{
+  position:fixed;background:#0b1822e8;box-shadow:0 4px 14px #0003;
+  color:#fff3db;pointer-events:none;z-index:3;font:700 14px 'Archivo Narrow',sans-serif;
+}
+#street-card{
+  left:50%;bottom:16.5%;transform:translateX(-50%);padding:8px 16px 9px;
+  border-left:3px solid #84ebd3;max-width:44vw;
+}
+#street-card strong{
+  font:700 11px 'Chakra Petch',sans-serif;color:#84ebd3;
+  display:block;letter-spacing:.12em;text-transform:uppercase;margin-bottom:2px;
+}
+#job-marker{transform:translate(-50%,-50%);font-size:12px;padding:3px 8px;color:#ffd18d;border-radius:3px}
+@media (max-width:760px){
+  #start-menu .menu-title img,#pause-menu .menu-title img{max-height:26vh;width:100%}
+  #street-card{max-width:60vw;bottom:21%}
+}
+@media (max-height:640px) and (min-width:761px){
+  #street-card{bottom:20%;font-size:12px}
+  #pause-menu .menu-panel{gap:6px}
+}
