@@ -230,6 +230,9 @@ function inferCharacterAppearance(npc = {}, overrides = {}) {
   const baseHeight = age === 'child' ? 1.24 : age === 'teen' ? 1.62 : age === 'senior' ? 1.67 : 1.75;
 
   return {
+    id: npc.id ?? seed,
+    gender: overrides.gender ?? npc.gender ?? (hash01(seed * 9.7) < .5 ? 'female' : 'male'),
+    irisColor: overrides.irisColor ?? npc.irisColor ?? pick([0x3b2a1a,0x593a22,0x526443,0x526879], 8.3),
     age,
     height: overrides.height ?? npc.height ?? Number((baseHeight + (hash01(seed * 13.9) - 0.5) * 0.14).toFixed(2)),
     build: overrides.build ?? npc.build ?? defaultOutfit.build ?? (
@@ -321,11 +324,11 @@ export function attachDriverToVehicle(vehicleGroup, opts = {}) {
   );
 
   rig.hip.position.y = 0.52;
-  rig.legL.rotation.x = rig.legR.rotation.x = -1.35;
-  rig.kneeL.rotation.x = rig.kneeR.rotation.x = 1.35;
-  rig.armL.rotation.set(-0.95, 0, -0.18);
-  rig.armR.rotation.set(-0.95, 0, 0.18);
-  rig.elbowL.rotation.x = rig.elbowR.rotation.x = -0.35;
+  rig.legL.rotation.x = rig.legR.rotation.x = 1.35;
+  rig.kneeL.rotation.x = rig.kneeR.rotation.x = -1.35;
+  rig.armL.rotation.set(0.95, 0, -0.18);
+  rig.armR.rotation.set(0.95, 0, 0.18);
+  rig.elbowL.rotation.x = rig.elbowR.rotation.x = 0.35;
 
   const off = opts.offset || { x: -0.36, y: 0.22, z: 0.12 };
   rig.tpRig.position.set(off.x, off.y, off.z);
@@ -950,14 +953,14 @@ export function updateNPCs(dt, elapsed) {
       npc.mesh.rotation.y = smoothFacing(npc, dt);
       npc.mesh.rotation.x = -Math.PI / 2;
       npc.mesh.rotation.z = 0;
-      u.legL.rotation.x = 0.08;
-      u.legR.rotation.x = -0.06;
-      if (u.kneeL) u.kneeL.rotation.x = 0.12;
-      if (u.kneeR) u.kneeR.rotation.x = 0.16;
-      u.armL.rotation.x = 0.15;
-      u.armR.rotation.x = -0.15;
-      if (u.elbowL) u.elbowL.rotation.x = -0.15;
-      if (u.elbowR) u.elbowR.rotation.x = -0.15;
+      u.legL.rotation.x = -0.08;
+      u.legR.rotation.x = 0.06;
+      if (u.kneeL) u.kneeL.rotation.x = -0.12;
+      if (u.kneeR) u.kneeR.rotation.x = -0.16;
+      u.armL.rotation.x = -0.15;
+      u.armR.rotation.x = 0.15;
+      if (u.elbowL) u.elbowL.rotation.x = 0.15;
+      if (u.elbowR) u.elbowR.rotation.x = 0.15;
       if (npc.isKnockedElder && u.head) {
         u.head.rotation.y = Math.sin(elapsed * 11.0 + npc.id) * 0.52;
         u.head.rotation.z = Math.cos(elapsed * 7.0 + npc.id) * 0.15;
@@ -1011,16 +1014,16 @@ export function updateNPCs(dt, elapsed) {
       npc.mesh.rotation.z = Math.sin(elapsed * 26) * 0.14 * flinch;
       u.torso.rotation.x = -0.32 * flinch;
       u.torso.rotation.y = Math.sin(elapsed * 18) * 0.22 * flinch;
-      u.armL.rotation.x = -1.15 * flinch;
+      u.armL.rotation.x = 1.15 * flinch;
       u.armL.rotation.z = 0.42 * flinch;
-      u.armR.rotation.x = -1.25 * flinch;
+      u.armR.rotation.x = 1.25 * flinch;
       u.armR.rotation.z = -0.42 * flinch;
-      if (u.elbowL) u.elbowL.rotation.x = -1.35 * flinch;
-      if (u.elbowR) u.elbowR.rotation.x = -1.45 * flinch;
-      u.legL.rotation.x = -0.22 * flinch;
-      u.legR.rotation.x = 0.18 * flinch;
-      if (u.kneeL) u.kneeL.rotation.x = 0.35 * flinch;
-      if (u.kneeR) u.kneeR.rotation.x = 0.35 * flinch;
+      if (u.elbowL) u.elbowL.rotation.x = 1.35 * flinch;
+      if (u.elbowR) u.elbowR.rotation.x = 1.45 * flinch;
+      u.legL.rotation.x = 0.22 * flinch;
+      u.legR.rotation.x = -0.18 * flinch;
+      if (u.kneeL) u.kneeL.rotation.x = -0.35 * flinch;
+      if (u.kneeR) u.kneeR.rotation.x = -0.35 * flinch;
       if (u.head) {
         u.head.rotation.x = -0.36 * flinch;
         u.head.rotation.z = 0.18 * flinch;
@@ -1037,18 +1040,18 @@ export function updateNPCs(dt, elapsed) {
       npc.npcTarget = null;
       npc.yaw = Math.atan2(tgt.x - npc.x, tgt.z - npc.z);
       u.armR.rotation.order = 'YXZ';
-      u.armR.rotation.x = -2.32 + Math.sin(elapsed * 6) * 0.04;
+      u.armR.rotation.x = -(-2.32 + Math.sin(elapsed * 6) * 0.04);
       u.armR.rotation.y = 0;
       u.armR.rotation.z = -0.18;
-      if (u.elbowR) u.elbowR.rotation.x = -1.95;
+      if (u.elbowR) u.elbowR.rotation.x = 1.95;
       u.armL.rotation.order = 'YXZ';
-      u.armL.rotation.x = -0.55 + Math.sin(elapsed * 8.5) * 0.18;
+      u.armL.rotation.x = -(-0.55 + Math.sin(elapsed * 8.5) * 0.18);
       u.armL.rotation.y = 0;
       u.armL.rotation.z = 0.22;
-      if (u.elbowL) u.elbowL.rotation.x = -0.85;
-      u.legL.rotation.x = -0.06; u.legR.rotation.x = 0.06;
-      if (u.kneeL) u.kneeL.rotation.x = 0.12;
-      if (u.kneeR) u.kneeR.rotation.x = 0.04;
+      if (u.elbowL) u.elbowL.rotation.x = 0.85;
+      u.legL.rotation.x = 0.06; u.legR.rotation.x = -0.06;
+      if (u.kneeL) u.kneeL.rotation.x = -0.12;
+      if (u.kneeR) u.kneeR.rotation.x = -0.04;
       u.torso.rotation.set(0.06, Math.sin(elapsed * 2.2) * 0.06, 0);
       if (u.head) {
         u.head.rotation.x = Math.sin(elapsed * 7.5) * 0.08;
@@ -1485,19 +1488,19 @@ export function updateNPCs(dt, elapsed) {
       if (isInCombat && combatSway !== 0) {
         // Athletic side-shuffle / backpedal footwork while facing opponent
         const shuf = Math.sin(npc.walkCycle * 1.15) * 0.34;
-        u.legL.rotation.x = -0.22 + shuf * 0.5;
-        u.legR.rotation.x = 0.22 - shuf * 0.5;
+        u.legL.rotation.x = -(-0.22 + shuf * 0.5);
+        u.legR.rotation.x = -(0.22 - shuf * 0.5);
         u.legL.rotation.z = Math.max(0, shuf * 0.45);
         u.legR.rotation.z = Math.min(0, -shuf * 0.45);
-        if (u.kneeL) u.kneeL.rotation.x = 0.28 + Math.max(0, -shuf * 0.3);
-        if (u.kneeR) u.kneeR.rotation.x = 0.28 + Math.max(0, shuf * 0.3);
+        if (u.kneeL) u.kneeL.rotation.x = -(0.28 + Math.max(0, -shuf * 0.3));
+        if (u.kneeR) u.kneeR.rotation.x = -(0.28 + Math.max(0, shuf * 0.3));
       } else {
-        u.legL.rotation.x = sw;
-        u.legR.rotation.x = -sw;
+        u.legL.rotation.x = -(sw);
+        u.legR.rotation.x = -(-sw);
         u.legL.rotation.z = 0;
         u.legR.rotation.z = 0;
-        if (u.kneeL) u.kneeL.rotation.x = Math.max(0, -sw * 0.62) + (isSprint ? 0.14 : 0.05);
-        if (u.kneeR) u.kneeR.rotation.x = Math.max(0, sw * 0.62) + (isSprint ? 0.14 : 0.05);
+        if (u.kneeL) u.kneeL.rotation.x = -(Math.max(0, -sw * 0.62) + (isSprint ? 0.14 : 0.05));
+        if (u.kneeR) u.kneeR.rotation.x = -(Math.max(0, sw * 0.62) + (isSprint ? 0.14 : 0.05));
       }
 
       if (npc.punchTimer <= 0) {
@@ -1529,14 +1532,14 @@ export function updateNPCs(dt, elapsed) {
         } else {
           u.armL.rotation.order = 'YXZ';
           u.armR.rotation.order = 'YXZ';
-          u.armL.rotation.x = -sw * 0.78;
-          u.armR.rotation.x = sw * 0.78;
+          u.armL.rotation.x = -(-sw * 0.78);
+          u.armR.rotation.x = -(sw * 0.78);
           u.armL.rotation.y = 0;
           u.armR.rotation.y = 0;
           u.armL.rotation.z = 0.06;
           u.armR.rotation.z = -0.06;
-          if (u.elbowL) u.elbowL.rotation.x = -0.20 - Math.max(0, sw) * 0.28;
-          if (u.elbowR) u.elbowR.rotation.x = -0.20 - Math.max(0, -sw) * 0.28;
+          if (u.elbowL) u.elbowL.rotation.x = -(-0.20 - Math.max(0, sw) * 0.28);
+          if (u.elbowR) u.elbowR.rotation.x = -(-0.20 - Math.max(0, -sw) * 0.28);
           u.torso.rotation.x = isSprint ? 0.12 : 0.03;
           u.torso.rotation.y = sw * 0.16;
           u.torso.rotation.z = -sw * 0.04;
@@ -1547,9 +1550,9 @@ export function updateNPCs(dt, elapsed) {
           }
           if (npc.waveTimer > 0) {
             const wProg = Math.sin((1 - npc.waveTimer / 1.05) * Math.PI);
-            u.armR.rotation.x = -2.25 * wProg;
+            u.armR.rotation.x = 2.25 * wProg;
             u.armR.rotation.z = -0.45 * wProg + Math.sin(elapsed * 16) * 0.22 * wProg;
-            if (u.elbowR) u.elbowR.rotation.x = -0.85 * wProg;
+            if (u.elbowR) u.elbowR.rotation.x = 0.85 * wProg;
             if (u.head) {
               let lookDiff = Math.atan2(Math.sin(npc.waveYaw - npc.yaw), Math.cos(npc.waveYaw - npc.yaw));
               u.head.rotation.y = Math.max(-0.65, Math.min(0.65, lookDiff)) * wProg;
@@ -1570,10 +1573,10 @@ export function updateNPCs(dt, elapsed) {
             u.hip.position.y = u._baseHipY - 0.045 + bounce * 0.032;
             u.hip.rotation.z = weave * 0.04;
           }
-          u.legL.rotation.x = -0.24 * sgn;
-          u.legR.rotation.x = 0.24 * sgn;
-          if (u.kneeL) u.kneeL.rotation.x = 0.26 + (1 - bounce) * 0.08;
-          if (u.kneeR) u.kneeR.rotation.x = 0.28 + (1 - bounce) * 0.08;
+          u.legL.rotation.x = 0.24 * sgn;
+          u.legR.rotation.x = -0.24 * sgn;
+          if (u.kneeL) u.kneeL.rotation.x = -(0.26 + (1 - bounce) * 0.08);
+          if (u.kneeR) u.kneeR.rotation.x = -(0.28 + (1 - bounce) * 0.08);
 
           const leadArm = sgn > 0 ? u.armL : u.armR;
           const rearArm = sgn > 0 ? u.armR : u.armL;
@@ -1615,10 +1618,10 @@ export function updateNPCs(dt, elapsed) {
           }
           // Subtle natural weight shift between left and right legs
           const shiftRight = sway > 0;
-          u.legL.rotation.x = shiftRight ? -0.05 : 0.02;
-          u.legR.rotation.x = shiftRight ? 0.02 : -0.05;
-          if (u.kneeL) u.kneeL.rotation.x = shiftRight ? 0.11 : 0.02;
-          if (u.kneeR) u.kneeR.rotation.x = shiftRight ? 0.02 : 0.11;
+          u.legL.rotation.x = -(shiftRight ? -0.05 : 0.02);
+          u.legR.rotation.x = -(shiftRight ? 0.02 : -0.05);
+          if (u.kneeL) u.kneeL.rotation.x = -(shiftRight ? 0.11 : 0.02);
+          if (u.kneeR) u.kneeR.rotation.x = -(shiftRight ? 0.02 : 0.11);
 
           u.armL.rotation.order = 'YXZ';
           u.armR.rotation.order = 'YXZ';
@@ -1636,67 +1639,67 @@ export function updateNPCs(dt, elapsed) {
           const style = npc.idleStyle;
           if (style === 1) {
             // Checking phone / scrolling
-            u.armR.rotation.x = -1.15 + Math.sin(elapsed * 2.2 + npc.id) * 0.05;
+            u.armR.rotation.x = -(-1.15 + Math.sin(elapsed * 2.2 + npc.id) * 0.05);
             u.armR.rotation.y = -0.28;
             u.armR.rotation.z = -0.15;
-            if (u.elbowR) u.elbowR.rotation.x = -1.45;
-            u.armL.rotation.x = -0.65 + Math.sin(elapsed * 5.0 + npc.id) * 0.12;
+            if (u.elbowR) u.elbowR.rotation.x = 1.45;
+            u.armL.rotation.x = -(-0.65 + Math.sin(elapsed * 5.0 + npc.id) * 0.12);
             u.armL.rotation.y = 0.32;
             u.armL.rotation.z = 0.18;
-            if (u.elbowL) u.elbowL.rotation.x = -1.15;
+            if (u.elbowL) u.elbowL.rotation.x = 1.15;
             if (u.head) {
               u.head.rotation.x = 0.28 + Math.sin(elapsed * 1.4 + npc.id) * 0.05;
               u.head.rotation.y = Math.sin(elapsed * 0.4 + npc.id) * 0.12;
             }
           } else if (style === 2) {
             // Arms crossed / observant stance
-            u.armL.rotation.x = -0.82;
+            u.armL.rotation.x = 0.82;
             u.armL.rotation.y = 0.55;
             u.armL.rotation.z = 0.28;
-            if (u.elbowL) u.elbowL.rotation.x = -1.55;
-            u.armR.rotation.x = -0.88;
+            if (u.elbowL) u.elbowL.rotation.x = 1.55;
+            u.armR.rotation.x = 0.88;
             u.armR.rotation.y = -0.58;
             u.armR.rotation.z = -0.28;
-            if (u.elbowR) u.elbowR.rotation.x = -1.62;
+            if (u.elbowR) u.elbowR.rotation.x = 1.62;
             u.torso.rotation.x = -0.03;
           } else if (style === 3) {
             // Shoulder stretch / hand-on-hip look around
             const stretchWave = Math.max(0, Math.sin(elapsed * 1.5 + npc.id));
-            u.armR.rotation.x = -0.35 - stretchWave * 1.95;
+            u.armR.rotation.x = -(-0.35 - stretchWave * 1.95);
             u.armR.rotation.z = -0.25 - stretchWave * 0.25;
-            if (u.elbowR) u.elbowR.rotation.x = -0.45 - stretchWave * 0.85;
-            u.armL.rotation.x = 0.18;
+            if (u.elbowR) u.elbowR.rotation.x = -(-0.45 - stretchWave * 0.85);
+            u.armL.rotation.x = -0.18;
             u.armL.rotation.z = 0.34;
-            if (u.elbowL) u.elbowL.rotation.x = -0.95;
+            if (u.elbowL) u.elbowL.rotation.x = 0.95;
             if (u.head) u.head.rotation.y = Math.sin(elapsed * 0.9 + npc.id) * 0.45;
           } else if (style === 4 && (npc.role === 'worker' || npc.role === 'stationary' || npc.role === 'shopper')) {
             // Tending counter / inspecting wares
             const work = Math.sin(elapsed * 3.6 + npc.id);
-            u.armR.rotation.x = -0.85 + work * 0.22;
+            u.armR.rotation.x = -(-0.85 + work * 0.22);
             u.armR.rotation.y = -0.2 + Math.cos(elapsed * 2.8 + npc.id) * 0.25;
             u.armR.rotation.z = -0.14;
-            if (u.elbowR) u.elbowR.rotation.x = -0.95 + work * 0.2;
-            u.armL.rotation.x = -0.55 - work * 0.15;
+            if (u.elbowR) u.elbowR.rotation.x = -(-0.95 + work * 0.2);
+            u.armL.rotation.x = -(-0.55 - work * 0.15);
             u.armL.rotation.z = 0.16;
-            if (u.elbowL) u.elbowL.rotation.x = -0.75;
+            if (u.elbowL) u.elbowL.rotation.x = 0.75;
             u.torso.rotation.x = 0.10;
             if (u.head) u.head.rotation.x = 0.20;
           } else {
             // Relaxed breathing & expressive weight shift
-            u.armL.rotation.x = br * 0.07;
-            u.armR.rotation.x = -br * 0.07;
+            u.armL.rotation.x = -(br * 0.07);
+            u.armR.rotation.x = -(-br * 0.07);
             u.armL.rotation.z = 0.09 + Math.max(0, sway) * 0.05;
             u.armR.rotation.z = -0.09 - Math.max(0, -sway) * 0.05;
-            if (u.elbowL) u.elbowL.rotation.x = -0.18 - br * 0.05;
-            if (u.elbowR) u.elbowR.rotation.x = -0.18 + br * 0.05;
+            if (u.elbowL) u.elbowL.rotation.x = -(-0.18 - br * 0.05);
+            if (u.elbowR) u.elbowR.rotation.x = -(-0.18 + br * 0.05);
           }
 
           if (npc.waveTimer > 0) {
             const wProg = Math.sin((1 - npc.waveTimer / 1.05) * Math.PI);
-            u.armR.rotation.x = -2.35 * wProg;
+            u.armR.rotation.x = 2.35 * wProg;
             u.armR.rotation.y = 0;
             u.armR.rotation.z = -0.45 * wProg + Math.sin(elapsed * 16) * 0.24 * wProg;
-            if (u.elbowR) u.elbowR.rotation.x = -0.75 * wProg;
+            if (u.elbowR) u.elbowR.rotation.x = 0.75 * wProg;
           }
 
           // React to nearby street brawls
@@ -1715,16 +1718,16 @@ export function updateNPCs(dt, elapsed) {
             npc.yaw = Math.atan2(brawlNear.x - npc.x, brawlNear.z - npc.z);
             if (npc.temperament === 'fighter') {
               const pump = Math.abs(Math.sin(elapsed * 6.5 + npc.id));
-              u.armR.rotation.x = -2.1 - pump * 0.35;
+              u.armR.rotation.x = -(-2.1 - pump * 0.35);
               u.armR.rotation.z = -0.25;
-              if (u.elbowR) u.elbowR.rotation.x = -0.65;
+              if (u.elbowR) u.elbowR.rotation.x = 0.65;
             } else {
-              u.armL.rotation.x = -1.25;
-              u.armR.rotation.x = -1.25;
+              u.armL.rotation.x = 1.25;
+              u.armR.rotation.x = 1.25;
               u.armL.rotation.z = 0.35;
               u.armR.rotation.z = -0.35;
-              if (u.elbowL) u.elbowL.rotation.x = -1.1;
-              if (u.elbowR) u.elbowR.rotation.x = -1.1;
+              if (u.elbowL) u.elbowL.rotation.x = 1.1;
+              if (u.elbowR) u.elbowR.rotation.x = 1.1;
               u.torso.rotation.x = -0.12;
             }
             if (u.head) u.head.rotation.y = 0;
@@ -1783,24 +1786,24 @@ export function updateNPCs(dt, elapsed) {
               if (npc.chatSpeaker) {
                 const g = Math.sin(elapsed * 5.5 + npc.id) * 0.5 + 0.5;
                 const g2 = Math.cos(elapsed * 4.2 + npc.id) * 0.5 + 0.5;
-                u.armR.rotation.x = -0.85 - g * 0.55;
+                u.armR.rotation.x = -(-0.85 - g * 0.55);
                 u.armR.rotation.y = -0.25 + g2 * 0.35;
                 u.armR.rotation.z = -0.28;
-                if (u.elbowR) u.elbowR.rotation.x = -0.85 - g * 0.35;
-                u.armL.rotation.x = -0.55 - g2 * 0.35;
+                if (u.elbowR) u.elbowR.rotation.x = -(-0.85 - g * 0.35);
+                u.armL.rotation.x = -(-0.55 - g2 * 0.35);
                 u.armL.rotation.y = 0.25;
                 u.armL.rotation.z = 0.24;
-                if (u.elbowL) u.elbowL.rotation.x = -0.75;
+                if (u.elbowL) u.elbowL.rotation.x = 0.75;
                 u.torso.rotation.x = 0.06;
                 u.torso.rotation.y = Math.sin(elapsed * 2.8 + npc.id) * 0.12;
               } else {
                 // Attentive listener pose
-                u.armL.rotation.x = -0.22;
+                u.armL.rotation.x = 0.22;
                 u.armL.rotation.z = 0.12;
-                if (u.elbowL) u.elbowL.rotation.x = -0.35;
-                u.armR.rotation.x = -0.25;
+                if (u.elbowL) u.elbowL.rotation.x = 0.35;
+                u.armR.rotation.x = 0.25;
                 u.armR.rotation.z = -0.12;
-                if (u.elbowR) u.elbowR.rotation.x = -0.38;
+                if (u.elbowR) u.elbowR.rotation.x = 0.38;
                 u.torso.rotation.x = 0.03;
               }
             }
@@ -1891,8 +1894,8 @@ export function updateNPCs(dt, elapsed) {
         if (u.head) u.head.rotation.y = 0.32 * sideSgn * strike;
       } else if (npc.punchType === 'uppercut') {
         const dip = pProg < 0.28 ? (pProg / 0.28) : Math.max(0, 1 - (pProg - 0.28) / 0.4);
-        if (u.kneeL) u.kneeL.rotation.x = 0.35 + dip * 0.32;
-        if (u.kneeR) u.kneeR.rotation.x = 0.35 + dip * 0.32;
+        if (u.kneeL) u.kneeL.rotation.x = -(0.35 + dip * 0.32);
+        if (u.kneeR) u.kneeR.rotation.x = -(0.35 + dip * 0.32);
         atkArm.rotation.x = -0.55 - 1.55 * Math.max(0, strike);
         atkArm.rotation.y = -0.22 * sideSgn * strike;
         atkArm.rotation.z = 0.18 * sideSgn * strike;
@@ -2825,33 +2828,33 @@ export function copFrame(dt, t) {
     const u = c.mesh.userData;
     const legSw = want > 0 ? Math.sin(t * 9 + c.x) * 0.62 : 0;
     if (u && u.legL && u.legR) {
-      u.legL.rotation.x = legSw;
-      u.legR.rotation.x = -legSw;
-      if (u.kneeL) u.kneeL.rotation.x = Math.max(0, -legSw * 0.55);
-      if (u.kneeR) u.kneeR.rotation.x = Math.max(0, legSw * 0.55);
+      u.legL.rotation.x = -(legSw);
+      u.legR.rotation.x = -(-legSw);
+      if (u.kneeL) u.kneeL.rotation.x = -(Math.max(0, -legSw * 0.55));
+      if (u.kneeR) u.kneeR.rotation.x = -(Math.max(0, legSw * 0.55));
     }
     if (u && u.armR && u.armL) {
       if (d < 28 && !pu && s > 0 && !isSearching) {
         const dy = (py + 1.1) - (c.mesh.position.y + 1.4);
         const pitchAngle = Math.atan2(dy, Math.max(0.1, dd));
         u.armR.rotation.order = 'YXZ';
-        u.armR.rotation.x = -Math.PI / 2 + pitchAngle;
+        u.armR.rotation.x = -(-Math.PI / 2 + pitchAngle);
         u.armR.rotation.y = 0;
         u.armR.rotation.z = -0.08;
-        if (u.elbowR) u.elbowR.rotation.x = -0.18;
+        if (u.elbowR) u.elbowR.rotation.x = 0.18;
         u.armL.rotation.order = 'YXZ';
-        u.armL.rotation.x = -1.1 + pitchAngle * 0.5;
+        u.armL.rotation.x = -(-1.1 + pitchAngle * 0.5);
         u.armL.rotation.y = 0.25;
         u.armL.rotation.z = 0.35;
-        if (u.elbowL) u.elbowL.rotation.x = -0.35;
+        if (u.elbowL) u.elbowL.rotation.x = 0.35;
       } else {
         const sw = want > 0 ? Math.sin(t * 8 + c.x) * 0.5 : 0;
         u.armR.rotation.order = 'XYZ';
-        u.armR.rotation.x = -sw; u.armR.rotation.y = 0; u.armR.rotation.z = 0;
+        u.armR.rotation.x = -(-sw); u.armR.rotation.y = 0; u.armR.rotation.z = 0;
         u.armL.rotation.order = 'XYZ';
-        u.armL.rotation.x = sw; u.armL.rotation.y = 0; u.armL.rotation.z = 0;
-        if (u.elbowR) u.elbowR.rotation.x = want > 0 ? -0.18 : -0.06;
-        if (u.elbowL) u.elbowL.rotation.x = want > 0 ? -0.18 : -0.06;
+        u.armL.rotation.x = -(sw); u.armL.rotation.y = 0; u.armL.rotation.z = 0;
+        if (u.elbowR) u.elbowR.rotation.x = -(want > 0 ? -0.18 : -0.06);
+        if (u.elbowL) u.elbowL.rotation.x = -(want > 0 ? -0.18 : -0.06);
       }
     }
     c.shoot -= dt;

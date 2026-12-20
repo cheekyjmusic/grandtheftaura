@@ -92,6 +92,7 @@ export const MAX_HOTDOG_AMMO = 60;
 
 export const gameState = {
   screen: 'start',
+  introActive: false,
   inventoryOpen: false,
   mapOpen: false,
   settingsOpen: false,

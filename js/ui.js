@@ -7,10 +7,9 @@ import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene,
 import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
 import { sfx } from './audio.js';
 import { weaponReadout, LEFT_ITEMS, RIGHT_WEAPONS, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
-import { GEAR_CAPS_MPH, GEAR_LABELS, exitCurrentCar, vehicles } from './vehicles.js';
-import { torqueShape } from './vehicleDynamics.js';
+import { exitCurrentCar, vehicles } from './vehicles.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
-import { syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding } from './player.js';
+import { syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding, starterSpawn, startWakeup } from './player.js';
 
 export let hudClock = 0;
 const _elCache = new Map();
@@ -1397,47 +1396,12 @@ export function updateHUD(force) {
     setDisp(ammoCard, 'none');
   }
 
-  setDisp(getEl('vehicle-hud'), gameState.inCar ? 'flex' : 'none');
   setDisp(getEl('onfoot-hotbar'), gameState.inCar ? 'none' : 'block');
   const isScoped = gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter' && !gameState.inCar;
   setDisp(getEl('sniper-scope'), isScoped ? 'flex' : 'none');
   setDisp(getEl('crosshair'), isScoped ? 'none' : 'flex');
 
-  if (gameState.inCar) {
-    const v = vehicles[gameState.activeCarIndex];
-    if (v) {
-      setText(getEl('veh-name'), v.name);
-      const gLabel = GEAR_LABELS[v.gearIndex];
-      const gearCap = GEAR_CAPS_MPH[v.gearIndex];
-      setText(getEl('veh-gear'), gLabel);
-      setText(getEl('veh-gear-cap'), v.gearIndex === 1 ? 'NEUTRAL' : `MAX ${gearCap}`);
-      const mph = Math.round(Math.abs(v.speed) * 2.237);
-      setText(getEl('veh-mph-text'), String(mph));
-      setText(getEl('veh-rpm-text'), String(Math.round(v.rpm)));
-      const rpmDeg = -125 + Math.min(1, v.rpm / 8000) * 250;
-      const mphDeg = -125 + Math.min(1, mph / 200) * 250;
-      setAttr(getEl('veh-rpm-needle'), 'transform', `rotate(${rpmDeg.toFixed(1)} 60 60)`);
-      setAttr(getEl('veh-mph-needle'), 'transform', `rotate(${mphDeg.toFixed(1)} 60 60)`);
-      const normRpm = v.rpm / 8000;
-      const torqueEff = v.gearIndex === 1 ? 0 : torqueShape(v.rpm);
-      setWidth(getEl('veh-torque-bar'), `${Math.round(torqueEff * 100)}%`);
-      const shiftLight = getEl('veh-shift-light');
-      if (v.rpm >= 7150 && v.gearIndex >= 2 && v.gearIndex < 7) {
-        setText(shiftLight, 'SHIFT UP [I]');
-        setClass(shiftLight, 'px-2 py-0.5 text-[9px] font-tactical font-bold uppercase bg-rose-500 text-white animate-pulse');
-      } else if (v.gearIndex > 2 && mph < GEAR_CAPS_MPH[v.gearIndex - 1] * 0.58) {
-        setText(shiftLight, 'DOWNSHIFT [K]');
-        setClass(shiftLight, 'px-2 py-0.5 text-[9px] font-tactical font-bold uppercase bg-amber-500/30 text-amber-300');
-      } else {
-        setText(shiftLight, v.isSupercar ? 'SUPERCHARGED' : 'MANUAL');
-        setClass(shiftLight, v.isSupercar
-          ? 'px-2 py-0.5 text-[9px] font-tactical font-bold uppercase bg-amber-500/20 text-amber-300'
-          : 'px-2 py-0.5 text-[9px] font-tactical font-bold uppercase bg-slate-800 text-slate-300');
-      }
-    }
-  } else {
-    updateHotbar();
-  }
+  if (!gameState.inCar) updateHotbar();
   _hudForce = false;
 }
 
@@ -2107,6 +2071,8 @@ function setFocusedPauseBtn(target) {
 
 export function setScreen(nextScreen) {
   hooks.releaseControls?.();
+  if (nextScreen !== 'playing') persistWorld();
+  if (nextScreen === 'start') { activeWorld = null; showStartPanel(null); }
   gameState.screen = nextScreen;
   document.body.classList.toggle('menu-active', nextScreen === 'start');
   hooks.syncFpVisibility?.(nextScreen);
@@ -2373,23 +2339,19 @@ function syncSensitivityControls() {
   }
 }
 
-function setStartSettingsOpen(open) {
-  const startMenu = getEl('start-menu');
-  const panel = getEl('start-settings-panel');
-  if (startMenu) startMenu.classList.toggle('is-settings-open', open);
-  if (panel) {
-    panel.style.display = open ? 'flex' : 'none';
-    if (!open && document.activeElement && panel.contains(document.activeElement)) {
-      document.activeElement.blur();
-    }
+function showStartPanel(id) {
+  getEl('start-menu').classList.toggle('is-settings-open', Boolean(id));
+  for (const panelId of ['start-settings-panel', 'start-worlds-panel', 'start-mp-panel', 'start-new-panel']) {
+    const panel = getEl(panelId);
+    panel.style.display = panelId === id ? 'flex' : 'none';
+    if (panelId === id) panel.classList.remove('hidden');
+    else if (panel.contains(document.activeElement)) document.activeElement.blur();
   }
+}
+function setStartSettingsOpen(open) {
+  if (!open && getEl('start-settings-panel').style.display !== 'flex') return;
+  showStartPanel(open ? 'start-settings-panel' : null);
   if (open) {
-    const mpPanel = getEl('start-mp-panel');
-    if (mpPanel) mpPanel.style.display = 'none';
-    const btnWrap = getEl('start-menu-buttons');
-    if (btnWrap && document.activeElement && btnWrap.contains(document.activeElement)) {
-      document.activeElement.blur();
-    }
     syncSensitivityControls();
     syncRenderDistanceControls();
     syncSettingsButtons();
@@ -2511,8 +2473,8 @@ export function closeMapModal() {
   setDisp(getEl('map-modal'), 'none');
 }
 
-export function exportSaveFile() {
-  const payload = {
+function captureSave() {
+  return {
     title: 'Grand Theft Aura',
     version: 8,
     timestamp: new Date().toISOString(),
@@ -2534,123 +2496,179 @@ export function exportSaveFile() {
       settings: gameState.settings
     }
   };
+}
+
+function downloadWorld(world) {
+  const payload = { ...world.data, name: world.name };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `grand-theft-aura-save-${Date.now()}.json`;
+  a.download = `${world.name}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
   sfx.pickup();
-  pushFeed('GAME SAVED (.JSON EXPORTED)', 'border-l-emerald-400');
+
 }
 
-export function importSaveFromFile(file) {
-  if (!file) return;
-  if (hooks.mpActive()) {
-    pushFeed('SAVE IMPORT IS DISABLED WHILE ONLINE — EXIT THE ROOM FIRST', 'border-l-rose-500');
-    return;
+const WORLD_KEY = 'grand-theft-aura-worlds';
+let activeWorld = null;
+let initialSave;
+function readWorlds() {
+  return JSON.parse(localStorage.getItem(WORLD_KEY) || '[]');
+}
+function writeWorlds(worlds) {
+  localStorage.setItem(WORLD_KEY, JSON.stringify(worlds));
+}
+function addWorld(name, data) {
+  const world = { id: `${Date.now()}-${Math.random()}`, name, data };
+  writeWorlds([...readWorlds(), world]);
+  return world;
+}
+function persistWorld() {
+  if (!activeWorld || hooks.mpActive() || gameState.introActive || meteorDrop.active || gameState.screen === 'start') return;
+  try {
+    const worlds = readWorlds();
+    const world = worlds.find(entry => entry.id === activeWorld.id);
+    if (!world) return;
+    world.data = captureSave();
+    writeWorlds(worlds);
+  } catch (err) { console.error('Unable to save world', err); }
+}
+function renderWorlds() {
+  const list = getEl('world-list');
+  list.replaceChildren();
+  const worlds = readWorlds();
+  if (!worlds.length) {
+    const empty = document.createElement('div');
+    empty.className = 'menu-setting-row text-center text-slate-300';
+    empty.textContent = 'Empty';
+    list.append(empty);
   }
-  const reader = new FileReader();
-  reader.onload = (ev) => {
-    try {
-      const data = JSON.parse(ev.target.result);
-      if (!data || !data.player || !data.state) throw new Error('Invalid Grand Theft Aura save file.');
-      if (gameState.inCar) exitCurrentCar(true);
-      meteorDrop.active = false;
-      meteorGroup.visible = false;
-      meteorReticle.visible = false;
-      setDisp(getEl('meteor-aim-banner'), 'none');
+  for (const world of worlds) {
+    const row = document.createElement('div');
+    row.className = 'menu-setting-row menu-setting-row-inline';
+    const open = document.createElement('button');
+    open.className = 'menu-btn flex-1 text-left px-3 py-2 font-display';
+    open.style.overflowWrap = 'anywhere';
+    open.style.minWidth = '0';
+    open.textContent = world.name;
+    open.onclick = () => {
+      hooks.mpShutdown();
+      activeWorld = world;
+      showStartPanel(null);
+      loadWorld(world.data);
+    };
+    const download = document.createElement('button');
+    download.className = 'menu-btn px-3 py-2';
+    download.title = download.ariaLabel = 'Download save';
+    download.innerHTML = '&#8681;';
+    download.onclick = () => downloadWorld(world);
+    const remove = document.createElement('button');
+    remove.className = 'menu-btn px-3 py-2';
+    remove.title = remove.ariaLabel = 'Delete save';
+    remove.innerHTML = '&#128465;';
+    remove.onclick = () => {
+      if (!confirm(`Delete "${world.name}"?`)) return;
+      writeWorlds(readWorlds().filter(entry => entry.id !== world.id));
+      renderWorlds();
+    };
+    row.append(open, download, remove);
+    list.append(row);
+  }
+}
+async function importSaveFromFile(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data?.player || !data?.state || typeof data.player !== 'object' || typeof data.state !== 'object') throw new Error('Invalid Grand Theft Aura save file.');
+    addWorld(typeof data.name === 'string' && data.name.trim() ? data.name : file.name.replace(/\.json$/i, ''), data);
+    renderWorlds();
+  } catch (err) { alert(`Save Import Error: ${err.message}`); }
+}
+function loadWorld(data) {
+  if (gameState.inCar) exitCurrentCar(true);
+  meteorDrop.active = false;
+  meteorGroup.visible = false;
+  meteorReticle.visible = false;
+  setDisp(getEl('meteor-aim-banner'), 'none');
 
-      const px = Number(data.player.x);
-      const py = Number(data.player.y);
-      const pz = Number(data.player.z);
-      const pyaw = Number(data.player.yaw);
-      const ppitch = Number(data.player.pitch);
+  const px = Number(data.player.x);
+  const py = Number(data.player.y);
+  const pz = Number(data.player.z);
+  const pyaw = Number(data.player.yaw);
+  const ppitch = Number(data.player.pitch);
 
-      player.x = Number.isFinite(px) ? px : -11.5;
-      player.y = Number.isFinite(py) ? Math.max(-50, Math.min(1000, py)) : 0.18;
-      player.z = Number.isFinite(pz) ? pz : 18.5;
-      player.yaw = Number.isFinite(pyaw) ? pyaw : 0;
-      player.pitch = Number.isFinite(ppitch) ? Math.min(1.42,Math.max(-1.42,ppitch)) : 0;
-      player.vy = 0;
-      player.pvx = 0;
-      player.pvz = 0;
-      player.grounded = true;
-      player.peakAirY = player.y;
+  player.x = Number.isFinite(px) ? px : -11.5;
+  player.y = Number.isFinite(py) ? Math.max(-50, Math.min(1000, py)) : 0.18;
+  player.z = Number.isFinite(pz) ? pz : 18.5;
+  player.yaw = Number.isFinite(pyaw) ? pyaw : 0;
+  player.pitch = Number.isFinite(ppitch) ? Math.min(1.42,Math.max(-1.42,ppitch)) : 0;
+  player.vy = 0;
+  player.pvx = 0;
+  player.pvz = 0;
+  player.grounded = true;
+  player.peakAirY = player.y;
 
-      const st = data.state;
-      player.mantle.active=false;
-      player.attackTimer=player.slideTimer=player.stepCD=player.combo=player.pulseCharge=0;
-      hooks.resetWeapons?.();hooks.releaseControls?.();hooks.restoreJobs?.(st.jobs);
-      gameState.hp = Math.min(gameState.maxHp, Math.max(10, Number(st.hp) || gameState.maxHp));
-      gameState.stamina = Math.min(100, Math.max(0, Number.isFinite(Number(st.stamina)) ? Number(st.stamina) : 100));
-      gameState.cash = Math.min(1e9,Math.max(0,Number.isFinite(+st.cash)?+st.cash:0));
-      gameState.hotdogAmmo = st.hotdogAmmo !== undefined && Number.isFinite(Number(st.hotdogAmmo))
-        ? Math.max(0, Math.min(MAX_HOTDOG_AMMO, Number(st.hotdogAmmo)))
-        : MAX_HOTDOG_AMMO;
-      if (Number.isFinite(Number(st.ak47Ammo))) {
-        gameState.ak47Ammo = Math.max(0, Math.min(30, Math.floor(Number(st.ak47Ammo))));
-      }
-      if (Number.isFinite(Number(st.ak47Reserve))) {
-        gameState.ak47Reserve = Math.min(99999,Math.max(0,Math.floor(Number(st.ak47Reserve))));
-      }
-      gameState.weaponAmmo = {};
-      for (const [id, weapon] of Object.entries(RIGHT_WEAPONS)) {
-        if (!weapon.magazineSize || !weapon.reserveSize) continue;
-        const savedAmmo = st.weaponAmmo?.[id];
-        if (!savedAmmo || typeof savedAmmo !== 'object') continue;
-        gameState.weaponAmmo[id] = {
-          magazine: Math.max(0, Math.min(weapon.magazineSize, Math.floor(Number(savedAmmo.magazine) || 0))),
-          reserve: Math.min(id==="relay"?16:99999,Math.max(0, Math.floor(Number(savedAmmo.reserve) || 0)))
-        };
-      }
-      const validRightWeapons = Array.isArray(st.rightWeapons)
-        ? [...new Set(st.rightWeapons.filter(id=>typeof id==='string' && Object.hasOwn(RIGHT_WEAPONS,id)))]
-        : [];
-      gameState.rightWeapons = validRightWeapons.length ? validRightWeapons : ['fists', 'bat'];
-      gameState.activeRightWeapon=gameState.rightWeapons.includes(st.activeRightWeapon)?st.activeRightWeapon:gameState.rightWeapons[0];
-      if (Array.isArray(st.leftHotbar) && st.leftHotbar.length === 5) {
-        gameState.leftHotbar = st.leftHotbar.map((slot) => {
-          if (!slot || typeof slot !== 'object' || !Object.hasOwn(LEFT_ITEMS,slot.id)) return null;
-          return {
-            id: slot.id,
-            count: Math.min(9999,Math.max(1, Math.floor(Number(slot.count) || 1)))
-          };
-        });
-      }
-      gameState.activeLeftSlot = Math.min(4, Math.max(0, Number.isFinite(Number(st.activeLeftSlot)) ? Math.floor(Number(st.activeLeftSlot)) : 0));
-      gameState.thirdPerson = typeof st.thirdPerson === 'number'
-        ? Math.max(0, Math.min(2, Math.floor(st.thirdPerson)))
-        : (st.thirdPerson ? 1 : 0);
+  const st = data.state;
+  player.mantle.active=false;
+  player.attackTimer=player.slideTimer=player.stepCD=player.combo=player.pulseCharge=0;
+  hooks.resetWeapons?.();hooks.releaseControls?.();hooks.restoreJobs?.(st.jobs);
+  gameState.hp = Math.min(gameState.maxHp, Math.max(10, Number(st.hp) || gameState.maxHp));
+  gameState.stamina = Math.min(100, Math.max(0, Number.isFinite(Number(st.stamina)) ? Number(st.stamina) : 100));
+  gameState.cash = Math.min(1e9,Math.max(0,Number.isFinite(+st.cash)?+st.cash:0));
+  gameState.hotdogAmmo = st.hotdogAmmo !== undefined && Number.isFinite(Number(st.hotdogAmmo))
+    ? Math.max(0, Math.min(MAX_HOTDOG_AMMO, Number(st.hotdogAmmo)))
+    : MAX_HOTDOG_AMMO;
+  if (Number.isFinite(Number(st.ak47Ammo))) {
+    gameState.ak47Ammo = Math.max(0, Math.min(30, Math.floor(Number(st.ak47Ammo))));
+  }
+  if (Number.isFinite(Number(st.ak47Reserve))) {
+    gameState.ak47Reserve = Math.min(99999,Math.max(0,Math.floor(Number(st.ak47Reserve))));
+  }
+  gameState.weaponAmmo = {};
+  for (const [id, weapon] of Object.entries(RIGHT_WEAPONS)) {
+    if (!weapon.magazineSize || !weapon.reserveSize) continue;
+    const savedAmmo = st.weaponAmmo?.[id];
+    if (!savedAmmo || typeof savedAmmo !== 'object') continue;
+    gameState.weaponAmmo[id] = {
+      magazine: Math.max(0, Math.min(weapon.magazineSize, Math.floor(Number(savedAmmo.magazine) || 0))),
+      reserve: Math.min(id==="relay"?16:99999,Math.max(0, Math.floor(Number(savedAmmo.reserve) || 0)))
+    };
+  }
+  const validRightWeapons = Array.isArray(st.rightWeapons)
+    ? [...new Set(st.rightWeapons.filter(id=>typeof id==='string' && Object.hasOwn(RIGHT_WEAPONS,id)))]
+    : [];
+  gameState.rightWeapons = validRightWeapons.length ? validRightWeapons : ['fists', 'bat'];
+  gameState.activeRightWeapon=gameState.rightWeapons.includes(st.activeRightWeapon)?st.activeRightWeapon:gameState.rightWeapons[0];
+  if (Array.isArray(st.leftHotbar) && st.leftHotbar.length === 5) {
+    gameState.leftHotbar = st.leftHotbar.map((slot) => {
+      if (!slot || typeof slot !== 'object' || !Object.hasOwn(LEFT_ITEMS,slot.id)) return null;
+      return {
+        id: slot.id,
+        count: Math.min(9999,Math.max(1, Math.floor(Number(slot.count) || 1)))
+      };
+    });
+  }
+  gameState.activeLeftSlot = Math.min(4, Math.max(0, Number.isFinite(Number(st.activeLeftSlot)) ? Math.floor(Number(st.activeLeftSlot)) : 0));
+  gameState.thirdPerson = typeof st.thirdPerson === 'number'
+    ? Math.max(0, Math.min(2, Math.floor(st.thirdPerson)))
+    : (st.thirdPerson ? 1 : 0);
 
-      if (st.settings) {
-        gameState.settings.sensitivity = Number(st.settings.sensitivity) || 1.0;
-        gameState.settings.graphics = ['low', 'medium', 'high'].includes(st.settings.graphics) ? st.settings.graphics : 'medium';
-        gameState.settings.sfx = st.settings.sfx !== false;
-        gameState.settings.renderDistance = clampRenderDistance(st.settings.renderDistance);
-        syncSensitivityControls();
-        syncRenderDistanceControls();
-        sfx.enabled = gameState.settings.sfx;
-        applyGraphicsTier(gameState.settings.graphics);
-      }
+  if (st.settings) {
+    gameState.settings.sensitivity = Number(st.settings.sensitivity) || 1.0;
+    gameState.settings.graphics = ['low', 'medium', 'high'].includes(st.settings.graphics) ? st.settings.graphics : 'medium';
+    gameState.settings.sfx = st.settings.sfx !== false;
+    gameState.settings.renderDistance = clampRenderDistance(st.settings.renderDistance);
+    syncSensitivityControls();
+    syncRenderDistanceControls();
+    sfx.enabled = gameState.settings.sfx;
+    applyGraphicsTier(gameState.settings.graphics);
+  }
 
-      syncEquippedMeshes();
-      setScreen('playing');
-      pushFeed('SAVE FILE LOADED SUCCESSFULLY', 'border-l-sky-400');
-    } catch (err) {
-      const banner = getEl('error-banner');
-      if (banner) {
-        banner.textContent = `Save Import Error: ${err.message}`;
-        banner.style.display = 'block';
-        clearTimeout(banner._t);
-        banner._t = setTimeout(() => { banner.style.display = 'none'; }, 3500);
-      }
-    }
-  };
-  reader.readAsText(file);
+  syncEquippedMeshes();
+  setScreen('playing');
 }
 
 export function buildAuraUI() {
@@ -2836,18 +2854,46 @@ export function renderMapCanvas(cv, center) {
 
 export function initUI() {
   buildAuraUI();
+  initialSave = JSON.parse(JSON.stringify(captureSave()));
+  setInterval(persistWorld, 5000);
+  window.addEventListener('pagehide', persistWorld);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) persistWorld(); });
 
+  function lockGamePointer() {
+    if (canvas.requestPointerLock) {
+      try { canvas.requestPointerLock()?.catch?.(() => {}); } catch (_) {}
+    }
+  }
   getEl('btn-start-play').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
+    showStartPanel('start-new-panel');
+    getEl('world-name').value = '';
+    getEl('new-world-error').textContent = '';
+    getEl('world-name').focus();
+  };
+  hooks.startOnlineGame = () => {
+    activeWorld = null;
+    showStartPanel(null);
     setScreen('playing');
     triggerMeteorLanding();
-    if (canvas.requestPointerLock) {
-      try {
-        const p = canvas.requestPointerLock();
-        if (p && p.catch) p.catch(() => {});
-      } catch (_) {}
-    }
+    lockGamePointer();
+  };
+  getEl('btn-new-back').onclick = () => showStartPanel(null);
+  getEl('new-world-form').onsubmit = event => {
+    event.preventDefault();
+    const name = getEl('world-name').value.trim();
+    if (!name) { getEl('new-world-error').textContent = 'Enter a world name.'; return; }
+    const data = JSON.parse(JSON.stringify(initialSave));
+    data.player = starterSpawn();
+    data.state.settings = { ...gameState.settings };
+    try { activeWorld = addWorld(name, data); }
+    catch (err) { getEl('new-world-error').textContent = `Unable to create world: ${err.message}`; return; }
+    hooks.mpShutdown();
+    showStartPanel(null);
+    loadWorld(data);
+    startWakeup();
+    lockGamePointer();
   };
 
   getEl('btn-start-settings').onclick = () => {
@@ -2870,15 +2916,12 @@ export function initUI() {
   getEl('btn-open-mp-panel').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
-    setStartSettingsOpen(false);
-    const panel = getEl('start-mp-panel');
-    if (panel) panel.style.display = 'flex';
+    showStartPanel('start-mp-panel');
   };
 
   getEl('btn-start-mp-close').onclick = () => {
     sfx.uiClick();
-    const panel = getEl('start-mp-panel');
-    if (panel) panel.style.display = 'none';
+    showStartPanel(null);
   };
 
   const startSens = getEl('start-setting-sens');
@@ -2924,8 +2967,11 @@ export function initUI() {
   getEl('btn-start-import').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
-    getEl('save-file-input').click();
+    renderWorlds();
+    showStartPanel('start-worlds-panel');
   };
+  getEl('btn-worlds-back').onclick = () => showStartPanel(null);
+  getEl('btn-world-import').onclick = () => getEl('save-file-input').click();
 
   getEl('btn-pause-resume').onclick = () => {
     sfx.uiClick();
@@ -2942,13 +2988,6 @@ export function initUI() {
     sfx.uiClick();
     setPauseSettingsOpen(false);
     setFocusedPauseBtn(getEl('btn-pause-settings'));
-  };
-
-  getEl('btn-pause-save').onclick = () => { sfx.uiClick(); exportSaveFile(); };
-
-  getEl('btn-pause-import').onclick = () => {
-    sfx.uiClick();
-    getEl('save-file-input').click();
   };
 
   getEl('btn-pause-respawn').onclick = () => {

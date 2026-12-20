@@ -1,3 +1,4 @@
+import { rainMist } from './renderDistance.js';
 // =============================================================================
 // weather.js — Volumetric-Style Flying Clouds & Physically-Based Rain / Soaking
 //
@@ -1258,6 +1259,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     (weather.targetRain - weatherUniforms.uRainIntensity.value) * rainBlend;
 
   const rain = weatherUniforms.uRainIntensity.value;
+  rainMist.value = rain;
 
   // Surface soaking & drying hysteresis
   if (rain > 0.05) {

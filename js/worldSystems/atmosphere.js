@@ -286,6 +286,12 @@ export function update(dt, elapsed) {
     f.fire.scale.set(s, 0.9 + Math.random() * 0.3, s);
     f.fl.intensity = 1.3 + Math.random() * 0.6;
   }
+  const paperFire = streetFX.newspaperFire;
+  if (paperFire) {
+    const flicker = 0.5 + 0.25 * Math.sin(elapsed * 19) + 0.25 * Math.sin(elapsed * 31);
+    paperFire.plume.material.uniforms.clockTime.value = elapsed;
+    paperFire.light.intensity = 1.5 + flicker * 1.5;
+  }
   const wf = streetFX.waterfall;
   if (wf) {
     wf.fallSheet.material.opacity = 0.62 + Math.sin(elapsed * 9) * 0.1;

@@ -6,7 +6,7 @@
 // airport) and each archetype lays its buildings out against the street frontage the
 // way real lots work (front doors on the street, parking behind, greenbelts between).
 // =============================================================================
-import { addZone, cityRise } from './worldPlan.js';
+import { addZone, cityRise, STARTER_HOME } from './worldPlan.js';
 import { HOUSE_PALETTE } from './worldObjects/cityKitData.js';
 import { stripShopKinds } from './worldObjects/interiors.js';
 
@@ -159,7 +159,7 @@ const A = {
   industrial(c) {
     const { o, x, z, w, d, top, rng } = c;
     o.lot(x, z, w + 0.6, d + 0.6, 0x9aa0a6, top);
-    const bd = d / 2 - 2.5;
+    const bd = d / 2 - (c.starterHome ? 4.8 : 2.5);
     for (const side of [1, -1]) {
       o.bld('bld_warehouse', x + (rng() - 0.5) * 2, z + side * (d / 2 - bd / 2 - 1.2), top + 0.03, {
         w: r1(w - 4 - rng() * 6), d: r1(bd), h: r1(7.5 + rng() * 4), wall: pick(rng, [0x9aa3ad, 0xa7b0b8, 0x8e99a4, 0xb08968]),
@@ -414,11 +414,13 @@ function eastgate() {
   for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) {
     const x = 254 + i * 84, z = -164 - j * 84;
     const top = 0.2 + cityRise(x,z);
-    const cc = { o, x, z, w: 70, d: 70, top, rng, life: mk(hashStr(`eastgate:life:${i},${j}`)), dens: j / 4 };
+    const cc = { o, x, z, w: 70, d: 70, top, rng, life: mk(hashStr(`eastgate:life:${i},${j}`)), dens: j / 4, starterHome: j === 4 && i === 1 };
     A[MAP[j][i]](cc);
     LIFE[MAP[j][i]]?.(cc);
     o.lamp(x - 37, z - 37, top); o.lamp(x + 37, z + 37, top);
   }
+  o.add({ id: 'eg/starter_home', prefab: 'bld_cardboard_home', at: [STARTER_HOME.x, STARTER_HOME.z], y: STARTER_HOME.y, validate: false });
+  o.add({ id: 'eg/starter_fire', prefab: 'prop_newspaper_fire', at: [STARTER_HOME.x + 4.1, STARTER_HOME.z + 2.1], y: STARTER_HOME.y, validate: false });
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [196, -424], y: 0.02 + cityRise(196,-424), validate: false });
   o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [206, -500], y: 0.02 + cityRise(206,-500), validate: false });
   o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [206, -510], y: 0.02 + cityRise(206,-510), validate: false });

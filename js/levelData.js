@@ -4809,6 +4809,7 @@ export const DEFAULT_LEVEL_DATA = {
   },
   "params": {
     "player": {
+      "appearance": {},
       "maxHp": 100,
       "startCash": 150,
       "moveSpeed": 4.7,

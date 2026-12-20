@@ -4,7 +4,7 @@ import { canvas } from './engine.js';
 import { sfx } from './audio.js';
 import { RIGHT_WEAPONS, buySurfboard, tryToggleNearbyFridge, useLeftHandItem } from './items.js';
 import { tryToggleNearbyDoor } from './doors.js';
-import { enterVehicle, exitCurrentCar, getNearestVehicle, shiftVehicleGear, vehicles } from './vehicles.js';
+import { enterVehicle, exitCurrentCar, getNearestVehicle, vehicles } from './vehicles.js';
 import { tryStep, tryVault, findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack } from './player.js';
 import { swimState, toggleJet } from './water.js';
 import { savePrefs } from './prefs.js';
@@ -37,7 +37,7 @@ window.addEventListener('contextmenu', (e) => {
 });
 
 canvas.addEventListener('mousedown', (e) => {
-  if (gameState.screen !== 'playing') return;
+  if (gameState.screen !== 'playing' || gameState.introActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
   sfx.unlock();
 
@@ -69,7 +69,7 @@ canvas.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mousemove', (e) => {
-  if (gameState.screen !== 'playing') return;
+  if (gameState.screen !== 'playing' || gameState.introActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
 
   if (document.pointerLockElement === canvas) {
@@ -89,12 +89,13 @@ window.addEventListener('mouseup', (e) => {
 });
 
 window.addEventListener('wheel', (e) => {
-  if (gameState.screen !== 'playing') return;
+  if (gameState.screen !== 'playing' || gameState.introActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || gameState.inCar || meteorDrop.active) return;
   hooks.cycleRightWeapon(e.deltaY > 0 ? 1 : -1);
 }, { passive: true });
 
 window.addEventListener('keydown', (e) => {
+  if (gameState.introActive) { e.preventDefault(); return; }
   const code = e.code;
   if(gameState.screen==='playing' && !gameState.inventoryOpen && !gameState.mapOpen && !gameState.settingsOpen)keys[code]=true;
 
@@ -115,7 +116,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
-  if (gameState.screen !== 'playing') return;
+  if (gameState.screen !== 'playing' || gameState.introActive) return;
   sfx.unlock();
 
   if (swimState.jet && code !== 'KeyV' && code !== 'KeyM') {
@@ -227,10 +228,6 @@ window.addEventListener('keydown', (e) => {
       player.peakAirY = player.y;
       gameState.stamina = Math.max(0, gameState.stamina - 5);
     } else if(!player.grounded)player.jumpBuffer=.15;
-  } else if (code === 'KeyI' && gameState.inCar) {
-    shiftVehicleGear(1);
-  } else if (code === 'KeyK' && gameState.inCar) {
-    shiftVehicleGear(-1);
   } else if (code === 'KeyF') {
     if (e.repeat) return;
     if (!gameState.inCar && !climb.on && !meteorDrop.active && toggleJet()) return;

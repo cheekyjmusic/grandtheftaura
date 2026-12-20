@@ -1067,7 +1067,7 @@ export const LEGACY_SLOTS = [
   'temple', 'hideout', 'estate_house', 'estate_wall', 'estate_gate', 'mesa',
   'westside_tower', 'westside_low', 'runway', 'speedway_track', 'speedway_pit',
   'prop_lamppost', 'prop_hydrant', 'prop_shelter', 'prop_cart', 'prop_fountain',
-  'prop_pier', 'prop_lifeguard', 'prop_campfire', 'prop_tent', 'prop_buoy',
+  'prop_pier', 'prop_lifeguard', 'prop_campfire', 'prop_newspaper_fire', 'prop_tent', 'prop_buoy',
   'prop_rowboat', 'prop_sailboat', 'prop_ferris_wheel', 'prop_jet', 'prop_service',
   'prop_cliff', 'prop_sign_arch', 'prop_gantry', 'prop_dumpster', 'prop_fire_escape',
   'ice_zones', 'sewer_network', 'vehicle',

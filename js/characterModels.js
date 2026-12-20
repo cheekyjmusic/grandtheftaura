@@ -1,5 +1,7 @@
 // REALISTIC_HUMANS_V1
 import * as THREE from 'three';
+import { applyCharacterLibrary } from './characterLibrary.js';
+import { addPhotoDetail } from './characterFaces.js';
 import { colorToHex, levelData } from './levelData.js';
 import { hooks } from './state.js';
 import { makeMat, makeSharedMat } from './engine.js';
@@ -1158,13 +1160,13 @@ function makeSkinnedMeshes(root, bones, list) {
 
 // ---------------------------------------------------------------------------
 //  Painted face atlas.  Eyes / brows / lips / nostrils / wrinkles are painted
-//  into a small shared texture (5 expression frames side by side).  Two layers
+//  into a small shared texture (expression frames side by side).  Two layers
 //  are painted and merged into RGBA:
 //     rgb = multiply-layer (tinted by the skin colour: lips, shadows, brows)
 //     rgb + a = absolute-layer (eyes, teeth, mouth interior: NOT skin tinted)
 //  The skin shader does  mix(skin * rgb, rgb, a).
 // ---------------------------------------------------------------------------
-const FACE_FRAMES = ['neutral', 'blink', 'angry', 'scared', 'happy'];
+const FACE_FRAMES = ['neutral', 'blink', 'angry', 'scared', 'happy', 'yawn'];
 const _faceAtlasCache = new Map();
 
 function hexRgbBytes(hex) { const c = new THREE.Color(hex).convertLinearToSRGB(); return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)]; }
@@ -1181,7 +1183,8 @@ function paintFaceFrame(M, A, ox, FS, tex, irisHex, frame) {
     ctx.setTransform(FS / FACE_U, 0, 0, -FS / FACE_V, ox + FS * 0.5, FS * (0.5 + FACE_YC / FACE_V));
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   }
-  const blink = frame === 'blink', angry = frame === 'angry', scared = frame === 'scared', happy = frame === 'happy';
+  const yawn = frame === 'yawn';
+  const blink = frame === 'blink' || yawn, angry = frame === 'angry', scared = frame === 'scared', happy = frame === 'happy';
 
   // ---- mood parameters
   const open = blink ? 0 : angry ? 0.78 : scared ? 1.38 : happy ? 0.72 : 1;
@@ -1383,8 +1386,8 @@ function paintFaceFrame(M, A, ox, FS, tex, irisHex, frame) {
   const lineY = (x) => my + (happy ? -0.0026 : angry ? 0.0012 : 0) + cornerY * Math.pow(Math.abs(x) / mw, 2);
   const lipTop = female ? [196, 96, 106] : [188, 108, 104];
   const lipLow = female ? [212, 106, 116] : [202, 120, 114];
-  const open_mouth = scared || happy || angry;
-  const mOpen = scared ? 0.0105 : happy ? 0.0058 : angry ? 0.0028 : 0;
+  const open_mouth = scared || happy || angry || yawn;
+  const mOpen = yawn ? 0.018 : scared ? 0.0105 : happy ? 0.0058 : angry ? 0.0028 : 0;
   if (open_mouth) {
     // mouth interior (absolute)
     A.beginPath();
@@ -1431,9 +1434,9 @@ function paintFaceFrame(M, A, ox, FS, tex, irisHex, frame) {
   for (const ctx of [M, A]) ctx.restore();
 }
 
-function getFaceAtlas(tex, irisHex, lod) {
+function getFaceAtlas(tex, irisHex, lod, variant = null) {
   const FS = lod === 'high' ? 256 : lod === 'low' ? 96 : 160;
-  const key = tex + '|' + irisHex + '|' + FS;
+  const key = tex + '|' + irisHex + '|' + FS + '|' + variant;
   let t = _faceAtlasCache.get(key);
   if (t) return t;
   const n = FACE_FRAMES.length, W = FS * n, H = FS;
@@ -1463,6 +1466,10 @@ function getFaceAtlas(tex, irisHex, lod) {
   t.anisotropy = 4;
   t.needsUpdate = true;
   t.userData = { shared: true, frames: n };
+  if (variant !== null) {
+    const shape = tex === 'c' ? 'c' : tex === 'f' || tex === 'sf' ? 'f' : 'm';
+    addPhotoDetail(t, FS, FACE[shape], tex, variant);
+  }
   _faceAtlasCache.set(key, t);
   return t;
 }
@@ -2497,7 +2504,16 @@ export function buildCharacterRig(params = {}) {
   const glasses = cfg.glasses || false;
   const lod = ['high', 'medium', 'low'].includes(cfg.lod) ? cfg.lod : 'medium';
 
-  const S = resolveBodyShape(cfg, age);
+  // The exported library has three bodies. Age still controls scale and face
+  // atlas, while clothes, hair, accessories and colors remain independent.
+  const gender = resolveGender(cfg);
+  const bodyType = age === 'child' ? 'kid' : gender === 'f' ? 'woman' : 'man';
+  const originalShape = resolveBodyShape(cfg, age);
+  const S = cfg.customPlayerModel ? originalShape : resolveBodyShape({
+    gender: bodyType === 'woman' ? 'female' : 'male',
+    build: bodyType === 'man' ? 'athletic' : 'average'
+  }, bodyType === 'kid' ? 'child' : 'adult');
+  S.tex = originalShape.tex;
   const P = makeBodyProfiles(S);
   const cover = resolveCoverage(topStyle, bottomStyle, shoeStyle);
 
@@ -2540,8 +2556,12 @@ export function buildCharacterRig(params = {}) {
   };
   const { skinG: skinGeo, clothG: clothGeo, shoeG: shoeGeo } = buildGeos(lod);
 
+  const faceSeed = String(cfg.id ?? cfg.name ?? [skinColor, hairColor, irisColor].join('-'));
+  let faceHash = 0;
+  for (const c of faceSeed) faceHash = (faceHash * 31 + c.charCodeAt(0)) | 0;
+  const faceVariant = (Math.abs(faceHash) % 5) - 2;
   // ---- materials (per character, so game code can tint/flash one person safely)
-  const skinMat = makeBodySkinMat(skinColor, getFaceAtlas(S.tex, irisColor, lod), cfg.skinMat);
+  const skinMat = makeBodySkinMat(skinColor, getFaceAtlas(S.tex, irisColor, lod, cfg.customPlayerModel ? null : faceVariant), cfg.skinMat);
   const clothMat = makeCharClothMat();
   const shoeMat = makeMat(0xffffff);
   shoeMat.vertexColors = true; shoeMat.flatShading = false;
@@ -2589,10 +2609,18 @@ export function buildCharacterRig(params = {}) {
     bandMesh.castShadow = true;
     tpHead.add(bandMesh);
   }
+  const accessorySlots = [];
   if (hat !== 'none') {
-    tpHead.add(buildHatMeshNew(hat, S, toHex(cfg.hatColor ?? bodyColor, 0x1e293b), toHex(cfg.hatTrimColor, 0xfacc15)));
+    const hatGroup = buildHatMeshNew(hat, S, toHex(cfg.hatColor ?? bodyColor, 0x1e293b), toHex(cfg.hatTrimColor, 0xfacc15));
+    tpHead.add(hatGroup);
+    if (hatGroup.children[0]) accessorySlots.push({mesh:hatGroup.children[0], name:'hat_'+hat});
   }
-  if (glasses) tpHead.add(buildGlassesMeshNew(typeof glasses === 'string' ? glasses : 'glasses', S));
+  if (glasses) {
+    const style = ['sunglasses','shades'].includes(glasses) ? 'sunglasses' : 'glasses';
+    const group = buildGlassesMeshNew(style,S);
+    tpHead.add(group);
+    group.children.forEach((mesh,i)=>accessorySlots.push({mesh,name:'glasses_'+style+'_'+i}));
+  }
 
   // ---- face (painted): setFaceMood() swaps the atlas frame
   const tpFace = new THREE.Group();
@@ -2607,6 +2635,7 @@ export function buildCharacterRig(params = {}) {
     const pack = new THREE.Mesh(buildBackpackMesh(S, P, packColor, age === 'child').build(), pm);
     pack.castShadow = true;
     tpTorso.add(pack);
+    accessorySlots.push({mesh:pack,name:'backpack'});
   }
 
   const { arms, legs } = sk;
@@ -2635,6 +2664,18 @@ export function buildCharacterRig(params = {}) {
     body: meshes[0], skeleton, skinMat, clothMat, meta
   });
 
+  const replaceWithGLB = (lv) => {
+    const slots = cfg.customPlayerModel ? [] : [
+      {mesh: meshes[0], name: ['skin',cover.armFrom,cover.legFrom,cover.barefoot].join('_')},
+      {mesh: meshes[1], name: ['clothes',topStyle,bottomStyle].join('_')},
+      {mesh: meshes[2], name: 'shoe_'+shoeStyle}
+    ];
+    if (hairMesh && !cfg.customPlayerModel) slots.push({mesh:hairMesh,name:'hair_'+hs});
+    slots.push(...accessorySlots);
+    if (slots.length) applyCharacterLibrary(tpRig,bodyType,lv,slots,faceVariant);
+  };
+  replaceWithGLB(lod);
+
   // runtime LOD switch (see setCharacterLOD): rebuilds only what differs between tiers
   tpRig.userData.lodState = {
     current: lod,
@@ -2647,6 +2688,7 @@ export function buildCharacterRig(params = {}) {
       for (const m of meshes) { const bs = new THREE.Sphere(new THREE.Vector3(0, 0.1, 0), 1.25); m.geometry.boundingSphere = bs.clone(); m.boundingSphere = bs.clone(); }
       if (hairMesh) hairMesh.geometry = getHairGeo(hs, S, hairColor, cuffColor, lv);
       meta.lod = lv;
+      replaceWithGLB(lv);
     }
   };
 
@@ -2833,7 +2875,7 @@ export function setFaceMood(f, mood, blink) {
   u.mood = mood; u.blink = blink;
   if (u.paintedFace) {           // painted face atlas (new character rig): swap the expression frame
     const m = String(mood || '').toLowerCase();
-    const frame = blink ? 'blink'
+    const frame = m === 'yawn' ? 'yawn' : blink ? 'blink'
       : (m === 'angry' || m === 'scared' || m === 'happy') ? m
       : (m === 'sleep' || m === 'sleeping' || m === 'asleep' || m === 'dead') ? 'blink'
       : 'neutral';
@@ -2847,7 +2889,7 @@ export function setFaceMood(f, mood, blink) {
   const ey = blink ? 0.12 : (s ? 1.35 : a ? 0.8 : 1);
   u.eyeL.scale.y = u.eyeR.scale.y = ey;
   u.pupL.scale.y = u.pupR.scale.y = blink ? 0.1 : 1;
-  u.mouth.scale.set(a ? 0.9 : s ? 0.5 : 1, a ? 1.8 : s ? 3.4 : 1, 1);
+  u.mouth.scale.set(mood === 'yawn' ? 0.65 : a ? 0.9 : s ? 0.5 : 1, mood === 'yawn' ? 4.5 : a ? 1.8 : s ? 3.4 : 1, 1);
   u.mouth.position.y = u.my - (a ? u.h * 0.015 : 0);
   u.smileL.visible = u.smileR.visible = (mood === 'happy');
 }
@@ -2993,10 +3035,10 @@ export function attachDriverToVehicle(carGroup, shirtColor = 0x2563eb, pantsColo
   driver.position.set(-0.4, 0.42, -0.15);
   if (driver.userData) {
     const u = driver.userData;
-    u.legL.rotation.x = -Math.PI / 2.2;
-    u.legR.rotation.x = -Math.PI / 2.2;
-    u.armL.rotation.x = -Math.PI / 3;
-    u.armR.rotation.x = -Math.PI / 3;
+    u.legL.rotation.x = Math.PI / 2.2;
+    u.legR.rotation.x = Math.PI / 2.2;
+    u.armL.rotation.x = Math.PI / 3;
+    u.armR.rotation.x = Math.PI / 3;
   }
   carGroup.add(driver);
   return driver;
@@ -3032,10 +3074,10 @@ export function buildCopCarMesh(seq = 0) {
   driver.scale.setScalar(0.72);
   driver.position.set(-0.4, 0.42, -0.15);
   if (driver.userData) {
-    driver.userData.legL.rotation.x = -Math.PI / 2.2;
-    driver.userData.legR.rotation.x = -Math.PI / 2.2;
-    driver.userData.armL.rotation.x = -Math.PI / 3;
-    driver.userData.armR.rotation.x = -Math.PI / 3;
+    driver.userData.legL.rotation.x = Math.PI / 2.2;
+    driver.userData.legR.rotation.x = Math.PI / 2.2;
+    driver.userData.armL.rotation.x = Math.PI / 3;
+    driver.userData.armR.rotation.x = Math.PI / 3;
   }
   root.add(driver);
   return { group: root, lr, lb };
@@ -3484,6 +3526,7 @@ export function createRandomCharacterParams(options = {}) {
 export function disposeCharacterRig(rigOrGroup) {
   const root = rigOrGroup?.tpRig || rigOrGroup;
   if (!root || typeof root.traverse !== 'function') return;
+  root.userData.characterDisposed = true;
 
   const geometries = new Set();
   const materials = new Set();

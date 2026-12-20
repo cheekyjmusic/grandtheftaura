@@ -162,6 +162,8 @@ scene.add(camera);
 export const hemiLight = new THREE.HemisphereLight(0xffe8cc, 0x3a5a4a, 0.48);
 hemiLight.position.set(0, 110, 0);
 scene.add(hemiLight);
+// Diffuse skylight preserves material detail where direct light is occluded.
+scene.add(new THREE.AmbientLight(0xd6e2fa, 0.15));
 
 export const sunLight = new THREE.DirectionalLight(0xffdfb3, 2.2);
 sunLight.position.copy(SUN_OFFSET);

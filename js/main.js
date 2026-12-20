@@ -434,9 +434,10 @@ function buildGradedOutputPass() {
   fs = fs.replace(b, `{
         vec3 c = max(gl_FragColor.rgb, 0.0);
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        c = mix(vec3(l), c, uSat);                                  // saturation
-        c = max((c - 0.18) * uContrast + 0.18, 0.0);                // contrast around mid-grey
-        c += vec3(-0.0035, 0.0005, 0.0060) * (1.0 - smoothstep(0.0, 0.5, l));   // cool shadows
+        float shade = 1.0 - smoothstep(0.0, 0.16, l);
+        c = mix(vec3(l), c, uSat * (1.0 - 0.48 * shade));
+        c = (c - 0.18) * mix(uContrast, 1.0, shade) + 0.18;
+        c += shade * (vec3(0.0045, 0.005, 0.006) + 0.32 * l);
         c += vec3(0.0050, 0.0020, -0.0030) * smoothstep(0.35, 1.0, l);         // warm highlights
         gl_FragColor.rgb = c;
       }

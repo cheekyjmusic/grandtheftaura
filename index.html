@@ -740,6 +740,9 @@
             }
         }
 
+        body.intro-active #hud,
+        body.intro-active #lock-hint, body.intro-active #ammo-hud-card { visibility: hidden; }
+
         /* ---- Inline Settings Panel: replaces left menu buttons in start & pause menus ---- */
         @keyframes settingsPanelIn {
             0% {
@@ -761,7 +764,7 @@
             display: none !important;
         }
 
-        #start-menu #start-settings-panel.menu-settings-inline,
+        #start-menu .menu-settings-inline,
         #pause-menu #pause-settings-panel.menu-settings-inline {
             position: static !important;
             inset: auto !important;
@@ -895,6 +898,8 @@
             box-shadow: none !important;
             transition: border-color .16s ease;
         }
+
+        .menu-settings-inline .menu-setting-row.hidden { display: none; }
 
         .menu-settings-inline .menu-setting-row.menu-setting-row-inline {
             flex-direction: row;
@@ -1069,7 +1074,7 @@
         }
 
         @media (max-width: 760px), (max-height: 640px) {
-            #start-menu #start-settings-panel.menu-settings-inline,
+            #start-menu .menu-settings-inline,
             #pause-menu #pause-settings-panel.menu-settings-inline {
                 width: min(310px, 84vw) !important;
                 max-height: 58vh !important;
@@ -1146,7 +1151,7 @@
             display: none;
         }
 
-        #hud, #vehicle-hud, #ammo-hud-card, #sniper-scope, #npc-dialogue, #pause-menu, #settings-menu, #inventory-menu, #radial-menu, #map-modal, #error-banner {
+        #hud, #ammo-hud-card, #sniper-scope, #npc-dialogue, #pause-menu, #settings-menu, #inventory-menu, #radial-menu, #map-modal, #error-banner {
             display: none;
         }
 
@@ -1372,41 +1377,6 @@
             <div id="hotbar-container" class="flex items-center gap-1.5"></div>
         </div>
 
-        <div id="vehicle-hud" class="fixed bottom-4 right-4 flex items-center gap-3">
-            <div class="glass-panel-glossy relative w-[120px] h-[120px] flex items-center justify-center p-2">
-                <svg viewBox="0 0 120 120" class="w-full h-full">
-                    <circle cx="60" cy="60" r="54" fill="rgba(10,14,24,0.35)" stroke="rgba(150,200,255,0.28)" stroke-width="2" />
-                    <path d="M 96 34 A 44 44 0 0 1 96 86" fill="none" stroke="#ef4444" stroke-width="5" stroke-linecap="round" />
-                    <circle cx="60" cy="60" r="44" fill="none" stroke="rgba(150,200,255,0.18)" stroke-width="3" stroke-dasharray="195 90" transform="rotate(135 60 60)" />
-                    <text x="60" y="83" text-anchor="middle" fill="#9fc4ff" font-size="8.5" font-family="Chakra Petch" font-weight="700">RPM</text>
-                    <text x="60" y="96" id="veh-rpm-text" text-anchor="middle" fill="#eaf3ff" font-size="11" font-family="Archivo Narrow" font-weight="700">900</text>
-                    <g id="veh-rpm-needle" transform="rotate(-125 60 60)">
-                        <line x1="60" y1="64" x2="60" y2="19" stroke="#96c8ff" stroke-width="2.5" stroke-linecap="round" />
-                    </g>
-                    <circle cx="60" cy="60" r="5" fill="#96c8ff" />
-                </svg>
-            </div>
-
-            <div class="glass-panel-glossy flex flex-col items-center justify-center px-3 py-2 min-w-[64px]">
-                <span class="text-[9px] font-tactical uppercase text-slate-300">GEAR</span>
-                <span id="veh-gear" class="font-display text-3xl text-sky-200 leading-none my-0.5">1</span>
-                <span id="veh-gear-cap" class="text-[9px] font-tactical font-bold uppercase text-sky-300">MAX 39</span>
-            </div>
-
-            <div class="glass-panel-glossy relative w-[120px] h-[120px] flex items-center justify-center p-2">
-                <svg viewBox="0 0 120 120" class="w-full h-full">
-                    <circle cx="60" cy="60" r="54" fill="rgba(10,14,24,0.35)" stroke="rgba(150,200,255,0.28)" stroke-width="2" />
-                    <circle cx="60" cy="60" r="44" fill="none" stroke="rgba(150,200,255,0.18)" stroke-width="3" stroke-dasharray="195 90" transform="rotate(135 60 60)" />
-                    <path d="M 98 42 A 44 44 0 0 1 94 88" fill="none" stroke="#96c8ff" stroke-width="3.5" stroke-linecap="round" />
-                    <text x="60" y="83" text-anchor="middle" fill="#9fc4ff" font-size="8.5" font-family="Chakra Petch" font-weight="700">MPH</text>
-                    <text x="60" y="97" id="veh-mph-text" text-anchor="middle" fill="#ffffff" font-size="13" font-family="Archivo Narrow" font-weight="700">0</text>
-                    <g id="veh-mph-needle" transform="rotate(-125 60 60)">
-                        <line x1="60" y1="64" x2="60" y2="19" stroke="#96c8ff" stroke-width="2.5" stroke-linecap="round" />
-                    </g>
-                    <circle cx="60" cy="60" r="5" fill="#96c8ff" />
-                </svg>
-            </div>
-        </div>
     </div>
 
     <div id="start-menu" class="menu-shell is-loading" style="display: none;">
@@ -1460,16 +1430,23 @@
                 </div>
             </div>
 
-            <!-- Multiplayer sub-panel (slides into the right panel) -->
-            <div id="start-mp-panel" class="menu-overlay" style="display: none;">
-                <div class="menu-overlay-head">
-                    <div>
-                        <div class="text-[10px] font-tactical uppercase text-sky-300 font-bold">ONLINE</div>
-                        <div class="font-display text-lg uppercase text-white">Get ready to rumble...</div>
-                    </div>
-                    <button id="btn-start-mp-close" class="menu-close" aria-label="Close multiplayer">&times;</button>
-                </div>
-                <div id="mp-username-step" class="glass-panel-glossy flex flex-col gap-3 p-4">
+            <div id="start-new-panel" class="menu-settings-inline" style="display:none">
+                <div class="menu-settings-head"><div class="menu-settings-title">NEW WORLD</div><button id="btn-new-back" class="menu-settings-back">&lsaquo; BACK</button></div>
+                <form id="new-world-form" class="menu-setting-row">
+                    <label for="world-name" class="menu-setting-label">WORLD NAME</label>
+                    <input id="world-name" type="text" maxlength="48" required autocomplete="off" placeholder="ENTER WORLD NAME" class="menu-btn px-3 py-2 font-display text-white outline-none" />
+                    <button type="submit" class="menu-btn-primary py-3 font-display">START</button>
+                    <div id="new-world-error" class="text-rose-400 text-xs" role="alert"></div>
+                </form>
+            </div>
+            <div id="start-worlds-panel" class="menu-settings-inline" style="display:none">
+                <div class="menu-settings-head"><div class="menu-settings-title">CONTINUE</div><button id="btn-worlds-back" class="menu-settings-back">&lsaquo; BACK</button></div>
+                <div id="world-list" class="flex flex-col gap-2"></div>
+                <button id="btn-world-import" class="menu-btn py-3 font-display">IMPORT SAVE</button>
+            </div>
+            <div id="start-mp-panel" class="menu-settings-inline" style="display: none;">
+                <div class="menu-settings-head"><div class="menu-settings-title">ONLINE</div><button id="btn-start-mp-close" class="menu-settings-back">&lsaquo; BACK</button></div>
+                <div id="mp-username-step" class="menu-setting-row flex flex-col gap-3 p-4">
                     <label for="mp-username-input" class="text-[10px] font-tactical uppercase text-slate-400"> USERNAME</label>
                     <input id="mp-username-input" type="text" maxlength="16" placeholder="ENTER USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
                     <div class="flex gap-2">
@@ -1477,13 +1454,13 @@
                         <button id="btn-mp-join" class="menu-btn flex-1 py-2.5 px-4 font-tactical text-sm font-bold uppercase text-sky-300 cursor-pointer">JOIN</button>
                     </div>
                 </div>
-                <div id="mp-join-step" class="hidden glass-panel-glossy flex flex-col gap-3 p-4">
+                <div id="mp-join-step" class="hidden menu-setting-row flex flex-col gap-3 p-4">
                     <label for="mp-host-username-input" class="text-[10px] font-tactical uppercase text-slate-400">HOST USERNAME</label>
                     <input id="mp-host-username-input" type="text" maxlength="16" placeholder="ENTER HOST USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
                     <button id="btn-mp-connect" class="menu-btn-primary py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">CONNECT</button>
                     <button id="btn-mp-back-to-hostjoin" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white cursor-pointer">BACK</button>
                 </div>
-                <div id="mp-lobby-connected" class="hidden glass-panel-glossy flex flex-col gap-3 flex-1 p-4">
+                <div id="mp-lobby-connected" class="hidden menu-setting-row flex flex-col gap-3 flex-1 p-4">
                     <div class="flex items-center justify-between border-b border-white/15 pb-2">
                         <div class="text-[10px] font-tactical uppercase text-slate-400">HOST</div>
                         <div id="mp-lobby-host-name" class="font-display text-lg tracking-[0.2em] text-sky-200">----</div>
@@ -1506,6 +1483,8 @@
         </div>
     </div>
 
+    <div id="wake-eyes" aria-hidden="true" style="display:none;position:fixed;inset:0;z-index:100;pointer-events:none;background:black"></div>
+
     <div id="pause-menu" class="menu-shell" style="display: none;">
         <div class="menu-title">
             <img src="assets/images/title.png" alt="Grand Theft Aura" />
@@ -1518,8 +1497,6 @@
             </div>
             <button id="btn-pause-resume" class="menu-line">RESUME GAME</button>
             <button id="btn-pause-settings" class="menu-line">SETTINGS</button>
-            <button id="btn-pause-save" class="menu-line">SAVE GAME</button>
-            <button id="btn-pause-import" class="menu-line">IMPORT SAVE</button>
             <button id="btn-pause-respawn" class="menu-line">RESPAWN</button>
             <button id="btn-pause-exit" class="menu-line">EXIT TO MAIN MENU</button>
 
@@ -1786,9 +1763,7 @@
 
                 window.addEventListener('keydown', (e) => {
                     if (!startMenu || startMenu.style.display === 'none' || startMenu.classList.contains('is-loading')) return;
-                    const settingsPanel = document.getElementById('start-settings-panel');
-                    const mpPanel = document.getElementById('start-mp-panel');
-                    if ((settingsPanel && settingsPanel.style.display === 'flex') || (mpPanel && mpPanel.style.display === 'flex')) return;
+                    if (startMenu.classList.contains('is-settings-open')) return;
                     const tag = document.activeElement && document.activeElement.tagName;
                     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 

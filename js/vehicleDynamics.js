@@ -63,11 +63,11 @@ function peakTorqueForPower(powerW) {
 const ARCHETYPES = {
   car: {
     m: 1580, fw: 0.52, h: 0.54, kW: 310, driveRear: 0.85, cdA: 0.60, clA: 0.18, crr: 0.012,
-    mu: 1.48, muR: 1.08, kp: 0.16, ap: 0.18, lock: 0.44, vS: 14.0, yawDamp: 1.75, brake: 1.15, bias: 0.62, ig: 1.0, aid: 1
+    mu: 1.48, muR: 1.08, kp: 0.16, ap: 0.18, lock: 0.44, vS: 22.0, yawDamp: 1.95, brake: 1.15, bias: 0.62, ig: 1.0, aid: 1
   },
   supercar: {
     m: 1480, fw: 0.46, h: 0.45, kW: 540, driveRear: 0.68, cdA: 0.58, clA: 0.75, crr: 0.011,
-    mu: 1.68, muR: 1.08, kp: 0.15, ap: 0.16, lock: 0.45, vS: 16.0, yawDamp: 1.85, brake: 1.25, bias: 0.60, ig: 0.95, aid: 1
+    mu: 1.68, muR: 1.08, kp: 0.15, ap: 0.16, lock: 0.45, vS: 25.0, yawDamp: 2.05, brake: 1.25, bias: 0.60, ig: 0.95, aid: 1
   },
   bus: {
     m: 11500, fw: 0.42, h: 1.15, kW: 440, driveRear: 1.0, cdA: 5.5, clA: 0, crr: 0.011,
@@ -248,6 +248,10 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
   const d = getDynState(v);
   const A = spec.A;
   const { L, a, b, R, m, Iz } = spec;
+  if (![vx0, vy0, d.r, d.wF, d.wR].every(Number.isFinite)) {
+    resetDynState(v);
+    return stepDynamics(v, spec, inp, env, 0, 0, dt);
+  }
   const ratios = ratiosFor(spec, inp.capsMph, inp.speedScale || 1);
 
   let vx = vx0, vy = vy0;
@@ -276,7 +280,7 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
   const IF = 2 * spec.Iw + ratioInertia * drivenFront;
 
   // Pedals: smoothed so a keyboard feels like a foot, not a switch
-  const thrTarget = inp.engineOn && inp.driveEnabled ? inp.throttle : 0;
+  const thrTarget = inp.engineOn && inp.driveEnabled && !inp.brake ? inp.throttle : 0;
   d.throttleS += (thrTarget - d.throttleS) * Math.min(1, dt * (thrTarget > d.throttleS ? 9 : 14));
   d.brakeS += (inp.brake - d.brakeS) * Math.min(1, dt * (inp.brake > d.brakeS ? 13 : 18));
 
@@ -306,7 +310,7 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
   const grounded = env.grounded && !env.inWater;
   const muBase = clamp(env.mu * inp.gripMul, 0.05, 1.6);
   const muF = A.mu * muBase;
-  const muR = A.mu * A.muR * muBase;
+  const muR = A.mu * A.muR * muBase * (inp.handbrake ? 0.58 : 1);
   const slopeCos = env.slopeCos;
   const rollRes = A.crr * (env.rollRes || 1);
   const sD = Math.sin(delta), cD = Math.cos(delta);
@@ -317,7 +321,7 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
   // Broad low/mid-range torque plateau for road cars, tapering before redline.
   const roadCar = A === ARCHETYPES.car || A === ARCHETYPES.supercar;
   const shiftFactor = smooth(0, 0.16, d.sinceShift) * 0.92 + 0.08;
-  const brakeCap = inp.brakeMul * A.brake * m * (roadCar ? 10.5 : G_TIRE * 1.45) * R; // Road cars target roughly 1.2 g.
+  const brakeCap = inp.brakeMul * A.brake * m * (roadCar ? 15.0 : G_TIRE * 1.45) * R; // Road cars target roughly 1.2 g.
 
   const n = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(dt / SUB_DT)));
   const h = dt / n;
@@ -388,12 +392,14 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
     let brkF = 0, brkR = 0, lockedR = false;
     const bIn = d.brakeS;
     if (bIn > 0.001) {
+      driveT = 0;
       brkF = bIn * brakeCap * A.bias;
       brkR = bIn * brakeCap * (1 - A.bias);
     }
     if (inp.handbrake) {
       lockedR = Math.abs(vx) > 0.5;
       brkR = Math.max(brkR, brakeCap * 2);
+      brkF = Math.max(brkF, brakeCap * (Math.abs(inp.steer) < 0.1 ? 0.48 : 0.12));
     }
     // ABS: cap each axle's brake torque just under what the tyre can hold (from the live load), with a
     // gentle slip feedback on top. A smooth limiter instead of bang-bang release = no judder.
@@ -428,7 +434,7 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
     // tyre relaxation: lateral force builds over a short rolling distance
     d.fyF += (fF.fy - d.fyF) * lagF;
     d.fyR += (fR.fy - d.fyR) * lagR;
-    const FyF = d.fyF * lowBlend, FyR = d.fyR * lowBlend;
+    const FyF = grounded ? d.fyF * lowBlend : 0, FyR = grounded ? d.fyR * lowBlend : 0;
 
     // -- body forces
     const drag = 0.5 * RHO * A.cdA * vx * Math.abs(vx);
@@ -459,7 +465,7 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
     const vxn = vx + (ax + r * vy) * h;
     const vyn = vy + (ay - r * vx) * h;
     vx = vxn; vy = vyn;
-    r += rdot * h;
+    r = clamp(r + rdot * h, -3.5, 3.5);
     yawAccum += r * h;
 
     d.axF += (ax - d.axF) * Math.min(1, h * 9);

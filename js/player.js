@@ -2,7 +2,7 @@
 import { loadPlayerModel } from './localPlayerModel.js';
 import * as THREE from 'three';
 import { doorPromptText } from './doors.js';
-import PLAN from './worldPlan.js';
+import PLAN, { STARTER_HOME } from './worldPlan.js';
 import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, driveableRamps, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
 import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
@@ -181,12 +181,20 @@ function stepSkydiveFlameTrail(dt) {
   }
 }
 
-const initialPlayerParams = {
-  ...levelData?.params?.player,
-  gender: 'male', build: 'athletic', topStyle: 'tshirt', hairstyle: 'curly',
+const defaultPlayerAppearance = {
+  age: 'adult', height: 1.75,
+  gender: 'male', build: 'athletic', topStyle: 'tshirt', bottomStyle: 'pants', shoeStyle: 'sneakers', hairstyle: 'curly',
   skinColor: 0xbb7956, irisColor: 0x472818, hairColor: 0x271b17,
   bodyColor: 0x364956, accentColor: 0x29303b, pantsColor: 0x29303b
 };
+const appearance = levelData?.params?.player?.appearance || {};
+const initialPlayerParams = {...defaultPlayerAppearance, ...appearance};
+// Mateo remains the default; other outfit/body/hair choices use the shared library.
+const modularAccessoryKeys = new Set(['hat','hatColor','hatTrimColor','glasses','backpack','packColor','bandanaColor']);
+initialPlayerParams.customPlayerModel = Object.keys(appearance).every(
+  key => modularAccessoryKeys.has(key) || appearance[key] === defaultPlayerAppearance[key]
+);
+const shortPlayerSleeves = ['tshirt','tank','cop'].includes(initialPlayerParams.topStyle);
 export const fpRoot = new THREE.Group();
 fpRoot.visible = false;
 camera.add(fpRoot);
@@ -194,11 +202,11 @@ let hasPlayerLanded = false;
 export const skinMat = makeSkinMat(initialPlayerParams.skinColor ?? 0xe2a87e);
 export const sleeveMat = makeClothMat(initialPlayerParams.bodyColor ?? 0x1e293b);
 
-export const fpRight = createFirstPersonArm(1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: true });
-export const fpLeft = createFirstPersonArm(-1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: true });
+export const fpRight = createFirstPersonArm(1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: shortPlayerSleeves });
+export const fpLeft = createFirstPersonArm(-1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: shortPlayerSleeves });
 
 // Keep the original fist and muzzle positions with the shorter tee sleeves.
-for (const arm of [fpLeft, fpRight]) {
+for (const arm of shortPlayerSleeves ? [fpLeft, fpRight] : []) {
   arm.forearm.geometry.scale(1, 1, 0.38 / 0.32);
   arm.fist.position.z -= 0.06;
   arm.itemMount.position.z -= 0.06;
@@ -295,6 +303,14 @@ function refreshFlashlightBeam() {
 
 function syncFpVisibility(nextScreen = gameState.screen) {
   if (nextScreen === 'start') {
+    if (gameState.introActive) {
+      gameState.introActive = false;
+      document.body.classList.remove('intro-active');
+      const eyes = getEl('wake-eyes');
+      if (eyes) eyes.style.display = 'none';
+      camera.fov = wakeupFov;
+      camera.updateProjectionMatrix();
+    }
     hasPlayerLanded = false;
     fpRoot.visible = false;
     resetFpWallTuck();
@@ -311,7 +327,7 @@ function syncFpVisibility(nextScreen = gameState.screen) {
 export const playerRig = buildPlayerRigMesh(initialPlayerParams);
 export const { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = playerRig;
 worldRoot.add(tpRig);
-loadPlayerModel(playerRig).catch(error => console.warn('Using procedural player fallback', error));
+if (initialPlayerParams.customPlayerModel) loadPlayerModel(playerRig).catch(error => console.warn('Using procedural player fallback', error));
 
 let heldThird=null;
 export function syncEquippedMeshes() {
@@ -493,27 +509,27 @@ function idlePoseTargets(elapsed, out = _idleOut) {
   const breath = Math.sin(elapsed * 1.5);
   out.torsoX = breath * 0.02;
   out.hipY = breath * 0.012;
-  out.armLz = 0.03 + breath * 0.02;
-  out.armRz = -0.03 - breath * 0.02;
+  out.armLz = -0.03 - breath * 0.02;
+  out.armRz = 0.03 + breath * 0.02;
 
   const cycle = 14.0;
   const phase = elapsed % cycle;
   const mode = Math.floor(elapsed / cycle) % 3;
   if (mode === 1 && phase < 3.2) {
     const k = Math.sin((phase / 3.2) * Math.PI);
-    out.armRx = -1.15 * k;
-    out.armRz = -0.35 * k;
-    out.elbowR = -1.35 * k;
+    out.armRx = 1.15 * k;
+    out.armRz = 0.35 * k;
+    out.elbowR = 1.35 * k;
     out.headX = 0.28 * k;
     out.headY = -0.12 * k;
   } else if (mode === 2 && phase < 4.0) {
     const k = Math.sin((phase / 4.0) * Math.PI);
-    out.armLx = -2.4 * k;
-    out.armRx = -2.4 * k;
-    out.armLz = 0.5 * k;
-    out.armRz = -0.5 * k;
-    out.elbowL = -0.4 * k;
-    out.elbowR = -0.4 * k;
+    out.armLx = 2.4 * k;
+    out.armRx = 2.4 * k;
+    out.armLz = -0.5 * k;
+    out.armRz = 0.5 * k;
+    out.elbowL = 0.4 * k;
+    out.elbowR = 0.4 * k;
     out.torsoX = -0.18 * k;
     out.headX = -0.22 * k;
   }
@@ -713,8 +729,8 @@ function animateSwimRig(dt, elapsed) {
     tpElbowR.rotation.x = 0.12;
     tpLegL.rotation.x = kick * 0.25;
     tpLegR.rotation.x = -kick * 0.25;
-    tpKneeL.rotation.x = 0.18 + Math.max(0, -kick) * 0.2;
-    tpKneeR.rotation.x = 0.18 + Math.max(0, kick) * 0.2;
+    tpKneeL.rotation.x = -(0.18 + Math.max(0, -kick) * 0.2);
+    tpKneeR.rotation.x = -(0.18 + Math.max(0, kick) * 0.2);
   } else if (moving) {
     const l = Math.sin(ph), r = Math.sin(ph + Math.PI);
     tpArmL.rotation.set(1.35 + l * 1.55 * amp, 0, -0.18 - Math.max(0, l) * 0.42);
@@ -723,8 +739,8 @@ function animateSwimRig(dt, elapsed) {
     tpElbowR.rotation.x = 0.35 + Math.max(0, Math.sin(ph + Math.PI + 0.7)) * 1.0;
     tpLegL.rotation.x = l * 0.45 * amp;
     tpLegR.rotation.x = r * 0.45 * amp;
-    tpKneeL.rotation.x = 0.12 + Math.max(0, -l) * 0.38;
-    tpKneeR.rotation.x = 0.12 + Math.max(0, -r) * 0.38;
+    tpKneeL.rotation.x = -(0.12 + Math.max(0, -l) * 0.38);
+    tpKneeR.rotation.x = -(0.12 + Math.max(0, -r) * 0.38);
   } else {
     const s = Math.sin(ph * 0.8), c = Math.cos(ph * 0.8);
     tpArmL.rotation.set(0.85 + s * 0.24, 0, -0.85 - c * 0.18);
@@ -733,8 +749,8 @@ function animateSwimRig(dt, elapsed) {
     tpElbowR.rotation.x = 0.55 - s * 0.2;
     tpLegL.rotation.x = s * 0.32;
     tpLegR.rotation.x = -s * 0.32;
-    tpKneeL.rotation.x = 0.45 + Math.max(0, s) * 0.3;
-    tpKneeR.rotation.x = 0.45 + Math.max(0, -s) * 0.3;
+    tpKneeL.rotation.x = -(0.45 + Math.max(0, s) * 0.3);
+    tpKneeR.rotation.x = -(0.45 + Math.max(0, -s) * 0.3);
   }
 }
 
@@ -1767,7 +1783,7 @@ export function evaluateMeleeHit() {
 }
 
 export function applyPlayerDamage(amount, sourceLabel) {
-  if (cinematicRespawnActive) return;
+  if (cinematicRespawnActive || gameState.introActive) return;
   if (gameState.damageCooldown > 0) return;
   gameState.damageCooldown = 0.45;
   gameState.hp = Math.max(0, gameState.hp - amount);
@@ -1889,6 +1905,153 @@ export function triggerMeteorLanding(targetX, targetZ, startAlt = 260) {
   updateZoneAndPrompts(true);
 }
 
+let wakeupTime = 0;
+let wakeupFov = 72;
+let wakeupGroundY = 0;
+const wakeupHip = new THREE.Vector3();
+const wakeupHipOffset = new THREE.Vector3();
+
+export function starterSpawn() {
+  return { x: STARTER_HOME.x - 0.3, y: STARTER_HOME.y + 0.08,
+    z: STARTER_HOME.z, yaw: -Math.PI / 2, pitch: 0 };
+}
+
+function finishWakeup() {
+  gameState.introActive = false;
+  gameState.thirdPerson = 0;
+  document.body.classList.remove('intro-active');
+  const eyes = getEl('wake-eyes');
+  if (eyes) eyes.style.display = 'none';
+  if (playerRig.face) setFaceMood(playerRig.face, 'neutral', false);
+  tpRig.visible = false;
+  tpRig.rotation.set(0, player.yaw, 0, 'XYZ');
+  tpHip.rotation.set(0, 0, 0);
+  tpHip.position.y = 0.88;
+  player.bodyYaw = player.yaw;
+  player.headYaw = 0;
+  camera.fov = wakeupFov;
+  camera.updateProjectionMatrix();
+  camera.position.set(player.x, player.y + player.eyeHeight, player.z);
+  camera.rotation.set(0, player.yaw, 0, 'YXZ');
+  hooks.releaseControls?.();
+  hasPlayerLanded = true;
+  syncFpVisibility();
+  hooks.updateHUD?.(true);
+}
+
+export function startWakeup() {
+  wakeupTime = 0;
+  wakeupFov = camera.fov;
+  wakeupGroundY = STARTER_HOME.y + .08;
+  gameState.introActive = true;
+  gameState.thirdPerson = 1;
+  document.body.classList.add('intro-active');
+  hooks.releaseControls?.();
+  fpRoot.visible = false;
+  tpRig.visible = false;
+  refreshFlashlightBeam();
+  forceChunkUpdateAt(player.x, player.z);
+  camera.fov = 65;
+  camera.updateProjectionMatrix();
+  updateWakeup(0);
+}
+
+function updateWakeup(dt) {
+  wakeupTime += dt;
+  const t = wakeupTime;
+  const { x, y, z } = STARTER_HOME;
+  const ease = (a, b) => THREE.MathUtils.smoothstep(t, a, b);
+  const pulse = (a, b, c) => ease(a, b) * (1 - ease(b, c));
+  const eyes = getEl('wake-eyes');
+  fpRoot.visible = false;
+  fpKickLeg.visible = false;
+
+  // Two sleepy blinks followed by a gradual opening, from the pillow's POV.
+  if (t < 3.8) {
+    tpRig.visible = false;
+    const aperture = 0.48 * pulse(0.48, 1.0, 1.27) + 0.76 * pulse(1.27, 1.8, 2.08) + 1.25 * ease(2.08, 3.45);
+    const breathe = Math.sin(t * 2.1) * 0.009;
+    camera.position.set(x - 1.15, y + 0.62 + breathe, z - 0.79);
+    camera.lookAt(x - 1.13, y + 2.2, z - 0.66);
+    if (eyes) {
+      eyes.style.display = 'block';
+      eyes.style.opacity = String(1 - ease(3.28, 3.72));
+      eyes.style.background = aperture < .005 ? '#000' : `radial-gradient(ellipse ${85 + aperture * 35}% ${aperture * 54}% at 50% 50%, transparent 54%, #000 100%)`;
+    }
+    return;
+  }
+  if (eyes) eyes.style.display = 'none';
+  tpRig.visible = true;
+
+  // Keep the hips anchored to the mattress as the body folds up into a seated pose.
+  const sit = ease(4.7, 7.1);
+  const rub = pulse(7.0, 7.75, 9.15);
+  const yawn = pulse(9.0, 9.85, 11.0);
+  const stand = ease(11.2, 14.15);
+  const scratch = pulse(14.35, 15.15, 16.65);
+  const walkTime = Math.max(0, t - 16.8);
+  const walkDuration = 4.15;
+  const walk = THREE.MathUtils.clamp(walkTime / walkDuration, 0, 1);
+  // Ease into and out of the walk, with a steady speed along the doorway's center.
+  const travel = walk - Math.sin(walk * Math.PI * 2) * 0.065;
+  const walking = Math.min(1, walkTime / .35, (1 - walk) * 8);
+  const stride = Math.sin(travel * Math.PI * 8);
+  const leftStride = stride * walking;
+  const seated = sit * (1 - stand);
+  const turn = Math.PI + Math.PI / 2 * stand;
+  const hipX = x - 1.15 + stand * 1.05 + travel * 4.45;
+  const hipZ = z + 0.04 + seated * 0.15;
+  const footY = computeSupportFloor(hipX, hipZ, y + .08, player.radius);
+  if (walkTime > 0) wakeupGroundY = Math.max(footY, THREE.MathUtils.damp(wakeupGroundY, footY, 10, dt));
+  const standingY = wakeupGroundY;
+  const hipY = THREE.MathUtils.lerp(y + .54 + sit * .09, standingY + .88, stand) + Math.abs(stride) * .025 * walking;
+  wakeupHip.set(hipX, hipY, hipZ);
+  tpRig.rotation.set(Math.PI / 2 * (1 - sit), turn, 0, 'YXZ');
+  tpHip.position.y = .88;
+  tpHip.rotation.set(0, 0, 0);
+  wakeupHipOffset.set(0, .88, 0).applyQuaternion(tpRig.quaternion);
+  tpRig.position.copy(wakeupHip).sub(wakeupHipOffset);
+
+  const brace = Math.sin(Math.PI * sit) * (1 - stand);
+  const riseLean = Math.sin(stand * Math.PI);
+  tpTorso.rotation.set(-.12 * seated - .32 * riseLean - .07 * scratch, .12 * scratch, 0);
+  tpHead.rotation.set(.16 * rub - .22 * yawn + .07 * scratch, Math.sin(t * 8) * .05 * rub - .19 * scratch, -.045 * scratch);
+  tpLegL.rotation.set(1.46 * seated + leftStride * .53, 0, 0);
+  tpLegR.rotation.set(1.46 * seated - leftStride * .53, 0, 0);
+  tpKneeL.rotation.x = -1.37 * seated - Math.max(0, -leftStride) * .57;
+  tpKneeR.rotation.x = -1.37 * seated - Math.max(0, leftStride) * .57;
+  tpArmL.rotation.set(-.35 * brace + 2.02 * rub + .65 * yawn - .27 * leftStride, -.54 * rub, .43 * rub - .05);
+  tpArmR.rotation.set(-.35 * brace + 2.02 * rub + 1.75 * yawn + .27 * leftStride - 1.1 * scratch,
+    .54 * rub + .85 * yawn + .30 * scratch, -.43 * rub - .65 * yawn - .50 * scratch + .05);
+  tpElbowL.rotation.x = .16 * stand + (1.72 + .12 * Math.sin(t * 19)) * rub + .75 * yawn;
+  tpElbowR.rotation.x = .16 * stand + (1.72 - .12 * Math.sin(t * 19)) * rub + 2.05 * yawn + (1.34 + .13 * Math.sin(t * 17)) * scratch;
+  if (playerRig.face) setFaceMood(playerRig.face, yawn > .26 ? 'yawn' : 'neutral', rub > .18 || t < 4.3);
+
+  // The interior angle moves gently as he sits and stands. Cut to the yard
+  // only when his body clears the doorway, so the camera never clips the wall.
+  if (hipX < x + 2.66) {
+    const slideCamera = ease(11.8, 14.4);
+    camera.position.set(x + 1.86 - slideCamera * 3.35, y + 1.73, z + 1.4);
+    camera.lookAt(hipX, hipY + .45 * sit, hipZ);
+  } else {
+    camera.position.set(x + 5.7 + travel * .55, y + 1.65, z - 2.45);
+    camera.lookAt(hipX, standingY + 1.24, hipZ);
+  }
+  if (stand > 0.99) {
+    player.x = hipX;
+    player.y = standingY;
+    player.z = hipZ;
+    player.yaw = -Math.PI / 2;
+    player.pitch = 0;
+    player.pvx = player.pvz = player.vy = 0;
+    player.grounded = true;
+  }
+  if (walk >= 1) {
+    player.y = footY;
+    finishWakeup();
+  }
+}
+
 let cinematicRespawnActive = false;
 let cinematicRespawnPhase = 0;
 let cinematicRespawnTimer = 0;
@@ -1966,8 +2129,8 @@ function updateCinematicRespawn(dt) {
     tpHip.position.y = 0.90 - 0.62 * fall;
     tpLegL.rotation.x = 0.7 * fall;
     tpLegR.rotation.x = 0.7 * fall;
-    tpKneeL.rotation.x = 0.9 * fall;
-    tpKneeR.rotation.x = 0.9 * fall;
+    tpKneeL.rotation.x = -0.9 * fall;
+    tpKneeR.rotation.x = -0.9 * fall;
 
     const camDist = 3.65 - 2.55 * clutchEase + 1.1 * fall;
     const faceY = player.y + 1.42 - 0.9 * fall;
@@ -2603,6 +2766,11 @@ function enforceCameraClearance() {
 }
 
 export function stepSimulation(dt, elapsed) {
+  if (gameState.introActive) {
+    updateWakeup(dt);
+    hooks.updateHUD();
+    return;
+  }
   for(const key of actionTimers) if(player[key]>0)player[key]=Math.max(0,player[key]-dt);
   player.sprinting = false;
   if(gameState.inCar || meteorDrop.active || cinematicRespawnActive || legBreak.active || swimState.active || climb.on || player.ragdoll || gameState.hp<=0){
@@ -2692,8 +2860,8 @@ export function stepSimulation(dt, elapsed) {
       0,
       THREE.MathUtils.lerp(0.18, 0.04, db)
     );
-    tpKneeL.rotation.x = THREE.MathUtils.lerp(0.74, 0.10, db);
-    tpKneeR.rotation.x = THREE.MathUtils.lerp(0.74, 0.10, db);
+    tpKneeL.rotation.x = -(THREE.MathUtils.lerp(0.74, 0.10, db));
+    tpKneeR.rotation.x = -(THREE.MathUtils.lerp(0.74, 0.10, db));
 
     const timeToImpact = Math.max(0.05, (meteorDrop.y - 0.18) / Math.max(12, Math.abs(meteorDrop.vy)));
     const predictedPosition = clampMeteorPosition(
@@ -3739,9 +3907,9 @@ export function stepSimulation(dt, elapsed) {
         tpHip.rotation.z = Math.sin(elapsed * 1.9) * 0.06 * k;
         tpTorso.rotation.y = Math.sin(elapsed * 2.6) * 0.10 * k;
         tpLegL.rotation.x = (0.55 + Math.sin(elapsed * 3.1) * 0.12 * sev) * k;
-        tpKneeL.rotation.x = (0.85 + Math.max(0, Math.sin(elapsed * 4.2)) * 0.3 * sev) * k;
+        tpKneeL.rotation.x = -((0.85 + Math.max(0, Math.sin(elapsed * 4.2)) * 0.3 * sev) * k);
         tpLegR.rotation.x = (0.25 - Math.sin(elapsed * 2.7) * 0.10 * sev) * k;
-        tpKneeR.rotation.x = (0.45 + Math.max(0, -Math.sin(elapsed * 3.6)) * 0.25 * sev) * k;
+        tpKneeR.rotation.x = -((0.45 + Math.max(0, -Math.sin(elapsed * 3.6)) * 0.25 * sev) * k);
         tpArmL.rotation.set(0.95 * k, 0, -0.35 * k);
         tpElbowL.rotation.x = 0.45 * k;
         tpArmR.rotation.set(0.35 * k + 2.45 * riseK, 0, -0.55 * riseK);
@@ -3760,9 +3928,9 @@ export function stepSimulation(dt, elapsed) {
         tpArmR.rotation.set(1.8 * armReach + 0.3, 0, 0.15);
         tpElbowR.rotation.x = 1.1 * armReach + 0.2;
         tpLegL.rotation.x = 0.9 * pullPhase;
-        tpKneeL.rotation.x = 1.1 * pullPhase;
+        tpKneeL.rotation.x = -1.1 * pullPhase;
         tpLegR.rotation.x = (player.mantle.vault ? 1.2 : -.3) * pullPhase;
-        tpKneeR.rotation.x = (player.mantle.vault ? 1.55 : .4) * pullPhase;
+        tpKneeR.rotation.x = -((player.mantle.vault ? 1.55 : .4) * pullPhase);
       } else if (swimState.active) {
         if (swimState.jet) {
           tpRig.rotation.y = swimState.yaw;
@@ -3771,7 +3939,7 @@ export function stepSimulation(dt, elapsed) {
           tpLegL.rotation.x = tpLegR.rotation.x = -1.12;
           tpLegL.rotation.z = 0.36;
           tpLegR.rotation.z = -0.36;
-          tpKneeL.rotation.x = tpKneeR.rotation.x = 1.42;
+          tpKneeL.rotation.x = tpKneeR.rotation.x = -1.42;
           tpArmL.rotation.x = tpArmR.rotation.x = 1.12;
           tpElbowL.rotation.x = tpElbowR.rotation.x = 0.35;
         } else if (swimState.surfing) {
@@ -3784,14 +3952,14 @@ export function stepSimulation(dt, elapsed) {
           tpLegL.rotation.z = 0.28;
           tpLegR.rotation.z = -0.28;
           tpLegL.rotation.x = tpLegR.rotation.x = -0.42;
-          tpKneeL.rotation.x = tpKneeR.rotation.x = 0.72;
+          tpKneeL.rotation.x = tpKneeR.rotation.x = -0.72;
         } else animateSwimRig(dt, elapsed);
       } else if (player.slideTimer > 0) {
         tpHip.rotation.x = -0.48;
         tpLegL.rotation.x = 0.85;
-        tpKneeL.rotation.x = 0.12;
+        tpKneeL.rotation.x = -0.12;
         tpLegR.rotation.x = -0.65;
-        tpKneeR.rotation.x = 0.95;
+        tpKneeR.rotation.x = -0.95;
         tpArmL.rotation.x = -0.45;
         tpElbowL.rotation.x = 0.22;
         tpArmR.rotation.x = -0.45;
@@ -3810,8 +3978,8 @@ export function stepSimulation(dt, elapsed) {
           tpElbowR.rotation.x = 0.45 + Math.abs(Math.cos(sp * 1.5)) * 1.05;
           tpLegL.rotation.x = 0.25 + Math.sin(sp * 1.25) * 0.95;
           tpLegR.rotation.x = 0.25 + Math.sin(sp * 1.25 + Math.PI) * 0.95;
-          tpKneeL.rotation.x = 0.55 + Math.max(0, Math.sin(sp * 1.35)) * 0.95;
-          tpKneeR.rotation.x = 0.55 + Math.max(0, -Math.sin(sp * 1.35)) * 0.95;
+          tpKneeL.rotation.x = -(0.55 + Math.max(0, Math.sin(sp * 1.35)) * 0.95);
+          tpKneeR.rotation.x = -(0.55 + Math.max(0, -Math.sin(sp * 1.35)) * 0.95);
         } else {
           const tumble = elapsed * 7.8;
           tpHip.rotation.x = -0.68 + Math.sin(tumble) * 0.48;
@@ -3824,17 +3992,17 @@ export function stepSimulation(dt, elapsed) {
           tpElbowR.rotation.x = 0.65 + Math.abs(Math.cos(tumble)) * 0.65;
           tpLegL.rotation.x = Math.sin(tumble * 1.25) * 0.92;
           tpLegR.rotation.x = Math.sin(tumble * 1.25 + Math.PI) * 0.92;
-          tpKneeL.rotation.x = 0.55 + Math.max(0, Math.sin(tumble)) * 0.82;
-          tpKneeR.rotation.x = 0.55 + Math.max(0, -Math.sin(tumble)) * 0.82;
+          tpKneeL.rotation.x = -(0.55 + Math.max(0, Math.sin(tumble)) * 0.82);
+          tpKneeR.rotation.x = -(0.55 + Math.max(0, -Math.sin(tumble)) * 0.82);
         }
       } else if (!player.grounded) {
         const airBlend = Math.max(-1, Math.min(1, player.vy / 6.5));
         if (airBlend > 0.1) {
           tpHip.rotation.x = -0.14 * airBlend;
           tpLegL.rotation.x = -0.82 * airBlend;
-          tpKneeL.rotation.x = 0.95 * airBlend;
+          tpKneeL.rotation.x = -0.95 * airBlend;
           tpLegR.rotation.x = 0.42 * airBlend;
-          tpKneeR.rotation.x = 0.25 * airBlend;
+          tpKneeR.rotation.x = -0.25 * airBlend;
           tpArmL.rotation.x = 0.95 * airBlend;
           tpArmL.rotation.z = -0.22 * airBlend;
           tpElbowL.rotation.x = 0.45 * airBlend;
@@ -3844,9 +4012,9 @@ export function stepSimulation(dt, elapsed) {
         } else {
           tpHip.rotation.x = -0.08;
           tpLegL.rotation.x = -0.34;
-          tpKneeL.rotation.x = 0.42;
+          tpKneeL.rotation.x = -0.42;
           tpLegR.rotation.x = -0.18;
-          tpKneeR.rotation.x = 0.30;
+          tpKneeR.rotation.x = -0.30;
           tpArmL.rotation.x = 0.48;
           tpArmL.rotation.z = -0.38;
           tpElbowL.rotation.x = 0.35;
@@ -3894,8 +4062,8 @@ export function stepSimulation(dt, elapsed) {
         const legAmp = (0.62 + 0.50 * sb) * gb * (wade ? 1.2 : 1);
         tpLegL.rotation.x = stride * legAmp;
         tpLegR.rotation.x = oppStride * legAmp;
-        tpKneeL.rotation.x = (0.08 + fwdL * (0.28 + 0.32 * sb) + backL * (0.48 + 0.65 * sb)) * gb + (wade ? 0.28 : 0);
-        tpKneeR.rotation.x = (0.08 + fwdR * (0.28 + 0.32 * sb) + backR * (0.48 + 0.65 * sb)) * gb + (wade ? 0.28 : 0);
+        tpKneeL.rotation.x = -((0.08 + fwdL * (0.28 + 0.32 * sb) + backL * (0.48 + 0.65 * sb)) * gb + (wade ? 0.28 : 0));
+        tpKneeR.rotation.x = -((0.08 + fwdR * (0.28 + 0.32 * sb) + backR * (0.48 + 0.65 * sb)) * gb + (wade ? 0.28 : 0));
 
         tpArmL.rotation.x = (armFwdL * (0.72 + 0.56 * sb) - armBackL * (0.54 + 0.44 * sb) + 0.12 * sb) * gb + leftRaise * 3.5;
         tpArmL.rotation.y = -armFwdL * (0.10 + 0.12 * sb) * gb;
@@ -3999,8 +4167,8 @@ export function stepSimulation(dt, elapsed) {
             const st = Math.min(1, _punch.charging ? _punch.windup : 0.75);
             tpLegL.rotation.x += 0.20 * st;
             tpLegR.rotation.x += -0.16 * st;
-            tpKneeL.rotation.x += 0.28 * st;
-            tpKneeR.rotation.x += 0.24 * st;
+            tpKneeL.rotation.x -= 0.28 * st;
+            tpKneeR.rotation.x -= 0.24 * st;
           }
         } else if (player.attackTimer > 0) {
           tpArmR.rotation.x = -swingPitch * 1.4;
@@ -4013,9 +4181,9 @@ export function stepSimulation(dt, elapsed) {
         tpHip.rotation.x = _punchMix(tpHip.rotation.x, -0.16, kk);
         tpTorso.rotation.x = _punchMix(tpTorso.rotation.x, -0.22, kk);
         tpLegR.rotation.x = _punchMix(tpLegR.rotation.x, 1.48, kk);
-        tpKneeR.rotation.x = _punchMix(tpKneeR.rotation.x, ku < 0.18 ? 1.15 : 0.08, Math.min(1, kk * 1.4));
+        tpKneeR.rotation.x = _punchMix(tpKneeR.rotation.x, ku < 0.18 ? -1.15 : -0.08, Math.min(1, kk * 1.4));
         tpLegL.rotation.x = _punchMix(tpLegL.rotation.x, -0.22, kk);
-        tpKneeL.rotation.x = _punchMix(tpKneeL.rotation.x, 0.18, kk);
+        tpKneeL.rotation.x = _punchMix(tpKneeL.rotation.x, -0.18, kk);
         if (player.attackTimer <= 0 && !_bat.charging && !_punch.charging) {
           tpArmR.rotation.x = _punchMix(tpArmR.rotation.x, -0.55, kk);
           tpArmL.rotation.x = _punchMix(tpArmL.rotation.x, 0.45, kk);
@@ -4030,14 +4198,23 @@ export function stepSimulation(dt, elapsed) {
         if (_ragRoll.active) {
           tpHip.position.y = 0.44;
         } else {
-          tpHip.position.y = 0.90 - 0.30 * cb - _punch.hipDrop;
+          tpHip.position.y = 0.90 - _punch.hipDrop;
           tpHip.rotation.x += -0.28 * cb;
           tpTorso.rotation.x += 0.16 * cb;
           tpHead.rotation.x += -0.08 * cb;
-          tpLegL.rotation.x += 0.5 * cb;
-          tpLegR.rotation.x += 0.5 * cb;
-          tpKneeL.rotation.x += 1.15 * cb;
-          tpKneeR.rotation.x += 1.15 * cb;
+          tpLegL.rotation.x = THREE.MathUtils.lerp(tpLegL.rotation.x, 1.18 + tpLegL.rotation.x * 0.25, cb);
+          tpLegR.rotation.x = THREE.MathUtils.lerp(tpLegR.rotation.x, 1.18 + tpLegR.rotation.x * 0.25, cb);
+          tpKneeL.rotation.x = THREE.MathUtils.lerp(tpKneeL.rotation.x, -1.75, cb);
+          tpKneeR.rotation.x = THREE.MathUtils.lerp(tpKneeR.rotation.x, -1.75, cb);
+          if (cb > 0) {
+            const legHeight = (leg, knee) => {
+              const thigh = tpHip.rotation.x + leg.rotation.x;
+              const shin = thigh + knee.rotation.x;
+              return 0.38 * Math.cos(thigh) + 0.36 * Math.cos(shin);
+            };
+            const extension = Math.max(legHeight(tpLegL, tpKneeL), legHeight(tpLegR, tpKneeR));
+            tpHip.position.y -= Math.max(0, 0.74 - extension) * cb;
+          }
         }
 
         if (!movingSpeed && player.grounded && !player.crouching && !swimState.active

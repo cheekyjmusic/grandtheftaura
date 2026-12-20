@@ -37,7 +37,6 @@ button, input, select, textarea {
 
 /* All in-game overlays hidden by default until explicitly activated */
 #hud,
-#vehicle-hud,
 #ammo-hud-card,
 #sniper-scope,
 #npc-dialogue,

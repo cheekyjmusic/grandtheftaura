@@ -273,6 +273,9 @@ export function cityRise(x,z) {
   return height;
 }
 
+// Starter shelter in the central Eastgate industrial yard.
+export const STARTER_HOME = { x: 338, z: -500, y: 0.24 + cityRise(338, -500) };
+
 // Keep the valley road on a steady incline between settlement terraces.
 export const pass = [[2600,1090,12],[2520,1210,20],...villages];
 // A short spur leads out of Kyoto to the terraced fields.

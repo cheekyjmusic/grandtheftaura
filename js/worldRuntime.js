@@ -904,7 +904,7 @@ function clearBuiltWorld() {
   studioDeletedObjects.clear();
 
   bio.base = null; bio.snow = null; bio.last = 'city';
-  if (streetFX) { streetFX.fire = null; streetFX.waterfall = null; streetFX.wheel = null; }
+  if (streetFX) { streetFX.fire = null; streetFX.newspaperFire = null; streetFX.waterfall = null; streetFX.wheel = null; }
   pruneDetachedHighDetail();
 }
 

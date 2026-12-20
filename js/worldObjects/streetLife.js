@@ -39,9 +39,10 @@ const prop_trashcan = {
 const prop_newsbox = {
   ...P([0.7, 0.6]),
   build(ctx) {
+    const model = propPart('newspaper_box');
     const c = ctx.color ?? [0xb91c1c, 0x1d4ed8, 0xca8a04][Math.floor(hash01((ctx.at?.[0] || 0) * 3.1 + (ctx.at?.[1] || 0)) * 3)];
     return {
-      parts: [small(c, [0, 0.55, 0], [0.5, 1.0, 0.42], { cast: true }), small(0xe5e7eb, [0, 0.8, 0.215], [0.36, 0.3, 0.012]),
+      parts: model ? [{ ...model, tier: 'detail' }] : [small(c, [0, 0.55, 0], [0.5, 1.0, 0.42], { cast: true }), small(0xe5e7eb, [0, 0.8, 0.215], [0.36, 0.3, 0.012]),
         small(0x111827, [0, 0.45, 0.215], [0.3, 0.2, 0.012]), small(0x374151, [0, 0.03, 0], [0.54, 0.06, 0.46])],
       solids: [solidBox(-0.26, 0.26, 0, 1.05, -0.22, 0.22)]
     };
@@ -137,8 +138,8 @@ const prop_camp = {
   ...P([4.5, 4.0], ['at', 'ry', 'y', 's', 'color', 'tentColor']),
   build(ctx) {
     const tc = ctx.tentColor ?? [0x2f4f6f, 0x6b5b2f, 0x3f5f3f, 0x7a3a2a][Math.floor(hash01((ctx.at?.[0] || 0) * 1.3 + (ctx.at?.[1] || 0) * 2.1) * 4)];
-    return {
-      parts: [
+    const models = [propPart('homeless_tent', tc), ...['sleeping_bag', 'shopping_cart', 'fire_barrel', 'discarded_cardboard', 'camp_supplies'].map(name => propPart(name))];
+    const props = [
         { g: 'prism', m: tc, p: [-0.7, 0.7, -0.5], s: [2.1, 1.4, 2.4], cast: true },
         b(0x1f2937, [-0.7, 0.35, 0.72], [0.9, 0.7, 0.04]),                                  // door flap shadow
         small(0x4b5563, [-2.0, 0.04, -0.4], [0.9, 0.08, 1.7]),                              // tarp
@@ -155,7 +156,9 @@ const prop_camp = {
         { g: 'cyl', m: { hex: 0xff7a1a, emissive: 0xff5a00, emissiveIntensity: 2.2, roughness: 0.8 }, p: [1.6, 0.9, 1.2], s: [0.5, 0.05, 0.5], tier: 'detail' },
         small(0x4a2f1e, [-0.2, 0.2, 1.1], [0.4, 0.4, 0.4]),                                 // crate seat
         small(0x15803d, [0.4, 0.12, 1.4], [0.1, 0.24, 0.1]), small(0x92400e, [0.55, 0.12, 1.5], [0.1, 0.24, 0.1])  // bottles
-      ],
+      ];
+    return {
+      parts: models.every(Boolean) ? models.map(model => ({ ...model, tier: 'detail' })) : props,
       solids: [solidBox(-1.7, 0.3, 0, 1.3, -1.7, 0.7, 'prop', true), solidBox(1.3, 1.9, 0, 0.95, 0.9, 1.5, 'prop', true), solidBox(0.9, 1.5, 0, 1.0, -1.45, -0.75, 'prop', true)]
     };
   }
@@ -199,6 +202,8 @@ const prop_bikerack = {
 const prop_barrier = {
   ...P([3.2, 1.0]),
   build() {
+    const barrier = propPart('road_barrier'), cone = propPart('traffic_cone');
+    if (barrier && cone) return { parts: [{ ...barrier, tier: 'detail' }, ...[-2.2, 2.2].map(x => ({ ...cone, p: [x, 0, 0.3], tier: 'detail' }))], solids: [solidBox(-1.5, 1.5, 0, 0.95, -0.2, 0.2, 'prop', false)] };
     const parts = [];
     for (let i = 0; i < 6; i++) parts.push(small(i % 2 ? 0xf8fafc : 0xea580c, [-1.25 + i * 0.5, 0.8, 0], [0.5, 0.24, 0.06]));
     for (const sx of [-1.4, 1.4]) parts.push(small(0x374151, [sx, 0.45, 0], [0.07, 0.9, 0.5]));
@@ -246,6 +251,8 @@ const prop_picnic = {
 const prop_graffiti_wall = {
   ...P([5.0, 0.6], ['at', 'ry', 'y', 's', 'color', 'seed']),
   build(ctx) {
+    const model = propPart('graffiti_wall');
+    if (model) return { parts: [{ ...model, tier: 'detail' }], solids: [solidBox(-2.5, 2.5, 0, 2.6, -0.15, 0.15, 'prop', false)] };
     const sd = ctx.seed ?? hash01((ctx.at?.[0] || 0) * 0.9 + (ctx.at?.[1] || 0) * 1.4) * 50;
     const parts = [b({ hex: 0x8a8f96, texType: 'concrete', repeatX: 2, repeatY: 1, roughness: 0.95, wallDetail: true }, [0, 1.3, 0], [5.0, 2.6, 0.3], { cast: true })];
     const pal = [0xef4444, 0xfacc15, 0x22d3ee, 0xa855f7, 0x22c55e, 0xf97316, 0xf472b6, 0x111827];
@@ -270,6 +277,8 @@ const prop_crate_stack = {
   ...P([2.0, 1.6]),
   build(ctx) {
     const n = hash01((ctx.at?.[0] || 0) * 1.9 + (ctx.at?.[1] || 0));
+    const stack = propPart('crate_stack'), top = propPart('crate_top');
+    if (stack && top) return { parts: [ { ...stack, tier: 'detail' }, ...(n > 0.4 ? [{ ...top, tier: 'detail' }] : []) ], solids: [solidBox(-0.8, 0.9, 0, 1.1 + (n > 0.4 ? 0.6 : 0), -0.6, 0.6)] };
     const parts = [small(0x8a6a44, [0, 0.1, 0], [1.4, 0.12, 1.2])];
     parts.push(small(0xb8935a, [-0.35, 0.65, 0], [0.8, 0.9, 0.9], { cast: true }), small(0xa5814a, [0.5, 0.45, 0.1], [0.7, 0.7, 0.7], { cast: true }));
     if (n > 0.4) parts.push(small(0x9a7a44, [-0.2, 1.4, 0], [0.7, 0.6, 0.7], { cast: true }));

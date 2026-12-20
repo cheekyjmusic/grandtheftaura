@@ -8,6 +8,7 @@ export const RD_LIMITS = { min: 150, max: 1500, step: 25, def: 320 };
 const FADE_START = 0.68;
 const INV_SQRT2 = 0.70710678;
 
+export const rainMist = { value: 0 };
 const RD_UNIFORM = { value: new THREE.Vector4(1e9, 2e9, 1e9 * INV_SQRT2, 1e-9) };
 const _savedRD = new THREE.Vector4(1e9, 2e9, 1e9 * INV_SQRT2, 1e-9);
 
@@ -56,7 +57,7 @@ export function updateRenderDistanceUniform(flying) {
 
 const GLSL_FRAG_FUNCS = (USE_DITHER_DISCARD ? [
   'uniform vec4 uRDFade;',
-  'varying vec2 vRDHoriz;',
+  'varying vec2 vRDHoriz; varying float rdHeight;',
   'float rdBayer(vec2 p) {',
   '  vec2 q = floor(mod(p + 0.5, 4.0));',
   '  vec2 hi = step(vec2(1.5), q);',
@@ -67,7 +68,7 @@ const GLSL_FRAG_FUNCS = (USE_DITHER_DISCARD ? [
   '}'
 ] : [
   'uniform vec4 uRDFade;',
-  'varying vec2 vRDHoriz;'
+  'varying vec2 vRDHoriz; varying float rdHeight;'
 ]).join('\n');
 
 const GLSL_FRAG_DISCARD = [
@@ -87,8 +88,16 @@ const GLSL_FRAG_HAZE = [
   '#ifdef USE_FOG',
   '{',
   '  #ifdef FOG_EXP2',
-  '    vec2 rdScaled = vRDHoriz * fogDensity;',
-  '    float rdFogFactor = 1.0 - exp(-min(dot(rdScaled, rdScaled), 20.0));',
+  // Approximate column density with two samples along the view ray.
+  `    vec2 rdScaled = vRDHoriz * fogDensity;
+    float opticalDepth = dot(rdScaled, rdScaled);
+    if (uRainMist > 0.001) {
+      vec2 heights = max(vec2(0.0), cameraPosition.y + rdHeight * vec2(0.21, 0.79));
+      vec2 layer = 1.0 / (1.0 + heights * 0.024);
+      float mist = uRainMist * (0.0016 + 0.0025 * (layer.x + layer.y));
+      opticalDepth += mist * mist * (dot(vRDHoriz, vRDHoriz) + rdHeight * rdHeight);
+    }
+    float rdFogFactor = 1.0 - exp(-min(opticalDepth, 20.0));`,
   '    float rdHaze = 0.0;',
   '    if (max(abs(vRDHoriz.x), abs(vRDHoriz.y)) > uRDFade.z) {',
   '      rdHaze = smoothstep(uRDFade.x, uRDFade.y, length(vRDHoriz))' + HAZE_WEIGHT + ';',
@@ -108,6 +117,7 @@ const GLSL_FRAG_HAZE = [
 
 const GLSL_VERT_HORIZ = [
   '#include <project_vertex>',
+  'rdHeight = dot(viewMatrix[1].xyz, mvPosition.xyz);',
   'vRDHoriz = vec2(',
   '  dot(viewMatrix[0].xyz, mvPosition.xyz),',
   '  dot(viewMatrix[2].xyz, mvPosition.xyz)',
@@ -133,10 +143,10 @@ function patchShader(shader, mat) {
   if (!fs.includes('#include <common>') || !fs.includes('#include <fog_fragment>')) return;
 
   vs = vs
-    .replace('#include <common>', '#include <common>\nvarying vec2 vRDHoriz;')
+    .replace('#include <common>', '#include <common>\nvarying vec2 vRDHoriz; varying float rdHeight;')
     .replace('#include <project_vertex>', GLSL_VERT_HORIZ);
 
-  fs = fs.replace('#include <common>', '#include <common>\n' + GLSL_FRAG_FUNCS);
+  fs = fs.replace('#include <common>', '#include <common>\n' + GLSL_FRAG_FUNCS + '\nuniform float uRainMist;');
   if (USE_DITHER_DISCARD) {
     if (fs.includes('#include <clipping_planes_fragment>')) {
       fs = fs.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + GLSL_FRAG_DISCARD);
@@ -146,8 +156,18 @@ function patchShader(shader, mat) {
   }
   fs = fs.replace('#include <fog_fragment>', GLSL_FRAG_HAZE);
 
+  // Direct rendering (low tier) bypasses the graded output pass.
+  fs = fs.replace('#include <tonemapping_fragment>', `
+    #include <tonemapping_fragment>
+    #ifdef TONE_MAPPING
+      float rdLum = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+      float rdDark = 1.0 - smoothstep(0.0, 0.16, rdLum);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(rdLum), 0.48 * rdDark)
+        + rdDark * (0.005 + 0.32 * rdLum);
+    #endif`);
   shader.vertexShader = vs;
   shader.fragmentShader = fs;
+  shader.uniforms.uRainMist = rainMist;
   shader.uniforms.uRDFade = RD_UNIFORM;
 }
 

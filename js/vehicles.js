@@ -1,12 +1,12 @@
 import { breakVehicleWindows, resetGlass, shootVehicleWindow } from './glass.js';
-import { beginWorldView, endWorldView, updateLodBranch } from './perfCull.js';
+import { updateLodBranch } from './perfCull.js';
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
   CAR_PTS, collidesHorizontally, computeSupportFloor, gameState, hooks, inputState,
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
-import { camera, renderer, renderScale, scene, worldRoot } from './engine.js';
+import { camera, worldRoot } from './engine.js';
 import { stepDynamics, getSpec, getDynState, resetDynState, RPM_LIMIT, G_TIRE } from './vehicleDynamics.js';
 import { getWeatherState } from './weather.js';
 import { timeUniforms } from './timeCycle.js';
@@ -40,11 +40,9 @@ export { buildBusMesh, buildSportsCarMesh, buildSemiTruckMesh, buildTrailerMesh 
 
 export const vehicles = [];
 
-export const GEAR_LABELS = ['R', 'N', '1', '2', '3', '4', '5', '6'];
 export const GEAR_CAPS_MPH = [36, 0, 39, 66, 95, 125, 154, 180];
 export const BUS_GEAR_CAPS_MPH = [26, 0, 30, 50, 70, 88, 104, 118];
 export const MOTORCYCLE_GEAR_CAPS_MPH = [30, 0, 45, 70, 95, 120, 145, 170];
-export const GEAR_RATIO_MULT = [-0.55, 0, 1.0, 0.66, 0.46, 0.34, 0.26, 0.21];
 
 function isNightTime() {
   return timeUniforms.uNightFactor.value > 0.45;
@@ -287,18 +285,21 @@ function tune(key, fallback = 1) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-function updateAutomaticGear(v, throttle, driveEnabled, dt) {
+function updateAutomaticGear(v, direction, driveEnabled, dt) {
   v._autoShiftCooldown = Math.max(0, (v._autoShiftCooldown || 0) - dt);
-  const gear = v.gearIndex;
-  if (!throttle || !driveEnabled || v.speed < 0 || gear < 2 || v._autoShiftCooldown > 0) return;
-
+  if (!driveEnabled) return;
   const caps = getGearCaps(v);
-  const currentCap = caps[gear] * (v.isTank ? 0.48 : 1);
-  if (!(currentCap > 0) || gear >= caps.length - 1) return;
-  const estimatedRpm = (v.speed * 2.237 / currentCap) * RPM_LIMIT;
-  if (estimatedRpm >= 5600) {
-    v.gearIndex = gear + 1;
-    v._autoShiftCooldown = 0.42;
+  const mph = Math.abs(v.speed) * 2.237 / (v.isTank ? 0.48 : 1);
+  let gear = v.gearIndex;
+  if (direction < 0 || v.speed < -0.5) gear = 0;
+  else if (gear < 2 || gear >= caps.length || !Number.isInteger(gear)) gear = 2;
+  if (gear >= 2 && v._autoShiftCooldown === 0) {
+    if (gear < caps.length - 1 && mph > caps[gear] * 0.78) gear++;
+    else if (gear > 2 && mph < caps[gear - 1] * 0.55) gear--;
+  }
+  if (gear !== v.gearIndex) {
+    v.gearIndex = gear;
+    v._autoShiftCooldown = 0.22;
     sfx.shift();
   }
 }
@@ -1236,7 +1237,6 @@ function createVehicleRecord(cfg, parts, spawnY) {
     doorRightPivot: parts.doorRightPivot,
     hoodPart: parts.hoodPart || null,
     _looseVehicleParts: [],
-    _mirrorCubeCamera: null,
     doorOpenL: 0,
     doorOpenR: 0,
     doorTargetL: 0,
@@ -1326,6 +1326,7 @@ function ensureVehicleBody(v) {
 
 function destroyVehicleBody(v) {
   if (v._phys) {
+    vehicleColliders.delete(v._phys.collider);
     v._phys.destroy();
     v._phys = null;
   }
@@ -1408,10 +1409,6 @@ export function resetVehicles() {
       for (const m of v._charredMaterials) m.dispose();
     }
     for (const debris of v._looseVehicleParts || []) worldRoot.remove(debris.object);
-    if (v._mirrorCubeCamera) {
-      worldRoot.remove(v._mirrorCubeCamera);
-      v._mirrorCubeCamera.renderTarget.dispose();
-    }
     destroyVehicleBody(v);
     if (v.root && v.root.parent) v.root.parent.remove(v.root);
   }
@@ -1444,14 +1441,14 @@ function poseEntryProxy(proxy, walkBlend, stride, sitBlend) {
     proxy.hip.position.y = 0.88 - sitBlend * 0.28;
     proxy.hip.rotation.x = sitBlend * 0.08;
   }
-  if (proxy.legL) proxy.legL.rotation.x = -sitBlend * 1.05 + swing;
-  if (proxy.legR) proxy.legR.rotation.x = -sitBlend * 1.05 - swing;
-  if (proxy.kneeL) proxy.kneeL.rotation.x = sitBlend * 0.22 + Math.max(0, -swing) * 0.35;
-  if (proxy.kneeR) proxy.kneeR.rotation.x = sitBlend * 0.22 + Math.max(0, swing) * 0.35;
-  if (proxy.armL) proxy.armL.rotation.x = -sitBlend * 0.8 - swing * 0.48;
-  if (proxy.armR) proxy.armR.rotation.x = -sitBlend * 0.8 + swing * 0.48;
-  if (proxy.elbowL) proxy.elbowL.rotation.x = -sitBlend * 0.28;
-  if (proxy.elbowR) proxy.elbowR.rotation.x = -sitBlend * 0.28;
+  if (proxy.legL) proxy.legL.rotation.x = -(-sitBlend * 1.05 + swing);
+  if (proxy.legR) proxy.legR.rotation.x = -(-sitBlend * 1.05 - swing);
+  if (proxy.kneeL) proxy.kneeL.rotation.x = -(sitBlend * 0.22 + Math.max(0, -swing) * 0.35);
+  if (proxy.kneeR) proxy.kneeR.rotation.x = -(sitBlend * 0.22 + Math.max(0, swing) * 0.35);
+  if (proxy.armL) proxy.armL.rotation.x = -(-sitBlend * 0.8 - swing * 0.48);
+  if (proxy.armR) proxy.armR.rotation.x = -(-sitBlend * 0.8 + swing * 0.48);
+  if (proxy.elbowL) proxy.elbowL.rotation.x = -(-sitBlend * 0.28);
+  if (proxy.elbowR) proxy.elbowR.rotation.x = -(-sitBlend * 0.28);
   if (proxy.torso) proxy.torso.rotation.x = -sitBlend * 0.12;
 }
 
@@ -1829,7 +1826,7 @@ export function enterVehicle(idx, requestedSeat = null) {
   if (v.onFire) {
     pushFeed('WARNING: VEHICLE ON FIRE — BAIL OUT!', 'border-l-rose-500');
   } else if (takingDriverSeat) {
-    pushFeed(`ENTERED ${v.name} — [I] UPSHIFT • [K] DOWNSHIFT`, 'border-l-amber-400');
+    pushFeed(`ENTERED ${v.name} — [W] ACCELERATE • [S] BRAKE / REVERSE • [SPACE] HANDBRAKE`, 'border-l-amber-400');
   } else {
     const others = v.occupants.length - 1;
     pushFeed(
@@ -2047,42 +2044,6 @@ function stepVehicleEntryExitAnim(v, dt) {
   return true;
 }
 
-export function shiftVehicleGear(delta) {
-  if (!gameState.inCar || gameState.isPassenger) return;
-  const v = vehicles[gameState.activeCarIndex];
-  if (!v || v.destroyed) return;
-  if (v.water && v.water.floodLatch) {
-    pushFeed('ENGINE FLOODED', 'border-l-sky-400');
-    sfx.uiClick();
-    return;
-  }
-  const next = Math.max(0, Math.min(GEAR_LABELS.length - 1, v.gearIndex + delta));
-  if (next !== v.gearIndex) {
-    const prevGear = v.gearIndex;
-    v.gearIndex = next;
-    v._autoShiftCooldown = 0.65;
-    sfx.shift();
-    if (delta > 0 && next >= 2) {
-      v.rpm = Math.max(1400, v.rpm * 0.68);
-    } else if (delta < 0 && next >= 2) {
-      v.rpm = Math.min(7950, v.rpm * 1.38 + 900);
-      if ((v.isSupercar || prevGear >= 4) && !v.isBus) {
-        v.flameTimer = v.isSupercar ? 0.52 : 0.28;
-        sfx.backfire();
-        spawnParticles(
-          v.x - Math.sin(v.yaw) * 2.4,
-          v.y + 0.36,
-          v.z - Math.cos(v.yaw) * 2.4,
-          0xf97316,
-          v.isSupercar ? 10 : 5,
-          4.5
-        );
-      }
-    }
-    pushFeed(`SHIFTED TO GEAR ${GEAR_LABELS[v.gearIndex]}`, 'border-l-amber-400');
-  }
-}
-
 function getCarCircles(v, layout = footprintLayout(v)) {
   const { d, r, offsets } = layout;
   const fx = Math.sin(v.yaw);
@@ -2144,13 +2105,46 @@ function resolveVehicleCollisions(dt) {
     }
   }
 
+  // Bucket vehicle bounds so distant parked cars do not generate pair checks.
+  const cellSize = 16;
   const iterations = 2;
   for (let iter = 0; iter < iterations; iter++) {
+    const cells = new Map();
+    const bounds = new Array(numCars);
+    for (let i = 0; i < numCars; i++) {
+      const v = vehicles[i], layout = carCollisionLayouts[i];
+      if (!v || !layout || !Number.isFinite(v.x) || !Number.isFinite(v.z)) continue;
+      const radius = layout.d * 1.4 + layout.r;
+      if (!Number.isFinite(radius) || radius <= 0) continue;
+      const range = [
+        Math.floor((v.x - radius) / cellSize), Math.floor((v.x + radius) / cellSize),
+        Math.floor((v.z - radius) / cellSize), Math.floor((v.z + radius) / cellSize)
+      ];
+      if (!range.every(Number.isSafeInteger) || range[1] - range[0] > 64 || range[3] - range[2] > 64) continue;
+      bounds[i] = range;
+      for (let x = range[0]; x <= range[1]; x++) {
+        for (let z = range[2]; z <= range[3]; z++) {
+          const key = x + ',' + z;
+          let bucket = cells.get(key);
+          if (!bucket) cells.set(key, bucket = []);
+          bucket.push(i);
+        }
+      }
+    }
     for (let i = 0; i < numCars; i++) {
       const v1 = vehicles[i];
       const l1 = carCollisionLayouts[i];
-      if (!v1 || !l1) continue;
-      for (let j = i + 1; j < numCars; j++) {
+      const range = bounds[i];
+      if (!v1 || !l1 || !range) continue;
+      const candidates = new Set();
+      for (let x = range[0]; x <= range[1]; x++) {
+        for (let z = range[2]; z <= range[3]; z++) {
+          for (const j of cells.get(x + ',' + z) || []) {
+            if (j > i) candidates.add(j);
+          }
+        }
+      }
+      for (const j of [...candidates].sort((a, b) => a - b)) {
         const v2 = vehicles[j];
         const l2 = carCollisionLayouts[j];
         if (!v2 || !l2) continue;
@@ -2161,7 +2155,7 @@ function resolveVehicleCollisions(dt) {
         if (Math.abs(dx) > reach || Math.abs(dz) > reach) continue;
         if (Math.abs(carCollisionSupportYs[i] - carCollisionSupportYs[j]) > 2.4) continue;
         const distSq = dx * dx + dz * dz;
-        if (distSq > reach * reach || distSq < 1e-8) continue;
+        if (distSq > reach * reach) continue;
 
         const circles1 = getCarCircles(v1, l1);
         const circles2 = getCarCircles(v2, l2);
@@ -2210,10 +2204,10 @@ function resolveVehicleCollisions(dt) {
 
         if (iter > 0) continue;
 
-        const vx1 = v1.velX || (Math.sin(v1.yaw) * v1.speed);
-        const vz1 = v1.velZ || (Math.cos(v1.yaw) * v1.speed);
-        const vx2 = v2.velX || (Math.sin(v2.yaw) * v2.speed);
-        const vz2 = v2.velZ || (Math.cos(v2.yaw) * v2.speed);
+        const vx1 = v1.velX ?? (Math.sin(v1.yaw) * v1.speed);
+        const vz1 = v1.velZ ?? (Math.cos(v1.yaw) * v1.speed);
+        const vx2 = v2.velX ?? (Math.sin(v2.yaw) * v2.speed);
+        const vz2 = v2.velZ ?? (Math.cos(v2.yaw) * v2.speed);
         const rvx = vx1 - vx2;
         const rvz = vz1 - vz2;
         const velAlongNormal = rvx * colNormalX + rvz * colNormalZ;
@@ -2361,7 +2355,7 @@ function sampleVehicleGround(v, excludeCollider = null) {
   const wz = wheelHalfZ(v) * 0.88;
   const probeOriginY = v.y + 1.25;
   const maxProbeDist = 3.50;
-  const maxWheelReach = 2.40;         
+  const maxWheelReach = 1.85;
 
   const corners = [
     { lx: -wx, lz:  wz },  
@@ -2393,7 +2387,7 @@ function sampleVehicleGround(v, excludeCollider = null) {
 
   if (contacts === 0) {
     const centerHit = raycastGround(v.x, probeOriginY, v.z, maxProbeDist, excludeCollider);
-    if (centerHit && centerHit.distance <= maxWheelReach && centerHit.normal && centerHit.normal.y > 0.25) {
+    if (centerHit && !vehicleColliders.has(centerHit.collider) && centerHit.distance <= maxWheelReach && centerHit.normal && centerHit.normal.y > 0.25) {
       contacts = 1;
       nxSum = centerHit.normal.x;
       nySum = centerHit.normal.y;
@@ -2531,6 +2525,13 @@ export function stepVehicleDriving(dt, elapsed) {
   const body = v._phys;
   if (!body) return;
 
+  if (![v.x, v.y, v.z, v.yaw, v.speed, v.velX, v.velZ].every(Number.isFinite)) {
+    const pos = body.body.translation();
+    v.x = pos.x; v.y = pos.y - computeVehicleHalfExtents(v).y; v.z = pos.z;
+    v.yaw = quatToYaw(body.body.rotation());
+    v.speed = v.velX = v.velZ = 0;
+    resetDynState(v);
+  }
   const water = updateVehicleWater(v, dt);
   const engineDead = water.floodLatch || v.destroyed || (v.fuel ?? v.maxFuel) <= 0;
   const roofDown = v.isMotorcycle ? 0 : roofDownFactor(v);
@@ -2538,8 +2539,12 @@ export function stepVehicleDriving(dt, elapsed) {
   const driveEnabled = !water.active && !roofDown && !v.destroyed;
 
   const animLock = Boolean(v.entryAnim);
-  const throttleInput = (animLock || engineDead || water.active) ? 0 : (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0);
-  const brakeInput = animLock ? 1 : (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
+  const forwardPressed = Boolean(keys['KeyW'] || keys['ArrowUp']);
+  const reversePressed = Boolean(keys['KeyS'] || keys['ArrowDown']);
+  const direction = animLock || forwardPressed === reversePressed ? 0 : forwardPressed ? 1 : -1;
+  const braking = animLock || (forwardPressed && reversePressed) || direction * v.speed < -0.45;
+  const throttleInput = !braking && direction && !engineDead && driveEnabled ? 1 : 0;
+  const brakeInput = braking ? 1 : 0;
   const steerInput = animLock ? 0 : ((keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0));
   const handbrake = animLock ? 0 : (keys['Space'] ? 1 : 0);
 
@@ -2562,10 +2567,8 @@ export function stepVehicleDriving(dt, elapsed) {
   const steerMul = tune('steerMultiplier') * (v.isBus ? 0.66 : 1);
   const gripMulData = tune('gripMultiplier');
 
-  updateAutomaticGear(v, throttleInput, driveEnabled, dt);
+  updateAutomaticGear(v, throttleInput ? direction : 0, driveEnabled, dt);
   const gIdx = v.gearIndex;
-  const gearCapMps = getGearCaps(v)[gIdx] / 2.237 * (v.isTank ? 0.48 : 1);
-  const gearRatio = GEAR_RATIO_MULT[gIdx];
   const prevSpeed = v.speed;
 
   if (v.flameTimer > 0 && !water.active && !v.destroyed) {
@@ -2589,58 +2592,13 @@ export function stepVehicleDriving(dt, elapsed) {
   if (dynMode) {
     v.yaw = quatToYaw(body.body.rotation());
   }
-  if (!dynMode) {
-  if (gIdx === 1) {
-    if (throttleInput) v.rpm = Math.min(7900, v.rpm + 6400 * dt);
-    else v.rpm = Math.max(880, v.rpm - 4400 * dt);
-    v.speed *= Math.max(0, 1 - 0.45 * dt);
-  } else if (gIdx === 0) {
-    const targetRpm = 900 + (Math.abs(v.speed) / Math.max(1, gearCapMps)) * 6600;
-    v.rpm += (targetRpm - v.rpm) * Math.min(1, dt * 10);
-    if (throttleInput && driveEnabled) {
-      v.speed = Math.max(-gearCapMps, v.speed - 14.5 * (v.isBus ? 0.55 : 1) * dt);
-    } else {
-      v.speed *= Math.max(0, 1 - 1.5 * dt);
-    }
-  } else {
-    const speedRatio = Math.max(0, v.speed / Math.max(1, gearCapMps));
-    const rawRpm = 900 + speedRatio * 6950;
-    v.rpm += (Math.min(8000, rawRpm) - v.rpm) * Math.min(1, dt * 11);
-    const normRpm = v.rpm / 8000;
-    const torqueCurve = Math.max(0.32, 1 - Math.pow((normRpm - 0.62) / 0.65, 2));
-    const superMult = v.isTank ? 0.62 : v.isBus ? 0.70 : v.isSupercar ? 1.32 : 1.0;
-    const driveAccel = 23.0 * superMult * gearRatio * torqueCurve * accelMul;
-    if (throttleInput && driveEnabled) {
-      if (v.speed < gearCapMps) {
-        v.speed = Math.min(gearCapMps, v.speed + driveAccel * dt);
-      } else {
-        onLimiter = true;
-        v.rpm = 7750 + Math.sin(elapsed * 55) * 240;
-        v.speed -= 4.0 * dt;
-      }
-    } else if (engineDead || water.active) {
-      v.rpm = Math.max(0, v.rpm - 5200 * dt);
-    } else {
-      const engineBrake = (2.4 + (1.45 / Math.max(0.2, gearRatio)) * 0.55) * (v.isBus ? 1.25 : 1);
-      v.speed = Math.max(0, v.speed - engineBrake * dt);
-    }
-  }
-
-  if (brakeInput && !water.active) {
-    const brakeForce = 36.0 * brakeMul;
-    if (v.speed > 0.2) v.speed = Math.max(0, v.speed - brakeForce * dt);
-    else if (v.speed < -0.2) v.speed = Math.min(0, v.speed + brakeForce * dt);
-    else v.speed = 0;
-  }
-  if (handbrake && !water.active) {
-    v.speed *= Math.max(0, 1 - (v.isBus ? 1.6 : v.isSupercar ? 2.1 : 3.2) * dt);
-  }
-  }      
-
   const groundInfo = water.active
     ? { grounded: false, contacts: 0, normal: { x: 0, y: 1, z: 0 }, targetPitch: 0, targetRoll: 0 }
     : sampleVehicleGround(v, body.collider);
-  const grounded = groundInfo.grounded;
+  const groundVelocity = body.body.linvel();
+  const normal = groundInfo.normal;
+  const separatingSpeed = groundVelocity.x * normal.x + groundVelocity.y * normal.y + groundVelocity.z * normal.z;
+  const grounded = groundInfo.grounded && separatingSpeed < 2.5;
   const wasGrounded = v._wasGrounded !== false;
 
   if (!dynMode) {
@@ -2674,13 +2632,12 @@ export function stepVehicleDriving(dt, elapsed) {
 
   let vForward = v.velX * headX + v.velZ * headZ;
   let vLateral = v.velX * sideX + v.velZ * sideZ;
-  const engineDelta = v.speed - prevSpeed;
   let dyn = null;
 
   if (water.active) {
     const drag = WATER_DRAG * (water.awash ? 0.65 : 1.1);
     const k = Math.max(0, 1 - drag * dt);
-    vForward = (vForward + engineDelta) * k;
+    vForward *= k;
     vLateral *= k;
     v.speed = vForward;
     v.rpm = Math.max(0, v.rpm - 5200 * dt);
@@ -2757,8 +2714,6 @@ export function stepVehicleDriving(dt, elapsed) {
     onLimiter = dyn.onLimiter;
     v.steerAngle = dyn.steerAngle;
   } else if (grounded) {
-    vForward += engineDelta;
-
     const slopeLongAccel = GRAVITY_ACCEL * fwdSlope;
     const holdingBrakes = (brakeInput > 0 || handbrake > 0) && Math.abs(vForward) < 1.2 && Math.abs(fwdSlope) < 0.34;
     const idleParkHold = !throttleInput && Math.abs(vForward) < 0.35 && Math.abs(fwdSlope) < 0.14;
@@ -2830,7 +2785,7 @@ export function stepVehicleDriving(dt, elapsed) {
     sfx.skid(dt);
     const rWheelX = v.x - headX * wheelHalfZ(v) * 0.75;
     const rWheelZ = v.z - headZ * wheelHalfZ(v) * 0.75;
-    spawnParticles(rWheelX, v.y + 0.14, rWheelZ, handbrake && v.isSupercar ? 0xf8fafc : 0xcbd5e1, 1, 1.8);
+    spawnParticles(rWheelX, v.y + 0.14, rWheelZ, handbrake && v.isSupercar ? 0xf8fafc : 0xcbd5e1, 1, 1.8, 'smoke');
 
     v._driftMarkT = (v._driftMarkT || 0) - dt;
     if (v._driftMarkT <= 0) {
@@ -2886,6 +2841,12 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
+  // Reduce gravity only during actual jumps, preserving normal road contact.
+  body.body.setGravityScale(!grounded && !water.active && !roofDown
+    ? 1 - 0.38 * Math.min(1, horizSpd / 30) : 1, true);
+  if (!grounded && wasGrounded && !water.active && !roofDown && horizSpd > 16 && targetVy > -2) {
+    targetVy = Math.max(targetVy, Math.min(2.2, (horizSpd - 16) * 0.065));
+  }
   body.body.setLinvel({ x: v.velX, y: targetVy, z: v.velZ }, true);
   body.body.setAngvel({ x: 0, y: dyn ? dyn.r : steerYawRate + (v.yawVel || 0), z: 0 }, true);
   if (!v._cmd) v._cmd = { x: 0, z: 0, r: 0 };
@@ -3337,94 +3298,6 @@ function ensureVehicleHeadlightBeams(v) {
   return v._headlightBeams;
 }
 
-function ensureVehicleMirrorReflection(v, now) {
-  if (!renderer || !scene || !v.chassis) return;
-  if (v._noMirror) return;
-  if (!v._mirrorCubeCamera) {
-    let hasMirror = false;
-    v.chassis.traverse(o => {
-      if (!o.isMesh || !o.material || hasMirror) return;
-      const list = Array.isArray(o.material) ? o.material : [o.material];
-      hasMirror = o.userData.vehicleMirrorGlass || list.some(m => m?.userData?.vehicleMirrorGlass);
-    });
-    if (!hasMirror) { v._noMirror = true; return; }
-    const target = new THREE.WebGLCubeRenderTarget(32, {
-      generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter
-    });
-    const cubeCamera = new THREE.CubeCamera(0.1, 120, target);
-    worldRoot.add(cubeCamera);
-    v._mirrorCubeCamera = cubeCamera;
-
-    v._mirrorMaterials = [];
-    v.chassis.traverse((obj) => {
-      if (!obj.isMesh || !obj.material) return;
-      const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
-      let changed = false;
-      const mirrorMaterials = materials.map((material) => {
-        if (!material || !(obj.userData.vehicleMirrorGlass || material.userData?.vehicleMirrorGlass)) return material;
-        const reflected = material.clone();
-        reflected.userData.vehicleMirrorClone = true;
-        v._mirrorMaterials.push(reflected);
-        reflected.envMap = null;
-        reflected.envMapIntensity = 1.25;
-        reflected.metalness = 0.72;
-        reflected.roughness = 0.22;
-        reflected.needsUpdate = true;
-        changed = true;
-        return reflected;
-      });
-      if (changed) obj.material = Array.isArray(obj.material) ? mirrorMaterials : mirrorMaterials[0];
-    });
-    v._mirrorReflectionAt = -Infinity;
-  }
-
-  if (v._mirrorReady && !v._mirrorMaterials[0]?.envMap) {
-    for (const m of v._mirrorMaterials) m.envMap = v._mirrorCubeCamera.renderTarget.texture;
-  }
-  // Spread a coherent cube capture over six frames. Keep the same
-  // origin throughout and regenerate mipmaps/PMREM only on the last face.
-  const face = v._mirrorFace || 0;
-  const cube = v._mirrorCubeCamera;
-  if (!face) {
-    if (now - v._mirrorReflectionAt < 0.8) return;
-    v._mirrorReflectionAt = now;
-    cube.position.set(v.x, v.y + Math.min(1.8, roofHeight(v) * 0.7), v.z);
-    if (cube.coordinateSystem !== renderer.coordinateSystem && cube.updateCoordinateSystem) {
-      cube.coordinateSystem = renderer.coordinateSystem;
-      cube.updateCoordinateSystem();
-    }
-  }
-  const target = cube.renderTarget;
-  const previous = renderer.getRenderTarget();
-  const previousFace = renderer.getActiveCubeFace();
-  const previousLevel = renderer.getActiveMipmapLevel();
-  const wasVisible = v.root.visible;
-  const pendingShadow = renderer.shadowMap.needsUpdate;
-  const mipmaps = target.texture.generateMipmaps;
-  v.root.visible = false;
-  try {
-    renderer.shadowMap.needsUpdate = false;
-    target.texture.generateMipmaps = mipmaps && face === 5;
-    const lens = cube.children[face];
-    beginWorldView(worldRoot, lens, null);
-    renderer.setRenderTarget(target, face);
-    renderer.render(scene, lens);
-    if (face === 5) {
-      target.texture.needsPMREMUpdate = true;
-      v._mirrorReady = true;
-      for (const m of v._mirrorMaterials) m.envMap = target.texture;
-    }
-    v._mirrorFace = (face + 1) % 6;
-  } finally {
-    endWorldView(worldRoot);
-    v.root.visible = wasVisible;
-    target.texture.generateMipmaps = mipmaps;
-    renderer.shadowMap.needsUpdate = pendingShadow;
-    renderer.setRenderTarget(previous, previousFace, previousLevel);
-  }
-}
-
 function updateLooseVehicleParts(v, dt) {
   const loose = v._looseVehicleParts;
   if (!loose || !loose.length) return;
@@ -3517,15 +3390,8 @@ export function suspFrame(dt, t) {
     if (v.headlightL) v.headlightL.visible = lightsOn;
     if (v.headlightR) v.headlightR.visible = lightsOn;
     const isActiveCar = gameState.inCar && gameState.activeCarIndex === vi;
-    // Fall back to the scene's filtered sky on constrained hardware.
-    // A live capture costs six extra scene renders plus mip filtering.
-    if (isActiveCar && gameState.settings.graphics === 'high' && renderScale.dyn >= 0.88) {
-      ensureVehicleMirrorReflection(v, t);
-    } else if (v._mirrorMaterials?.[0]?.envMap || v._mirrorFace) {
-      for (const m of v._mirrorMaterials) m.envMap = null;
-      v._mirrorReady = false;
-      v._mirrorFace = 0;
-    }
+    // Use the existing filtered scene environment for mirrors. A cube capture
+    // renders the world again and can stall the main frame on dense streets.
     const beamsOn = lightsOn && isActiveCar;
     const beams = beamsOn ? ensureVehicleHeadlightBeams(v) : v._headlightBeams;
     if (beams) {

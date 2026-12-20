@@ -604,8 +604,43 @@ const prop_paddy = {
   }
 };
 
+const bld_cardboard_home = {
+  kind: 'building', validate: false, params: ['at', 'y'], footprint: () => [4.6, 3.6],
+  build() {
+    const parts = [], solids = [];
+    const cardboard = { hex: 0xb58b55, roughness: 1 };
+    const darker = { hex: 0x90673c, roughness: 1 };
+    const tape = { hex: 0xc8a16b, roughness: 0.9 };
+    function panel(x, y, z, w, h, d, material = cardboard, solid = true) {
+      parts.push(box(material, [x, y, z], [w, h, d], { cast: true, recv: true }));
+      if (solid) solids.push({ b: [x-w/2,x+w/2,y-h/2,y+h/2,z-d/2,z+d/2], tag: 'cardboard', climb: false });
+    }
+    panel(0, 0.04, 0, 4.6, 0.08, 3.6, darker);
+    // Square cut-outs in the two long walls, with no glass or frames.
+    for (const z of [-1.8, 1.8]) {
+      panel(0, 0.42, z, 4.6, 0.84, 0.055);
+      panel(0, 1.89, z, 4.6, 0.62, 0.055);
+      for (const x of [-1.8, 0, 1.8]) panel(x, 1.21, z, x === 0 ? 1.1 : 1, 0.74, 0.055);
+      panel(0, 0.8, z + Math.sign(z)*0.03, 4.55, 0.045, 0.008, tape, false);
+    }
+    panel(-2.3, 1.1, 0, 0.055, 2.2, 3.6);
+    // Doorway at the east end of the shelter.
+    for (const z of [-1.25, 1.25]) panel(2.3, 1.1, z, 0.055, 2.2, 1.1);
+    panel(2.3, 2.08, 0, 0.055, 0.24, 1.4);
+    panel(0, 2.23, 0, 4.7, 0.06, 3.7);
+    panel(0, 2.27, 0, 0.12, 0.012, 3.7, tape, false);
+    // Flattened shipping box mattress and folded cardboard pillow.
+    panel(-1.15, 0.21, 0, 1.0, 0.26, 2.12, darker);
+    panel(-1.15, 0.355, 0, 1.06, 0.035, 2.18, cardboard);
+    panel(-1.15, 0.43, -0.79, 0.78, 0.12, 0.45, tape, false);
+    const houseModel = propPart('cardboard_house');
+    const bedModel = propPart('cardboard_bed');
+    return { parts: houseModel && bedModel ? [houseModel, bedModel] : parts, solids };
+  }
+};
+
 definePrefabs({
-  bld_house, bld_block, bld_warehouse, bld_strip, lot, bld_adobe,
+  bld_cardboard_home, bld_house, bld_block, bld_warehouse, bld_strip, lot, bld_adobe,
   prop_pumpjack, prop_solar_row, prop_water_tower, prop_wind_turbine, prop_silo,
   bld_stilt_hut, prop_paddy
 });

@@ -1,3 +1,4 @@
+import { propMesh } from '../propModels.js';
 import { plankMaterial } from './planks.js';
 // =============================================================================
 // worldObjects/street.js — STREET PROPS, KNOCKABLE LAMPPOSTS & PARKED VEHICLES
@@ -21,7 +22,7 @@ import {
   crime, hooks, iceZones, lampPosts, mapShapes, player, terrainH
 } from '../state.js';
 import { makeMat, realWindowGlassMat, regHigh, worldRoot } from '../engine.js';
-import { loadTexture } from '../assets.js';
+import { createPlume } from '../particles.js';
 import { sfx } from '../audio.js';
 import { spawnParticles } from '../items.js';
 import { vehicles } from '../vehicles.js';
@@ -536,6 +537,25 @@ export function buildCampfire(row, k) {
   return { object: g, fire: streetFX.fire };
 }
 
+/** A low newspaper fire in the Eastgate starter yard. */
+function buildNewspaperFire(row, k) {
+  const g = new THREE.Group();
+  g.position.set(row.at[0], row.y ?? 0, row.at[1]);
+  g.userData.studioName = 'Burning newspapers';
+  P(row, k).add(g);
+  const papers = propMesh('newspaper_fire');
+  if (papers) g.add(papers);
+  else makeBox(g, 0.9, 0.12, 0.7, 0, 0.06, 0, sm(0x65594c), { recv: true });
+  const plume = createPlume(false);
+  plume.position.y = 0.14;
+  g.add(plume);
+  const light = new THREE.PointLight(0xff8b35, 2.2, 6, 2);
+  light.position.y = 0.55;
+  g.add(light);
+  streetFX.newspaperFire = { plume, light };
+  return { object: g };
+}
+
 export function buildTent(row, k) {
   const [x, z] = row.at;
   const g = new THREE.Group();
@@ -827,7 +847,7 @@ export function buildIceZones(row) {
 // FX HANDLES / RESET / DISPOSAL
 // =============================================================================
 /** Stable exported object — worldRuntime nulls these keys on every rebuild. */
-export const streetFX = { fire: null, waterfall: null, wheel: null };
+export const streetFX = { fire: null, newspaperFire: null, waterfall: null, wheel: null };
 
 /** Per-rebuild. lampPosts/iceZones are state-owned (resetWorldState clears them).
  *  Shared materials survive rebuilds; nothing else accumulates here. */
@@ -845,6 +865,7 @@ export function resetStreet() {
   for (const light of lampLights) light.removeFromParent();
   lampLights.length = 0;
   streetFX.fire = null;
+  streetFX.newspaperFire = null;
   streetFX.waterfall = null;
   streetFX.wheel = null;
 }
@@ -878,6 +899,7 @@ export const STREET_BUILDERS = {
   prop_pier: buildPier,
   prop_lifeguard: buildLifeguard,
   prop_campfire: buildCampfire,
+  prop_newspaper_fire: buildNewspaperFire,
   prop_tent: buildTent,
   prop_sign_arch: buildSignArch,
   prop_gantry: buildGantryRow,

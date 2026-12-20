@@ -40,7 +40,7 @@
 }
 
 /* Always-on HUD pieces: lighter blur (cheaper, and the HUD is small and busy anyway). */
-#hud, #vehicle-hud, #ammo-hud-card, #npc-dialogue, #interact-prompt, #mantle-prompt,
+#hud, #ammo-hud-card, #npc-dialogue, #interact-prompt, #mantle-prompt,
 .toast-item, .hotbar-slot,
 #ao-stars, #ao-compass, #ao-tip {
     --glass-blur: 10px;
