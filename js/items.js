@@ -1,3 +1,4 @@
+import { propMesh } from './propModels.js';
 import { hitWindow } from './glass.js';
 import * as THREE from 'three';
 import {
@@ -554,12 +555,15 @@ export function buildPickupMesh(type, id) {
     mesh = apple;
     color = 0xdc2626;
   } else if (id === 'cereal') {
-    const cereal = new THREE.Group();
     color = 0xfacc15;
-    part(cereal, boxGeo(0.34, 0.46, 0.14), weaponMat('storeCereal', 0xfacc15, { roughness: 0.72 }), 0, 0.23, 0);
-    part(cereal, boxGeo(0.22, 0.16, 0.012), weaponMat('storeCerealArt', 0xef4444), 0, 0.22, 0.078, 0, 0, 0, false);
-    part(cereal, boxGeo(0.24, 0.035, 0.014), weaponMat('storeCerealBand', 0x1d4ed8), 0, 0.38, 0.078, 0, 0, 0, false);
-    mesh = cereal;
+    mesh = propMesh('cereal');
+    if (!mesh) {
+      const cereal = new THREE.Group();
+      part(cereal, boxGeo(0.34, 0.46, 0.14), weaponMat('storeCereal', 0xfacc15, { roughness: 0.72 }), 0, 0.23, 0);
+      part(cereal, boxGeo(0.22, 0.16, 0.012), weaponMat('storeCerealArt', 0xef4444), 0, 0.22, 0.078, 0, 0, 0, false);
+      part(cereal, boxGeo(0.24, 0.035, 0.014), weaponMat('storeCerealBand', 0x1d4ed8), 0, 0.38, 0.078, 0, 0, 0, false);
+      mesh = cereal;
+    }
   } else {
     const itemDef = LEFT_ITEMS[id] || LEFT_ITEMS.cash;
     color = new THREE.Color(itemDef.color).getHex();

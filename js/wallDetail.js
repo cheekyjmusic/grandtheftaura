@@ -20,6 +20,7 @@
 //   * NaN-safe micro bump + parallax occlusion relief + cavity AO
 // =============================================================================
 import * as THREE from 'three';
+import { loadTexture } from './assets.js';
 
 // Metres covered by ONE repeat of the texture, per surface type.
 export const WALL_TILE_METRES = {
@@ -107,6 +108,9 @@ const VERT_BODY = /* glsl */ `
   #endif
   #ifdef USE_BUMPMAP
     vBumpMapUv = wdUv;
+  #endif
+  #ifdef USE_NORMALMAP
+    vNormalMapUv = wdUv;
   #endif
   #ifdef USE_ROUGHNESSMAP
     vRoughnessMapUv = wdUv;
@@ -526,6 +530,14 @@ export function applyWallDetail(mat, opts = {}) {
   if (!mat || !(mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial)) return mat;
   if (mat.__wallDetail) return mat;      // own property: Material.clone() must not inherit "already patched"
   mat.__wallDetail = true;
+  if (opts.kind === 'concrete') {
+    mat.__concreteWall = true;
+    mat.map = loadTexture('assets/textures/concreteWall.png');
+    mat.normalMap = loadTexture('assets/textures/concreteWall_nor_gl.png', {
+      colorSpace: THREE.NoColorSpace
+    });
+    mat.bumpMap = null;
+  }
 
   const tile = opts.tile ?? WALL_TILE_METRES[opts.kind] ?? WALL_TILE_METRES.default;
   const preset = WALL_DEPTH_PRESETS[opts.kind]
@@ -533,8 +545,8 @@ export function applyWallDetail(mat, opts = {}) {
   const grime = opts.grime ?? 0.8;
   const grain = opts.grain ?? 1;
   const bump = opts.bump ?? preset.bump;
-  const parallax = opts.parallax ?? preset.parallax;
-  const texBump = opts.texBump ?? preset.texBump;
+  const parallax = opts.parallax ?? (mat.__concreteWall ? 0 : preset.parallax);
+  const texBump = opts.texBump ?? (mat.__concreteWall ? 0 : preset.texBump);
   const cavity = opts.cavity ?? preset.cavity;
   const brickBias = opts.brickBias ?? preset.brickBias;
   const baseY = opts.baseY ?? 0;

@@ -214,15 +214,15 @@ export const I88 = Object.freeze({
   northY: 0.26,
   southEnd: -190,
   rampUpStart: 52,
-  rampUpEnd: 80,
-  deckStart: 80,
-  deckEnd: 186,
-  bridgeRampStart: 186,
+  rampUpEnd: 92,
+  deckStart: 92,
+  deckEnd: 164,
+  bridgeRampStart: 164,
   bridgeRampEnd: 216,
   bridgeStart: 216,
   bridgeEnd: 364,
   rampDownStart: 364,
-  rampDownEnd: 394,
+  rampDownEnd: 416,
   northEnd: 910,
   westOpenings: [-24, 72, 428, 448, 468, 738],
   eastOpenings: [40, 534, 640],
@@ -595,7 +595,7 @@ export function biomeAt(x, z) {
   return PLAN.planBiome(x, z);
 }
 
-export const JAPAN_ISLAND = Object.freeze({ minX: 1840, maxX: 2780, minZ: 150, maxZ: 1350 });
+export const JAPAN_ISLAND = Object.freeze({ minX: 2000, maxX: 3300, minZ: 80, maxZ: 2750 });
 export const inJapanIsland = (x, z) =>
   x >= JAPAN_ISLAND.minX && x <= JAPAN_ISLAND.maxX && z >= JAPAN_ISLAND.minZ && z <= JAPAN_ISLAND.maxZ
   && PLAN.landSDF(x, z) > 0;
@@ -673,22 +673,7 @@ export const ahRz = x => 45 * Math.sin(Math.min(-196 - x, 236) * .02);
 export const ahRzD = x => (-196 - x) < 236 ? .9 * Math.cos((-196 - x) * .02) : 0;
 export const ahRy = x => 38 * sstep(0, 230, -196 - x);
 
-export const AIRFIELD = Object.freeze({
-  y: 38,
-  rx0: -355, rx1: -208, rz: -106, rh: 13,
-  hx0: -407, hx1: -356, hz0: -129, hz1: -83,
-  hangerX0: -406.5, hangerX1: -356.5, hangerZ0: -129, hangerZ1: -83
-});
-
-function distanceToRect(x, z, x0, x1, z0, z1) {
-  return Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
-}
-
-function airfieldMask(x, z) {
-  const runway = 1 - sstep(0, 11, distanceToRect(x, z, AIRFIELD.rx0, AIRFIELD.rx1, AIRFIELD.rz - AIRFIELD.rh, AIRFIELD.rz + AIRFIELD.rh));
-  const hangar = 1 - sstep(0, 6, distanceToRect(x, z, AIRFIELD.hx0, AIRFIELD.hx1, AIRFIELD.hz0, AIRFIELD.hz1));
-  return Math.max(runway, hangar);
-}
+export const AIRFIELD = PLAN.AIRFIELD;
 
 export function hillsH(x, z) {
   const env = sstep(0, 110, -196 - x);
@@ -702,10 +687,6 @@ export function hillsH(x, z) {
   const bench = Math.sin(raw * 0.16 + mass * 3) * 1.1 * sstep(18, 52, raw);
   let hm = env * Math.max(0, raw + bench + fbm(x * 0.024, z * 0.024, 3) * 4.5);
 
-  const fieldGrade = 1 - sstep(0, 62, distanceToRect(x, z, -412, -206, -135, -78));
-  if (fieldGrade > 0) {
-    hm = hm * (1 - fieldGrade * 0.72) + (AIRFIELD.y * env) * (fieldGrade * 0.72);
-  }
   const pl = 1 - sstep(70, 118, Math.hypot(x - AHC.px, z - AHC.pz));
   let h = hm * (1 - pl) + 38 * pl;
 
@@ -721,8 +702,6 @@ export function hillsH(x, z) {
   const townBlend = town * townRoad;
   if (townBlend > 0) h = h * (1 - townBlend) + (ahRy(x) + 9) * townBlend;
 
-  const field = airfieldMask(x, z);
-  if (field > 0) h = h * (1 - field) + AIRFIELD.y * field;
   return h;
 }
 

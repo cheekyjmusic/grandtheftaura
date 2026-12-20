@@ -1,4 +1,5 @@
 // BAT_CHARGE_SWING_V1
+import { loadPlayerModel } from './localPlayerModel.js';
 import * as THREE from 'three';
 import { doorPromptText } from './doors.js';
 import PLAN from './worldPlan.js';
@@ -180,7 +181,12 @@ function stepSkydiveFlameTrail(dt) {
   }
 }
 
-const initialPlayerParams = levelData?.params?.player || {};
+const initialPlayerParams = {
+  ...levelData?.params?.player,
+  gender: 'male', build: 'athletic', topStyle: 'tshirt', hairstyle: 'curly',
+  skinColor: 0xbb7956, irisColor: 0x472818, hairColor: 0x271b17,
+  bodyColor: 0x364956, accentColor: 0x29303b, pantsColor: 0x29303b
+};
 export const fpRoot = new THREE.Group();
 fpRoot.visible = false;
 camera.add(fpRoot);
@@ -188,8 +194,89 @@ let hasPlayerLanded = false;
 export const skinMat = makeSkinMat(initialPlayerParams.skinColor ?? 0xe2a87e);
 export const sleeveMat = makeClothMat(initialPlayerParams.bodyColor ?? 0x1e293b);
 
-export const fpRight = createFirstPersonArm(1, { parent: fpRoot, skinMat, sleeveMat });
-export const fpLeft = createFirstPersonArm(-1, { parent: fpRoot, skinMat, sleeveMat });
+export const fpRight = createFirstPersonArm(1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: true });
+export const fpLeft = createFirstPersonArm(-1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: true });
+
+// Keep the original fist and muzzle positions with the shorter tee sleeves.
+for (const arm of [fpLeft, fpRight]) {
+  arm.forearm.geometry.scale(1, 1, 0.38 / 0.32);
+  arm.fist.position.z -= 0.06;
+  arm.itemMount.position.z -= 0.06;
+}
+const fpKickLeg = new THREE.Group();
+fpKickLeg.visible = false;
+{
+  const pantMat = new THREE.MeshStandardMaterial({ color: initialPlayerParams.pantsColor ?? 0x1f2937, roughness: 0.88, metalness: 0.04 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.82, metalness: 0.08 });
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.9, metalness: 0.02 });
+  const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.72), pantMat);
+  leg.position.set(0, 0, -0.36);
+  const boot = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.28, 0.13), bootMat);
+  boot.position.set(0, 0.06, -0.73);
+  const sole = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.29, 0.035), soleMat);
+  sole.position.set(0, 0.06, -0.80);
+  fpKickLeg.add(leg, boot, sole);
+}
+fpRoot.add(fpKickLeg);
+
+const DOOR_KICK_DUR = 0.40;
+const _doorKick = { timer: 0, blend: 0, camPitch: 0, camRoll: 0 };
+
+function cancelDoorKick() {
+  _doorKick.timer = 0;
+  _doorKick.blend = 0;
+  _doorKick.camPitch = 0;
+  _doorKick.camRoll = 0;
+  fpKickLeg.visible = false;
+}
+
+export function triggerDoorKick(d) {
+  if (gameState.inCar || meteorDrop.active || cinematicRespawnActive || legBreak.active || swimState.active || climb.on || player.ragdoll || player.mantle.active || gameState.hp <= 0) return;
+  _doorKick.timer = DOOR_KICK_DUR;
+  _doorKick.blend = 0;
+  _doorKick.camPitch = 0;
+  _doorKick.camRoll = 0;
+  if (gameState.stamina > 0) {
+    gameState.stamina = Math.max(0, gameState.stamina - 6);
+    if (gameState.stamina <= 0) player.sprintExhausted = true;
+  }
+  meteorDrop.cameraShake = Math.max(meteorDrop.cameraShake || 0, 0.22);
+  if (d) {
+    const col = d.style === 'metal' ? 0x94a3b8 : d.style === 'glass' ? 0xe0f2fe : 0xb45309;
+    spawnParticles(d.x, d.y + 0.95, d.z, col, 10, 5.2);
+  }
+  if (typeof sfx.swing === 'function') sfx.swing();
+}
+
+function updateDoorKick(dt) {
+  if (_doorKick.timer <= 0) return;
+  if (gameState.inCar || meteorDrop.active || cinematicRespawnActive || legBreak.active || swimState.active || climb.on || player.ragdoll || player.mantle.active || gameState.hp <= 0) {
+    cancelDoorKick();
+    return;
+  }
+  _doorKick.timer = Math.max(0, _doorKick.timer - dt);
+  if (_doorKick.timer <= 0) {
+    cancelDoorKick();
+    return;
+  }
+  const u = 1 - _doorKick.timer / DOOR_KICK_DUR;
+  if (u < 0.18) {
+    _doorKick.blend = _punchEaseOut(u / 0.18) * 0.35;
+    _doorKick.camPitch = -0.02 * (u / 0.18);
+  } else if (u < 0.28) {
+    const k = (u - 0.18) / 0.10;
+    _doorKick.blend = 0.35 + 0.65 * _punchEaseIn(k);
+    _doorKick.camPitch = -0.02 + 0.072 * _punchEaseOut(k);
+  } else if (u < 0.42) {
+    _doorKick.blend = 1;
+    _doorKick.camPitch = 0.052 * (1 - (u - 0.28) / 0.14);
+  } else {
+    const k = (u - 0.42) / 0.58;
+    _doorKick.blend = 1 - _punchSmooth(k);
+    _doorKick.camPitch = 0;
+  }
+  _doorKick.camRoll = u < 0.5 ? Math.sin((u / 0.5) * Math.PI) * 0.042 : 0;
+}
 
 const FLASHLIGHT_INTENSITY = 3.6;
 export const spotLight = new THREE.SpotLight(0xfef9c3, 0, 36, Math.PI / 5.5, 0.42, 1.1);
@@ -224,6 +311,7 @@ function syncFpVisibility(nextScreen = gameState.screen) {
 export const playerRig = buildPlayerRigMesh(initialPlayerParams);
 export const { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = playerRig;
 worldRoot.add(tpRig);
+loadPlayerModel(playerRig).catch(error => console.warn('Using procedural player fallback', error));
 
 let heldThird=null;
 export function syncEquippedMeshes() {
@@ -2438,7 +2526,7 @@ function resetFpWallTuck() {
 }
 
 function updateFirstPersonWallTuck(dt) {
-  if (!fpRoot.visible || gameState.thirdPerson || gameState.inCar || meteorDrop.active || cinematicRespawnActive || swimState.active || player.mantle.active || legBreak.active) {
+  if (!fpRoot.visible || gameState.thirdPerson || gameState.inCar || meteorDrop.active || cinematicRespawnActive || swimState.active || player.mantle.active || legBreak.active || _doorKick.timer > 0) {
     if (_fpWallTuck !== 0) resetFpWallTuck();
     return;
   }
@@ -2516,9 +2604,11 @@ function enforceCameraClearance() {
 
 export function stepSimulation(dt, elapsed) {
   for(const key of actionTimers) if(player[key]>0)player[key]=Math.max(0,player[key]-dt);
-  if(gameState.inCar || meteorDrop.active || legBreak.active || swimState.active || climb.on || player.ragdoll || gameState.hp<=0){
+  player.sprinting = false;
+  if(gameState.inCar || meteorDrop.active || cinematicRespawnActive || legBreak.active || swimState.active || climb.on || player.ragdoll || gameState.hp<=0){
     player.stepTime=player.combo=0;
   }
+  updateDoorKick(dt);
   if (gameState.damageCooldown > 0) gameState.damageCooldown -= dt;
   if (gameState.speedBoostTimer > 0) gameState.speedBoostTimer -= dt;
   if (gameState.hp > 0 && gameState.hp < gameState.maxHp && gameState.damageCooldown <= 0) {
@@ -2629,7 +2719,7 @@ export function stepSimulation(dt, elapsed) {
     if (meteorReticle.children[0]) meteorReticle.children[0].scale.setScalar(pulseScale);
     const targetLabelEl = getEl('meteor-target-label');
     if (targetLabelEl) {
-      const locTag = predX >= 164 ? 'REDROCK DESERT'
+      const locTag = biomeAt(predX,predZ) === 'desert' ? 'REDROCK DESERT'
         : predZ < -72 ? 'DOWNTOWN SKYSCRAPERS'
         : (predX >= 140 || (predZ >= 87 && predZ <= 109)) ? 'I-88 FREEWAY'
         : 'SUNNYVALE CITY';
@@ -3120,6 +3210,7 @@ export function stepSimulation(dt, elapsed) {
         gameState.stamina = Math.min(100, gameState.stamina + regenRate * dt);
         player.sprintCycle = 0;
       }
+      player.sprinting = Boolean(wantsSprint && !climb.on && player.grounded && !player.sprintExhausted && gameState.stamina > 0);
       const wbHere = getWaterBodyAt(player.x, player.z);
       const waterSurf = wbHere ? getWaterHeightAt(player.x, player.z, elapsed) : null;
       const wadeDepth = (wbHere && waterSurf !== null) ? Math.max(0, waterSurf - player.y) : 0;
@@ -3571,6 +3662,32 @@ export function stepSimulation(dt, elapsed) {
           lSwingRoll + lCarryRoll + (isLeftHook ? -punchRoll : 0)
         );
       }
+      if (_doorKick.timer > 0 && !usedPunchFp && player.attackTimer <= 0 && !_bat.charging && !_punch.charging) {
+        const kk = _doorKick.blend;
+        fpRight.pivot.position.y -= 0.06 * kk;
+        fpRight.pivot.position.z += 0.08 * kk;
+        fpRight.pivot.rotation.x -= 0.22 * kk;
+        fpLeft.pivot.position.y -= 0.06 * kk;
+        fpLeft.pivot.position.z += 0.08 * kk;
+        fpLeft.pivot.rotation.x -= 0.22 * kk;
+      }
+    }
+
+    if (_doorKick.timer > 0 && !gameState.thirdPerson) {
+      const kk = _doorKick.blend;
+      fpKickLeg.visible = hasPlayerLanded && gameState.screen !== 'start';
+      fpKickLeg.position.set(
+        0.18 - 0.09 * kk,
+        -0.78 + 0.54 * kk,
+        -0.08 - 0.14 * kk
+      );
+      fpKickLeg.rotation.set(
+        -0.55 + 0.73 * kk,
+        0.04 + 0.02 * kk,
+        -0.06 + 0.02 * kk
+      );
+    } else if (fpKickLeg.visible) {
+      fpKickLeg.visible = false;
     }
 
     if (gameState.screen === 'start') {
@@ -3585,13 +3702,13 @@ export function stepSimulation(dt, elapsed) {
       tpRig.position.set(player.x, player.y + bobY - player.landingDip, player.z);
 
       if (typeof player.bodyYaw !== 'number') player.bodyYaw = player.yaw;
-      const isMoving = movingSpeed || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || _punch.charging || player.mantle.active || player.slideTimer > 0;
-      if (isMoving || !gameState.thirdPerson) {
+      const hasMoveKey = !legBreak.active && !player.ragdoll && !swimState.active && Boolean(
+        keys['KeyW'] || keys['KeyS'] || keys['KeyA'] || keys['KeyD'] ||
+        keys['ArrowUp'] || keys['ArrowDown'] || keys['ArrowLeft'] || keys['ArrowRight']
+      );
+      const isMoving = movingSpeed || hasMoveKey || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || _punch.charging || player.mantle.active || player.slideTimer > 0 || _doorKick.timer > 0;
+      if (isMoving) {
         player.bodyYaw += wrapAngleDiff(player.yaw, player.bodyYaw) * Math.min(1, dt * 18);
-      } else {
-        const idleDiff = wrapAngleDiff(player.yaw, player.bodyYaw);
-        const LIM = 0.6;
-        if (Math.abs(idleDiff) > LIM) player.bodyYaw += (idleDiff - Math.sign(idleDiff) * LIM) * Math.min(1, dt * 9);
       }
       tpRig.rotation.y = player.bodyYaw;
 
@@ -3608,7 +3725,10 @@ export function stepSimulation(dt, elapsed) {
       tpKneeL.rotation.x = 0;
       tpKneeR.rotation.x = 0;
 
-      tpHead.rotation.y = THREE.MathUtils.clamp(wrapAngleDiff(player.yaw, player.bodyYaw), -0.85, 0.85);
+      const targetHeadYaw = isMoving ? THREE.MathUtils.clamp(wrapAngleDiff(player.yaw, player.bodyYaw), -0.85, 0.85) : 0;
+      if (typeof player.headYaw !== 'number') player.headYaw = targetHeadYaw;
+      player.headYaw += (targetHeadYaw - player.headYaw) * Math.min(1, dt * 14);
+      tpHead.rotation.y = player.headYaw;
 
       if (legBreak.active) {
         const { k, riseK } = lbPose;
@@ -3887,6 +4007,20 @@ export function stepSimulation(dt, elapsed) {
           tpElbowR.rotation.x = 0.35;
         }
       }
+      if (_doorKick.timer > 0 && !swimState.active && !legBreak.active && !player.mantle.active && !player.ragdoll) {
+        const kk = _doorKick.blend;
+        const ku = 1 - _doorKick.timer / DOOR_KICK_DUR;
+        tpHip.rotation.x = _punchMix(tpHip.rotation.x, -0.16, kk);
+        tpTorso.rotation.x = _punchMix(tpTorso.rotation.x, -0.22, kk);
+        tpLegR.rotation.x = _punchMix(tpLegR.rotation.x, 1.48, kk);
+        tpKneeR.rotation.x = _punchMix(tpKneeR.rotation.x, ku < 0.18 ? 1.15 : 0.08, Math.min(1, kk * 1.4));
+        tpLegL.rotation.x = _punchMix(tpLegL.rotation.x, -0.22, kk);
+        tpKneeL.rotation.x = _punchMix(tpKneeL.rotation.x, 0.18, kk);
+        if (player.attackTimer <= 0 && !_bat.charging && !_punch.charging) {
+          tpArmR.rotation.x = _punchMix(tpArmR.rotation.x, -0.55, kk);
+          tpArmL.rotation.x = _punchMix(tpArmL.rotation.x, 0.45, kk);
+        }
+      }
       if (!legBreak.active && !player.mantle.active) {
         const targetCrouch = player.crouching ? 1 : 0;
         player.crouchBlend = (player.crouchBlend || 0)
@@ -3975,16 +4109,18 @@ export function stepSimulation(dt, elapsed) {
         getCameraNearPad()
       );
       _camLastAnchor.x = player.x; _camLastAnchor.y = fpAnchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
+      player.bodyYaw = player.yaw;
+      player.headYaw = 0;
       camera.position.set(safeFp.x, safeFp.y, safeFp.z);
       camera.rotation.y = player.yaw;
-      camera.rotation.x = player.pitch + (_ragRoll.active ? _ragRoll.camPitch : _punch.camPitch);
+      camera.rotation.x = player.pitch + (_ragRoll.active ? _ragRoll.camPitch : _punch.camPitch + _doorKick.camPitch);
       camera.rotation.z = swimState.active
         ? Math.sin(swimState.strokePhase) * 0.045 + (swimState.submerged ? Math.sin(elapsed * 1.3) * 0.015 : 0)
         : legBreak.active
         ? Math.sin(elapsed * 2.2) * 0.03 + lbPose.k * 0.14
         : _ragRoll.active
         ? _ragRoll.camRoll
-        : (_bat.camRoll + _punch.camRoll);
+        : (_bat.camRoll + _punch.camRoll + _doorKick.camRoll);
       updateFirstPersonWallTuck(dt);
     }
   }
@@ -4256,4 +4392,4 @@ export function applyLevelParams(data = levelData) {
   });
 }
 
-Object.assign(hooks, { syncEquippedMeshes, applyPlayerDamage, triggerMeteorLanding, triggerCinematicRespawn, syncFpVisibility });
+Object.assign(hooks, { syncEquippedMeshes, applyPlayerDamage, triggerMeteorLanding, triggerCinematicRespawn, syncFpVisibility, triggerDoorKick });

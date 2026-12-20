@@ -137,11 +137,12 @@ export function buildNuclearFacility(row) {
   // player/camera can never be pressed flush into a 10 m opaque concrete face
   // (which fills the whole frustum and reads as a black screen until you leave).
   const WALL_PAD = 1.6;
-  const wallX = (z, x0, x1, y0 = 0, y1 = WALL_H, mat = concrete) => {
+  const perimeter = M(0x7c8280, { texType: 'concrete', wallDetail: true, roughness: 0.85 });
+  const wallX = (z, x0, x1, y0 = 0, y1 = WALL_H, mat = perimeter) => {
     B(g, x1 - x0, y1 - y0, WALL_T, (x0 + x1) / 2, (y0 + y1) / 2, z, mat, { cast: true, recv: true });
     S(x0, x1, y0, y1, z - WALL_T / 2 - WALL_PAD, z + WALL_T / 2 + WALL_PAD, 'nuclear_wall', false);
   };
-  const wallZ = (x, z0, z1, y0 = 0, y1 = WALL_H, mat = concrete) => {
+  const wallZ = (x, z0, z1, y0 = 0, y1 = WALL_H, mat = perimeter) => {
     B(g, WALL_T, y1 - y0, z1 - z0, x, (y0 + y1) / 2, (z0 + z1) / 2, mat, { cast: true, recv: true });
     S(x - WALL_T / 2 - WALL_PAD, x + WALL_T / 2 + WALL_PAD, y0, y1, z0, z1, 'nuclear_wall', false);
   };

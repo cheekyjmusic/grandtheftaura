@@ -26,7 +26,7 @@ for(let j=1;j<h-1;j++)for(let i=1;i<w-1;i++){
   let c=mix([63,98,66],[132,147,85],noise);
   c=mix(c,[42,99,67],R.jungle);
   c=mix(c,[209,168,104],R.desert);
-  c=mix(c,[100,127,105],R.alpine);
+  c=mix(c,mix([111,136,126],[220,230,222],sstep(43,53,y+noise*4)),R.alpine);
   c=mix(c,[112,105,90],Math.max(sstep(.45,1.3,slope),sstep(112,163,y)));
   c=mix(c,[225,232,226],sstep(R.jp?106:155,R.jp?148:192,y+noise*13)*(1-sstep(.7,1.6,slope)));
   c=mix(c,[222,203,153],R.shore);
@@ -52,16 +52,30 @@ const street=[72,75,73],road=[192,180,146];
 for(const r of world.ROADS){
   if(r.ns)for(const x of r.ns.at)rect(x,r.ns.c,r.ns.w,r.ns.d,street);
   if(r.ew)for(const z of r.ew.at)rect(r.ew.c,z,r.ew.d,r.ew.w,street);
-  if(r.pts)line(r.pts,road);
+  if(r.pts)line(r.pts,road,2*r.halfW);
   if(r.at)rect(...r.at,r.w,r.d,street);
 }
 for(const r of world.PLACEMENTS){
-  if(!r.prefab.startsWith('bld_')||!r.at)continue;
+  if(!r.at)continue;
+  if(r.prefab==='prop_paddy'){
+    rect(...r.at,r.w-2,r.d-2,[100,160,119]);
+    continue;
+  }
+  if(!r.prefab.startsWith('bld_') && !['tower','estate_house','kominka','machiya','house_walkin','runway','tokyo_hangar','train_station','airstrip_terminal'].includes(r.prefab))continue;
   const [x,z]=r.at;
+  if(r.prefab==='estate_house'){
+    rect(x,z,36,24,[185,129,101]);
+    rect(x,z-17,16,6,[69,177,189]);
+    continue;
+  }
   const c=125+vnoise(x,z)*75;
   rect(x+4,z+5,r.w||10,r.d||10,[56,62,58]);
   rect(x,z,r.w||10,r.d||10,[c,c*.96,c*.87]);
 }
+const base=PLAN.AIRFIELD;
+rect((base.rx0+base.rx1)/2,base.rz,base.rx1-base.rx0,2*base.rh,street);
+rect(base.spawnX,base.rz,48,45,[132,138,140]);
+rect(PLAN.VOLCANO.x,PLAN.VOLCANO.z,38,32,[222,91,31]);
 for(let z=-999;z<=-583;z++)rect(state.roadC(z),z,8,6,road);
 for(let x=-470;x<=-196;x++)rect(x,state.ahRz(x),6,6,road);
 const {x,southEnd,northEnd}=state.I88;

@@ -1,3 +1,4 @@
+import { coverAt } from './groundCover.js';
 import { allKeepouts } from './worldObjects/keepouts.js';
 import { yieldToMain } from './yield.js';
 import * as THREE from 'three';
@@ -253,6 +254,7 @@ function buildObstacleBuckets() {
   const bucketSize = 16;
   for (let i = 0; i < worldBoxes.length; i++) {
     const b = worldBoxes[i];
+    if (b.tag === 'ground_patch' || b.tag === 'terrain_plane') continue;
     if ((b.maxX - b.minX) > 45 || (b.maxZ - b.minZ) > 45) continue;
     const x0 = Math.floor(b.minX / bucketSize);
     const x1 = Math.floor(b.maxX / bucketSize);
@@ -290,13 +292,14 @@ function isBlockedByObstacle(x, y, z) {
   return false;
 }
 
-const GRASS_BIOMES = new Set(['desert', 'alpine', 'woods', 'hills', 'mountains', 'north', 'plain', 'jungle', 'range', 'japan', 'highland']);
+const GRASS_BIOMES = new Set(['city', 'cove', 'desert', 'alpine', 'woods', 'hills', 'mountains', 'north', 'plain', 'jungle', 'range', 'japan', 'highland']);
 
 function sampleForestGrassPoint(wx, wz, out, gx, gz, water, roads) {
   if (wx <= WORLD_BOUNDS.minX + 1.5 || wx >= WORLD_BOUNDS.maxX - 1.5) return false;
   if (wz <= WORLD_BOUNDS.minZ + 1.5 || wz >= WORLD_BOUNDS.maxZ - 1.5) return false;
   const biome = biomeAt(wx, wz);
-  if (biome === 'desert' && wx < 490 && wz < 108) return false;
+  const layer = coverAt(wx,wz);
+  if (layer && !layer.grass) return false;
   const surface = surfaceAt(wx, wz);
   if (surface ? !GRASS_SURFACES.has(surface) : !GRASS_BIOMES.has(biome)) return false;
 
@@ -309,7 +312,14 @@ function sampleForestGrassPoint(wx, wz, out, gx, gz, water, roads) {
     || (southSurface && !GRASS_SURFACES.has(southSurface))
     || (northSurface && !GRASS_SURFACES.has(northSurface))) return false;
 
-  if (!meadowSample(wx, wz, out) || out.y <= -.08 || out.slope > .92) return false;
+  if (layer) {
+    const m = GRASS_EDGE_MARGIN;
+    if (!coverAt(wx-m,wz)?.grass || !coverAt(wx+m,wz)?.grass ||
+        !coverAt(wx,wz-m)?.grass || !coverAt(wx,wz+m)?.grass) return false;
+    out.y = layer.y;
+    out.nx = out.nz = out.slope = 0;
+    out.ny = out.cover = 1;
+  } else if (!meadowSample(wx, wz, out) || out.y <= -.08 || out.slope > .92) return false;
   for (const road of roads) {
     if ((wx - road.x) ** 2 + (wz - road.z) ** 2 <= road.r ** 2) return false;
   }
@@ -323,7 +333,7 @@ function sampleForestGrassPoint(wx, wz, out, gx, gz, water, roads) {
   const patch = .5 + .5 * Math.sin(wx * .23 + Math.sin(wz * .19)) * Math.cos(wz * .17 + wx * .09);
   const density = Math.min(1, (out.cover - .14) * 1.65) * (.56 + .44 * patch);
   if (hash2D(gx, gz, 13) >= density) return false;
-  out.vigor = (.72 + .48 * patch) * (1 - .26 * out.slope);
+  out.vigor = (layer ? .55 : 1) * (.72 + .48 * patch) * (1 - .26 * out.slope);
   return !isBlockedByObstacle(wx, out.y, wz);
 }
 

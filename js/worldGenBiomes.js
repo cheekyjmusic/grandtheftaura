@@ -27,7 +27,9 @@ function desert() {
   const o = new Out('de');
   const rng = mk(hashStr('desert'));
   const roads = [];
-  const g = (x, z) => Math.max(0.02, H(x, z));
+  const {dx,dz}=PLAN.REDROCK;
+  const g = (x, z) => Math.max(0.02,H(x+dx,z+dz));
+  const town = (name,l,r,t,b,priority)=>addZone(name,l+dx,r+dx,t+dz,b+dz,priority);
 
   roads.push(ribbon('rd/dz_route40', [[358, 40], [430, 42], [520, 50], [610, 58], [700, 78], [760, 90], [830, 76], [900, 50]], { halfW: 5.8, center: 0xe9c33a, name: 'Route 40' }));
   roads.push(ribbon('rd/dz_dustbowl', [[440, -96], [520, -118], [590, -170], [630, -230], [645, -290], [690, -350], [720, -430], [706, -520]], { halfW: 5.4, center: 0xe9c33a, name: 'Dustbowl Road' }));
@@ -44,17 +46,17 @@ function desert() {
   o.bld('bld_strip', 404, 74, 0.02, { w: 30, d: 12, wall: 0xd9b88a, ry: PI });    
   o.add({ id: o.id('gas'), prefab: 'gas_station', at: [466, 62], yaw: PI, name: 'ROUTE 40 FUEL', martColor: 0xf5e6cc, roofColor: 0x9a3412, canopyColor: 0xdc2626, pumps: 3, validate: false });
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [396, 18], y: 0.02, validate: false });
-  addZone('REDROCK JUNCTION', 372, 480, 14, 82, 3);
+  town('REDROCK JUNCTION', 372, 480, 14, 82, 3);
 
   o.lot(760, 118, 46, 34, 0x4aa3c8, g(760, 118) + 0.03, { solid: false });                           
-  o.lot(760, 118, 56, 44, 0x6f9a52, g(760, 118) + 0.01);
+  o.lot(760, 118, 56, 44, 0x6f9a52, g(760, 118) + 0.01, { surface: 'grass' });
   for (let i = 0; i < 16; i++) { const a = i / 16 * PI * 2; o.add({ id: o.id('palm'), prefab: 'prop_palm', at: [r1(760 + Math.cos(a) * 29), r1(118 + Math.sin(a) * 23)], y: g(760, 118), s: 1.1, validate: false }); }
   frontage(o, { x: 760, z: 90, axis: 'x', len: 130, gap: 17, off: 14, rng, sideSkip: 0.1, mk: (px, pz, ry, i, side) => {
     if (side > 0 && Math.abs(px - 760) < 36) return;                    
     o.bld('bld_adobe', px, pz, g(px, pz), { w: r1(8 + rng() * 3), d: r1(7 + rng() * 2), floors: rng() < 0.3 ? 2 : 1, wall: pick(rng, ADOBE), ry });
   } });
   o.bld('bld_adobe', 790, 74, g(790, 74), { w: 14, d: 11, floors: 2, wall: 0xf0e4cd, ry: 0 });       
-  addZone('MIRAGE SPRINGS', 700, 830, 55, 150, 3);
+  town('MIRAGE SPRINGS', 700, 830, 55, 150, 3);
 
   frontage(o, { x: 645, z: -255, axis: 'z', len: 120, gap: 16, off: 14, rng, sideSkip: 0.25, mk: (px, pz, ry) => {
     o.bld('bld_adobe', px, pz, g(px, pz), { w: r1(8 + rng() * 3), d: r1(8 + rng() * 2), floors: 1, wall: pick(rng, [0xb08a5c, 0xa57b4f, 0x9a7048]), ry });
@@ -63,14 +65,14 @@ function desert() {
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [676, -290], y: g(676, -290), validate: false });
   o.bld('bld_warehouse', 712, -352, g(712, -352), { w: 26, d: 16, h: 9, wall: 0x7d6b55, doors: 2, ry: PI });     
   o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [740, -356], y: g(740, -356), color: 0x8c7a62, validate: false });
-  addZone('DUSTBOWL', 585, 720, -330, -190, 3); addZone('DUSTBOWL MINE', 680, 760, -380, -320, 3);
+  town('DUSTBOWL', 585, 720, -330, -190, 3); town('DUSTBOWL MINE', 680, 760, -380, -320, 3);
 
   for (let j = 0; j < 7; j++) for (let i = 0; i < 3; i++) {
     const x = 510 + i * 42, z = -394 - j * 13;
     o.add({ id: o.id('solar'), prefab: 'prop_solar_row', at: [x, z], n: 11, y: g(x, z), validate: false });
   }
   o.bld('bld_warehouse', 590, -420, g(590, -420), { w: 18, d: 12, h: 6, wall: 0xdfe3e6, doors: 1, ry: 0 });
-  addZone('SOLAR FLATS', 480, 640, -500, -380, 3);
+  town('SOLAR FLATS', 480, 640, -500, -380, 3);
 
   for (let i = 0; i < 14; i++) {
     const a = (i / 14) * PI * 2 + rng() * 0.3, r = 38 + (i % 3) * 26 + rng() * 10;
@@ -78,14 +80,14 @@ function desert() {
     o.add({ id: o.id('pump'), prefab: 'prop_pumpjack', at: [r1(x), r1(z)], y: g(x, z), ry: rng() < 0.5 ? 0 : PI / 2, validate: false });
   }
   for (let i = 0; i < 4; i++) o.add({ id: o.id('tank'), prefab: 'prop_silo', at: [r1(798 + (i % 2) * 14), r1(-160 + Math.floor(i / 2) * 14)], y: g(800, -150), color: 0xcbd5e1, validate: false });
-  addZone('REDROCK OIL FIELD', 715, 905, -245, -55, 3);
+  town('REDROCK OIL FIELD', 715, 905, -245, -55, 3);
 
   for (let i = 0; i < 9; i++) { const x = 560 + i * 38, z = 255 + Math.sin(i * 1.3) * 14; o.add({ id: o.id('turb'), prefab: 'prop_wind_turbine', at: [x, r1(z)], y: g(x, z), ry: 0, validate: false }); }
-  addZone('ALTAMONT RIDGE WIND FARM', 520, 900, 200, 300, 3);
+  town('ALTAMONT RIDGE WIND FARM', 520, 900, 200, 300, 3);
 
   o.lot(700, -540, 210, 120, 0xe9e4d4, g(700, -540) + 0.03, { solid: false });
   o.lot(700, -540, 190, 8, 0xcfc8b0, g(700, -540) + 0.05);            
-  addZone('MIRAGE DRY LAKE', 590, 810, -610, -470, 3);
+  town('MIRAGE DRY LAKE', 590, 810, -610, -470, 3);
 
   const avoid = [
     { bounds: [372, 14, 480, 82], r: 6 }, { bounds: [700, 55, 830, 150], r: 8 }, { bounds: [585, -330, 720, -190], r: 6 },
@@ -154,12 +156,12 @@ function japan() {
   const o = new Out('jx');
   const rng = mk(hashStr('japan'));
   const roads = [];
-  const g = (x, z) => H(x, z);
+
 
   A.jhouses = (c) => {
     const { o: oo, x, z, w, d, top } = c; const r = c.rng;
     oo.lot(x, z, w + 0.6, d + 0.6, 0xb9b6ad, top);
-    const n = Math.max(3, Math.floor(w / 6.2)), hw = w / n, hd = Math.min(10.5, d / 2 - 2);
+    const n = Math.max(3, Math.floor(w / 10)), hw = w / n, hd = Math.min(13, d / 2 - 2);
     for (const side of [1, -1]) for (let i = 0; i < n; i++) {
       oo.bld('bld_house', x - w / 2 + (i + 0.5) * hw, z + side * (d / 2 - hd / 2 - 1), top + 0.03, {
         w: r1(hw - 0.5), d: r1(hd), floors: r() < 0.5 ? 2 : 1, wall: pick(r, J_WALLS), roof: pick(r, TILE_ROOFS), variant: 'hip', ry: side > 0 ? 0 : PI
@@ -182,84 +184,131 @@ function japan() {
   A.jgarden = (c) => {
     const { o: oo, x, z, w, d, top } = c; const r = c.rng;
     oo.lot(x, z, w + 0.6, d + 0.6, 0xb9b6ad, top);
-    oo.lot(x, z, w - 1, d - 1, 0x5f9a45, top + 0.03);
+    oo.lot(x, z, w - 1, d - 1, 0x5f9a45, top + 0.03, { surface: 'grass' });
     oo.lot(x, z, 10, 8, 0x4c9fb7, top + 0.06);
     oo.lot(x, z + d / 4, w - 4, 2.2, 0xcfc7b4, top + 0.05);
     for (let i = 0; i < 6; i++) oo.add({ id: oo.id('cherry'), prefab: 'prop_cherry', at: [r1(x + (r() - 0.5) * (w - 6)), r1(z + (r() - 0.5) * (d - 6))], baseY: top + 0.03, validate: false });
   };
   A.jfactory = (c) => A.industrial(c);
 
-  const zoneN = [['jshops', 'japartments', 'jhouses', 'jhouses', 'jgarden'], ['jhouses', 'jhouses', 'japartments', 'jshops', 'jhouses'], ['jhouses', 'jgarden', 'jhouses', 'jhouses', 'jfactory']];
-  const N = { x0: 1920, z0: 836, nx: 5, nz: 3, px: 60, pz: 60, road: 10, roadTop: 0.3, seed: 'tokyoN' };
-  zonedGrid(o, { ...N, zone: (i, j) => zoneN[j][i] });
-  roads.push(gridRoad('rd/jx_north', N));
-  const zoneS = [['jfactory', 'jhouses', 'jhouses', 'jgarden', 'jhouses'], ['jhouses', 'jshops', 'japartments', 'jhouses', 'jhouses'], ['jshops', 'japartments', 'jshops', 'japartments', 'jgarden']];
-  const S = { x0: 1920, z0: 444, nx: 5, nz: 3, px: 60, pz: 60, road: 10, roadTop: 0.3, seed: 'tokyoS' };
-  zonedGrid(o, { ...S, z0: 444 - 120, zone: (i, j) => zoneS[2 - j][i] });
-  roads.push(gridRoad('rd/jx_south', { ...S, z0: 444 - 120 }));
-  addZone('GREATER TOKYO NORTH', 1880, 2220, 800, 1000, 2); addZone('GREATER TOKYO SOUTH', 1880, 2220, 270, 480, 2);
+  const residential = [['jshops', 'japartments', 'jhouses', 'jhouses', 'jgarden'], ['jhouses', 'jhouses', 'japartments', 'jshops', 'jhouses'], ['jhouses', 'jgarden', 'jhouses', 'jhouses', 'jfactory']];
+  const south = { x0: 2220, z0: 836, nx: 5, nz: 3, px: 60, pz: 60, road: 14, roadTop: 0.3, seed: 'tokyoN' };
+  zonedGrid(o, { ...south, zone: (i, j) => residential[j][i] });
+  roads.push(gridRoad('rd/jx_south', south));
+  A.skyline = ({o,x,z,top,rng}) => {
+    const w = 26 + Math.floor(rng()*9), floors = 18 + Math.floor(rng()*21);
+    o.lot(x,z,46,46,SIDEWALK,top);
+    const residential = rng()<.45;
+    o.add({id:o.id('spire'),prefab:'tower',at:[x,z],w,d:30,floors,floorH:3.65,lobbyH:5,
+      name:pick(rng,['HIKARI','AOZORA','GINZA','SAKURA'])+' '+(residential?'RESIDENCES':'CENTRE')+' '+x,
+      style:residential?'slab':'glass',glass:pick(rng,[0x245369,0x487889,0x365170,0x385f67]),
+      frame:pick(rng,[0x182839,0x474747,0x8497a2]),crown:rng()<.3?'helipad':'block',
+      program:[['retail',1],[residential?'residential':'office',floors-3],['penthouse',1]],
+      noScale:true,baseY:top,validate:false});
+    for (const side of [-1,1]) {
+      o.add({id:o.id('neon'), prefab:'prop_neon_sign', at:[x,z+side*15.8],
+        w:20,h:9,y:0,baseY:top+6,ry:side<0?PI:0,
+        color:pick(rng,['neonPink','neonBlue','neonOrange','neonGreen']),validate:false});
+    }
+  };
+  const skyline = [['skyline','jshops','skyline','jgarden','skyline'],
+    ['jshops','skyline','skyline','skyline','jshops'],
+    ['skyline','skyline','jshops','skyline','japartments']];
+  const north = { x0: 2220, z0: 324, nx: 5, nz: 3, px: 60, pz: 60, road: 14, roadTop: 0.3, seed: 'tokyoS' };
+  zonedGrid(o, { ...north, zone: (i, j) => skyline[2 - j][i] });
+  roads.push(gridRoad('rd/jx_north', north));
+  addZone('GREATER TOKYO SOUTH', 2180, 2520, 800, 1000, 2); addZone('GREATER TOKYO NORTH', 2180, 2520, 270, 480, 2);
 
-  roads.push(ribbon('rd/jx_ring', [[1862, 840], [1862, 1000], [1980, 1060], [2160, 1060], [2290, 1010], [2300, 880], [2252, 790], [2252, 500], [2290, 380], [2200, 250], [2000, 230], [1900, 300], [1862, 440]], { halfW: 6.5, color: 0x2e3238, center: 0xf5f5f5, name: 'Shuto Expressway' }));
-  roads.push(ribbon('rd/jx_island', [[2252, 640], [2330, 690], [2420, 800], [2540, 880], [2640, 860], [2700, 790], [2692, 760]], { halfW: 5.2, color: 0x34383f, center: 0xe9c33a, name: 'Aurafuji Skyline Road' }));
-  roads.push(ribbon('rd/jx_kyoto', [[2252, 880], [2262, 940], [2262, 1010], [2300, 1090]], { halfW: 4.4, color: 0x3a3e44, name: 'Kyoto Highway' }));
-  roads.push(ribbon('rd/jx_fuji', [[2330, 700], [2366, 760], [2420, 770], [2470, 740], [2500, 700], [2490, 660], [2460, 630], [2430, 640]], { halfW: 3.4, color: 0x6e6659, name: 'Mt. Aurafuji Trail' }));
-  roads.push(ribbon('rd/jx_paddy', [[2252, 500], [2230, 420], [2170, 380], [2160, 340], [2120, 300]], { halfW: 3.6, color: 0x4b4f55, name: 'Paddy Road' }));
+  const core={x0:2220,z0:520,nx:5,nz:5,px:60,pz:60,road:14,roadTop:.3};
+  const boulevard=gridRoad('rd/jx_boulevard',core);
+  boulevard.ns.at=[2190,2370,2430,2490];
+  boulevard.ew.at=[490,550,610,670,790];
+  boulevard.ns.d=346;
+  roads.push(boulevard);
+  roads.push(ribbon('rd/jx_airstrip',[[2940,860],[2980,900],[3000,960],[3020,988]],{halfW:6,samples:90,name:'Terminal Drive'}));
+  roads.push(ribbon('rd/jx_ring', [[2162, 840], [2162, 1000], [2280, 1060], [2460, 1060], [2590, 1010], [2600, 880], [2552, 790], [2552, 500], [2590, 380], [2500, 250], [2300, 230], [2200, 300], [2162, 440]], { halfW: 6.5, color: 0x2e3238, center: 0xf5f5f5, name: 'Shuto Expressway' }));
+  roads.push(ribbon('rd/jx_island', [[2552, 640], [2630, 690], [2720, 800], [2840, 880], [2940, 860], [3000, 790], [2992, 760]], { halfW: 5.2, color: 0x34383f, center: 0xe9c33a, name: 'Aurafuji Skyline Road' }));
+  roads.push(ribbon('rd/jx_kyoto', [[2552, 880], [2562, 940], [2562, 1010], [2600, 1090]], { halfW: 4.4, color: 0x3a3e44, name: 'Kyoto Highway' }));
+  roads.push(ribbon('rd/jx_fuji', [[2630, 700], [2666, 760], [2720, 770], [2770, 740], [2800, 700], [2790, 660], [2760, 630], [2730, 640]], { halfW: 3.4, color: 0x6e6659, name: 'Mt. Aurafuji Trail' }));
+  roads.push(ribbon('rd/jx_paddy', [...PLAN.farmRoad.map(([x,z])=>[x,z]),[2790,1360]], { halfW: 3.6, samples: 210, name: 'Paddy Road' }));
 
-  const kx = 2260, kz = 1010, ky = 12;
-  roads.push(ribbon('rd/jx_machiya', [[2200, 1010], [2230, 1010], [2260, 1010], [2290, 1010], [2320, 1010]], { halfW: 3.2, color: 0x8b8578, dy: 0.1, name: 'Gion Lane' }));
+  const kx = 2560, kz = 1010, ky = 12;
+  roads.push(ribbon('rd/jx_machiya', [[2500, 1010], [2530, 1010], [2560, 1010], [2590, 1010], [2620, 1010]], { halfW: 3.2, color: 0x8b8578, dy: 0.1, name: 'Gion Lane' }));
   for (let i = 0; i < 5; i++) for (const s of [-1, 1]) {
-    const x = 2212 + i * 22 + (rng() - 0.5) * 2, z = kz + s * 10;
+    const x = 2512 + i * 22 + (rng() - 0.5) * 2, z = kz + s * 10;
     o.add({ id: o.id('machiya'), prefab: i % 3 === 2 ? 'kominka' : 'machiya', at: [r1(x), r1(z)], w: 7 + (i % 2), d: 10, h: 6.5, ry: s > 0 ? PI : 0, validate: false });
   }
-  o.add({ id: o.id('cafe'), prefab: 'shop_cafe', at: [2200, 1024], ry: PI, validate: false });
-  o.add({ id: o.id('izakaya'), prefab: 'shop_izakaya', at: [2318, 996], ry: 0, validate: false });
-  o.add({ id: o.id('kimono'), prefab: 'shop_kimono', at: [2290, 1024], ry: PI, validate: false });
-  o.add({ id: o.id('pottery'), prefab: 'shop_pottery', at: [2246, 996], ry: 0, validate: false });
-  o.add({ id: o.id('onsen'), prefab: 'onsen', at: [2300, 1050], w: 14, d: 14, ry: PI, validate: false });
-  o.add({ id: o.id('garden'), prefab: 'japanese_garden', at: [2210, 1050], w: 18, d: 18, validate: false });
-  o.add({ id: o.id('shrine'), prefab: 'shrine', at: [2262, 1056], w: 12, d: 14, ry: PI, validate: false });
-  o.add({ id: o.id('torii'), prefab: 'prop_torii', at: [2262, 1030], ry: 0, s: 1.4, validate: false });
-  o.add({ id: o.id('tea'), prefab: 'tea_house', at: [2236, 1062], ry: PI, validate: false });
-  o.add({ id: o.id('bamboo'), prefab: 'bamboo_forest', at: [2330, 1090], w: 50, d: 40, validate: false });
-  o.add({ id: o.id('bamboo'), prefab: 'bamboo_forest', at: [2170, 1100], w: 40, d: 50, validate: false });
-  for (let i = 0; i < 8; i++) o.add({ id: o.id('lantern'), prefab: 'prop_stone_lantern', at: [2262 + (i % 2 ? 4 : -4), 1020 + i * 4.6], y: ky, ry: 0, validate: false });
-  for (let i = 0; i < 14; i++) o.add({ id: o.id('maple'), prefab: i % 2 ? 'prop_cherry' : 'prop_maple', at: [r1(2170 + rng() * 190), r1(960 + rng() * 120)], validate: false });
-  addZone('KYOTO HIGHLANDS', 2160, 2360, 950, 1110, 3);
+  o.add({ id: o.id('cafe'), prefab: 'shop_cafe', at: [2500, 1024], ry: PI, validate: false });
+  o.add({ id: o.id('izakaya'), prefab: 'shop_izakaya', at: [2618, 996], ry: 0, validate: false });
+  o.add({ id: o.id('kimono'), prefab: 'shop_kimono', at: [2590, 1024], ry: PI, validate: false });
+  o.add({ id: o.id('pottery'), prefab: 'shop_pottery', at: [2546, 996], ry: 0, validate: false });
+  o.add({ id: o.id('onsen'), prefab: 'onsen', at: [2600, 1050], w: 14, d: 14, ry: PI, validate: false });
+  o.add({ id: o.id('garden'), prefab: 'japanese_garden', at: [2510, 1050], w: 18, d: 18, validate: false });
+  o.add({ id: o.id('shrine'), prefab: 'shrine', at: [2562, 1056], w: 12, d: 14, ry: PI, validate: false });
+  o.add({ id: o.id('torii'), prefab: 'prop_torii', at: [2562, 1030], ry: 0, s: 1.4, validate: false });
+  o.add({ id: o.id('tea'), prefab: 'tea_house', at: [2536, 1062], ry: PI, validate: false });
+  o.add({ id: o.id('bamboo'), prefab: 'bamboo_forest', at: [2630, 1090], w: 50, d: 40, validate: false });
+  o.add({ id: o.id('bamboo'), prefab: 'bamboo_forest', at: [2470, 1100], w: 40, d: 50, validate: false });
+  for (let i = 0; i < 8; i++) o.add({ id: o.id('lantern'), prefab: 'prop_stone_lantern', at: [2562 + (i % 2 ? 4 : -4), 1020 + i * 4.6], y: ky, ry: 0, validate: false });
+  for (let i = 0; i < 14; i++) o.add({ id: o.id('maple'), prefab: i % 2 ? 'prop_cherry' : 'prop_maple', at: [r1(2470 + rng() * 190), r1(960 + rng() * 120)], validate: false });
+  addZone('KYOTO HIGHLANDS', 2460, 2660, 950, 1110, 3);
 
-  o.add({ id: o.id('lodge'), prefab: 'house_walkin', at: [2330, 700], w: 11, d: 9, wall: 0xdad2c0, roof: 0x7c2d12, name: 'FUJI 5TH STATION', baseY: 18.0, validate: false });
-  o.add({ id: o.id('torii'), prefab: 'prop_torii', at: [2318, 712], y: 18, ry: PI / 2, s: 1.2, validate: false });
-  addZone('MT. AURAFUJI', 2260, 2680, 430, 850, 3);
+  o.add({ id: o.id('lodge'), prefab: 'house_walkin', at: [2630, 700], w: 11, d: 9, wall: 0xdad2c0, roof: 0x7c2d12, name: 'FUJI 5TH STATION', baseY: 18.0, validate: false });
+  o.add({ id: o.id('torii'), prefab: 'prop_torii', at: [2618, 712], y: 18, ry: PI / 2, s: 1.2, validate: false });
+  addZone('MT. AURAFUJI', 2560, 2980, 430, 850, 3);
 
   for (let j = 0; j < 6; j++) for (let i = 0; i < 9; i++) {
-    const x = 2060 + i * 24 + (j % 2) * 4, z = 292 + j * 22;
-    o.add({ id: o.id('paddy'), prefab: 'prop_paddy', at: [x, z], w: 21, d: 19, y: 4, crop: (i + j) % 3 === 0 ? 'flooded' : (i + j) % 3 === 1 ? 0x6faa44 : 0x8bbd4e, validate: false });
+    const x = 2700 + i * 24 + (j % 2) * 4, z = 1230 + j * 22;
+    o.add({ id: o.id('paddy'), prefab: 'prop_paddy', at: [x, z], w: 21, d: 19, y: 27, crop: (i + j) % 3 === 0 ? 0xb8ac49 : (i + j) % 3 === 1 ? 0x6faa44 : 0x8bbd4e, validate: false });
   }
-  for (let i = 0; i < 4; i++) o.add({ id: o.id('farm'), prefab: 'kominka', at: [2050 + i * 34, 440], w: 9, d: 11, ry: 0, validate: false });
-  addZone('AURAFUJI RICE TERRACES', 2040, 2290, 270, 430, 3);
+  for (let i = 0; i < 4; i++) o.add({ id: o.id('farm'), prefab: 'kominka', at: [2710 + i * 34, 1208], w: 9, d: 11, ry: 0, validate: false });
+  addZone('AURAFUJI RICE TERRACES', 2680, 2920, 1190, 1370, 3);
 
   for (let i = 0; i < 7; i++) {
     const t = (i / 6 - 0.5) * 70;
-    o.add({ id: o.id('kominka'), prefab: 'kominka', at: [r1(2692 + (i % 2 ? 14 : -14)), r1(760 + t)], w: 8, d: 10, ry: i % 2 ? -PI / 2 : PI / 2, validate: false });
+    o.add({ id: o.id('kominka'), prefab: 'kominka', at: [r1(2992 + (i % 2 ? 14 : -14)), r1(760 + t)], w: 8, d: 10, ry: i % 2 ? -PI / 2 : PI / 2, validate: false });
   }
-  o.add({ id: o.id('fish'), prefab: 'prop_fish_market', at: [2676, 810], w: 18, d: 22, ry: PI / 2, validate: false });
-  for (let i = 0; i < 3; i++) o.add({ id: o.id('boat'), prefab: 'prop_rowboat', at: [2784 + i * 4, 740 + i * 22], y: -0.1, validate: false });
-  addZone('AURAFUJI FISHING VILLAGE', 2640, 2760, 700, 840, 3);
+  o.add({ id: o.id('fish'), prefab: 'prop_fish_market', at: [2976, 810], w: 18, d: 22, ry: PI / 2, validate: false });
+  for (let i = 0; i < 3; i++) o.add({ id: o.id('boat'), prefab: 'prop_rowboat', at: [[3144,3166,3173][i], 740 + i * 22], y: -0.1, validate: false });
+  addZone('AURAFUJI FISHING VILLAGE', 2940, 3060, 700, 840, 3);
 
+  const pass = PLAN.pass.map(([x,z])=>[x,z]);
+  roads.push(ribbon('rd/jx_pass',pass,{halfW:4.2,samples:760,name:'Akari Pass'}));
+  const landmarks = ['tea_house','shrine','onsen','shrine'];
+  for (const [i,[x,z,h]] of PLAN.villages.entries()) {
+    const landmark = landmarks[i], sideX = i%2 ? 39 : -39;
+    roads.push(ribbon('rd/jx_lane_'+z, [[x-62,z],[x,z],[x+62,z]], {halfW:3.1,color:0x897863}));
+    for (const side of [-1,1]) for (const dx of [-48,-28,28,48]) {
+      o.add({id:o.id('inn'),prefab:rng()<.5?'kominka':'machiya',at:[x+dx,z+side*13],
+        w:9,d:11,ry:side>0?PI:0,validate:false});
+      o.add({id:o.id('lantern'),prefab:'prop_stone_lantern',at:[x+dx-6,z+side*5],y:h,validate:false});
+    }
+    o.add({id:o.id(landmark),prefab:landmark,at:[x+sideX,z+34],ry:PI,validate:false});
+    if (landmark==='shrine') o.add({id:o.id('gate'),prefab:'prop_torii',at:[x+sideX,z+23],y:h,validate:false});
+    o.add({id:o.id('bamboo'),prefab:'bamboo_forest',at:[x-sideX,z-32],w:30,d:16,validate:false});
+    for(const dx of [-58,-38,38,58]) o.add({id:o.id('cherry'),prefab:'prop_cherry',at:[x+dx,z-6],validate:false});
+  }
+  addZone('MOUNT AKARI',2540,2940,1710,2160,4);
+  addZone('AKARI PASS',2200,2630,1340,2430,3);
   const clear = [
-    { bounds: [1860, 270, 2260, 1000], r: 6 }, { bounds: [2160, 950, 2360, 1110], r: 6 }, { bounds: [2040, 270, 2290, 460], r: 6 },
-    { bounds: [2640, 700, 2760, 840], r: 6 }, { bounds: [2310, 690, 2350, 720], r: 4 }
+    ...PLAN.villages.map(([x,z])=>({bounds:[x-68,z-45,x+68,z+45],r:4})),
+    {bounds:[2670,1180,2930,1370],r:3},
+    { bounds: [2160, 270, 2560, 1000], r: 6 }, { bounds: [2460, 950, 2660, 1110], r: 6 }, { bounds: [2340, 270, 2590, 460], r: 6 },
+    { bounds: [2940, 700, 3060, 840], r: 6 }, { bounds: [2935, 880, 3150, 1150], r: 6 }, { bounds: [2610, 690, 2650, 720], r: 4 }
   ];
   const scat = [
-    { id: 'sc/jx_cedar', prefab: 'prop_pine', bounds: [1960, 180, 2900, 1320], count: 4200, tries: 22000, s: [0.9, 1.7], yScale: [0.9, 1.4], snow: false, filter: { hMin: 1, hMax: 95, slopeMax: 0.9, groveMin: 0.34, groveFreq: 0.012, avoid: clear } },
-    { id: 'sc/jx_snow', prefab: 'prop_pine', bounds: [2300, 480, 2640, 800], count: 500, tries: 6000, s: [0.7, 1.2], snow: true, filter: { hMin: 80, hMax: 135, slopeMax: 1.0, avoid: clear } },
-    { id: 'sc/jx_broadleaf', prefab: 'prop_tree', bounds: [1960, 180, 2900, 1320], count: 900, tries: 8000, s: [0.9, 1.5], variant: ['oak', 'birch'], filter: { hMin: 0.8, hMax: 60, slopeMax: 0.5, groveMin: 0.4, groveFreq: 0.02, avoid: clear } },
-    { id: 'sc/jx_rocks', prefab: 'prop_boulder', bounds: [1960, 180, 2900, 1320], count: 260, tries: 3000, s: [0.8, 3], filter: { hMin: 0.8, slopeMin: 0.3, avoid: clear } }
+    { id: 'sc/jx_cedar', prefab: 'prop_pine', bounds: [2100, 180, 3230, 2640], count: 7300, tries: 39000, s: [0.9, 1.7], yScale: [0.9, 1.4], snow: false, filter: { hMin: 1, hMax: 95, slopeMax: 0.9, groveMin: 0.34, groveFreq: 0.012, avoidRoads: true, avoid: clear } },
+    { id: 'sc/jx_snow', prefab: 'prop_pine', bounds: [2600, 480, 2940, 800], count: 500, tries: 6000, s: [0.7, 1.2], snow: true, filter: { hMin: 80, hMax: 135, slopeMax: 1.0, avoidRoads: true, avoid: clear } },
+    { id: 'sc/jx_broadleaf', prefab: 'prop_tree', bounds: [2100, 180, 3230, 2640], count: 1600, tries: 14000, s: [0.9, 1.5], variant: ['oak', 'birch'], filter: { hMin: 0.8, hMax: 60, slopeMax: 0.5, groveMin: 0.4, groveFreq: 0.02, avoidRoads: true, avoid: clear } },
+    { id: 'sc/jx_rocks', prefab: 'prop_boulder', bounds: [2100, 180, 3230, 2640], count: 260, tries: 3000, s: [0.8, 3], filter: { hMin: 0.8, slopeMin: 0.3, avoidRoads: true, avoid: clear } }
   ];
   return { rows: o.rows, roads, scat };
 }
 
 function range() {
-  const avoid = [{ path: 'roadC', r: 12 }, { path: 'riverX', r: 8 }];
+  const avoid = [{bounds:[570,-1690,1390,-718]}, {bounds:[-1200,-660,-480,-390]},
+    { path: 'roadC', r: 12 }, { path: 'riverX', r: 8 },
+    ...PLAN.hamlets.map(([x,z]) => ({bounds:[x-54,z-29,x+54,z+29],r:2}))];
   return [
     { id: 'sc/mt2_pines_w', prefab: 'prop_pine', tall: true, bounds: [-1480, -1830, -165, -485], count: 3800, tries: 19000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
     { id: 'sc/mt2_pines_e', prefab: 'prop_pine', tall: true, bounds: [310, -1860, 1530, -635], count: 6300, tries: 29000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
@@ -272,7 +321,26 @@ function range() {
 
 export function genBiomes() {
   const d = desert(), j = jungle(), t = japan();
+  const cabins = new Out('mt');
+  const mountainRng = mk(hashStr('mountain homes'));
+  for (const [x,z,h] of PLAN.hamlets) {
+    for (const side of [-1,1]) for (let i=-2;i<=2;i++) {
+      const px=x+i*21+r1(mountainRng()*4-2), pz=z+side*(12+r1(mountainRng()*6));
+      cabins.add({id:cabins.id('cabin'),prefab:'house_walkin',at:[px,pz],baseY:h+.12,
+        w:9+Math.abs(i),d:8,h:4+r1(mountainRng()),foundation:{h:1},
+        wall:pick(mountainRng,[0xa6774d,0xe1d4bf,0x977053,0xb0a28c]),roof:pick(mountainRng,[0x5e342a,0x303c42,0x435445]),validate:false});
+    }
+    cabins.lot(x,z,102,5,0x90795f,h+.04);
+    for(const dx of [-48,0,48]) cabins.lamp(x+dx,z+3,h);
+  }
   const cityLinks = [
+    ribbon('rd/hills_villas',[[-209,-100],[-260,-100],[-360,-100],[-409,-100]],{halfW:6,name:'Laurel Drive',samples:170}),
+    ribbon('rd/westside_row',[[-231,-12],[-265,-12],[-325,-12],[-370,-12],[-373,-44],[-373,-100]],{halfW:6,name:'Westside Avenue',samples:120}),
+    ribbon('rd/frost_access',[[-409,-100],[-447,-166],[-504,-290],[-502,-424],[-506,-547]],{halfW:6,name:'Frostpine Parkway',samples:270}),
+    ribbon('rd/eg_coast',[[360,40],[500,40],[720,38],[900,50]],{halfW:7,center:0xfacc15,samples:260}),
+    ribbon('rd/eg_redrock',[[464,-542],[520,-620],[568,-754],[590,-936],[620,-980],[778,-980]],{halfW:7,center:0xfacc15,samples:300}),
+    ribbon('rd/eg_base',[[860,-1116],[830,-1170],[801,-1198],[801,-1240]],{halfW:6,center:0xfacc15,samples:100}),
+    ribbon('rd/eg_link40',[[778,-980],[847,-1020],[860,-1116]],{halfW:6,center:0xfacc15,samples:110}),
     ribbon('rd/la_west_parkway', [[-234, 744], [-234, 773], [-245, 796], [-228, 822], [-228, 838]], { halfW: 5.8, name: 'West Park Avenue' }),
     ribbon('rd/la_school_link', [[-60, 838], [-44, 820], [18, 802], [88, 780], [136, 760]], { halfW: 5.8, name: 'School Parkway' }),
     ribbon('rd/la_east_parkway', [[152, 860], [172, 854], [188, 838]], { halfW: 5.8, name: 'Harbor Parkway' }),
@@ -288,5 +356,10 @@ export function genBiomes() {
     id: 'wat/verdant_river', prefab: 'river_system', center: 'jungleRiverX', z: [-700, 300], halfW: 8, lift: 0.3, wave: 0.2,
     current: [0, 1.1], flow: 0.7, step: 3, shallow: 0x2dd4bf, deep: 0x0f766e, foam: 0xccfbf1, keepoutStep: 12
   }];
-  return { ROADS, PLACEMENTS: [...d.rows, ...j.rows, ...t.rows], SCATTERS: [...d.scat, ...j.scat, ...t.scat, ...range()], WATER };
+  for (const row of t.rows.filter(r=>r.prefab==='prop_paddy')) {
+    const [x,z]=row.at, a=row.w/2-.54, b=row.d/2-.54;
+    WATER.push({id:'wat/jp_'+row.id,prefab:'water_surface',bounds:[x-a,x+a,z-b,z+b],
+      y:row.y+.235,bed:row.y+.075,wave:.025,seg:4,shallow:0x73a798,deep:0x305f57});
+  }
+  return { ROADS, PLACEMENTS: [...cabins.rows, ...d.rows, ...j.rows, ...t.rows], SCATTERS: [...d.scat, ...j.scat, ...t.scat, ...range()], WATER };
 }

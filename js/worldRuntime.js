@@ -197,7 +197,7 @@ function lodgeFounding() {
   const a = anchor('fp/lodge', 'floor');
   if (a) return a[1];
   const r = PLACEMENTS.find((p) => p.id === 'fp/lodge');
-  if (!r) return terrainH(-70, 139) + 0.12;
+  if (!r) return terrainH(-550, -606) + 0.12;
   const w = r.w ?? 11, d = r.d ?? 9;
   return maxTerrainOver(r.at[0] - w / 2, r.at[0] + w / 2, r.at[1] - d / 2, r.at[1] + d / 2) + 0.12;
 }
@@ -281,6 +281,7 @@ async function placeRowsAsync(rows, parent) {
 // row to world.js needs no runtime change; adding a STEP needs one line here.
 // =============================================================================
 const PLACEMENT_STEP = {
+  'mt/': 'terrain:mountains',
   'rr/hideout': 'placement:hideout',
   'rr/tank': 'placement:hideout',
   'rr/': 'biome:redrock',
@@ -331,6 +332,8 @@ const ROAD_STEP = {
   'br/jg_': 'biome:jungle',
   'br/aura_': 'terrain:mountains',
   'rd/mtn_hwy': 'terrain:mountains',
+  'rd/hills_villas': 'district:aura_hills+estates',
+  'rd/westside_row': 'district:westside',
   'rd/hills': 'district:aura_hills+estates',
   'rd/westside': 'district:westside',
   'rd/la_': 'district:boardwalk+lax+nuclear',
@@ -520,7 +523,6 @@ async function runStep(step, ctx) {
       await placeScatters(step, ctx);
       mapShapes.unshift({ x: -12, z: 158, w: 80, d: 100, color: '#166534', border: '#14532d', enterable: false });
       mapShapes.unshift({ x: 83, z: 158, w: 110, d: 100, color: '#fcd34d', border: '#f59e0b', enterable: false });
-      mapShapes.push({ x: -420, z: 224, w: 110, d: 180, color: '#38bdf8', border: '#0ea5e9', enterable: false });
       break;
     }
 
@@ -562,6 +564,8 @@ async function runStep(step, ctx) {
       else placeRows(rowsForStep(WATER_STEP, WATER, step).filter(notYet));
       if (ctx.async) await placeRowsAsync(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
       else placeRows(rowsForStep(ROAD_STEP, ROADS, step).filter(notYet));
+      if (ctx.async) await placeRowsAsync(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
+      else placeRows(rowsForStep(PLACEMENT_STEP, PLACEMENTS, step).filter(notYet));
       await placeScatters(step, ctx);
       camera.far = Math.max(camera.far, 620);
       camera.updateProjectionMatrix();
@@ -1035,7 +1039,7 @@ function makeBuildingMesh(entity) {
   const width = THREE.MathUtils.clamp(Number(b.width) || 12, 2, 200);
   const depth = THREE.MathUtils.clamp(Number(b.depth) || 10, 2, 200);
   const height = THREE.MathUtils.clamp(Number(b.height) || 12, 2, 300);
-  const wallMat = makeMat(colorToHex(entity.color, 0x64748b), { texType: 'concrete', roughness: 0.82 });
+  const wallMat = makeMat(colorToHex(entity.color, 0x64748b), { texType: 'concrete', wallDetail: true, roughness: 0.82 });
   const trimMat = makeMat(colorToHex(b.roofColor, 0x1e293b), { metalness: 0.35, roughness: 0.55 });
   const winHex = colorToHex(b.windowColor, 0x7dd3fc);
   const glassMat = new THREE.MeshStandardMaterial({

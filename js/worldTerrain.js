@@ -1,3 +1,4 @@
+import { clearCover, coverRect } from './groundCover.js';
 import * as THREE from 'three';
 import { levelData, terrainHeightOffset } from './levelData.js';
 import {
@@ -47,13 +48,14 @@ function tileCellsAt(tx, tz) {
   const cx = tx * TILE_SIZE + TILE_SIZE * 0.5;
   const cz = tz * TILE_SIZE + TILE_SIZE * 0.5;
   if (PLAN.landSDF(cx, cz) < -70) return TILE_FLAT_CELLS;      // open sea
+  if (cx > -400 && cx < 520 && ((cz < -180 && cz > -600) || cz > 410 && cz < 1080)) return TILE_STEEP_CELLS;
   if (cx > -460 && cx < 150 && cz > -560 && cz < 150) return TILE_FLAT_CELLS; // Sunnyvale plain
   if (cx > -330 && cx < 880 && cz > 390 && cz < 960) return TILE_FLAT_CELLS;  // Los Aura plain
   if (cx > 100 && cx < 300 && cz > -585 && cz < 108) return TILE_STEEP_CELLS;
   if (cx > -196 && cx < 248 && cz > -172 && cz < 108) return TILE_FLAT_CELLS;
   const steep = (cx < -196 && cx > -600 && cz > -502 && cz < 172) ||
                 cz <= -172 ||
-                (cx >= -700 && cx <= -50 && cz >= 108 && cz <= 320);
+                (cx >= -1180 && cx <= -530 && cz >= -637 && cz <= -410);
   return steep ? TILE_STEEP_CELLS : TILE_STD_CELLS;
 }
 
@@ -448,7 +450,7 @@ export function meadowSample(x, z, out) {
   return sampleWorldTile(x, z, out) !== null;
 }
 
-function worldGround(x, z) {
+export function worldGround(x, z) {
   return sampleWorldTile(x, z) ?? terrainHRaw(x, z);
 }
 
@@ -1279,7 +1281,11 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         blendedGround *= mix(1.0, 0.64, wetSurface);
 
         // Preserve rich original biome vertex-color contrast (no sqrt washout)
-        diffuseColor.rgb *= blendedGround;`)
+        float ventDist = distance(vGroundPosW.xz, vec2(${PLAN.VOLCANO.x.toFixed(1)}, ${PLAN.VOLCANO.z.toFixed(1)}));
+        float basalt = 1.0 - smoothstep(48.0, 195.0, ventDist + 26.0 * macroN);
+        diffuseColor.rgb *= blendedGround * (1.0 - 0.72 * basalt);
+        float lava = 1.0 - smoothstep(14.0, 18.0, ventDist + 3.0 * fineN);
+        totalEmissiveRadiance += lava * vec3(2.8, 0.32, 0.012) * (0.35 + 1.7 * detailN + fineN);`)
       .replace('#include <roughnessmap_fragment>', `
         #include <roughnessmap_fragment>
         float baseMatRough = bG * 0.96 + bD * 0.98 + bR * 0.93 + bS * 0.97 + bC * 0.91;
@@ -2538,6 +2544,7 @@ export function buildTerrainPlane(row) {
   if (row.mode) mesh.userData.terrainMode = row.mode;
   (row.parent || worldRoot).add(mesh);
 
+  coverRect(x,z,w,d,y,(row.surface || 'grass') === 'grass');
   const thick = row.colliderThick ?? 1.0;
   addSolidBox(x - w / 2, x + w / 2, y - thick, y, z - d / 2, z + d / 2,
     row.colliderTag || 'terrain_plane', true);
@@ -2551,7 +2558,7 @@ export function buildTerrainPlane(row) {
 // Optional baked Float32 heights. Studio edits, material weights, colliders
 // and runtime sampling still run through the original live pipeline.
 let tileData=null, tileIndex=null;
-export const terrainReady=fetch(new URL('../assets/terrain.bin',import.meta.url))
+export const terrainReady=fetch(new URL('../assets/terrain.bin?v=redrock-2',import.meta.url))
   .then(r=>{if(!r.ok) throw Error(r.status);return r.arrayBuffer();})
   .then(buf=>{
     const size=new DataView(buf).getUint32(0,true);
@@ -2760,6 +2767,7 @@ export function buildGroundPatch(row) {
   const [x0, x1, z0, z1] = row.bounds;
   const y = row.y ?? 0.17, thick = row.thick ?? 0.4;
   const w = x1 - x0, d = z1 - z0;
+  coverRect((x0+x1)/2,(z0+z1)/2,w,d,y,row.surface === 'grass');
   const mat = row.surface
     ? applyTextureMicrodepth(groundMat(row.surface, {
         color: row.color ?? 0xffffff,
@@ -3696,6 +3704,7 @@ export function registerTerrainPrefabs() {
 }
 
 export function resetTerrain() {
+  clearCover();
   customTerrain.clear();
   worldTiles.clear();
   lastWorldTile = null;

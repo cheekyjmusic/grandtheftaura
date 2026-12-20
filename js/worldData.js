@@ -23,8 +23,8 @@ export const BOOT = [
   'placement:hideout',
   'district:boardwalk+lax+nuclear',
   'placement:armory',
-  'towers',
   'district:tokyo_metro',
+  'towers',
   'groundIntegrity',
   'water:seabed',
   'recomputeBounds',
@@ -187,7 +187,7 @@ const L_WATER = [
 const PI = Math.PI;
 const L_ROADS = [
   { id: 'rd/sv_grid', prefab: 'road_grid', at: [0, 0], top: 0.08, thick: 0.08, solid: false,
-    surface: 'concrete', color: 0x9aa0a6, map: ['#9ca3af', '#6b7280'],
+    surface: 'asphalt', color: 0x374151, map: ['#9ca3af', '#6b7280'],
     ns: { at: [-120, -72, -24, 24, 72, 120], w: 12, d: 648, c: -240 },
     ew: { at: [72, 24, -24, -72, -120, -168, -216, -264, -312, -360, -408, -456, -504, -552], w: 12, d: 264, c: 0 } },
 
@@ -255,7 +255,7 @@ const L_ROADS = [
     axis: 'z', dir: 1, startY: 'lodgeY', endY: 'terrain' },
   { id: 'br/frost', prefab: 'bridge_river', at: ['frostCreekX', 'loopCross'],
     river: 'wat/frostpine_creek', deckY: 'max(creek,loop)+0.3',
-    span: 12.4, deckW: 5.2, stone: true, approachRamps: true },
+    span: 12.4, deckW: 12, stone: true, approachRamps: true },
 
   { id: 'rd/forest', prefab: 'road_run', at: [268, 141], w: 12, d: 134,
     top: 0.18, thick: 0.12, tag: 'biome_road', gap: [146.9, 153.1],
@@ -282,7 +282,7 @@ const L_ROADS = [
     deckY: 'river+0.3', span: 16, deckW: 4.2 },
 
   { id: 'rd/hills', prefab: 'road_ribbon', at: [0, 0], path: 'hills',
-    from: -196, to: -470, step: 3, halfW: 4.8, dy: 0.12, color: 0x2a2d31, center: 0xe8c547 },
+    from: -196, to: -470, step: 3, halfW: 6.5, dy: 0.12, color: 0x2a2d31, center: 0xe8c547 },
   { id: 'rd/westside', prefab: 'road_ribbon', path: 'westside',
     at: [-330, -310, -290, -270, -250, -230], z: [-94, 94], gap: 28, floorOffset: 9,
     halfW: 3, color: 0x303840, center: 0xf5c84c, dash: { step: 8, y: 0.112 } },
@@ -404,9 +404,9 @@ const L_SCATTERS = [
 
     { id: 'sc/hills_trees', prefab: 'prop_tree', bounds: [-554, -165, -216, 165],
     count: 500, tries: 5000, s: [0.8, 1.7], y: 'hillsH',
-    filter: { hMin: 3, slopeMax: 0.7,
+    filter: { avoidRoads:true, hMin: 3, slopeMax: 0.7,
       avoid: [{ path: 'ahRz', r: 12, maxDist: 300 }, { at: 'AHC', r: 72 },
-              { bounds: [-420, -142, -195, -70] }] } }
+              { bounds: [-429, -170, -200, -85] }, { bounds: [-393,-85,-210,-2] }] } }
 
 ];
 
@@ -601,25 +601,21 @@ const L_PLACEMENTS = [
   { id: 'ah/wall_5', prefab: 'estate_wall', at: [-432, -23], w: 0.8, d: 36, y: 39.7, h: 3.4 },
   { id: 'ah/gate', prefab: 'estate_gate', at: [-431.4, -45], y: 39.5, travel: 4 },
   { id: 'ah/house_1', prefab: 'estate_house', at: [-508, -68], dir: 1, stone: false, baseY: 38.18 },
-  { id: 'ah/house_2', prefab: 'estate_house', at: [-508, -22], dir: -1, stone: true, baseY: 38.18 },
-  { id: 'ah/house_3', prefab: 'estate_house', at: [-470, -70], dir: 1, stone: false, baseY: 38.18 },
-  { id: 'ah/house_4', prefab: 'estate_house', at: [-470, -20], dir: -1, stone: true, baseY: 38.18 },
-  { id: 'ah/house_5', prefab: 'estate_house', at: [-448, -70], dir: 1, stone: false, baseY: 38.18 },
-  { id: 'ah/house_6', prefab: 'estate_house', at: [-448, -20], dir: -1, stone: true, baseY: 38.18 },
+  ...[-388,-317,-246].map((x,i)=>({
+    id:'ah/villa_'+i, prefab:'estate_house', at:[x,-142], baseY:29.04,
+    stucco:[0xdad8d0,0xf4e1c3,0xeee6dc][i],roofTint:[0x404853,0xa15136,0x574037][i], yaw:0,
+    name:['CYPRESS VILLA','THE TERRACES','VILLA SOL'][i], forceMansion:true,
+    validate:false, cullR:115
+  })),
   { id: 'ah/hospital', prefab: 'hospital', w: 36, d: 26, h: 7,
     scan: { xs: [-170, 110], zs: [-140, 160], step: 10, pad: 4 } },
 
-  ...[0, 1, 2, 3, 4].flatMap((i) => [-1, 1].map((side) => ({
-    id: `ws/tower_${i}_${side > 0 ? 'n' : 's'}`, prefab: 'westside_tower',
-    at: [-320 + i * 20, side > 0 ? 'ahRz+43' : 'ahRz-43'],
-    w: 13 + (i % 3), d: 15 + (i % 2) * 2, h: 28 + (i * 11 + side * 7 + 70) % 31,
-    tint: (i + (side > 0 ? 1 : 0)) % 3 }))),
-  ...[0, 1, 2, 3].flatMap((i) => [-1, 1].map((side) => ({
-    id: `ws/low_${i}_${side > 0 ? 'n' : 's'}`, prefab: 'westside_low',
-    at: [-320 + i * 20, side > 0 ? 'ahRz+66' : 'ahRz-66'],
-    w: 9 + (i % 2), d: 10 + (i % 3), h: 13 + (i * 7 + side * 3 + 30) % 15,
-    tint: (i + (side > 0 ? 1 : 0)) % 3 }))),
-
+  ...[-345,-310,-275,-240].map((x,i)=>({
+    ...tw('ws/tower_'+i,[x,-39],24,26,[57,82,69,49][i],i%2?'slab':'glass',
+      [0x416679,0x517890,0x316673,0x638493][i],0x26333e,
+      ['WESTSIDE COURT','RIDGELINE RESIDENCES','AURA HILLS PLAZA','LAUREL HOUSE'][i]),
+    baseY:29.12,noScale:true,validate:false
+  })),
   { id: 'rr/hideout', prefab: 'hideout', at: [332, 130], half: 30, peak: 32, baseY: 0.02 },
   { id: 'rr/tank', prefab: 'vehicle', at: [333, 130], y: 0.14, ry: -PI / 2,
     name: 'REDROCK SCORPION TANK', body: 0x4b5541, accent: 0x252a22, coupe: false, tank: true },
@@ -711,44 +707,51 @@ const L_PLACEMENTS = [
     text: 'STAFF ONLY', bg: '#1c1917', fg: '#f87171', w: 2.4, h: 0.45 },
 
   { id: 'tk/tower', prefab: 'tokyo_tower', at: [1240, 640], s: 0.1, baseY: 0.37, name: 'TOKYO TOWER' },
-  { id: 'tk/tower_block', prefab: 'tokyo_tower_block', at: [1300, 580], w: 44, d: 44, h: 80, baseY: 0.37, name: 'TOKYO TOWER BLOCK' },
+  { ...tw('tk/tower_block',[1300,580],34,34,88,'glass',0x2a6679,0x253440,'TOKYO CENTRAL'), baseY:.37,noScale:true,validate:false },
   { id: 'tk/scramble', prefab: 'scramble_crossing', at: [1210, 610], w: 40, d: 40, baseY: 0.37, name: 'SHIBUYA SCRAMBLE' },
-  { id: 'tk/dept_store', prefab: 'department_store', at: [1180, 640], w: 44, d: 44, h: 100, floors: 12, baseY: 0.37, name: 'SHINJUKU DEPT STORE' },
-  { id: 'tk/station', prefab: 'train_station', at: [1150, 735], w: 96, d: 110, h: 30, platforms: 10, baseY: 0.37, name: 'TOKYO STATION' },
-  { id: 'tk/airstrip', prefab: 'airstrip_terminal', at: [1300, 806], w: 60, d: 40, h: 15, baseY: 0.37, name: 'COASTAL AIRSTRIP' },
+  { ...tw('tk/dept_store',[1180,640],36,34,98,'deco',0x496677,0xb6aa99,'SHINJUKU DEPT STORE',
+      {program:[['retail',4],['office',21],['penthouse',1]],crown:'spire'}),baseY:.37,noScale:true,validate:false },
+  ...[[1120,520,71],[1300,520,111],[1360,580,65],[1240,760,86],[1360,760,58]].map(([x,z,h],i)=>({
+    ...tw('tk/central_'+i,[x,z],30,30,h,i%2?'glass':'slab',
+      [0x477883,0x275673,0x426684,0x3a6775,0x637485][i],0x344355,
+      ['NISHI COURT','AOYAMA FINANCIAL','MINATO HEIGHTS','KANDA PLACE','SUMIDA HOUSE'][i],
+      {crown:i===1?'spire':'block'}),baseY:.37,noScale:true,validate:false
+  })),
+  { id: 'tk/station', prefab: 'train_station', at: [1150, 727], w: 96, d: 110, h: 30, platforms: 10, baseY: 0.37, name: 'TOKYO STATION' },
+  { id: 'tk/airstrip', prefab: 'airstrip_terminal', at: [1920, 1020], w: 60, d: 40, h: 15, baseY: 0.37, name: 'COASTAL AIRSTRIP' },
   { id: 'tk/helipad', prefab: 'helipad', at: [1360, 640], s: 1, baseY: 0.37, name: 'HELIPAD' },
-  { id: 'tk/hangar_1', prefab: 'tokyo_hangar', at: [1354, 806], w: 36, d: 36, h: 18, doors: 3, baseY: 0.37, name: 'HANGAR 1' },
-  { id: 'tk/hangar_2', prefab: 'tokyo_hangar', at: [1248, 806], w: 36, d: 36, h: 18, doors: 3, baseY: 0.37, name: 'HANGAR 2' },
+  { id: 'tk/hangar_1', prefab: 'tokyo_hangar', at: [1974, 1020], w: 36, d: 36, h: 18, doors: 3, baseY: 0.37, name: 'HANGAR 1' },
+  { id: 'tk/hangar_2', prefab: 'tokyo_hangar', at: [1868, 1020], w: 36, d: 36, h: 18, doors: 3, baseY: 0.37, name: 'HANGAR 2' },
   { id: 'tk/konbini_1', prefab: 'konbini', at: [1122, 580], w: 14, d: 20, h: 7, brand: '7', baseY: 0.37, name: 'KONBINI 7-ELEVEN' },
   { id: 'tk/konbini_2', prefab: 'konbini', at: [1240, 580], w: 14, d: 20, h: 7, brand: 'F', baseY: 0.37, name: 'KONBINI FAMILYMART' },
   { id: 'tk/konbini_3', prefab: 'konbini', at: [1300, 700], w: 14, d: 20, h: 7, brand: 'L', baseY: 0.37, name: 'KONBINI LAWSON' },
   { id: 'tk/vending_1', prefab: 'vending_row', at: [1140, 540], count: 6, spacing: 1.5, baseY: 0.37, name: 'VENDING ROW' },
   { id: 'tk/vending_2', prefab: 'vending_row', at: [1220, 590], count: 4, spacing: 1.5, baseY: 0.37, name: 'VENDING ROW' },
   { id: 'tk/ped_bridge', prefab: 'pedestrian_bridge', at: [1210, 670], w: 8, d: 30, h: 8, enclosed: true, baseY: 0.37, name: 'PEDESTRIAN BRIDGE' },
-  { id: 'tk/elev_walk', prefab: 'elevated_walkway', at: [1270, 640], w: 5, d: 40, h: 12, baseY: 0.37, name: 'ELEVATED WALKWAY' },
+  { id: 'tk/elev_walk', prefab: 'elevated_walkway', at: [1280, 640], w: 5, d: 40, h: 12, baseY: 0.37, name: 'ELEVATED WALKWAY' },
   { id: 'tk/power_sub', prefab: 'power_substation', at: [1360, 530], w: 25, d: 35, baseY: 0.37, name: 'POWER SUBSTATION' },
   { id: 'tk/traffic_1', prefab: 'prop_traffic_light', at: [1190, 590], baseY: 0.37, name: 'TRAFFIC LIGHT' },
   { id: 'tk/traffic_2', prefab: 'prop_traffic_light', at: [1230, 590], baseY: 0.37, name: 'TRAFFIC LIGHT' },
   { id: 'tk/traffic_3', prefab: 'prop_traffic_light', at: [1190, 630], baseY: 0.37, name: 'TRAFFIC LIGHT' },
   { id: 'tk/street_light_1', prefab: 'prop_street_light', at: [1150, 520], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
-  { id: 'tk/street_light_2', prefab: 'prop_street_light', at: [1210, 610], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
-  { id: 'tk/street_light_3', prefab: 'prop_street_light', at: [1270, 670], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
-  { id: 'tk/street_light_4', prefab: 'prop_street_light', at: [1330, 520], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
-  { id: 'tk/rwy_1', prefab: 'runway', at: [1398, 660], w: 22, d: 240, y: 0.29 },
+  { id: 'tk/street_light_2', prefab: 'prop_street_light', at: [1200, 600], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
+  { id: 'tk/street_light_3', prefab: 'prop_street_light', at: [1280, 680], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
+  { id: 'tk/street_light_4', prefab: 'prop_street_light', at: [1340, 520], h: 12, style: 'modern', baseY: 0.37, name: 'STREET LIGHT' },
+  { id: 'tk/rwy_1', prefab: 'runway', at: [2026, 1020], w: 22, d: 240, y: 0.29 },
 
-  { id: 'jh/lighthouse', prefab: 'prop_lighthouse', at: [1084, 812], h: 24, baseY: 0.2, name: 'HARBOR LIGHTHOUSE' },
-  { id: 'jh/warehouse', prefab: 'prop_harbor_warehouse', at: [1092, 560], baseY: 0.2, name: 'HARBOR WAREHOUSE' },
-  { id: 'jh/fish_market', prefab: 'prop_fish_market', at: [1094, 770], baseY: 0.2, name: 'TSUKIJI FISH MARKET' },
+  { id: 'jh/lighthouse', prefab: 'prop_lighthouse', at: [1075, 810], h: 24, baseY: 0.2, name: 'HARBOR LIGHTHOUSE' },
+  { id: 'jh/warehouse', prefab: 'prop_harbor_warehouse', at: [1061, 560], baseY: 0.2, name: 'HARBOR WAREHOUSE' },
+  { id: 'jh/fish_market', prefab: 'prop_fish_market', at: [1066, 770], baseY: 0.2, name: 'TSUKIJI FISH MARKET' },
   { id: 'jh/crane', prefab: 'prop_harbor_crane', at: [1078, 665], baseY: 0.2, name: 'HARBOR CRANE' },
 
-  { id: 'jb/torii', prefab: 'prop_torii', at: [1240, 493], s: 1.4, ry: 0, baseY: 0.2 },
-  { id: 'jb/shrine', prefab: 'shrine', at: [1240, 478], name: 'AURA-JINJA SHRINE' },
-  { id: 'jb/lantern_1', prefab: 'prop_stone_lantern', at: [1230, 488], baseY: 0.2 },
-  { id: 'jb/lantern_2', prefab: 'prop_stone_lantern', at: [1250, 488], baseY: 0.2 },
-  { id: 'jp/cherry_1', prefab: 'prop_cherry', at: [1150, 486], s: 1.1, baseY: 0.2 },
-  { id: 'jp/cherry_2', prefab: 'prop_cherry', at: [1190, 482], s: 1.2, baseY: 0.2 },
-  { id: 'jp/cherry_3', prefab: 'prop_cherry', at: [1290, 482], s: 1.2, baseY: 0.2 },
-  { id: 'jp/cherry_4', prefab: 'prop_cherry', at: [1330, 486], s: 1.1, baseY: 0.2 },
+  { id: 'jb/torii', prefab: 'prop_torii', at: [1240, 535], s: 1.4, ry: 0, baseY: 0.2 },
+  { id: 'jb/shrine', prefab: 'shrine', at: [1240, 520], name: 'AURA-JINJA SHRINE' },
+  { id: 'jb/lantern_1', prefab: 'prop_stone_lantern', at: [1230, 530], baseY: 0.2 },
+  { id: 'jb/lantern_2', prefab: 'prop_stone_lantern', at: [1250, 530], baseY: 0.2 },
+  { id: 'jp/cherry_1', prefab: 'prop_cherry', at: [1160, 506], s: 1.1, baseY: 0.2 },
+  { id: 'jp/cherry_2', prefab: 'prop_cherry', at: [1190, 504], s: 1.2, baseY: 0.2 },
+  { id: 'jp/cherry_3', prefab: 'prop_cherry', at: [1280, 504], s: 1.2, baseY: 0.2 },
+  { id: 'jp/cherry_4', prefab: 'prop_cherry', at: [1340, 506], s: 1.1, baseY: 0.2 },
 
   tw('sv/tw_01', [-48, -96], 14.5, 14.5, 48, 'glass', 0x0284c7, 0x0f172a, 'AURA CORP HQ', { heli: true }),
   tw('sv/tw_02', [48, -96], 14.5, 14.5, 54, 'glass', 0x0d9488, 0x1e293b, 'SUNNYVALE EXCHANGE'),
@@ -821,7 +824,7 @@ const L_SYSTEMS = {
   },
 
   estates: { gateApproach: [-432, -45], gateRange: 6, gateCrime: 0.35,
-             safeRange: 2.4, safeReward: 600, safeCrime: 0.5 },
+             safeRange: 2.4, safeReward: 600, safeCrime: 2 },
 
   airport: { boardRefresh: 2.4, boardRange: 120, carouselSpeed: 0.35 },
 

@@ -1,3 +1,5 @@
+import { propPart, propMesh } from '../propModels.js';
+import { coverRect } from '../groundCover.js';
 import { addKeepout, addKeepoutPath, clearKeepouts, allKeepouts, keepoutClear } from './keepouts.js';
 import { plankMaterial } from './planks.js';
 import {
@@ -69,7 +71,7 @@ definePalette({
   concreteDark: { hex: 0x94a3b8, texType: 'concrete', repeatX: 14, repeatY: 14, roughness: 0.82 },
   concreteLight:{ hex: 0x9e9e9e, texType: 'concrete', repeatX: 10, repeatY: 10, roughness: 0.8 },
   concreteWet:  { hex: 0x2a2a2a, texType: 'concrete', repeatX: 6, repeatY: 6, roughness: 0.7, metalness: 0.1 },
-  seawallConcrete: { hex: 0x4a4a4a, texType: 'concrete', repeatX: 4, repeatY: 12, roughness: 0.8, bumpScale: 0.02 },
+  seawallConcrete: { hex: 0x4a4a4a, wallDetail: true, texType: 'concrete', repeatX: 4, repeatY: 12, roughness: 0.8, bumpScale: 0.02 },
   sidewalk:     { hex: 0xcbd5e1, texType: 'sidewalk', repeatX: 8, repeatY: 8, roughness: 0.85 },
   plaza:        { hex: 0x94a3b8, texType: 'concrete', repeatX: 14, repeatY: 14, roughness: 0.82 },
   cobble:       { hex: 0xa8a29e, texType: 'cobblestone', repeatX: 6, repeatY: 6, roughness: 0.78 },
@@ -528,7 +530,7 @@ definePrefabs({
 
   kit_street_bench: {
     kind: 'prop', validate: false, params: ['at', 'ry'], footprint: [2.2, 0.8],
-    parts: [
+    parts: propPart('bench') ? [propPart('bench')] : [
       { g: 'box', m: 'woodLight', p: [0, 0.44, 0],     s: [2.20, 0.12, 0.72], cast: true },
       { g: 'box', m: 'woodLight', p: [0, 0.74, -0.32], s: [2.20, 0.50, 0.10] },
       { g: 'box', m: 'steel',     p: [-0.95, 0.23, 0], s: [0.12, 0.46, 0.74] },
@@ -947,6 +949,7 @@ prop_kapok: {
 
 registerBuilder('slab', (row, k) => {
   const w = row.w || 10, d = row.d || 10, h = row.h || 0.12, y = row.y ?? 0.18;
+  coverRect(row.at[0],row.at[1],w,d,y,row.surface === 'grass');
   const rep = row.repeat || [Math.max(1, Math.round(w / 3)), Math.max(1, Math.round(d / 3))];
   const mat = row.mat?.texType === 'planks' ? plankMaterial(w, d) : row.surface
     ? groundMat(row.surface, {
@@ -976,10 +979,17 @@ registerBuilder('prop_bench', (row, k) => {
   g.rotation.y = ry;
   g.userData.studioName = row.name || 'Bench';
   k.parent.add(g);
-  k.makeBox(g, w, 0.12, d, 0, y, 0, k.resolveMat('woodLight'), { cast: true });
-  for (const s of [-1, 1]) {
-    k.makeBox(g, 0.12, Math.max(0.1, y - 0.18), d + 0.02,
-      s * (w / 2 - 0.25), (y - 0.18) / 2 + 0.18, 0, k.resolveMat('steel'));
+  const bench = propMesh('bench');
+  if (bench) {
+    bench.position.y = y - 0.44;
+    bench.scale.set(w / 2.2, 1, d / 0.755);
+    g.add(bench);
+  } else {
+    k.makeBox(g, w, 0.12, d, 0, y, 0, k.resolveMat('woodLight'), { cast: true });
+    for (const s of [-1, 1]) {
+      k.makeBox(g, 0.12, 0.44, d + 0.02,
+        s * (w / 2 - 0.25), y - 0.22, 0, k.resolveMat('steel'));
+    }
   }
   const c = Math.abs(Math.cos(ry)), s = Math.abs(Math.sin(ry));
   const hw = (w * c + d * s) / 2, hd = (w * s + d * c) / 2;
@@ -1127,7 +1137,7 @@ export function registerLegacyBuilders(B = {}) {
   reg('tower', (r) => {
     const m = towerMetrics(r);
     const rec = B.tower({
-      id: r.id, a: r.style || 'glass', x: r.at[0], z: r.at[1], w: r.w, d: r.d, ...m,
+      id: r.id, noScale:r.noScale, a: r.style || 'glass', x: r.at[0], z: r.at[1], w: r.w, d: r.d, ...m,
       glassHex: r.glass, frameHex: r.frame, name: r.name,
       crown: r.crown || 'block', heli: r.crown === 'helipad', pad: r.pad, baseY: r.baseY
     });
@@ -1141,7 +1151,7 @@ export function registerLegacyBuilders(B = {}) {
                 'glass', 'frame', 'name', 'pad', 'baseY'],
        doc: 'h = lobbyH + (floors-1)·floorH. Program streams furnished floors.' });
 
-  reg('prop_lamppost', (r) => B.prop_lamppost(r.at[0], r.at[1]), { footprint: [0.4, 0.4], params: ['at'] });
+  reg('prop_lamppost', (r) => B.prop_lamppost(r.at[0], r.at[1], r.y), { footprint: [0.4, 0.4], params: ['at','y'] });
   reg('prop_hydrant',  (r) => B.prop_hydrant(r.at[0], r.at[1]),  { footprint: [0.4, 0.4], params: ['at'] });
   reg('prop_shelter',  (r) => B.prop_shelter(r.at[0], r.at[1], r.ry || 0), { footprint: [3.8, 1.5], params: ['at', 'ry'] });
   reg('prop_cart',     (r) => B.prop_cart(r.at[0], r.at[1]),     { footprint: [2.2, 1.3], params: ['at'] });
@@ -1194,6 +1204,7 @@ const PATHS = {
 function avoidClear(x, z, spec, pad = 0) {
   const f = spec.filter || {};
 
+  if (f.avoidRoads && !keepoutClear(x,z,pad)) return false;
   if (f.avoid === 'keepouts') {
     return keepoutClear(x, z, spec.keepout === 'r' ? 3 : (spec.keepout || 1));
   }
@@ -1426,17 +1437,16 @@ export function expandTowerFloors(rec, row, meta) {
   const prog = Array.isArray(row.program) ? row.program : [['office', m.floors - 1]];
   const baseY = Number.isFinite(row.baseY) ? row.baseY : 0.18;
   const cells = [];
-  let i = 0;
+  let i = 1; // The lobby is built with the facade. Programs describe the upper floors.
   for (const [kind, count] of prog) {
     for (let n = 0; n < count && i < m.floors; n++, i++) {
-      if (i === 0) continue;
       const prefab = PROGRAM_KIND[kind];
       if (!prefab) continue;
       cells.push({
         id: `${row.id}/f${String(i).padStart(2, '0')}`, prefab,
         x: rec.x, z: rec.z, y: towerFloorY(baseY, i, m),
-        w: row.w, d: row.d, ry: 0,
-        r: Math.max(row.w, row.d) * 1.6 + 14,
+        w: rec.w, d: rec.d, ry: 0,
+        r: Math.max(rec.w, rec.d) * 1.6 + 14,
         band: m.floorH * 2.1,
         mode: 'stream', tier: 'interior', priority: 1
       });

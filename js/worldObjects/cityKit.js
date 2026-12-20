@@ -1,5 +1,7 @@
+import { propPart } from '../propModels.js';
+import { coverRect } from '../groundCover.js';
 import * as THREE from 'three';
-import { defineGeo, definePrefabs } from '../worldkit.js';
+import { defineGeo, definePrefabs, groundMat } from '../worldkit.js';
 import { HOUSE_PALETTE } from './cityKitData.js';
 import { furnishHouse, furnishBlockGround, furnishStrip, furnishWarehouse, furnishAdobe, ceilingLights } from './interiors.js';
 
@@ -347,6 +349,12 @@ const bld_warehouse = {
               const iz = -d / 2 + 2.5 + item * ((d - 5) / 5);
               const color = colors[(i * 3 + level + item) % colors.length];
               const cereal = (i + level + item) % 2 === 0;
+              const carton = cereal && propPart('cereal');
+              if (carton) {
+                parts.push({ ...carton, p: [sx, y + 0.03, iz], r: [0, side * Math.PI / 2, 0],
+                  s: [0.18 / 0.34, 0.34 / 0.46, 0.27 / 0.14] });
+                continue;
+              }
               parts.push(box(color, [sx, y + 0.20, iz], cereal ? [0.27, 0.34, 0.18] : [0.21, 0.27, 0.21], { cast: true }));
               if (cereal) parts.push(box(0xf8fafc, [sx + side * 0.139, y + 0.20, iz], [0.018, 0.08, 0.12]));
             }
@@ -441,11 +449,16 @@ const bld_strip = {
 };
 
 const lot = {
-  kind: 'surface', validate: false, params: ['at', 'w', 'd', 'color', 'h', 'y', 'lines', 'solid'],
+  kind: 'surface', validate: false, params: ['at', 'w', 'd', 'color', 'surface', 'h', 'y', 'lines', 'solid'],
   footprint: (r) => [num(r.w, 10), num(r.d, 10)],
   build(ctx) {
     const w = num(ctx.w, 10), d = num(ctx.d, 10), h = num(ctx.h, 0.1);
-    const parts = [box({ hex: ctx.color ?? 0x6b7280, roughness: 0.95 }, [0, -h / 2, 0], [w, h, d], { recv: true })];
+    const grass = ctx.surface === 'grass';
+    coverRect(ctx.xf.x,ctx.xf.z,w,d,ctx.xf.y,grass);
+    const material = grass
+      ? groundMat('grass', {repeatX:w/3, repeatY:d/3})
+      : { hex: ctx.color ?? 0x6b7280, roughness: 0.95 };
+    const parts = [box(material, [0, -h / 2, 0], [w, h, d], { recv: true })];
     if (ctx.lines) {                
       const n = Math.floor(w / 2.8);
       for (let i = 0; i <= n; i++) parts.push(box(0xe5e7eb, [(i - n / 2) * 2.8, 0.01, 0], [0.12, 0.02, d - 1.2]));
@@ -554,14 +567,39 @@ const bld_stilt_hut = {
     return { parts, solids, doors: parts.doors };
   }
 };
+// A single shared mesh per field, with tapered leaves in planted rows.
+defineGeo('riceRows',()=>{
+  const p=[],uv=[];
+  for(let i=0;i<19;i++) for(let j=0;j<17;j++){
+    const x=i-9, z=j-8, phase=hash01(i*17+j)*6.28;
+    for(let k=0;k<6;k++){
+      const a=phase+k*2.399, dx=Math.cos(a), dz=Math.sin(a);
+      const h=.62+.45*hash01(i+37*j+91*k), reach=.15+.055*k;
+      const x0=x+dx*.06, z0=z+dz*.06;
+      p.push(x0-dz*.055,0,z0+dx*.055, x0+dz*.055,0,z0-dx*.055, x+dx*reach,h,z+dz*reach);
+      uv.push(0,0,1,0,.5,1);
+    }
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.computeVertexNormals();
+  return g;
+});
+
 const prop_paddy = {
   kind: 'surface', validate: false, params: ['at', 'w', 'd', 'y', 'ry', 'crop'],
   footprint: (r) => [num(r.w, 20), num(r.d, 20)],
   build(ctx) {
     const w = num(ctx.w, 20), d = num(ctx.d, 20), parts = [];
-    const dike = 0x7a6a4a, water = { hex: 0x6f9fa8, metalness: 0.2, roughness: 0.2 }, crop = ctx.crop ?? 0x5f9a3e;
-    parts.push(box(dike, [0, 0.14, 0], [w, 0.28, d]));
-    parts.push(box(ctx.crop === 'flooded' ? water : { hex: crop, roughness: 0.95 }, [0, 0.3, 0], [w - 1.2, 0.06, d - 1.2]));
+    coverRect(ctx.xf.x,ctx.xf.z,w,d,ctx.xf.y+.33);
+    parts.push(box(0x594533,[0,.04,0],[w,.08,d]));
+    for(const side of [-1,1]){
+      parts.push(box(0x857244,[0,.18,side*(d-.6)/2],[w,.36,.6]));
+      parts.push(box(0x857244,[side*(w-.6)/2,.18,0],[.6,.36,d-1.2]));
+    }
+    parts.push({g:'riceRows',p:[0,.075,0],s:[(w-2)/19,1,(d-2)/17],
+      m:{hex:ctx.crop,side:THREE.DoubleSide,roughness:.78},recv:true});
     return { parts, solids: [] };
   }
 };

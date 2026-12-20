@@ -6,7 +6,7 @@
 // airport) and each archetype lays its buildings out against the street frontage the
 // way real lots work (front doors on the street, parking behind, greenbelts between).
 // =============================================================================
-import { addZone } from './worldPlan.js';
+import { addZone, cityRise } from './worldPlan.js';
 import { HOUSE_PALETTE } from './worldObjects/cityKitData.js';
 import { stripShopKinds } from './worldObjects/interiors.js';
 
@@ -38,7 +38,7 @@ class Out {
   prop(prefab, x, z, top, ry = 0, extra = {}) {
     return this.add({ id: this.id(prefab.replace('prop_', 'p_')), prefab, at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, ry, validate: false, ...extra });
   }
-  bench(x, z, top, ry = 0) { return this.add({ id: this.id('bench'), prefab: 'prop_bench', at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, ry, validate: false }); }
+  bench(x, z, top, ry = 0) { return this.add({ id: this.id('bench'), prefab: 'prop_bench', at: [r1(x), r1(z)], y: Math.round((top + .44) * 100) / 100, ry, validate: false }); }
 }
 
 // ----------------------------------------------------------------------------- block archetypes
@@ -51,14 +51,14 @@ const A = {
     const lt = top + 0.03;
     const belt = d > 50 ? d * 0.26 : 0;
     const depth = (d - belt) / 2;
-    const n = Math.max(2, Math.floor(w / 12));
+    const n = Math.max(2, Math.floor(w / 16));
     for (const side of [1, -1]) {
       const cz = z + side * (belt / 2 + depth / 2);
-      o.lot(x, cz, w - 1.2, depth - 1, LAWN, lt);
-      const hd = Math.min(10.5, depth - 6);
+      o.lot(x, cz, w - 1.2, depth - 1, LAWN, lt, { surface: 'grass' });
+      const hd = Math.min(13, depth - 5);
       for (let i = 0; i < n; i++) {
         const hx = x - w / 2 + (i + 0.5) * (w / n);
-        const hw = Math.min(10.8, w / n - 2.2);
+        const hw = Math.min(14.5, w / n - 3);
         o.bld('bld_house', hx, z + side * (belt / 2 + depth - 3.4 - hd / 2), lt, {
           w: r1(hw), d: r1(hd), floors: rng() < 0.35 ? 2 : 1, wall: pick(rng, HOUSE_PALETTE.walls), roof: pick(rng, HOUSE_PALETTE.roofs),
           variant: rng() < 0.12 ? 'flat' : rng() < 0.3 ? 'hip' : 'gable', garage: rng() < 0.6, ry: side > 0 ? 0 : PI
@@ -67,7 +67,7 @@ const A = {
       }
     }
     if (belt) {
-      o.lot(x, z, w - 1.2, belt - 1, 0x5d8f45, lt);
+      o.lot(x, z, w - 1.2, belt - 1, 0x5d8f45, lt, { surface: 'grass' });
       o.lot(x, z, w - 6, 2.4, PAVER, lt + 0.02);
       for (let i = 0; i < 4; i++) o.tree(x - w / 2 + 8 + i * (w - 16) / 3, z + (i % 2 ? 3 : -3), lt, 'oak');
     }
@@ -75,7 +75,7 @@ const A = {
   rowhouses(c) {
     const { o, x, z, w, d, top, rng } = c;
     o.lot(x, z, w + 0.6, d + 0.6, SIDEWALK, top);
-    const n = Math.max(3, Math.floor(w / 6.4)), hw = w / n;
+    const n = Math.max(3, Math.floor(w / 8.6)), hw = w / n;
     const wall = pick(rng, [...WALLS_BRICK, ...WALLS_STUCCO]);
     const hd = Math.min(12, d / 2 - 2.5);
     for (const side of [1, -1]) {
@@ -133,7 +133,7 @@ const A = {
   park(c) {
     const { o, x, z, w, d, top, rng } = c;
     o.lot(x, z, w + 0.6, d + 0.6, SIDEWALK, top);
-    o.lot(x, z, w - 1, d - 1, 0x4f8f3f, top + 0.03);
+    o.lot(x, z, w - 1, d - 1, 0x4f8f3f, top + 0.03, { surface: 'grass' });
     o.lot(x, z, 3, d - 2, PAVER, top + 0.05); o.lot(x, z, w - 2, 3, PAVER, top + 0.05);
     o.lot(x, z, 9, 9, 0x5aa0b8, top + 0.07);
     for (let i = 0; i < 9; i++) o.tree(x + (rng() - 0.5) * (w - 6), z + (rng() - 0.5) * (d - 6), top + 0.03, pick(rng, ['oak', 'oak', 'birch']));
@@ -142,16 +142,16 @@ const A = {
   school(c) {
     const { o, x, z, w, d, top } = c;
     o.lot(x, z, w + 0.6, d + 0.6, SIDEWALK, top);
-    o.lot(x, z - d * 0.22, w - 1, d * 0.5, 0x5f9a45, top + 0.03);
+    o.lot(x, z - d * 0.22, w - 1, d * 0.5, 0x5f9a45, top + 0.03, { surface: 'grass' });
     o.lot(x, z - d * 0.22, w - 10, d * 0.38, 0xb4543a, top + 0.05);
-    o.lot(x, z - d * 0.22, w - 16, d * 0.28, 0x5f9a45, top + 0.07);
+    o.lot(x, z - d * 0.22, w - 16, d * 0.28, 0x5f9a45, top + 0.07, { surface: 'grass' });
     o.lot(x, z + d * 0.3, w - 1, d * 0.38, ASPHALT, top + 0.03);
     o.bld('bld_block', x, z + d * 0.33, top + 0.1, { w: r1(w - 5), d: 13, floors: 2, style: 'brick', wall: 0xb0623f, awning: false, ground: 'lobby', ry: 0 });
   },
   civic(c) {
     const { o, x, z, w, d, top } = c;
     o.lot(x, z, w + 0.6, d + 0.6, SIDEWALK, top);
-    o.lot(x, z, w - 1, d - 1, LAWN, top + 0.03);
+    o.lot(x, z, w - 1, d - 1, LAWN, top + 0.03, { surface: 'grass' });
     o.lot(x, z + d * 0.08, 6, d * 0.7, PAVER, top + 0.05);
     o.bld('bld_block', x, z - d * 0.12, top + 0.06, { w: r1(w * 0.62), d: r1(d * 0.4), floors: 3, style: 'stucco', wall: 0xece6d8, ground: 'lobby', ry: 0 });
     for (let i = 0; i < 4; i++) o.tree(x + (i % 2 ? 1 : -1) * (w / 2 - 4), z + (i < 2 ? 1 : -1) * (d / 2 - 4), top + 0.03, 'oak');
@@ -199,7 +199,7 @@ const LIFE = {
   houses(c) {
     const { o, x, z, w, d, top, life } = c;
     const belt = d > 50 ? d * 0.26 : 0, depth = (d - belt) / 2, lt = top + 0.03;
-    const n = Math.max(2, Math.floor(w / 12));
+    const n = Math.max(2, Math.floor(w / 16));
     for (const side of [1, -1]) for (let i = 0; i < n; i++) {
       const hx = x - w / 2 + (i + 0.5) * (w / n);
       const ez = z + side * (belt / 2 + depth - 0.95);
@@ -210,7 +210,7 @@ const LIFE = {
   },
   rowhouses(c) {
     const { o, x, z, w, d, top, life } = c;
-    const hd = Math.min(12, d / 2 - 2.5), n = Math.max(3, Math.floor(w / 6.4)), hw = w / n;
+    const hd = Math.min(12, d / 2 - 2.5), n = Math.max(3, Math.floor(w / 8.6)), hw = w / n;
     for (const side of [1, -1]) {
       const fz = z + side * (d / 2 - 0.55);
       for (let i = 0; i < n; i++) {
@@ -350,9 +350,10 @@ const LIFE = {
 function zonedGrid(o, cfg) {
   const { x0, z0, nx, nz, px, pz, road, roadTop, zone, seed, dens0 } = cfg;
   const rng = mk(hashStr(seed));
-  const top = roadTop + 0.1;
+
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
     const x = x0 + i * px, z = z0 + j * pz;
+    const top = roadTop + 0.1 + cityRise(x,z);
     const kind = zone(i, j);
     if (!kind || !A[kind]) continue;
     const c = { o, x, z, w: px - road, d: pz - road, top, rng, life: mk(hashStr(`${seed}:life:${i},${j}`)), dens: dens0 ? Math.min(1, Math.hypot(x - dens0.x, z - dens0.z) / dens0.r) : 0.5 };
@@ -386,12 +387,12 @@ function sunnyvaleSouth() {
     '-528': ['industrial', 'industrial', 'industrial', 'industrial', 'industrial']
   };
   const rng = mk(hashStr('svsouth'));
-  const top = 0.18;
+
   for (const [zs, row] of Object.entries(MAP)) {
     const bz = Number(zs);
     row.forEach((kind, i) => {
-      const bx = -96 + i * 48;
-      const cc = { o, x: bx, z: bz, w: 36, d: 36, top, rng, life: mk(hashStr(`svsouth:life:${i},${bz}`)), dens: Math.min(1, (-bz - 192) / 340) };
+      const bx = -96 + i * 48, top = 0.18 + cityRise(bx,bz);
+      const cc = { o, x: bx, z: bz, w: 34, d: 34, top, rng, life: mk(hashStr(`svsouth:life:${i},${bz}`)), dens: Math.min(1, (-bz - 192) / 340) };
       A[kind](cc);
       LIFE[kind]?.(cc);
       o.lamp(bx - 19.5, bz - 19.5, top); o.lamp(bx + 19.5, bz + 19.5, top);
@@ -412,14 +413,15 @@ function eastgate() {
   const rng = mk(hashStr('eastgate'));
   for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) {
     const x = 254 + i * 84, z = -164 - j * 84;
-    const cc = { o, x, z, w: 70, d: 70, top: 0.2, rng, life: mk(hashStr(`eastgate:life:${i},${j}`)), dens: j / 4 };
+    const top = 0.2 + cityRise(x,z);
+    const cc = { o, x, z, w: 70, d: 70, top, rng, life: mk(hashStr(`eastgate:life:${i},${j}`)), dens: j / 4 };
     A[MAP[j][i]](cc);
     LIFE[MAP[j][i]]?.(cc);
-    o.lamp(x - 37, z - 37, 0.2); o.lamp(x + 37, z + 37, 0.2);
+    o.lamp(x - 37, z - 37, top); o.lamp(x + 37, z + 37, top);
   }
-  o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [196, -424], y: 0.02, validate: false });
-  o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [206, -500], y: 0.02, validate: false });
-  o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [206, -510], y: 0.02, validate: false });
+  o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [196, -424], y: 0.02 + cityRise(196,-424), validate: false });
+  o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [206, -500], y: 0.02 + cityRise(206,-500), validate: false });
+  o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [206, -510], y: 0.02 + cityRise(206,-510), validate: false });
   addZone('EASTGATE', 176, 480, -580, -105, 2);
   const roads = [
     { id: 'rd/eg_grid', prefab: 'road_grid', at: [0, 0], top: 0.1, thick: 0.08, solid: false, tag: 'city_road', map: ['#475569', '#64748b'],
@@ -433,13 +435,13 @@ function eastgate() {
 function losAura() {
   const o = new Out('la');
   const roads = [];
-  const W = { x0: -312, z0: 456, nx: 2, nz: 5, px: 52, pz: 64, road: 12, roadTop: 0.24, seed: 'wla' };
+  const W = { x0: -312, z0: 456, nx: 2, nz: 5, px: 52, pz: 64, road: 14, roadTop: 0.24, seed: 'wla' };
   const wz = [['houses', 'rowhouses'], ['rowhouses', 'midrise'], ['park', 'midrise'], ['houses', 'apartments'], ['houses', 'school']];
   zonedGrid(o, { ...W, zone: (i, j) => wz[j][i] });
   roads.push(gridRoad('rd/la_west', W));
   addZone('WEST LOS AURA', -345, -228, 420, 790, 2);
 
-  const N = { x0: -84, z0: 708, nx: 5, nz: 1, px: 48, pz: 48, road: 12, roadTop: 0.24, seed: 'dtn' };
+  const N = { x0: -84, z0: 708, nx: 5, nz: 1, px: 48, pz: 48, road: 14, roadTop: 0.24, seed: 'dtn' };
   zonedGrid(o, { ...N, zone: (i) => ['midrise', 'tower', 'plaza', 'tower', 'midrise'][i] });
   addZone('DOWNTOWN LOS AURA', -112, 130, 444, 740, 3);
 

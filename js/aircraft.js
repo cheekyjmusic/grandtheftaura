@@ -2,7 +2,7 @@ import { blastWindows, hitWindow } from './glass.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
 import PLAN from './worldPlan.js';
-import { AIRFIELD, AO, addWorldBox, aura, collidesHorizontally, computeSupportFloor, flashEdge, gameState, hillsH, hooks, inputState, keys, meteorDrop, npcs, player, pushFeed, terrainH, worldBoxes } from './state.js';
+import { AIRFIELD, AO, addWorldBox, aura, collidesHorizontally, computeSupportFloor, flashEdge, gameState, hooks, inputState, keys, meteorDrop, npcs, player, pushFeed, terrainH, worldBoxes } from './state.js';
 
 function getRapierCtx() {
   const R = Physics.RAPIER || globalThis.RAPIER;
@@ -63,7 +63,7 @@ function removeAircraftRapierBody(ac) {
   ac._rapierRb = null;
   ac._rapierCol = null;
 }
-import { camera, canvas, fxFlashLight, scene, worldRoot } from './engine.js';
+import { camera, canvas, fxFlashLight, scene, worldRoot, makeMat } from './engine.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
 import { createNeonSign } from './world.js';
@@ -649,7 +649,7 @@ function playJetShootSound() {
 const jetState = {
   type: 'jet',
   specs: AIRCRAFT_SPECS.jet,
-  flying: false, pos: new THREE.Vector3(-384, AIRFIELD.y + GEAR, AIRFIELD.rz),
+  flying: false, pos: new THREE.Vector3(AIRFIELD.spawnX, AIRFIELD.y + GEAR, AIRFIELD.rz),
   q: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0)),
   speed: 0, throttle: 0, afterburner: false, sink: 0, ground: true, gp: 0,
   hull: 100, nukes: 4, sx: 0, sy: 0, pitchRate: 0, rollRate: 0, yawRate: 0,
@@ -670,8 +670,13 @@ function clearJetKeys() {
   for (const k in keysJet) keysJet[k] = false;
 }
 
+function onAirstrip(x,z) {
+  return x>=AIRFIELD.hangerX0 && x<=AIRFIELD.rx1 &&
+    Math.abs(z-AIRFIELD.rz)<=(x<AIRFIELD.rx0 ? 22 : AIRFIELD.rh);
+}
+
 function isWaterSurface(x, z) {
-  if (x <= AIRFIELD.rx1 && x >= -412 && z >= -128 && z <= -84) return false;
+  if (onAirstrip(x,z)) return false;
   if (x >= 180 && x <= 468 && z >= 435 && z <= 695) return false;
   if (z > 208 && z < 380 && x >= -260 && x <= 500) return true;
   const th = terrainH(x, z);
@@ -679,12 +684,7 @@ function isWaterSurface(x, z) {
 }
 
 function groundHeight(x, z, refY = null) {
-  if (x <= AIRFIELD.rx1 && x >= -412 && z >= -128 && z <= -84) {
-    const edge = Math.min(x + 412, z + 128, -84 - z);
-    if (edge > 8) return AIRFIELD.y;
-    const t = Math.max(0, edge) / 8;
-    return AIRFIELD.y * t + hillsH(x, z) * (1 - t);
-  }
+  if (onAirstrip(x,z)) return AIRFIELD.y+.2;
   if (x >= 180 && x <= 468 && z >= 435 && z <= 695) return 0.24;   
 
   const th = terrainH(x, z);
@@ -960,110 +960,73 @@ function buildBunker() {
   bunker = new THREE.Group();
   scene.add(bunker);
   const fy = AIRFIELD.y, rz = AIRFIELD.rz;
-  const concrete = material(0x9a9da3, { roughness: 0.96 });
-  const concreteDark = material(0x6a6d74, { roughness: 0.96 });
+  const concrete = makeMat(0x9a9da3, { texType: 'concrete', wallDetail: true, roughness: 0.96 });
+  const concreteDark = makeMat(0x6a6d74, { texType: 'concrete', wallDetail: true, roughness: 0.96 });
   const asphalt = material(0x2a2d32, { roughness: 0.93 });
   const paint = material(0xf3f4f6), yellow = material(0xf5c518);
   const floor = material(0x70757c, { roughness: 0.75 });
-  const earth = material(0x587a3a, { roughness: 1 });
-  const lamp = basic(0xfff4c8), red = basic(0xff2a2a);
-  const rock = material(0x76705f, { roughness: 1, flatShading: true });
-
-  box(bunker, asphalt, -281.5, fy + 0.15, rz, 147, 0.1, 24);
-  box(bunker, asphalt, -349.5, fy + 0.15, rz, 14, 0.1, 40);
-  box(bunker, floor, -382, fy + 0.15, rz, 48, 0.1, 38);
-
-  const paintBoxes = [];
-  const lampBoxes = [];
-  for (let x = -342; x < -215; x += 14) paintBoxes.push([x, fy + 0.21, rz, 7, 0.02, 0.5]);
-  for (const s of [-1, 1]) {
-    paintBoxes.push([-281.5, fy + 0.21, rz + s * 11, 147, 0.02, 0.35]);
-    for (let x = -345; x < -208; x += 18) lampBoxes.push([x, fy + 0.3, rz + s * 12.3, 0.4, 0.25, 0.4]);
-  }
-  for (let k = -4; k <= 4; k++) if (k) paintBoxes.push([-211, fy + 0.21, rz + k * 2.4 - Math.sign(k) * 1.2, 10, 0.02, 1.1]);
-  addInstancedBoxes(bunker, paint, paintBoxes);
-
-  addInstancedBoxes(bunker, yellow, [
-    [-361, fy + 0.21, rz, 10, 0.02, 0.4],
-    [-384, fy + 0.2, rz, 22, 0.02, 0.3],
-    [-384, fy + 0.2, rz - 8, 22, 0.02, 0.3],
-    [-384, fy + 0.2, rz + 8, 22, 0.02, 0.3]
-  ]);
-
-  const hx0 = AIRFIELD.hangerX0, hx1 = AIRFIELD.hangerX1, hz0 = AIRFIELD.hangerZ0, hz1 = AIRFIELD.hangerZ1;
-  const wall = (x0, x1, z0, z1, y0, y1, mat = concrete) => {
-    box(bunker, mat, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, x1 - x0, y1 - y0, z1 - z0);
-    solid(x0, x1, y0, y1, z0, z1);
+  const lamp=basic(0xfff4c8), red=basic(0xff2a2a);
+  const steel=material(0x46504b), sand=material(0xb9aa8d), glass=material(0x244657);
+  const {rx0,rx1,rh,hangerX0:left,hangerX1:right}=AIRFIELD;
+  const mid=(rx0+rx1)/2, len=rx1-rx0;
+  const block=(mat,x,z,w,d,h,b=0)=>{
+    box(bunker,mat,x,fy+b+h/2,z,w,h,d);
+    solid(x-w/2,x+w/2,fy+b,fy+b+h,z-d/2,z+d/2);
   };
-  wall(hx0, hx1, hz0, hz0 + 2, fy, fy + 13);
-  wall(hx0, hx1, hz1 - 2, hz1, fy, fy + 13);
-  wall(hx1 - 2, hx1, hz0, -119, fy, fy + 13, concreteDark);
-  wall(hx1 - 2, hx1, -93, hz1, fy, fy + 13, concreteDark);
-  wall(hx0, hx0 + 2, hz0, hz1, fy, fy + 13, concreteDark);
-  wall(hx0, hx1, hz0, hz1, fy + 11, fy + 12.6);
-  box(bunker, earth, -382, fy + 13.1, rz, 46, 1, 40);
-
-  const hiRocks = [];
-  for (let i = 0; i < 12; i++) {
-    const z = hz0 + 2 + i * (hz1 - hz0 - 4) / 11;
-    const rad = 2.8 + (i % 3) * 0.55;
-    hiRocks.push([-365 + (i % 2) * 7, fy + 11.5 + (i % 3) * 1.1, z, 1.3 * rad, 1.15 * rad, 1.05 * rad]);
+  const lights=[], markings=[], panels=[];
+  box(bunker,asphalt,mid,fy+.1,rz,len,.2,2*rh);
+  box(bunker,floor,648,fy+.1,rz,53,.2,44);
+  box(bunker,concreteDark,731,fy+.09,rz+43,163,.18,56);
+  for(let x=rx0+9;x<rx1-9;x+=14) markings.push([x,fy+.214,rz,7,.025,.45]);
+  for(const side of [-1,1]){
+    markings.push([mid,fy+.214,rz+side*13,len,.025,.32]);
+    for(let x=rx0;x<rx1;x+=14) lights.push([x,fy+.28,rz+side*14,.4,.22,.4]);
+    for(let i=1;i<=5;i++) markings.push([rx1-8,fy+.215,rz+side*i*2.2,12,.03,1.1]);
   }
-  for (const z of [-126, -121.5, -116.5, -95.5, -90.5, -86]) {
-    const rad = 2.9;
-    hiRocks.push([hx0 - 1.2, fy + (z < -116 || z > -96 ? 11.5 : 9.5), z, 1.2 * rad, 1.15 * rad, 1.15 * rad]);
+  // Open hangars with ribbed blast walls, roof lighting and clear taxi aprons.
+  for(const [x,z,dir] of [[(left+right)/2,rz,1],[650,rz+57,1],[919,rz-57,-1]]){
+    box(bunker,floor,x,fy+.1,z,50,.2,44);
+    block(concreteDark,x-dir*24,z,2,46,12);
+    for(const side of [-1,1]){
+      block(concrete,x,z+side*22,50,2,12);
+      block(steel,x+dir*24,z+side*18,2,8,12);
+      for(let k=-22;k<24;k+=5) panels.push([x+k,fy+6,z+side*23,.38,12,.35]);
+      const beacon=new THREE.Mesh(new THREE.BoxGeometry(.5,.5,.5),red);
+      beacon.position.set(x+dir*25,fy+10.5,z+side*14);
+      bunker.add(beacon); beaconMeshes.push(beacon);
+    }
+    block(steel,x,z,51,47,1.2,11.7);
+    for(const offset of [-10,0,10])lights.push([x,fy+11.5,z+offset,43,.15,.7]);
   }
-  for (let i = 0; i < 7; i++) {
-    const rad = 2.2 + (i % 2) * 0.7;
-    hiRocks.push([hx0 - 5 - (i % 3), fy + 13.4, -123 + i * 6.2, 1.35 * rad, 0.72 * rad, 1.25 * rad]);
+  for(const x of [721,763,805]) {
+    block(sand,x,rz-58,33,16,6);
+    block(steel,x,rz-58,34,17,.45,6);
+    for(let j=-3;j<=3;j++) box(bunker,j?glass:steel,x+j*4,fy+(j?3.6:1.7),rz-49.9,2.5,j?1.8:3.4,.15);
   }
-  const hiRockInst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), rock, hiRocks.length);
-  hiRockInst.frustumCulled = false;
-  const rm = new THREE.Matrix4(), rPos = new THREE.Vector3(), rScale = new THREE.Vector3(), rQuat = new THREE.Quaternion();
-  for (let i = 0; i < hiRocks.length; i++) {
-    const [x, y, z, sx, sy, sz] = hiRocks[i];
-    rPos.set(x, y, z); rScale.set(sx, sy, sz);
-    rm.compose(rPos, rQuat, rScale);
-    hiRockInst.setMatrixAt(i, rm);
+  // Glazed control room, roof antenna and entrance checkpoint.
+  block(concrete,851,rz+50,10,10,20);
+  block(steel,851,rz+50,17,15,1,20);
+  block(glass,851,rz+50,15,13,5,21);
+  block(steel,851,rz+50,17,15,.7,26);
+  block(steel,851,rz+50,.3,.3,8,26.7);
+  for(const side of [-1,1]){
+    block(sand,801+side*16,rz+86,9,8,4);
+    block(steel,801+side*16,rz+86,10,9,.4,4);
+    box(bunker,glass,801+side*16,fy+2.5,rz+90.1,7,1.4,.2);
+    const a=side<0?605:812,b=side<0?790:978;
+    block(concreteDark,(a+b)/2,rz+95,b-a,.55,2.5);
+    block(concreteDark,978,rz+side*57,.55,76,2.5);
   }
-  hiRockInst.instanceMatrix.needsUpdate = true;
-  bunker.add(hiRockInst);
-
-  const loRockInst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), rock, 9);
-  loRockInst.frustumCulled = false;
-  for (let i = 0; i < 9; i++) {
-    const rad = 1.2 + (i % 3) * 0.7;
-    rPos.set(-402 + i * 5.5, fy + 13.6, i % 2 ? -124 : -88);
-    rScale.set(rad, 0.6 * rad, rad);
-    rm.compose(rPos, rQuat, rScale);
-    loRockInst.setMatrixAt(i, rm);
-  }
-  loRockInst.instanceMatrix.needsUpdate = true;
-  bunker.add(loRockInst);
-
-  const sign = new THREE.Group(); sign.position.set(hx1 + 0.15, fy + 12, rz); sign.rotation.y = Math.PI / 2;
-  createNeonSign(sign, 'AURA AIR BUNKER', 0, 0, 0, '#111827', '#fcd34d', 16, 1.8); bunker.add(sign);
-  const beaconGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
-  const b1 = new THREE.Mesh(beaconGeo, red); b1.position.set(hx1 + 0.4, fy + 10.4, -119.6);
-  const b2 = new THREE.Mesh(beaconGeo, red); b2.position.set(hx1 + 0.4, fy + 10.4, -92.4);
-  bunker.add(b1, b2);
-  beaconMeshes.push(b1, b2);
-  for (const z of [-116, -106, -96]) lampBoxes.push([-382, fy + 10.8, z, 44, 0.15, 0.7]);
-  addInstancedBoxes(bunker, lamp, lampBoxes);
-
-  // The shared indoor light pool covers the hangar and its open entrance.
-
-  const crateMat = material(0x6b4a2f);
-  for (const [x, z, s] of [[-362, -122, 4], [-362, -117, 3], [-362, -91, 4]]) {
-    box(bunker, crateMat, x, fy + s / 2 + 0.1, z, s, s, s);
-    solid(x - s / 2, x + s / 2, fy, fy + s, z - s / 2, z + s / 2);
-  }
-  const drumGeo = new THREE.CylinderGeometry(0.5, 0.5, 1.2, 10);
-  const drumMats = [material(0xa23b2a), material(0x2f5d8c)];
-  for (let i = 0; i < 5; i++) {
-    const drum = new THREE.Mesh(drumGeo, drumMats[i % 2]);
-    drum.position.set(-400 + i * 1.3, fy + 0.7, -124.5); bunker.add(drum);
-  }
+  block(concreteDark,791.5,rz-95,373,.55,2.5);
+  block(concreteDark,605,rz,.55,190,2.5);
+  const sign=new THREE.Group();
+  sign.position.set(801,fy+5.6,rz+87);
+  createNeonSign(sign,'REDROCK AIR BASE   /   07',0,0,0,'#192320','#efdb9e',32,2.6);
+  bunker.add(sign);
+  addInstancedBoxes(bunker,paint,markings);
+  addInstancedBoxes(bunker,lamp,lights);
+  addInstancedBoxes(bunker,steel,panels);
+  addInstancedBoxes(bunker,yellow,[[648,fy+.22,rz,49,.03,.35],[741,fy+.2,rz+56,125,.03,.32]]);
   return bunker;
 }
 
@@ -3339,7 +3302,7 @@ function placePlayerAt(x, z, fx, fz) {
   player.yaw = Math.atan2(-fx, -fz);
 }
 
-function hangarSpawn() { placePlayerAt(-395, -106, 1, 0); }
+function hangarSpawn() { placePlayerAt(AIRFIELD.spawnX-11, AIRFIELD.rz, 1, 0); }
 
 function clearParachute() {
   chuteActive = false;
@@ -3371,7 +3334,7 @@ export function getJetState() { return jetState; }
 export function warpToAirBunker() {
   if (gameState.inCar || meteorDrop.active || jetState.flying) return false;
   clearParachute();
-  hangarSpawn(); pushFeed('WARPED TO THE AURA AIR BUNKER — FACE THE HANGAR AND GO IN', 'border-l-sky-400'); return true;
+  hangarSpawn(); pushFeed('WARPED TO THE REDROCK AIR BASE — FACE THE HANGAR AND GO IN', 'border-l-sky-400'); return true;
 }
 
 function stopEngineAudio() {
@@ -3451,7 +3414,7 @@ export function boardJet() {
   jetState.sx = jetState.sy = 0; jetState.cameraMode = 0; jetState.cameraQ.copy(jetState.q); jetState.help = 14;
   netSyncTimer = 0;
 
-  const atBunker = jetState.pos.x > -425 && jetState.pos.x < -356 && Math.abs(jetState.pos.z - AIRFIELD.rz) < 22;
+  const atBunker = jetState.pos.x > AIRFIELD.hangerX0 && jetState.pos.x < AIRFIELD.hangerX1 && Math.abs(jetState.pos.z - AIRFIELD.rz) < 22;
   const atLax = jetState.pos.x >= LAX_AIRPORT.minX && jetState.pos.x <= LAX_AIRPORT.maxX && jetState.pos.z >= LAX_AIRPORT.minZ && jetState.pos.z <= LAX_AIRPORT.maxZ;
   if ((atBunker || atLax) && ((targetAc.specs.hasWeapons && jetState.nukes < 4) || jetState.hull < 100)) {
     jetState.nukes = targetAc.specs.hasWeapons ? 4 : 0;
@@ -3904,7 +3867,7 @@ export function dropNuke() {
     pushFeed('COMMERCIAL AIRLINER IS NOT EQUIPPED WITH WEAPONS', 'border-l-amber-400');
     return false;
   }
-  if (jetState.nukes <= 0) { pushFeed('OUT OF NUKES — LAND AT THE AURA AIR BUNKER OR LAX TO REARM', 'border-l-amber-400'); return false; }
+  if (jetState.nukes <= 0) { pushFeed('OUT OF NUKES — LAND AT THE REDROCK AIR BASE OR LAX TO REARM', 'border-l-amber-400'); return false; }
   if (jetState.nukeCooldown > 0) return false;
   jetState.nukes--; jetState.nukeCooldown = 1.5;
   _vOrigin.set(0, -1.9, 0.6).applyQuaternion(jetState.q).add(jetState.pos);
@@ -5154,7 +5117,7 @@ export function initAircraft() {
   getExplosionTex();
   ensureMissileAssets();
 
-  const strikeJetRecord = createAircraftRecord(AIRCRAFT_SPECS.jet, jet, { x: -384, z: AIRFIELD.rz, yaw: Math.PI / 2 });
+  const strikeJetRecord = createAircraftRecord(AIRCRAFT_SPECS.jet, jet, { x: AIRFIELD.spawnX, z: AIRFIELD.rz, yaw: Math.PI / 2 });
   const boeingRecord = createAircraftRecord(AIRCRAFT_SPECS.boeing, boeing, { x: LAX_AIRPORT.x, z: LAX_AIRPORT.z, yaw: LAX_AIRPORT.yaw });
   aircraftFleet.push(strikeJetRecord, boeingRecord);
   loadRecordToJetState(strikeJetRecord);
@@ -5326,14 +5289,14 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
         if (ac.id === 'boeing') {
           pushFeed('A NEW BOEING AIRLINER ARRIVED AT LAX', 'border-l-sky-400');
         } else {
-          pushFeed('A NEW STRIKE JET WAS WHEELED OUT AT THE AURA AIR BUNKER', 'border-l-sky-400');
+          pushFeed('A NEW STRIKE JET WAS WHEELED OUT AT THE REDROCK AIR BASE', 'border-l-sky-400');
         }
       }
     }
   }
   if (!jetState.tipShown && elapsed > 8) {
     jetState.tipShown = true;
-    pushFeed('NEW: PRESS [J] TO WARP TO THE AURA AIR BUNKER (OR FLY THE BOEING AT LAX)', 'border-l-sky-400');
+    pushFeed('NEW: PRESS [J] TO WARP TO THE REDROCK AIR BASE (OR FLY THE BOEING AT LAX)', 'border-l-sky-400');
   }
 
   if (jetPassenger) {
@@ -5481,7 +5444,7 @@ export function drawAircraftMapOverlay(canvas, centerOnPlayer) {
   ctx.fillRect(X(AIRFIELD.hangerX0), Y(AIRFIELD.hangerZ0), (AIRFIELD.hangerX1 - AIRFIELD.hangerX0) * scale, (AIRFIELD.hangerZ1 - AIRFIELD.hangerZ0) * scale);
   ctx.fillStyle = '#fcd34d';
   ctx.font = 'bold 10px sans-serif';
-  ctx.fillText('AIR BUNKER', X(AIRFIELD.hangerX0), Y(AIRFIELD.hangerZ0 - 6));
+  ctx.fillText('REDROCK AIR BASE', X(AIRFIELD.hangerX0), Y(AIRFIELD.hangerZ0 - 6));
 
   ctx.fillStyle = '#38bdf8';
   ctx.fillText('LAX', X(365), Y(448));

@@ -73,11 +73,23 @@ const neon = (parent, text, x, y, z, bg, fg, w = 4.4, h = 1.1) =>
 // =============================================================================
 // Pole/flange shapes are identical for every post: build once, share forever
 // (previously 2 fresh CylinderGeometry GPU buffers per lamppost, x140 posts).
-let lampFlangeGeo = null, lampPoleGeo = null;
+let lampFlangeGeo, lampPoleGeo, lampArmGeo, lampLensGeo;
 function lampGeos() {
   if (!lampPoleGeo) {
-    lampFlangeGeo = new THREE.CylinderGeometry(0.22, 0.26, 0.14, 10);
-    lampPoleGeo = new THREE.CylinderGeometry(0.08, 0.12, 4.4, 8);
+    const profile = points => points.map(([r,y]) => new THREE.Vector2(r,y));
+    lampPoleGeo = new THREE.LatheGeometry(profile([
+      [0.26,-2.2],[0.26,-2.13],[0.155,-2.05],[0.155,-1.82],[0.105,-1.72],[0.065,2.13],[0.04,2.2],[0,2.2]
+    ]), 8);
+    // A swept gooseneck and a spun metal shade replace the rectangular arm.
+    lampArmGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0,4.26,0), new THREE.Vector3(0,4.48,0.16),
+      new THREE.Vector3(0,4.55,0.5), new THREE.Vector3(0,4.44,0.62)
+    ]), 8, 0.046, 6, false);
+    lampFlangeGeo = new THREE.LatheGeometry(profile([
+      [0.26,0],[0.26,0.06],[0.20,0.105],[0.10,0.15],[0.065,0.23],[0,0.23]
+    ]), 12);
+    lampLensGeo = new THREE.SphereGeometry(0.205, 12, 6);
+    lampArmGeo.userData.shared = lampLensGeo.userData.shared = true;
     lampFlangeGeo.userData.shared = true;
     lampPoleGeo.userData.shared = true;
   }
@@ -205,14 +217,14 @@ function updateLampLights(dt) {
   for (let i = 0; i < lampLights.length; i++) {
     const light = lampLights[i], lp = nearestLamps[i];
     if (!lp) { light.intensity = 0; continue; }
-    light.position.set(lp.x, 4.18, lp.z + 0.62);
+    light.position.set(lp.x, lp.baseY + 4, lp.z + 0.62);
     light.intensity = 32 * strength * (1 - THREE.MathUtils.smoothstep(lampDistances[i], 14 * 14, 24 * 24));
   }
 }
 
 hooks.setLampNightGlow = setLampNightGlow;
 
-export function buildKnockableLamppost(x, z) {
+export function buildKnockableLamppost(x, z, baseY = terrainH(x,z) + .18) {
   const poleMat = sm(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.20, flatShading: false });
   // Bulb material is UNIQUE per post — updateLampposts flickers it individually.
   const bulbMat = new THREE.MeshStandardMaterial({
@@ -221,21 +233,22 @@ export function buildKnockableLamppost(x, z) {
   const pivot = new THREE.Group();
   pivot.userData.studioName = 'Streetlight';
   pivot._viewRadius = 6; // Includes the full swing when knocked over.
-  pivot.position.set(x, 0.18, z);
+  pivot.position.set(x, baseY, z);
   const lg = lampGeos();
-  const baseFlange = new THREE.Mesh(lg.flange, poleMat);
-  baseFlange.position.y = 0.07;
   const pole = new THREE.Mesh(lg.pole, poleMat);
   pole.position.y = 2.2;
   pole.castShadow = true;
-  const arm = makeBox(pivot, 0.10, 0.10, 0.75, 0, 4.35, 0.32, poleMat);
-  const lamp = makeBox(pivot, 0.38, 0.22, 0.46, 0, 4.24, 0.62, bulbMat);
-  pivot.remove(arm, lamp);
-  pivot.add(baseFlange, pole, arm, lamp);
+  const arm = new THREE.Mesh(lampArmGeo, poleMat);
+  const shade = new THREE.Mesh(lg.flange, poleMat);
+  shade.position.set(0, 4.225, 0.62);
+  const lamp = new THREE.Mesh(lampLensGeo, bulbMat);
+  lamp.position.set(0, 4.22, 0.62);
+  lamp.scale.y = 0.46;
+  pivot.add(pole, arm, shade, lamp);
   worldRoot.add(pivot);
-  const boxRef = addSolidBox(x - 0.18, x + 0.18, 0.18, 4.6, z - 0.18, z + 0.18, 'lamppost', false);
+  const boxRef = addSolidBox(x - 0.18, x + 0.18, baseY, baseY + 4.42, z - 0.18, z + 0.18, 'lamppost', false);
   const lp = {
-    x, z, pivot, lampMat: bulbMat, boxRef,
+    x, z, baseY, pivot, lampMat: bulbMat, boxRef,
     state: 'standing', fallYaw: 0, fallAngle: 0, fallVel: 0, respawnTimer: 0
   };
   lampPosts.push(lp);
@@ -243,7 +256,7 @@ export function buildKnockableLamppost(x, z) {
   ensureLampPools();
   if (poolMesh.count < POOL_MAX) {
     // Pool is centred slightly toward the lamp head (the arm points +z) and sits just above the ground.
-    _poolPos.set(x, 0.24, z + 0.55);
+    _poolPos.set(x, baseY + .06, z + 0.55);
     _poolScale.set(14, 1, 15);
     lp.poolMatrix = new THREE.Matrix4().compose(_poolPos, _poolQuat.identity(), _poolScale);
     lp.poolIndex = poolMesh.count++;
@@ -264,7 +277,7 @@ export function knockOverLamppostBase(lp, impactYaw, impactSpeed = 6) {
   lp.boxRef.maxY = 1000;
   setLampPool(lp, false);
   sfx.metalClang();
-  spawnParticles(lp.x, 1.4, lp.z, 0xfacc15, 10, 6.0);
+  spawnParticles(lp.x, lp.baseY + 1.22, lp.z, 0xfacc15, 10, 6.0);
 }
 
 /** Gameplay wrapper: crime + multiplayer event on top of the physical knock. */
@@ -288,7 +301,7 @@ export function updateLampposts(dt, elapsed) {
         lp.fallAngle = Math.PI / 2 - 0.03;
         lp.state = 'down';
         sfx.hit();
-        spawnParticles(lp.x + Math.sin(lp.fallYaw) * 4.2, 0.35,
+        spawnParticles(lp.x + Math.sin(lp.fallYaw) * 4.2, lp.baseY + .17,
           lp.z + Math.cos(lp.fallYaw) * 4.2, 0xfef08a, 6, 4.0);
       }
       lp.pivot.rotation.order = 'YXZ';
@@ -310,9 +323,9 @@ export function updateLampposts(dt, elapsed) {
           lp.fallVel = 0;
           lp.pivot.rotation.set(0, 0, 0);
           restoreLamppostVisuals(lp);
-          lp.boxRef.minY = 0.18;
-          lp.boxRef.maxY = 4.6;
-          spawnParticles(lp.x, 1.0, lp.z, 0x38bdf8, 6, 3.0);
+          lp.boxRef.minY = lp.baseY;
+          lp.boxRef.maxY = lp.baseY + 4.42;
+          spawnParticles(lp.x, lp.baseY + .82, lp.z, 0x38bdf8, 6, 3.0);
           hooks.mpWorldEvent({ t: 'lamp_up', i });
         }
       }

@@ -31,27 +31,31 @@ function terrainTiles() {
   for (let i = 0; i < TILES_X; i++) for (let j = 0; j < TILES_Z; j++) {
     const x0 = EXTENT.minX + i * tw, z0 = EXTENT.minZ + j * td;
     const cx = x0 + tw / 2, cz = z0 + td / 2;
-    // is there any land in this tile (or within 60 m)?  open-sea tiles use a coarse grid
+    // is there any land in this tile (or within 15 m)?  open-sea tiles use a coarse grid
     let land = false;
     for (let a = 0; a <= 6 && !land; a++) for (let b = 0; b <= 6; b++) {
-      if (PLAN.landSDF(x0 + (tw * a) / 6, z0 + (td * b) / 6) > -60) { land = true; break; }
+      if (PLAN.landSDF(x0 + (tw * a) / 6, z0 + (td * b) / 6) > -15) { land = true; break; }
     }
     // Nested grids keep banks resolvable without spending vertices offshore.
     const intersects = (l, r, t, b) => x0 < r && x0 + tw > l && z0 < b && z0 + td > t;
-    const channel = intersects(-30, 110, -1010, -580) || intersects(-480, -360, 125, 325)
+    const channel = intersects(-30, 110, -1010, -580) || intersects(-950, -850, -620, -420)
       || intersects(860, 1035, -710, 300) || intersects(235, 325, 140, 160);
+    const streets = intersects(-130,475,-550,-210) || intersects(-350,-210,450,950) || intersects(-330,435,825,950);
     const cells = channel ? 128 : land ? 64 : 8;
     out.push({
       id: `gnd/w_${i}_${j}`, prefab: 'terrain_heightfield', at: [cx, 0, cz], w: tw, d: td,
-      seg: [cells, cells], mode: 'world', roughness: 0.95,
+      seg: [cells, streets ? 128 : cells], mode: 'world', roughness: 0.95,
       name: `World terrain ${i},${j}`
     });
   }
   for (let i = 0; i < out.length; i++) {
     const row = out[i];
-    if (row.seg[0] !== 128) continue;
+    if (row.seg[1] !== 128) continue;
     row.matchEdges = [i - TILES_Z, i + TILES_Z, i - 1, i + 1]
-      .map(j => out[j]?.seg[0] === 64);
+      .map((j,k) => {
+        const axis = k < 2 ? 1 : 0;
+        return row.seg[axis] === 128 && out[j]?.seg[axis] === 64;
+      });
   }
   return out;
 }
@@ -79,6 +83,47 @@ function seaRows() {
   return rows;
 }
 
+// Placement coordinates, road points and scatter rectangles use different layouts.
+function moveDistrict(data, {dx,dz}) {
+  const point = ([x,z]) => [r1(x+dx),r1(z+dz)];
+  const bounds = ([a,b,c,d]) => [a+dx,b+dz,c+dx,d+dz];
+  const exclusion = a => a.bounds ? {...a,bounds:bounds(a.bounds)}
+    : a.z !== undefined ? {...a,z:a.z+dz} : a;
+  if (data.filter) return {...data,bounds:bounds(data.bounds),filter:{...data.filter,
+    avoid:Array.isArray(data.filter.avoid)?data.filter.avoid.map(exclusion):data.filter.avoid}};
+  if (data.grid) return {...data,grid:{...data.grid,xs:data.grid.xs.map(x=>x+dx),zs:data.grid.zs.map(z=>z+dz)}};
+  if (data.pts) return {...data,pts:data.pts.map(p=>typeof p==='string'?
+    'loopNearest:'+point(p.split(':')[1].split(',').map(Number)).join(','):point(p))};
+  if (typeof data.at?.[0]==='string') return {...data,at:[data.at[0],data.at[1]+dz],
+    ...(data.foamY!==undefined?{foamY:data.foamY+40}:{})};
+  return shiftAt(data,dx,dz);
+}
+
+function relocate(row) {
+  if (row.id==='rd/frost_access') return row;
+  if (row.id.startsWith('rr/cactus') || row.id.startsWith('rr/boulder')) {
+    const plant=moveDistrict(row,PLAN.REDROCK);
+    plant.y+=PLAN.planHeight(...plant.at)-.02;
+    return plant;
+  }
+  if (/^(rr|de)\/|^(rd|sc)\/dz_/.test(row.id)) return moveDistrict(row,PLAN.REDROCK);
+  if (/^fp\/|^(rd|sc)\/(frost_|lodge_)/.test(row.id)) return moveDistrict(row,PLAN.FROST);
+  if (row.center==='frostCreekX') return {...row,z:row.z.map(z=>z+PLAN.FROST.dz)};
+  return row;
+}
+
+function widen(row) {
+  if(row.prefab==='road_grid'){
+    const lane=a=>a && {...a,w:Math.max(14,a.w)};
+    return {...row,ns:lane(row.ns),ew:lane(row.ew)};
+  }
+  if(row.halfW && row.halfW>=3.6 && row.halfW<7 && !row.surface && !row.path)
+    return {...row,halfW:Math.min(7,row.halfW*1.24)};
+  if(row.prefab==='road_run' && Math.min(row.w,row.d)>=10)
+    return {...row,w:Math.max(14,row.w),d:Math.max(14,row.d)};
+  return row;
+}
+
 // ----------------------------------------------------------------------------- compose
 export function compose(L) {
   const isJp = (id) => /^(tk|jp|jh|jb)\//.test(id);
@@ -90,20 +135,20 @@ export function compose(L) {
   // -- water: keep the creeks / rivers; the sea is generated
   const keepWater = new Set(['wat/frostpine_creek', 'wat/emerald_w', 'wat/emerald_e', 'wat/aura_river']);
   const gen = { cities: genCities(), biomes: genBiomes() };
-  const WATER = [...seaRows(), ...L.WATER.filter((r) => keepWater.has(r.id)), ...gen.biomes.WATER];
+  const WATER = [...seaRows(), ...L.WATER.filter((r) => keepWater.has(r.id)), ...gen.biomes.WATER].map(relocate);
 
   // -- roads: drop the plate-era jungle ramp/bridge; keep the rest
-  const dropRoad = new Set(['rd/jungle_ramp', 'br/jungle']);
+  const dropRoad = new Set(['rd/jungle_ramp', 'br/jungle','rd/westside']);
   // Cove Boulevard used to run out over the cove; the cove is open water now, so it ends at the beach.
   const trimRoad = (r) => (r.id === 'rd/cove' ? { ...r, at: [72, 93], d: 38, dash: { ...r.dash, from: 80, to: 108 } } : r);
-  const ROADS = [...L.ROADS.filter((r) => !dropRoad.has(r.id)).map(trimRoad), ...gen.cities.ROADS, ...gen.biomes.ROADS];
+  const ROADS = [...L.ROADS.filter((r) => !dropRoad.has(r.id)).map(trimRoad), ...gen.cities.ROADS, ...gen.biomes.ROADS].map(relocate).map(widen);
 
   // -- placements: translate jungle & Japan anchors to their new homes
   const drop = gen.cities.dropIf || (() => false);
   const PLACEMENTS = [
     ...L.PLACEMENTS.filter((r) => !drop(r)).map((r) => (isJp(r.id) ? shiftAt(r, JP_DX) : isJg(r.id) ? groundJg(shiftAt(r, JUNGLE_DX)) : r)),
     ...gen.cities.PLACEMENTS, ...gen.biomes.PLACEMENTS
-  ];
+  ].map(relocate);
 
   // -- districts: Tokyo block moves with its island
   const DISTRICTS = L.DISTRICTS.map((d) => {
@@ -119,7 +164,7 @@ export function compose(L) {
     return dd;
   }).concat(gen.cities.DISTRICTS);
 
-  const SCATTERS = [...L.SCATTERS.filter((s) => !s.id.startsWith('sc/jungle_')), ...gen.biomes.SCATTERS];
+  const SCATTERS = [...L.SCATTERS.filter((s) => !s.id.startsWith('sc/jungle_')), ...gen.biomes.SCATTERS].map(relocate);
 
   const SYSTEMS = { ...L.SYSTEMS };
   SYSTEMS.groundIntegrity = { panels: [], patches: [], lips: [], backstops: [] };

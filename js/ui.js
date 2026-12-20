@@ -1134,7 +1134,7 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
       // Avoid a synchronous full-world render/readback when the stock
       // capture is missing. The existing vector map remains interactive.
       image.onerror=()=>{_snapshotScheduled=false;useShapeMap=true;};
-      image.src=new URL('../assets/relief.png',import.meta.url).href;
+      image.src=new URL('../assets/relief.png?v=redrock-2',import.meta.url).href;
       return;
     }
   }
@@ -2117,8 +2117,7 @@ export function setScreen(nextScreen) {
   setDisp(getEl('hud'), nextScreen === 'playing' ? 'block' : 'none');
   setDisp(getEl('pause-menu'), nextScreen === 'paused' ? 'flex' : 'none');
   if (nextScreen === 'paused') {
-    const pauseSettings = getEl('pause-settings-panel');
-    if (pauseSettings) pauseSettings.style.display = 'none';
+    setPauseSettingsOpen(false);
     const pauseMenu = getEl('pause-menu');
     if (pauseMenu && document.activeElement && pauseMenu.contains(document.activeElement)) {
       document.activeElement.blur();
@@ -2144,6 +2143,8 @@ export function closeSubModals() {
   gameState.inventoryOpen = false;
   gameState.mapOpen = false;
   gameState.settingsOpen = false;
+  setStartSettingsOpen(false);
+  setPauseSettingsOpen(false);
   setDisp(getEl('inventory-menu'), 'none');
   setDisp(getEl('map-modal'), 'none');
   setDisp(getEl('settings-menu'), 'none');
@@ -2358,6 +2359,60 @@ function syncRenderDistanceControls() {
     const el = getEl(inp);
     if (el) el.value = v;
     setText(getEl(lab), `${v} m`);
+  }
+}
+
+function syncSensitivityControls() {
+  const raw = Number(gameState.settings.sensitivity);
+  const v = Number.isFinite(raw) ? raw : 1.0;
+  gameState.settings.sensitivity = v;
+  for (const [inp, lab] of [['setting-sens', 'setting-sens-val'], ['start-setting-sens', 'start-setting-sens-val'], ['pause-setting-sens', 'pause-setting-sens-val']]) {
+    const el = getEl(inp);
+    if (el) el.value = v;
+    setText(getEl(lab), `${v.toFixed(2)}x`);
+  }
+}
+
+function setStartSettingsOpen(open) {
+  const startMenu = getEl('start-menu');
+  const panel = getEl('start-settings-panel');
+  if (startMenu) startMenu.classList.toggle('is-settings-open', open);
+  if (panel) {
+    panel.style.display = open ? 'flex' : 'none';
+    if (!open && document.activeElement && panel.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }
+  if (open) {
+    const mpPanel = getEl('start-mp-panel');
+    if (mpPanel) mpPanel.style.display = 'none';
+    const btnWrap = getEl('start-menu-buttons');
+    if (btnWrap && document.activeElement && btnWrap.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+    syncSensitivityControls();
+    syncRenderDistanceControls();
+    syncSettingsButtons();
+  }
+}
+
+function setPauseSettingsOpen(open) {
+  const pauseMenu = getEl('pause-menu');
+  const panel = getEl('pause-settings-panel');
+  if (pauseMenu) pauseMenu.classList.toggle('is-settings-open', open);
+  if (panel) {
+    panel.style.display = open ? 'flex' : 'none';
+    if (!open && document.activeElement && panel.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }
+  if (open) {
+    if (pauseMenu && document.activeElement && pauseMenu.contains(document.activeElement) && !(panel && panel.contains(document.activeElement))) {
+      document.activeElement.blur();
+    }
+    syncSensitivityControls();
+    syncRenderDistanceControls();
+    syncSettingsButtons();
   }
 }
 
@@ -2576,6 +2631,7 @@ export function importSaveFromFile(file) {
         gameState.settings.graphics = ['low', 'medium', 'high'].includes(st.settings.graphics) ? st.settings.graphics : 'medium';
         gameState.settings.sfx = st.settings.sfx !== false;
         gameState.settings.renderDistance = clampRenderDistance(st.settings.renderDistance);
+        syncSensitivityControls();
         syncRenderDistanceControls();
         sfx.enabled = gameState.settings.sfx;
         applyGraphicsTier(gameState.settings.graphics);
@@ -2727,10 +2783,10 @@ export function buildAuraUI() {
 }
 
 const MAP_REGION_LABELS = [
-  ['AURA HILLS', -470, -250], ['SOUTHERN RANGE', 380, -850], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1250, -800],
-  ['SUNNYVALE', -30, -300], ['EASTGATE', 340, -340], ['REDROCK DESERT', 650, -80], ['VERDANT JUNGLE', 1220, -40],
-  ['FROSTPINE', -380, 215], ['GOLDEN GATE', 152, 300], ['LOS AURA', 20, 640], ['PORT', 640, 650], ['AURA HEIGHTS', -250, 1180],
-  ['AURA BAY', 1400, 520], ['TOKYO', 2040, 640], ['MT. AURAFUJI', 2470, 560], ['KYOTO', 2262, 1000], ['JAPAN', 2420, 300]
+  ['AURA HILLS', -470, -250], ['SOUTHERN RANGE', 205, -1100], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1390, -540],
+  ['SUNNYVALE', -30, -300], ['EASTGATE', 340, -340], ['REDROCK DESERT', 1100, -1100], ['REDROCK AIR BASE', 796, -1290], ['VERDANT JUNGLE', 1220, -40],
+  ['FROSTPINE', -860, -530], ['GOLDEN GATE', 152, 300], ['LOS AURA', 20, 640], ['PORT', 640, 650], ['AURA HEIGHTS', -250, 1180],
+  ['AURA BAY', 1400, 520], ['TOKYO', 2340, 640], ['MT. AURAFUJI', 2770, 640], ['KYOTO', 2562, 1000], ['JAPAN', 2670, 1560], ['MT. AKARI', 2690, 1940]
 ];
 let _miniLastT = 0;
 export function renderMapCanvas(cv, center) {
@@ -2797,20 +2853,24 @@ export function initUI() {
   getEl('btn-start-settings').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
-    const panel = getEl('start-settings-panel');
-    if (panel) panel.style.display = 'flex';
-    syncSettingsButtons();
+    setStartSettingsOpen(true);
   };
 
   getEl('btn-start-settings-back').onclick = () => {
     sfx.uiClick();
-    const panel = getEl('start-settings-panel');
-    if (panel) panel.style.display = 'none';
+    setStartSettingsOpen(false);
+    const startBtnWrap = getEl('start-menu-buttons');
+    if (startBtnWrap) {
+      startBtnWrap.querySelectorAll('button.menu-line').forEach((b) => {
+        b.classList.toggle('is-focused', b.id === 'btn-start-settings');
+      });
+    }
   };
 
   getEl('btn-open-mp-panel').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
+    setStartSettingsOpen(false);
     const panel = getEl('start-mp-panel');
     if (panel) panel.style.display = 'flex';
   };
@@ -2827,7 +2887,7 @@ export function initUI() {
     setText(getEl('start-setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
     startSens.oninput = (e) => {
       gameState.settings.sensitivity = parseFloat(e.target.value);
-      setText(getEl('start-setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
+      syncSensitivityControls();
     };
   }
 
@@ -2837,7 +2897,7 @@ export function initUI() {
     setText(getEl('pause-setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
     pauseSens.oninput = (e) => {
       gameState.settings.sensitivity = parseFloat(e.target.value);
-      setText(getEl('pause-setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
+      syncSensitivityControls();
     };
   }
 
@@ -2869,23 +2929,19 @@ export function initUI() {
 
   getEl('btn-pause-resume').onclick = () => {
     sfx.uiClick();
-    const settingsPanel = getEl('pause-settings-panel');
-    if (settingsPanel) settingsPanel.style.display = 'none';
+    setPauseSettingsOpen(false);
     setScreen('playing');
   };
 
   getEl('btn-pause-settings').onclick = () => {
     sfx.uiClick();
-    syncSettingsButtons();
-    syncRenderDistanceControls();
-    const panel = getEl('pause-settings-panel');
-    if (panel) panel.style.display = 'flex';
+    setPauseSettingsOpen(true);
   };
 
   getEl('btn-pause-settings-back').onclick = () => {
     sfx.uiClick();
-    const panel = getEl('pause-settings-panel');
-    if (panel) panel.style.display = 'none';
+    setPauseSettingsOpen(false);
+    setFocusedPauseBtn(getEl('btn-pause-settings'));
   };
 
   getEl('btn-pause-save').onclick = () => { sfx.uiClick(); exportSaveFile(); };
@@ -2934,7 +2990,7 @@ export function initUI() {
       window.addEventListener('keydown', (e) => {
         if (gameState.screen !== 'paused') return;
         const settingsPanel = getEl('pause-settings-panel');
-        if (settingsPanel && settingsPanel.style.display === 'flex') return;
+        if (pauseMenuEl.classList.contains('is-settings-open') || (settingsPanel && settingsPanel.style.display === 'flex')) return;
         const tag = document.activeElement && document.activeElement.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -2957,13 +3013,32 @@ export function initUI() {
         }
       });
     }
+
+    if (!pauseMenuEl._settingsResetObserver && typeof MutationObserver !== 'undefined') {
+      let wasVisible = pauseMenuEl.style.display !== 'none' && getComputedStyle(pauseMenuEl).display !== 'none';
+      const observer = new MutationObserver(() => {
+        const isVisible = pauseMenuEl.style.display !== 'none' && getComputedStyle(pauseMenuEl).display !== 'none';
+        if (isVisible !== wasVisible) {
+          wasVisible = isVisible;
+          setPauseSettingsOpen(false);
+          if (isVisible) {
+            if (document.activeElement && pauseMenuEl.contains(document.activeElement)) {
+              document.activeElement.blur();
+            }
+            setFocusedPauseBtn(getEl('btn-pause-resume'));
+          }
+        }
+      });
+      observer.observe(pauseMenuEl, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+      pauseMenuEl._settingsResetObserver = observer;
+    }
   }
 
   getEl('btn-settings-close').onclick = () => { sfx.uiClick(); closeSettingsModal(); };
 
   getEl('setting-sens').oninput = (e) => {
     gameState.settings.sensitivity = parseFloat(e.target.value);
-    setText(getEl('setting-sens-val'), `${gameState.settings.sensitivity.toFixed(2)}x`);
+    syncSensitivityControls();
   };
 
   for (const id of ['setting-rd', 'start-setting-rd', 'pause-setting-rd']) {

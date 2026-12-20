@@ -1,3 +1,4 @@
+import { hamlets, villages } from './worldPlan.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
 import {
@@ -349,7 +350,7 @@ export const CLAN_DEFS = {
     shirt: 0xb91c1c,
     pants: 0x18181b,
     bandana: 0xfacc15,
-    inTurf: (x, z) => (x >= 22 && x <= 126 && z >= 22 && z <= 78) || (x >= 175 && x <= 420 && z >= -120 && z <= 210)
+    inTurf: (x, z) => (x >= 22 && x <= 126 && z >= 22 && z <= 78) || (x >= 595 && x <= 840 && z >= -1140 && z <= -810)
   },
   iron_jackals: {
     id: 'iron_jackals',
@@ -380,7 +381,7 @@ export const NPC_ROSTER = [
   { name: 'HOTDOG VENDOR', role: 'stationary', aggro: 'fighter', x: -39.9, z: -41.1, yaw: 0, shirt: 0xdc2626, pants: 0xf8fafc, line: '"Grab the Ballistic Hotdog Shooter in the back! Refill sausages at the vat or Plaza Cart!"' },
   { name: 'BANK TELLER MARCUS', role: 'stationary', aggro: 'passive', x: -1.8, z: -98.3, yaw: 0, shirt: 0x1e3a8a, pants: 0x0f172a, line: '"Welcome to Sunnyvale Reserve Bank. Our vault is open for inspection."' },
   { name: 'BANK GUARD REYES', role: 'stationary', aggro: 'fighter', x: 3.1, z: -92.5, yaw: -0.35, shirt: 0x0284c7, pants: 0x1e293b, line: '"Keep it peaceful inside the Reserve Bank, citizen."' },
-  { name: 'OUTPOST ATTENDANT', role: 'stationary', aggro: 'fighter', x: 254.0, z: 81.5, yaw: 0, shirt: 0xd97706, pants: 0x1e293b, line: '"Watch out for the Redrock Scorpions around the desert outpost!"' },
+  { name: 'OUTPOST ATTENDANT', role: 'stationary', aggro: 'fighter', x: 674, z: -929, yaw: 0, shirt: 0xd97706, pants: 0x1e293b, line: '"Watch out for the Redrock Scorpions around the desert outpost!"' },
   { name: 'PLAZA JOGGER MAYA', role: 'patrol', aggro: 'passive', x: -8.0, z: 10.0, yaw: 1.57, shirt: 0x10b981, pants: 0x1e293b, line: '"Central Plaza is a neutral safe zone—and there is a hotdog cart right across the fountain!"' },
   { name: 'DOCKWORKER HANK', role: 'patrol', aggro: 'fighter', x: 33.0, z: 34.0, yaw: 0, shirt: 0x0d9488, pants: 0x1e3a8a, line: '"Careful in the Harbor Yard—the Redrock Scorpions guard those containers!"' },
   { name: 'NEIGHBOR SAM', role: 'patrol', aggro: 'passive', x: -12.0, z: 35.0, yaw: -1.57, shirt: 0x7c3aed, pants: 0x1e293b, line: '"Crouching [C] keeps you low-profile and catches your breath three times faster."' },
@@ -391,8 +392,8 @@ export const NPC_ROSTER = [
   { name: 'VIPER CAPTAIN NYX', role: 'clan', clanId: 'neon_vipers', x: 46.0, z: -128.0, yaw: -1.57, line: '"NEON VIPER: Lock down the block! Corner them!"' },
   { name: 'SCORPION GUARD ROCCO', role: 'clan', clanId: 'redrock_scorpions', x: 40.0, z: 40.0, yaw: -1.57, line: '"SCORPION: This harbor yard belongs to the Redrock Scorpions!"' },
   { name: 'SCORPION BRAWLER TAZ', role: 'clan', clanId: 'redrock_scorpions', x: 52.0, z: 52.0, yaw: 3.14, line: '"SCORPION: Intruder spotted by the containers! Beat him down!"' },
-  { name: 'SCORPION RAIDER VEX', role: 'clan', clanId: 'redrock_scorpions', x: 246.0, z: 86.0, yaw: -1.57, line: '"SCORPION: You wandered into Redrock desert turf!"' },
-  { name: 'SCORPION SCOUT DRAKE', role: 'clan', clanId: 'redrock_scorpions', x: 274.0, z: 96.0, yaw: 0, line: '"SCORPION: Sound the alarm—outsider on Route 66!"' },
+  { name: 'SCORPION RAIDER VEX', role: 'clan', clanId: 'redrock_scorpions', x: 666, z: -934, yaw: -1.57, line: '"SCORPION: You wandered into Redrock desert turf!"' },
+  { name: 'SCORPION SCOUT DRAKE', role: 'clan', clanId: 'redrock_scorpions', x: 694, z: -924, yaw: 0, line: '"SCORPION: Sound the alarm—outsider on Route 66!"' },
   { name: 'JACKAL PATROL COLE', role: 'clan', clanId: 'iron_jackals', x: -84.0, z: -42.0, yaw: 1.57, line: '"IRON JACKAL: Wrong neighborhood, pal! Get him!"' },
   { name: 'JACKAL BRUISER GRIT', role: 'clan', clanId: 'iron_jackals', x: -88.0, z: -10.0, yaw: 0, line: '"IRON JACKAL: Eyes sharp—someone is sneaking through Westside!"' },
   { name: 'JACKAL SENTRY FANG', role: 'clan', clanId: 'iron_jackals', x: 42.0, z: -38.0, yaw: -1.57, line: '"IRON JACKAL: Brickwood is Jackal territory! Take him out!"' }
@@ -2111,12 +2112,12 @@ export function makeRegionResidents() {
   const pants = [0x1e293b, 0x0f172a, 0x57534e, 0x334155];
   const regions = [
     // name, ns street x-lines, z centres (mid-block), lines
-    { n: 'EASTGATE', xs: [212, 296, 380, 464], zs: [-164, -248, -332, -416, -500], say: ['"Eastgate has the best strip malls east of the freeway."', '"The desert starts just past the water tower."', '"Careful crossing Route 40 - trucks never slow down."'] },
+    { n: 'EASTGATE', xs: [212, 296, 380, 464], zs: [-164, -248, -332, -416, -500], say: ['"Eastgate has the best strip malls east of the freeway."', '"The highway past the last block takes you inland to Redrock."', '"Careful crossing Route 40 - trucks never slow down."'] },
     { n: 'WEST LOS AURA', xs: [-338, -286], zs: [456, 520, 584, 648, 712], say: ['"Westside is quiet since the towers went up."', '"The park by the school is lovely this time of year."'] },
     { n: 'NORTH LOS AURA', xs: [-312, -228, -144, 188, 272, 356], zs: [880, 964], say: ['"We moved up here for the hills."', '"You can see the Aura sign from my porch."'] },
     { n: 'PORT WORKER', xs: [506, 590, 674], zs: [480, 564, 648, 732, 816], say: ['"Container yard is that way. Hard hat required."', '"Another shift, another thousand crates."'] },
-    { n: 'TOKYO NORTH', xs: [1890, 1950, 2010, 2070, 2130, 2190], zs: [836, 896, 956], say: ['"Konnichiwa! Welcome to Tokyo."', '"The konbini has everything you need."'] },
-    { n: 'TOKYO SOUTH', xs: [1890, 1950, 2010, 2070, 2130, 2190], zs: [324, 384, 444], say: ['"The trains here are never late."', '"Mt. Aurafuji looks beautiful today."'] }
+    { n: 'TOKYO SOUTH', xs: [2190, 2250, 2310, 2370, 2430, 2490], zs: [836, 896, 956], say: ['"Konnichiwa! Welcome to Tokyo."', '"The konbini has everything you need."'] },
+    { n: 'TOKYO NORTH', xs: [2190, 2250, 2310, 2370, 2430, 2490], zs: [324, 384, 444], say: ['"The trains here are never late."', '"Mt. Aurafuji looks beautiful today."'] }
   ];
   let idx = 0;
   for (const R of regions) {
@@ -2125,11 +2126,35 @@ export function makeRegionResidents() {
         if ((i + j) % 2) continue;
         L.push({
           name: `${R.n} LOCAL ${++idx}`, age: idx % 6 === 0 ? 'senior' : 'adult', aggro: 'passive', role: 'patrol',
-          x: R.xs[i] + 3, z: R.zs[j], yaw: hash01(idx * 2.7 + 0.4) * 6.283,
+          x: R.xs[i] + 8.3, z: R.zs[j], yaw: hash01(idx * 2.7 + 0.4) * 6.283,
           shirt: shirts[idx % shirts.length], pants: pants[idx % pants.length], line: R.say[idx % R.say.length]
         });
       }
     }
+  }
+  for (const [sites, name, lines] of [
+    [villages, 'AKARI', ['"Follow the lanterns down to the village."', '"You can see the glow of Mount Akari after dark."', '"The road north leads back to Kyoto."']],
+    [hamlets, 'RIDGE', ['"We built these houses on the gentlest part of the ridge."', '"The valley fills with mist after it rains."']]
+  ]) {
+    for (const [x,z,y] of sites) for (const dx of [-36,18,42]) {
+      idx++;
+      L.push({
+        name: name+' LOCAL '+idx, role:'patrol', aggro:'passive', age:idx%4?'adult':'senior',
+        x:x+dx, z:z+(dx<0?-3.6:3.6), y:y+.1, homeRadius:18, yaw:idx%2?1.57:-1.57,
+        shirt:shirts[idx%shirts.length], pants:pants[idx%pants.length], line:lines[idx%lines.length]
+      });
+    }
+  }
+  for(let j=0;j<6;j++) for(const i of [1,5]){
+    const x=2700+i*24+(j%2)*4,z=1230+j*22;
+    L.push({name:'RICE FARMER '+(++idx),role:'worker',age:'adult',aggro:'passive',
+      x:x+11.5,z,y:27.1,yaw:j%2?0:Math.PI,homeRadius:7,
+      shirt:shirts[idx%shirts.length],pants:0x36464c,hat:'cap',
+      line:j%2?'"The lower fields are nearly ready for harvest."':'"We flood the rows with water from the mountains."'});
+  }
+  for (const [x,z] of [[791,-1200],[812,-1200],[680,-1261],[748,-1330]]) {
+    L.push({name:'AIR BASE CREW '+(++idx),x,z,role:'worker',aggro:'passive',homeRadius:9,
+      yaw:0,shirt:0x59634b,pants:0x363e30,hat:'cap',line:'"Keep the runway clear."'});
   }
   return L;
 }
@@ -2481,6 +2506,7 @@ export function clearWantedLevel() {
   AO.heat = 0;
   AO.calm = 0;
   AO.spawnT = 4;
+  AO.estateAlarm = null;
   for (let i = AO.cops.length - 1; i >= 0; i--) removeCop(AO.cops[i]);
   for (let i = AO.cars.length - 1; i >= 0; i--) removeCopCar(AO.cars[i]);
   const starsElement = document.getElementById('ao-stars');
@@ -2684,20 +2710,31 @@ export function copFrame(dt, t) {
     else hooks.mpHitPlayer(tp.id, amount, label);
   };
 
+  const alarm=AO.estateAlarm;
+  const suspect=alarm?.guestId ? targets.find(t=>t.id===alarm.guestId) || targets[0] : targets[0];
+  if (alarm) {
+    const seesSuspect=c=>Math.hypot(c.x-suspect.x,c.z-suspect.z)<52 &&
+      clearReach({x:c.x,y:c.mesh.position.y,z:c.z},suspect);
+    alarm.searching=!(alarm.spotted || AO.cops.some(seesSuspect) || AO.cars.some(seesSuspect));
+    if (!alarm.searching) {
+      alarm.lastX=suspect.x;
+      alarm.lastZ=suspect.z;
+    }
+  }
   if (s > 0 && !pu) {
     AO.spawnT -= dt;
     const wantF = Math.min(4, s + 1);
     const wantC = s >= 2 ? Math.min(2, Math.floor(s / 2)) : 0;
     if (AO.spawnT <= 0) {
       AO.spawnT = 3.2;
-      const anchor = targets[Math.floor(Math.random() * targets.length)];
+      const anchor = alarm ? {x:alarm.lastX,z:alarm.lastZ} : targets[Math.floor(Math.random() * targets.length)];
       const a = Math.random() * 6.28, r = 65 + Math.random() * 30;
       const x = anchor.x + Math.cos(a) * r, z = anchor.z + Math.sin(a) * r;
       const B = WORLD_BOUNDS;
       const inBounds = B && Number.isFinite(B.minX)
         ? (x > B.minX + 6 && x < B.maxX - 6 && z > B.minZ + 6 && z < B.maxZ - 6)
         : (x > -130 && x < 360 && z > -165 && z < 200);
-      if (inBounds && !collidesHorizontally(x, z, 0.2, 1.8, 1.5)) {
+      if (inBounds && !collidesHorizontally(x, z, terrainH(x,z)+.2, 1.8, 1.5)) {
         if (AO.cops.length < wantF) makeCop(x, z);
         else if (AO.cars.length < wantC) makeCar(x, z);
       }
@@ -2714,14 +2751,17 @@ export function copFrame(dt, t) {
     const c = AO.cars[i];
     nearestAny = Math.min(nearestAny, nearestTo(c.x, c.z).dist);
   }
-  const localTgt = targets[0];
-  const isHiding = localTgt && localTgt.crouching && nearestAny > 14;
+  // After breaking sight, the patrol converges on the last report.
+  const clearance=alarm?.searching ? 9 : 22;
+  const isHiding = suspect.crouching && nearestAny > clearance;
+  if (alarm && !pu && (!alarm.searching || Math.hypot(suspect.x-alarm.x,suspect.z-alarm.z)<35)) AO.calm=0;
   const calmThreshold = isHiding ? 3.0 : 5.5;
-  if (AO.calm > calmThreshold && nearestAny > 22) {
+  if (AO.calm > calmThreshold && nearestAny > clearance) {
     const hideMult = isHiding ? 2.5 : 1.0;
     AO.heat = Math.max(0, AO.heat - dt * (nearestAny > 45 ? 0.35 : 0.18) * hideMult);
   }
   if (pu) AO.heat = Math.max(0, AO.heat - dt * 0.25);
+  if (alarm && AO.heat===0) { clearWantedLevel(); return; }
 
   if (player.attackTimer <= 0) player._copHit = false;
   if (!RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && player.attackTimer > 0 && !player._copHit && (1 - player.attackTimer / player.attackDuration) >= 0.42) {
@@ -2755,19 +2795,20 @@ export function copFrame(dt, t) {
 
   for (let i = AO.cops.length - 1; i >= 0; i--) {
     const c = AO.cops[i];
-    const { tgt, dist: d } = nearestTo(c.x, c.z, targets);
-    const dx = tgt.x - c.x, dz = tgt.z - c.z;
-    const dd = Math.hypot(dx, dz) || 1;
+    const tgt = alarm ? suspect : nearestTo(c.x,c.z,targets).tgt;
+    const dx = (alarm?.lastX ?? tgt.x) - c.x, dz = (alarm?.lastZ ?? tgt.z) - c.z;
+    const d = Math.hypot(dx,dz);
+    const dd = d || 1;
     const py = tgt.inCar ? (tgt.carY === undefined ? tgt.y : tgt.carY) : tgt.y;
     if (pu || s === 0) {
       c.mesh.visible = true;
       if (s === 0 && d > 60) { removeCop(c); continue; }
     }
-    const isSearching = tgt.crouching && d > 12;
-    const want = isSearching ? 2.2 : (d > (tgt.inCar ? 6 : 8) ? 4.2 : 0);
+    const isSearching = alarm?.searching || (tgt.crouching && d > 12);
+    const want = isSearching ? (d>2 ? 2.2 : 0) : (d > (tgt.inCar ? 6 : 8) ? 4.2 : 0);
     const vx = dx / dd * want * dt, vz = dz / dd * want * dt;
-    if (!collidesHorizontally(c.x + vx, c.z, 0.2, 1.7, 0.4)) c.x += vx;
-    if (!collidesHorizontally(c.x, c.z + vz, 0.2, 1.7, 0.4)) c.z += vz;
+    if (!collidesHorizontally(c.x + vx, c.z, c.mesh.position.y, 1.7, 0.4)) c.x += vx;
+    if (!collidesHorizontally(c.x, c.z + vz, c.mesh.position.y, 1.7, 0.4)) c.z += vz;
     const copGround = rapierGroundY(
       c.x,
       c.z,
@@ -2815,6 +2856,7 @@ export function copFrame(dt, t) {
     }
     c.shoot -= dt;
     c.atk -= dt;
+    if (!s || pu || isSearching || (d<18 && !clearReach(c.mesh.position,tgt))) continue;
     if (d < 2.0 && c.atk <= 0 && Math.abs(py - c.mesh.position.y) < 2.5) {
       c.atk = 1.3;
       hitTarget(tgt, 6, 'OFFICER BATON');
@@ -2830,9 +2872,9 @@ export function copFrame(dt, t) {
 
   for (let i = AO.cars.length - 1; i >= 0; i--) {
     const c = AO.cars[i];
-    const { tgt, dist: d } = nearestTo(c.x, c.z, targets);
-    const dx = tgt.x - c.x, dz = tgt.z - c.z;
-    const dd = Math.hypot(dx, dz) || 1;
+    const tgt = alarm ? suspect : nearestTo(c.x,c.z,targets).tgt;
+    const dx = (alarm?.lastX ?? tgt.x) - c.x, dz = (alarm?.lastZ ?? tgt.z) - c.z;
+    const d = Math.hypot(dx,dz);
     const want = Math.atan2(dx, dz);
     let dy = want - c.yaw;
     dy = Math.atan2(Math.sin(dy), Math.cos(dy));
@@ -2848,7 +2890,7 @@ export function copFrame(dt, t) {
     let blocked = false;
     for (let step = 1; step <= moveSteps; step++) {
       const fraction = step / moveSteps;
-      if (collidesHorizontally(c.x + moveX * fraction, c.z + moveZ * fraction, 0.3, 1.2, 1.5)) {
+      if (collidesHorizontally(c.x + moveX * fraction, c.z + moveZ * fraction, c.mesh.position.y, 1.2, 1.5)) {
         blocked = true;
         break;
       }
@@ -2876,7 +2918,7 @@ export function copFrame(dt, t) {
     const fl = Math.sin(t * 14) > 0;
     c.lr.visible = fl;
     c.lb.visible = !fl;
-    if (d < 3.3 && !pu && Math.abs(c.sp) > 5) {
+    if (s && !alarm?.searching && d < 3.3 && !pu && Math.abs(c.sp) > 5) {
       hitTarget(tgt, 8, 'POLICE RAM');
       c.sp *= 0.4;
       if (tgt.local && gameState.inCar) {

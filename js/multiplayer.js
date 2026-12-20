@@ -1075,7 +1075,7 @@ function applyLampRow([i, state, yaw, angle, timer]) {
     lp.state = 'standing'; lp.fallAngle = 0; lp.fallVel = 0;
     lp.pivot.rotation.set(0, 0, 0);
     restoreLamppostVisuals(lp);
-    lp.boxRef.minY = 0.18; lp.boxRef.maxY = 4.6;
+    lp.boxRef.minY = lp.baseY; lp.boxRef.maxY = lp.baseY + 4.42;
   } else {
     if (lp.state === 'standing') knockOverLamppostBase(lp, yaw, 6);
     lp.state = state; lp.fallYaw = yaw; lp.fallAngle = angle; lp.respawnTimer = timer;
@@ -1657,8 +1657,8 @@ function hostReceiveEvent(id, ev) {
       const h = aura.estates?.houses[ev.i];
       if (!h || h.taken) return;
       aura.estates.applySafe(ev.i);
-      AO.heat = Math.min(5, AO.heat + 0.5);
-      multiplayer.connections.get(id)?.send({ type: 'award', cash: 600 });
+      aura.estates.alertSecurity(h,id);
+      multiplayer.connections.get(id)?.send({ type: 'award', cash: h.reward });
       const safeEv = { t: 'safe', i: ev.i, by: id };
       broadcast({ type: 'wevt', ev: safeEv });
       multiplayer.worldVersion++;

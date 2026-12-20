@@ -187,7 +187,7 @@ export function buildEstateHouse(row) {
     const [ra, rd] = mapAD(a, d);
     const surfaceY = Y + ly;
     return createWaterSurface({
-      id,
+      id: row.id + '/' + id,
       minX: cx + rx - ra / 2,
       maxX: cx + rx + ra / 2,
       minZ: cz + rz - rd / 2,
@@ -247,6 +247,8 @@ export function buildEstateHouse(row) {
     }
   };
 
+  const stucco=row.stucco ? em(row.stucco) : K.wall;
+  const roofTile=row.roofTint ? em(row.roofTint) : K.terracottaRoof;
   const MW = 36, MD = 24, MH = 7.8, F2 = 4.0, T = 0.45;
 
   B(g, K.stone, 0, 0.12, 0, MW + 1.6, 0.24, MD + 1.6);
@@ -254,7 +256,7 @@ export function buildEstateHouse(row) {
   const frontWingW = (MW - 4.0) / 2;    
   for (const sd of [-1, 1]) {
     const wx = sd * (2.0 + frontWingW / 2);
-    BS(g, K.wall, wx, MH / 2, MD / 2, frontWingW, MH, T, true);
+    BS(g, stucco, wx, MH / 2, MD / 2, frontWingW, MH, T, true);
     B(g, K.trim, sd * (MW / 2 + 0.05), MH / 2, MD / 2 + 0.06, 0.7, MH, 0.35);
     B(g, K.trim, wx, F2, MD / 2 + 0.22, frontWingW, 0.26, 0.22);
     for (const winX of [sd * 6.0, sd * 10.2, sd * 14.4]) {
@@ -266,7 +268,7 @@ export function buildEstateHouse(row) {
       }
     }
   }
-  BS(g, K.wall, 0, 5.8, MD / 2, 4.0, 4.0, T, true);
+  BS(g, stucco, 0, 5.8, MD / 2, 4.0, 4.0, T, true);
   B(g, K.trim, 0, 5.85, MD / 2 + 0.22, 2.8, 2.6, 0.12);
   B(g, K.windowLit, 0, 5.85, MD / 2 + 0.26, 2.4, 2.25, 0.06);
   B(g, K.gold, 0, 3.85, MD / 2 + 0.26, 4.3, 0.2, 0.22);
@@ -276,17 +278,17 @@ export function buildEstateHouse(row) {
   const rearWingW = (MW - 3.8) / 2;
   for (const sd of [-1, 1]) {
     const wx = sd * (1.9 + rearWingW / 2);
-    BS(g, K.wall, wx, MH / 2, -MD / 2, rearWingW, MH, T, true);
+    BS(g, stucco, wx, MH / 2, -MD / 2, rearWingW, MH, T, true);
     B(g, K.trim, wx, F2, -MD / 2 - 0.22, rearWingW, 0.26, 0.22);
     for (const winX of [sd * 6.5, sd * 11.5, sd * 15.2]) {
       B(g, K.windowLit, winX, 2.05, -MD / 2 - 0.24, 2.6, 2.3, 0.06);
       B(g, K.windowLit, winX, 5.85, -MD / 2 - 0.24, 2.6, 2.2, 0.06);
     }
   }
-  BS(g, K.wall, 0, 5.7, -MD / 2, 3.8, 4.2, T, true);
+  BS(g, stucco, 0, 5.7, -MD / 2, 3.8, 4.2, T, true);
 
   for (const sd of [-1, 1]) {
-    BS(g, K.wall, sd * MW / 2, MH / 2, 0, T, MH, MD, true);
+    BS(g, stucco, sd * MW / 2, MH / 2, 0, T, MH, MD, true);
     B(g, K.trim, sd * (MW / 2 + 0.22), F2, 0, 0.22, 0.26, MD);
     for (const wz of [-7, -2.3, 2.3, 7]) {
       B(g, K.windowLit, sd * (MW / 2 + 0.24), 2.05, wz, 0.06, 2.2, 2.2);
@@ -296,9 +298,9 @@ export function buildEstateHouse(row) {
 
   for (const sd of [-1, 1]) {
     const px = sd * 14.2, pz = MD / 2 + 3.2;
-    BS(g, K.wall, px, 2.2, pz, 7.6, 4.4, 6.4, true);
+    BS(g, stucco, px, 2.2, pz, 7.6, 4.4, 6.4, true);
     B(g, K.trim, px, 4.45, pz, 8.1, 0.28, 6.9);
-    HipRoof(g, K.terracottaRoof, px, 4.58, pz, 8.4, 2.1, 7.2);
+    HipRoof(g, roofTile, px, 4.58, pz, 8.4, 2.1, 7.2);
     B(g, K.windowLit, px, 2.15, pz + 3.24, 3.2, 2.2, 0.06);
     B(g, K.trim, px, 2.15, pz + 3.22, 3.5, 2.5, 0.1);
   }
@@ -309,7 +311,7 @@ export function buildEstateHouse(row) {
   B(g, K.trim, -5.5, 4.82, MD / 2 + 2.5, 0.18, 0.95, 5.0);
   B(g, K.trim, 5.5, 4.82, MD / 2 + 2.5, 0.18, 0.95, 5.0);
   B(g, K.trim, 0, 7.65, MD / 2 + 2.5, 11.6, 0.42, 5.4);
-  HipRoof(g, K.terracottaRoof, 0, 7.85, MD / 2 + 2.5, 11.8, 2.0, 5.6);
+  HipRoof(g, roofTile, 0, 7.85, MD / 2 + 2.5, 11.8, 2.0, 5.6);
   for (const colX of [-4.6, -2.1, 2.1, 4.6]) {
     Cyl(g, K.marble, colX, 3.9, MD / 2 + 4.4, 0.32, 0.38, 7.4, 14);
     B(g, K.gold, colX, 7.45, MD / 2 + 4.4, 0.85, 0.25, 0.85);
@@ -319,7 +321,7 @@ export function buildEstateHouse(row) {
   B(g, K.lamp, 0, 3.92, MD / 2 + 2.5, 2.6, 0.1, 1.6);
 
   B(g, K.trim, 0, MH + 0.18, 0, MW + 1.4, 0.38, MD + 1.4);
-  HipRoof(g, K.terracottaRoof, 0, MH + 0.36, 0, MW + 1.8, 3.4, MD + 1.8);
+  HipRoof(g, roofTile, 0, MH + 0.36, 0, MW + 1.8, 3.4, MD + 1.8);
   B(g, K.gold, 0, MH + 2.8, 4.0, 6.4, 0.45, 5.4);
   B(g, K.glass, 0, MH + 3.06, 4.0, 6.0, 0.12, 5.0);
   for (const chX of [-15.8, 15.8]) {
@@ -407,7 +409,7 @@ export function buildEstateHouse(row) {
   B(g, K.sofa, egx, 0.42, egz - 1.2, 2.8, 0.75, 0.95);
   B(g, K.gold, egx, 0.95, egz, 0.6, 1.2, 0.6);
 
-  for (const tz of [18, 24, 30, 36]) {
+  for (const tz of [18, 24, 30, 34]) {
     Tree(g, -6.2, tz, 1.15, true);
     Tree(g, 6.2, tz, 1.15, true);
   }
@@ -520,7 +522,7 @@ export function buildEstateHouse(row) {
   B(inn, K.mirror, 6.3, 1.7, -6.5, 0.08, 2.6, 5.5);
 
   BS(inn, K.marble, -4.0, 0.45, -5.5, 0.9, 0.9, 0.9);
-  B(inn, K.gold, -4.0, 1.25, -5.5, 0.45, 0.7, 0.45);
+  const sculpture = B(inn, K.gold, -4.0, 1.25, -5.5, 0.45, 0.7, 0.45);
   BS(inn, K.marble, 4.0, 0.45, -5.5, 0.9, 0.9, 0.9);
   CanopyBlob(inn, leafMat, 4.0, 1.38, -5.5, 0.55, 0.55, 0.55);
   B(inn, K.lamp, 0, 3.88, -5.5, 2.4, 0.1, 4.0);
@@ -584,8 +586,21 @@ export function buildEstateHouse(row) {
 
   const safeLx = 16.0, safeLy = F2 + 0.55, safeLz = -10.4;
   const safe = B(inn, K.gold, safeLx, safeLy, safeLz, 1.1, 1.1, 0.9);
-  S(safeLx, safeLy, safeLz, 1.1, 1.1, 0.9);
-  B(inn, K.redGlow, 16.0, F2 + 1.2, -10.4, 0.4, 0.12, 0.12);
+  makeBox(safe,.36,.1,.1,0,.35,.5,K.redGlow);
+  const cameras = [];
+  for (const [lx,ly,lz,angle] of [[3.6,3.1,10.9,Math.PI+.4], [16.8,7.15,-10.9,-.48], [-4,3.4,12.6,.3]]) {
+    const [rx,rz]=mapXZ(lx,lz);
+    const head=new THREE.Group();
+    head.position.set(rx,ly,rz);
+    head.rotation.order='YXZ';
+    head.rotation.x=.33;
+    g.add(head);
+    makeBox(head,.44,.31,.66,0,0,0,K.white);
+    makeBox(head,.3,.22,.08,0,0,.35,K.black);
+    makeBox(head,.07,.05,.04,.11,.07,.4,K.redGlow);
+    cameras.push({head,x:cx+rx,y:Y+ly,z:cz+rz,angle:angle+rotSteps*Math.PI/2});
+  }
+  const [ax,az]=mapXZ(-4,-5.5);
   B(inn, K.lamp, 11.0, MH - 0.15, -6.5, 2.8, 0.1, 2.8);
 
   (aura.culls || []).push({ g: inn, x: cx, z: cz, r: row.cullR ?? 90 });
@@ -594,7 +609,7 @@ export function buildEstateHouse(row) {
   enterableZones.push({
     minX: cx - zoneHalfW, maxX: cx + zoneHalfW,
     minZ: cz - zoneHalfD, maxZ: cz + zoneHalfD,
-    name: 'AURA GRAND MANSION'
+    name: row.name || 'AURA GRAND MANSION'
   });
 
   const [doorRx, doorRz] = mapXZ(0, MD / 2);
@@ -603,6 +618,8 @@ export function buildEstateHouse(row) {
   return {
     object: g, boxes, interior: inn,
     anchors: { door: [cx + doorRx, Y, cz + doorRz], safe: [sx, Y + safeLy, sz] },
+    cameras,
+    loot: {mesh:sculpture,x:cx+ax,y:Y+1.25,z:cz+az,label:'TAKE GOLD SCULPTURE',reward:350},
     safe: { mesh: safe, x: sx, y: Y + safeLy, z: sz, taken: false }
   };
 }

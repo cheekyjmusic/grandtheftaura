@@ -147,8 +147,8 @@ export function updateIndoorLights(night) {
       if (!sight.intersectsBox(entrance)) return;
     }
     const fade = 1 - smooth01(18, 45, approach);
-    illuminate(0, -385, AIRFIELD.y + 9, AIRFIELD.rz, 0xffedcf, 300 * fade, 32);
-    illuminate(1, -365, AIRFIELD.y + 8, AIRFIELD.rz, 0xfff3df, 165 * fade, 23);
+    illuminate(0, AIRFIELD.spawnX-1, AIRFIELD.y + 9, AIRFIELD.rz, 0xffedcf, 300 * fade, 32);
+    illuminate(1, AIRFIELD.spawnX+19, AIRFIELD.y + 8, AIRFIELD.rz, 0xfff3df, 165 * fade, 23);
     return;
   }
 

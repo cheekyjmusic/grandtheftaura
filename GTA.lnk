@@ -1,0 +1,88 @@
+const fs = require('fs');
+const path = require('path');
+
+function patchFile(relPath, edits) {
+  const fullPath = path.join(__dirname, relPath);
+  if (!fs.existsSync(fullPath)) {
+    console.error(`[ERR]  Missing file: ${relPath}`);
+    return;
+  }
+
+  const raw = fs.readFileSync(fullPath, 'utf8');
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  let text = raw.replace(/\r\n/g, '\n');
+  let changed = false;
+
+  for (const { name, find, replace } of edits) {
+    if (text.includes(find)) {
+      text = text.split(find).join(replace);
+      changed = true;
+      console.log(`[OK]   ${relPath}: ${name}`);
+    } else if (text.includes(replace)) {
+      console.log(`[SKIP] ${relPath}: ${name} (already applied)`);
+    } else {
+      console.warn(`[WARN] ${relPath}: ${name} (target block not found)`);
+    }
+  }
+
+  if (changed) {
+    fs.writeFileSync(fullPath, text.replace(/\n/g, eol), 'utf8');
+  }
+}
+
+const targetPath = ['js/player.js', 'player.js', 'src/player.js'].find(p =>
+  fs.existsSync(path.join(__dirname, p))
+) || 'js/player.js';
+
+patchFile(targetPath, [
+  {
+    name: 'Allow free 360° 3rd-person camera orbit without rotating player body while idle',
+    find: `      if (typeof player.bodyYaw !== 'number') player.bodyYaw = player.yaw;
+      const isMoving = movingSpeed || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || _punch.charging || player.mantle.active || player.slideTimer > 0 || _doorKick.timer > 0;
+      if (isMoving || !gameState.thirdPerson) {
+        player.bodyYaw += wrapAngleDiff(player.yaw, player.bodyYaw) * Math.min(1, dt * 18);
+      } else {
+        const idleDiff = wrapAngleDiff(player.yaw, player.bodyYaw);
+        const LIM = 0.6;
+        if (Math.abs(idleDiff) > LIM) player.bodyYaw += (idleDiff - Math.sign(idleDiff) * LIM) * Math.min(1, dt * 9);
+      }
+      tpRig.rotation.y = player.bodyYaw;`,
+    replace: `      if (typeof player.bodyYaw !== 'number') player.bodyYaw = player.yaw;
+      const hasMoveKey = !legBreak.active && !player.ragdoll && !swimState.active && Boolean(
+        keys['KeyW'] || keys['KeyS'] || keys['KeyA'] || keys['KeyD'] ||
+        keys['ArrowUp'] || keys['ArrowDown'] || keys['ArrowLeft'] || keys['ArrowRight']
+      );
+      const isMoving = movingSpeed || hasMoveKey || Math.hypot(player.pvx || 0, player.pvz || 0) > 0.15 || player.attackTimer > 0 || _punch.charging || player.mantle.active || player.slideTimer > 0 || _doorKick.timer > 0;
+      if (isMoving) {
+        player.bodyYaw += wrapAngleDiff(player.yaw, player.bodyYaw) * Math.min(1, dt * 18);
+      }
+      tpRig.rotation.y = player.bodyYaw;`
+  },
+  {
+    name: 'Keep head neutral while orbiting idle and smoothly track camera yaw when moving',
+    find: `      tpKneeL.rotation.x = 0;
+      tpKneeR.rotation.x = 0;
+
+      tpHead.rotation.y = THREE.MathUtils.clamp(wrapAngleDiff(player.yaw, player.bodyYaw), -0.85, 0.85);`,
+    replace: `      tpKneeL.rotation.x = 0;
+      tpKneeR.rotation.x = 0;
+
+      const targetHeadYaw = isMoving ? THREE.MathUtils.clamp(wrapAngleDiff(player.yaw, player.bodyYaw), -0.85, 0.85) : 0;
+      if (typeof player.headYaw !== 'number') player.headYaw = targetHeadYaw;
+      player.headYaw += (targetHeadYaw - player.headYaw) * Math.min(1, dt * 14);
+      tpHead.rotation.y = player.headYaw;`
+  },
+  {
+    name: 'Sync bodyYaw and reset headYaw in 1st person so toggling to 3rd person preserves facing',
+    find: `      _camLastAnchor.x = player.x; _camLastAnchor.y = fpAnchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
+      camera.position.set(safeFp.x, safeFp.y, safeFp.z);
+      camera.rotation.y = player.yaw;`,
+    replace: `      _camLastAnchor.x = player.x; _camLastAnchor.y = fpAnchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
+      player.bodyYaw = player.yaw;
+      player.headYaw = 0;
+      camera.position.set(safeFp.x, safeFp.y, safeFp.z);
+      camera.rotation.y = player.yaw;`
+  }
+]);
+
+console.log('PATCH COMPLETE');

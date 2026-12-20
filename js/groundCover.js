@@ -1,0 +1,26 @@
+// Index stacked lot layers by their actual footprint. A path or pond can
+// cover part of a lawn without suppressing the grass in the rest of a cell.
+const cells = new Map();
+const key = (i,j) => i*4096+j;
+export function clearCover() { cells.clear(); }
+
+export function coverRect(x,z,w,d,y,grass=false) {
+  const layer = {x,z,rx:w/2,rz:d/2,y,grass};
+  for(let i=Math.floor((x-w/2)/16);i<=Math.floor((x+w/2)/16);i++) {
+    for(let j=Math.floor((z-d/2)/16);j<=Math.floor((z+d/2)/16);j++) {
+      const k=key(i,j);
+      if(!cells.has(k)) cells.set(k,[]);
+      cells.get(k).push(layer);
+    }
+  }
+}
+
+export function coverAt(x,z) {
+  const list=cells.get(key(Math.floor(x/16),Math.floor(z/16)));
+  let top=null;
+  if(list) for(const layer of list) {
+    if(Math.abs(x-layer.x)<=layer.rx && Math.abs(z-layer.z)<=layer.rz &&
+        (!top || layer.y>=top.y)) top=layer;
+  }
+  return top;
+}

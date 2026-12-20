@@ -4940,7 +4940,7 @@ export const DEFAULT_LEVEL_DATA = {
         {"id":"veh_midnight_sedan","type":"vehicle","name":"MIDNIGHT MUSCLE SEDAN","pos":[26,0.25,-48],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#1d4ed8","accentHex":"#38bdf8","isCoupe":false,"isSupercar":false}},
 
     {"id":"veh_slate_suv","type":"vehicle","name":"SLATE URBAN SUV","pos":[-24,0.12,-67.5],"rot":[0,1.5707963267948966,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#e2e8f0","accentHex":"#f59e0b","isCoupe":false,"isSupercar":false}},
-    {"id":"veh_desert_interceptor","type":"vehicle","name":"REDROCK DESERT INTERCEPTOR","pos":[244,0.12,40],"rot":[0,-1.5707963267948966,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#f59e0b","accentHex":"#1e293b","isCoupe":true,"isSupercar":false}},
+    {"id":"veh_desert_interceptor","type":"vehicle","name":"REDROCK DESERT INTERCEPTOR","pos":[664,0.12,-980],"rot":[0,-1.5707963267948966,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#f59e0b","accentHex":"#1e293b","isCoupe":true,"isSupercar":false}},
     {"id":"crate_1","type":"crate","name":"Smash Crate (cash)","pos":[13.5,0.18,-12.5],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","loot":{"type":"left","id":"cash"}},
     {"id":"crate_2","type":"crate","name":"Smash Crate (soda)","pos":[14.8,0.18,-12.5],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","loot":{"type":"left","id":"soda"}},
     {"id":"crate_3","type":"crate","name":"Smash Crate (crowbar)","pos":[-52.5,0.18,-42],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","loot":{"type":"right","id":"crowbar"}},

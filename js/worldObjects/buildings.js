@@ -403,7 +403,7 @@ export function buildHotdogStore(x, z) {
 export function buildCarDealership(x, z) {
   const w = 64, d = 32, h = 7.0, y = 0.18;
   const dark = M(0x1e293b, { texType: 'concrete', repeatX: 5, repeatY: 2, roughness: 0.45 });
-  const wallMatOffice = M(0x0f172a, { texType: 'concrete', roughness: 0.5 });
+  const wallMatOffice = M(0x0f172a, { texType: 'concrete', wallDetail: true, roughness: 0.5 });
   const trim = M(0xf59e0b, { metalness: 0.85, roughness: 0.2 });
   const glass = M(0x88ccff, { texType: 'glass', metalness: 0.95, roughness: 0.05, opacity: 0.22, transparent: true });
   const marbleFloor = M(0xf8fafc, { texType: 'marble', repeatX: 12, repeatY: 8, roughness: 0.12, clearcoat: 0.95, flatShading: false });

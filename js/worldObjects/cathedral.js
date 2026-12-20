@@ -513,7 +513,7 @@ function applyWorldBrickShader(mat, opts = {}) {
         '  float gbEave = 1.0 - uGbGrime * 0.22 * (exp(-dE1 * dE1) + exp(-dE2 * dE2) + exp(-dE3 * dE3));\n' +
         '  diffuseColor.rgb *= uGbTint * gbDamp * gbWeather * gbEave;\n' +
         '  float gbSnowAmount = 0.0;\n' +
-        '  float gbSnowRegion = step(-700.0, vGbWorldPos.x) * step(vGbWorldPos.x, -50.0) * step(108.0, vGbWorldPos.z) * step(vGbWorldPos.z, 335.0);\n' +
+        '  float gbSnowRegion = step(-1180.0, vGbWorldPos.x) * step(vGbWorldPos.x, -530.0) * step(-637.0, vGbWorldPos.z) * step(vGbWorldPos.z, -410.0);\n' +
         '  float gbIndoorMask = uIndoors * step(uIndoorBounds.x, vGbWorldPos.x) * step(vGbWorldPos.x, uIndoorBounds.y) * step(uIndoorBounds.z, vGbWorldPos.z) * step(vGbWorldPos.z, uIndoorBounds.w);\n' +
         '  if (uSnowAccumulation > 0.001 && gbSnowRegion > 0.5 && gbIndoorMask < 0.5) {\n' +
         '    float gbSnowUp = smoothstep(0.35, 0.82, clamp(gbNrm.y, 0.0, 1.0));\n' +

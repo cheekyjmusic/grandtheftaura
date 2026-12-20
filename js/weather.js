@@ -127,7 +127,7 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
   // Per-material soak/roughness/puddle values are uniforms, so share one program per variant.
   mat.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
-    return base + '|wet-v2';
+    return base + '|wet-v3';
   };
 
   mat.onBeforeCompile = (shader, renderer) => {
@@ -207,38 +207,62 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
           );
         }
 
-        vec2 wetRainRipples(vec2 xz, float t, float rainAmt) {
+        vec3 wetRainRipples(vec2 xz, float t, float rainAmt, float inPuddle, float wantSplash) {
           vec2 grad = vec2(0.0);
-          float spawnGate = mix(0.28, 0.94, rainAmt);
+          float splash = 0.0;
+          float spawnGate = mix(0.26, 0.94, rainAmt);
           for (int i = 0; i < 2; i++) {
+            if (i == 1 && rainAmt <= 0.34) continue;
             float fi = float(i);
-            vec2 uv = xz * (2.15 + fi * 0.85) + vec2(fi * 17.3, fi * 29.1);
+            vec2 uv = xz * (2.25 + fi * 0.95) + vec2(fi * 17.3, fi * 29.1);
             vec2 cell = floor(uv);
             vec2 f = fract(uv) - 0.5;
             vec3 rnd = wetHash32(cell + fi * 13.7);
             if (rnd.z > spawnGate) continue;
-            float phase = fract(t * (1.28 + rnd.x * 0.52) + rnd.y * 7.0);
-            vec2 center = (rnd.xy - 0.5) * 0.46;
+            float phase = fract(t * (1.32 + rnd.x * 0.54) + rnd.y * 7.0);
+            vec2 center = (rnd.xy - 0.5) * 0.44;
             vec2 d = f - center;
             float d2 = dot(d, d);
-            if (d2 > 0.23) continue;
+            if (d2 > 0.22) continue;
+
             float dist = sqrt(max(d2, 1e-8));
-            float radius = phase * 0.43;
-            float delta = dist - radius;
-            float env = max(0.0, 1.0 - abs(delta) * 14.0);
-            float env2 = env * env;
-            if (env2 > 0.001) {
-              float wave = sin(delta * 58.0);
-              float fade = (1.0 - phase) * smoothstep(0.0, 0.06, phase);
-              grad += (d / dist) * (env2 * wave * fade);
+            if (inPuddle > 0.03) {
+              float radius = phase * 0.42;
+              float delta = dist - radius;
+              float env = max(0.0, 1.0 - abs(delta) * 14.5);
+              float env2 = env * env;
+              if (env2 > 0.001) {
+                float wave = sin(delta * 56.0);
+                float fade = (1.0 - phase) * smoothstep(0.0, 0.06, phase);
+                grad += (d / dist) * (env2 * wave * fade);
+              }
+            }
+
+            if (wantSplash > 0.0 && phase < 0.42) {
+              float spT = phase * 2.38095;
+              vec2 dir = d / dist;
+              vec2 rv = rnd.xy - vec2(0.5);
+              float rl2 = dot(rv, rv);
+              vec2 rot = rl2 > 1e-4 ? rv * inversesqrt(rl2) : vec2(1.0, 0.0);
+              float c = dir.x * rot.x + dir.y * rot.y;
+              float s = dir.y * rot.x - dir.x * rot.y;
+              float c2 = c * c;
+              float lobe = 0.58 + 0.42 * (c * (16.0 * c2 * c2 - 20.0 * c2 + 5.0));
+              float burstR = (0.045 + spT * 0.165) * mix(0.65, 1.15, max(0.0, lobe));
+              float rim = max(0.0, 1.0 - abs(dist - burstR) * 26.0);
+              float core = max(0.0, 1.0 - dist * (14.0 + spT * 18.0));
+              float finger = smoothstep(0.35, 0.85, lobe + s * 0.18);
+              float fadeSp = (1.0 - spT * spT) * smoothstep(0.0, 0.08, spT);
+              splash = max(splash, (core * 0.90 + rim * finger * 0.85) * fadeSp);
             }
           }
-          return grad;
+          return vec3(grad, splash);
         }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
         float wetAmount = 0.0;
         float wetPuddle = 0.0;
         float wetDistSq = 1e9;
+        vec3 wetRippleData = vec3(0.0);
         float indoorSurface = 0.0;
         if (uIndoors > 0.5) {
           indoorSurface = step(uIndoorBounds.x, vWetWorldPos.x) * step(vWetWorldPos.x, uIndoorBounds.y)
@@ -251,21 +275,24 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
 
           if (uWetPuddleScale > 0.01 && uPuddleLevel > 0.002 && wetUpMask > 0.90) {
             float pMacro = wetNoise2(vWetWorldPos.xz * 0.11 + vec2(3.7, 9.2));
-            float pDetail = wetNoise2(vWetWorldPos.xz * 0.31 - vec2(1.4, 5.1));
-            float pMask = pMacro * 0.72 + pDetail * 0.28;
-            wetPuddle = smoothstep(0.90, 0.98, wetUpMask)
-                      * smoothstep(0.50, 0.72, pMask)
-                      * uPuddleLevel * uWetPuddleScale;
+            if (pMacro > 0.305) {
+              float pDetail = wetNoise2(vWetWorldPos.xz * 0.31 - vec2(1.4, 5.1));
+              float pMask = pMacro * 0.72 + pDetail * 0.28;
+              wetPuddle = smoothstep(0.90, 0.98, wetUpMask)
+                        * smoothstep(0.50, 0.72, pMask)
+                        * uPuddleLevel * uWetPuddleScale;
+            }
           }
 
           float soakFactor = mix(1.0, uWetDarken, wetAmount);
           soakFactor *= mix(1.0, 0.62, wetPuddle);
           diffuseColor.rgb *= soakFactor;
 
-          if (wetPuddle > 0.01) {
+          bool needRippleDist = wetPuddle > 0.01 || (uRainIntensity > 0.03 && wetUpMask > 0.58);
+          if (needRippleDist) {
             vec3 wetToCam = cameraPosition - vWetWorldPos;
             wetDistSq = dot(wetToCam, wetToCam);
-            if (wetDistSq > 1e-8) {
+            if (wetPuddle > 0.01 && wetDistSq > 1e-8) {
               vec3 wetViewDir = wetToCam * inversesqrt(wetDistSq);
               float wetNdotV = clamp(dot(vWetWorldNorm, wetViewDir), 0.0, 1.0);
               float wetOmv = 1.0 - wetNdotV;
@@ -273,12 +300,31 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
               float wetFresnel = wetOmv2 * wetOmv2;
               diffuseColor.rgb = mix(diffuseColor.rgb, uPuddleSkyCol, wetPuddle * clamp(wetFresnel * 0.72 + 0.06, 0.0, 0.78));
             }
+            if (uRainIntensity > 0.03 && ((wetPuddle > 0.03 && wetDistSq < 784.0) || (wetUpMask > 0.58 && wetDistSq < 256.0))) {
+              float dist = sqrt(max(wetDistSq, 1e-8));
+              float pFade = wetPuddle > 0.03 ? (1.0 - smoothstep(8.0, 28.0, dist)) : 0.0;
+              float sFade = (wetUpMask > 0.58 && wetDistSq < 256.0)
+                ? (1.0 - smoothstep(7.0, 16.0, dist)) * smoothstep(0.58, 0.88, wetUpMask)
+                : 0.0;
+              if (pFade > 0.005 || sFade > 0.005) {
+                wetRippleData = wetRainRipples(vWetWorldPos.xz, uWetTime, uRainIntensity, wetPuddle, sFade);
+                wetRippleData.xy *= (0.19 * pFade * uRainIntensity);
+                float spAmt = wetRippleData.z * sFade * uRainIntensity;
+                wetRippleData.z = spAmt;
+                if (spAmt > 0.005) {
+                  vec3 drySpot = diffuseColor.rgb * 0.68;
+                  vec3 wetGlint = mix(uPuddleSkyCol * 1.32, vec3(0.86, 0.91, 0.98), 0.45);
+                  vec3 splatterCol = mix(drySpot, wetGlint, smoothstep(0.18, 0.65, wetAmount));
+                  diffuseColor.rgb = mix(diffuseColor.rgb, splatterCol, clamp(spAmt * 0.54, 0.0, 0.60));
+                }
+              }
+            }
           }
         }
         float snowAmount = 0.0;
         if (uSnowAccumulation > 0.001 && indoorSurface < 0.5) {
-          float snowRegion = step(-700.0, vWetWorldPos.x) * step(vWetWorldPos.x, -50.0)
-                           * step(108.0, vWetWorldPos.z) * step(vWetWorldPos.z, 335.0);
+          float snowRegion = step(-1180.0, vWetWorldPos.x) * step(vWetWorldPos.x, -530.0)
+                           * step(-637.0, vWetWorldPos.z) * step(vWetWorldPos.z, -410.0);
           if (snowRegion > 0.5) {
             snowAmount = uSnowAccumulation * smoothstep(0.25, 0.82, clamp(vWetWorldNorm.y, 0.0, 1.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.93, 0.98), snowAmount);
@@ -291,15 +337,16 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
           if (wetPuddle > 0.002) {
             roughnessFactor = mix(roughnessFactor, 0.032, wetPuddle);
           }
+          if (wetRippleData.z > 0.015 && snowAmount < 0.3) {
+            roughnessFactor = mix(roughnessFactor, 0.08, clamp(wetRippleData.z * 0.55, 0.0, 0.60));
+          }
         }
         if (snowAmount > 0.001) {
           roughnessFactor = mix(roughnessFactor, 0.88, snowAmount);
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (wetPuddle > 0.03 && uRainIntensity > 0.03 && wetDistSq < 1024.0) {
-          float rFade = (1.0 - smoothstep(8.0, 32.0, sqrt(wetDistSq))) * uRainIntensity;
-          vec2 rippleGrad = wetRainRipples(vWetWorldPos.xz, uWetTime, uRainIntensity) * (0.19 * rFade);
-          vec3 viewRippleNorm = normalize((viewMatrix * vec4(rippleGrad.x, 1.0, rippleGrad.y, 0.0)).xyz);
+        if (wetPuddle > 0.03 && dot(wetRippleData.xy, wetRippleData.xy) > 1e-6) {
+          vec3 viewRippleNorm = normalize((viewMatrix * vec4(wetRippleData.x, 1.0, wetRippleData.y, 0.0)).xyz);
           normal = normalize(mix(normal, viewRippleNorm, wetPuddle * 0.90));
         }`);
   };
@@ -351,6 +398,9 @@ const weather = {
   crownMesh: null,
   crownMat: null,
   splashAttr: null,
+  splashCursor: 0,
+  biomeTimer: 0,
+  cachedSnowTarget: false,
   splashes: []
 };
 
@@ -477,8 +527,9 @@ export function initWeather() {
 
         float sunAbove = smoothstep(-0.18, 0.02, sunD.y);
         float sunFacing = max(dot(dir, sunD), 0.0001);
-        float sunHalo = pow(sunFacing, 6.0) * sunAbove * (1.0 - uRainIntensity * 0.80);
-        float wideGlow = pow(sunFacing, 2.2) * sunAbove * (1.0 - uRainIntensity * 0.72);
+        float sunF2 = sunFacing * sunFacing;
+        float sunHalo = sunF2 * sunF2 * sunF2 * sunAbove * (1.0 - uRainIntensity * 0.80);
+        float wideGlow = sunF2 * sunAbove * (1.0 - uRainIntensity * 0.72);
         float silverEdge = (1.0 - smoothstep(0.05, 0.45, density)) * sunHalo;
 
         vec3 dayBright = vec3(1.0, 0.96, 0.90);
@@ -529,9 +580,9 @@ export function initWeather() {
     }
   }
 
-  // 3. Forward-biased GPU-wrapped rain streaks (FrontSide, teardrop motion blur, scene-lit)
-  const rainCount = isLow ? 750 : 1750;
-  const rainGeo = new THREE.PlaneGeometry(0.036, 1.55);
+  // 3. Forward-biased GPU-wrapped rain streaks (slender motion-blurred drops, vertex-culled)
+  const rainCount = isLow ? 650 : 1650;
+  const rainGeo = new THREE.PlaneGeometry(0.022, 1.25);
   const aOffsets = new Float32Array(rainCount * 3);
   const aSeeds = new Float32Array(rainCount);
   for (let i = 0; i < rainCount; i++) {
@@ -574,6 +625,7 @@ export function initWeather() {
       varying float vAlpha;
       varying vec2 vUv;
       varying vec3 vColor;
+      varying float vLayer;
       void main() {
         vUv = uv;
         vec3 boxSize = vec3(36.0, 22.0, 36.0);
@@ -581,7 +633,6 @@ export function initWeather() {
         float speedStep = 1.0 + floor(layer * 8.0) * 0.125;
         float fallSpeed = 18.0 * speedStep;
 
-        vec3 windVel = vec3(uWindDir.x * uRainGust, -fallSpeed, uWindDir.y * uRainGust);
         vec3 windDisp = vec3(
           uRainWindTravel.x,
           -mod(uRainFallBase * speedStep, boxSize.y),
@@ -589,40 +640,66 @@ export function initWeather() {
         );
 
         vec3 wrapped = mod(aOffset + windDisp - uRainBoxCenter + boxSize * 0.5, boxSize) - boxSize * 0.5;
-        vec3 worldCenter = uRainBoxCenter + wrapped;
+        float boxXZ = max(abs(wrapped.x), abs(wrapped.z));
+        float edgeFade = 1.0 - smoothstep(12.2, 17.8, boxXZ);
+        float vertFade = 1.0 - smoothstep(6.8, 10.8, abs(wrapped.y));
+        float dropFade = smoothstep(0.0, 0.08, uRainIntensity - aSeed + 0.02);
+        if (edgeFade * vertFade * dropFade <= 0.005) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          vAlpha = 0.0;
+          vColor = vec3(0.0);
+          vLayer = 0.0;
+          return;
+        }
 
-        vec3 upAxis = -normalize(windVel);
+        vec3 worldCenter = uRainBoxCenter + wrapped;
         vec3 toCamRaw = cameraPosition - worldCenter;
         float toCamLenSq = dot(toCamRaw, toCamRaw);
         float toCamDist = sqrt(max(toCamLenSq, 1e-6));
+        float nearFade = smoothstep(0.9, 2.6, toCamDist);
+
+        // Slight per-layer crosswind slant divergence for organic turbulence
+        vec2 crossW = vec2(-uWindDir.y, uWindDir.x);
+        float gustSpread = (layer - 0.5) * 0.55;
+        vec3 windVel = vec3(
+          uWindDir.x * uRainGust + crossW.x * gustSpread,
+          -fallSpeed,
+          uWindDir.y * uRainGust + crossW.y * gustSpread
+        );
+        vec3 upAxis = -normalize(windVel);
         vec3 toCam = toCamLenSq > 1e-6 ? toCamRaw / toCamDist : vec3(0.0, 0.0, 1.0);
 
         // FrontSide billboard winding: cross(upAxis, toCam) keeps front normal facing camera
         vec3 rightRaw = cross(upAxis, toCam);
         float rightLenSq = dot(rightRaw, rightRaw);
         float angleFade = smoothstep(0.03, 0.22, rightLenSq);
-        vec3 right = rightLenSq > 1e-5 ? rightRaw * inversesqrt(rightLenSq) : vec3(1.0, 0.0, 0.0);
+        if (nearFade * angleFade <= 0.005) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          vAlpha = 0.0;
+          vColor = vec3(0.0);
+          vLayer = 0.0;
+          return;
+        }
+        vec3 right = rightRaw * inversesqrt(max(rightLenSq, 1e-5));
 
-        float widthScale = mix(0.76, 1.48, layer) * mix(0.86, 1.18, uRainIntensity);
-        float lenScale = (0.62 + uRainIntensity * 0.68) * (0.78 + speedStep * 0.24);
-        vec3 localPos = right * (position.x * widthScale) + upAxis * (position.y * lenScale);
-
-        vec3 wp = worldCenter + localPos;
-
-        float boxXZ = max(abs(wrapped.x), abs(wrapped.z));
-        float edgeFade = 1.0 - smoothstep(12.5, 17.8, boxXZ);
-        float vertFade = 1.0 - smoothstep(7.0, 10.8, abs(wrapped.y));
-        float nearFade = smoothstep(0.9, 2.7, toCamDist);
-        float dropFade = smoothstep(0.0, 0.08, uRainIntensity - aSeed + 0.02);
+        // Energy-conserving minimum width stops distant streaks from strobing/aliasing
+        float widthScale = mix(0.62, 1.18, layer) * mix(0.85, 1.12, uRainIntensity);
+        float finalWidth = max(widthScale, toCamDist * 0.082);
+        float aaFade = clamp(widthScale / finalWidth, 0.32, 1.0);
+        float lenScale = (0.62 + uRainIntensity * 0.62) * (0.78 + speedStep * 0.24);
+        vec3 wp = worldCenter + right * (position.x * finalWidth) + upAxis * (position.y * lenScale);
 
         float viewSun = max(dot(-toCam, uSunDir), 0.0);
         float sunGlint = viewSun * viewSun;
         sunGlint *= sunGlint;
-        float glintAmt = sunGlint * (0.55 + uRainIntensity * 0.45);
+        float glintAmt = sunGlint * (0.58 + uRainIntensity * 0.42);
+        float shimmerFreq = 0.03569992 * floor(24.0 + layer * 24.0);
+        float shimmer = 0.85 + 0.15 * sin(uRainFallBase * shimmerFreq + aSeed * 91.7);
 
-        vColor = uRainColor + uSunGlowCol * glintAmt;
-        vAlpha = edgeFade * vertFade * nearFade * angleFade * dropFade
-               * (0.24 + uRainIntensity * 0.36 + glintAmt * 0.14);
+        vLayer = layer;
+        vColor = uRainColor * mix(0.88, 1.06, layer) + uSunGlowCol * glintAmt;
+        vAlpha = edgeFade * vertFade * nearFade * angleFade * dropFade * aaFade * shimmer
+               * (0.26 + uRainIntensity * 0.36 + glintAmt * 0.16);
 
         gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }
@@ -631,18 +708,21 @@ export function initWeather() {
       varying float vAlpha;
       varying vec2 vUv;
       varying vec3 vColor;
+      varying float vLayer;
       void main() {
         float x = abs(vUv.x * 2.0 - 1.0);
-        float hSoft = 1.0 - x * x;
-        float lead = smoothstep(0.0, 0.14, vUv.y);
-        float t = max(1.0 - smoothstep(0.14, 1.0, vUv.y), 0.0);
-        float tail = t * sqrt(t);
-        float alpha = vAlpha * hSoft * hSoft * lead * tail;
-        if (alpha <= 0.004) discard;
-        float core = (1.0 - smoothstep(0.0, 0.55, x))
-                   * smoothstep(0.04, 0.18, vUv.y)
-                   * (1.0 - smoothstep(0.18, 0.52, vUv.y));
-        gl_FragColor = vec4(vColor + vec3(0.16) * core, min(0.84, alpha));
+        float hCore = max(0.0, 1.0 - x * (1.15 + vLayer * 0.35));
+        float hSoft = hCore * hCore;
+        float lead = smoothstep(0.0, 0.10, vUv.y);
+        float t = max(1.0 - smoothstep(0.10, 1.0, vUv.y), 0.0);
+        float tail = t * t;
+        float alpha = vAlpha * hSoft * lead * tail;
+        if (alpha <= 0.005) discard;
+        float bead = (1.0 - smoothstep(0.0, 0.48, x))
+                   * smoothstep(0.03, 0.12, vUv.y)
+                   * (1.0 - smoothstep(0.12, 0.36, vUv.y));
+        vec3 finalCol = vColor + vec3(0.24, 0.26, 0.30) * (bead * (0.55 + 0.45 * vLayer));
+        gl_FragColor = vec4(finalCol, min(0.78, alpha + bead * vAlpha * 0.22));
       }
     `
   });
@@ -713,28 +793,31 @@ export function initWeather() {
         }
 
         void main() {
+          float v = vUv.y;
+          float vFade = smoothstep(0.0, 0.24, v) * (1.0 - smoothstep(0.66, 1.0, v));
+          float rainFade = smoothstep(0.06, 0.85, uRainIntensity);
+          if (rainFade * vFade <= 0.012) discard;
+
           vec3 d = normalize(vLocalDir);
           float hLen = length(d.xz);
           if (hLen < 1e-4) discard;
           vec2 hDir = d.xz / hLen;
           vec2 tang = vec2(-hDir.y, hDir.x);
-          float shear = dot(uWindDir, tang) * (uRainGust * 0.26);
-          float u = vUv.x * 16.0 + vUv.y * shear;
-          float v = vUv.y;
+          float shear = dot(uWindDir, tang) * (uRainGust * 0.32);
+          float u = vUv.x * 16.0 + v * shear;
 
-          float s1 = noiseP(vec2(u, v * 0.90 + uTime * 1.45));
-          float s2 = noiseP(vec2(u * 2.0 + 3.7, v * 0.55 + uTime * 2.35));
-          float sheet = smoothstep(0.18, 0.85, s1 * 0.62 + s2 * 0.38);
+          float s1 = noiseP(vec2(u, v * 0.92 + uTime * 1.48));
+          float s2 = noiseP(vec2(u * 2.0 + 3.7, v * 0.58 + uTime * 2.38));
+          float sheet = smoothstep(0.18, 0.84, s1 * 0.62 + s2 * 0.38);
 
-          float vFade = smoothstep(0.0, 0.26, v) * (1.0 - smoothstep(0.68, 1.0, v));
-          float rainFade = smoothstep(0.06, 0.85, uRainIntensity);
-          float alpha = rainFade * vFade * (0.08 + sheet * 0.22);
-          if (alpha <= 0.004) discard;
+          float groundHaze = smoothstep(0.0, 0.16, v) * (1.0 - smoothstep(0.16, 0.44, v)) * 0.10;
+          float alpha = rainFade * (vFade * (0.07 + sheet * 0.22) + groundHaze);
+          if (alpha <= 0.005) discard;
 
           float viewSun = max(dot(d, uSunDir), 0.0);
           float sun4 = viewSun * viewSun;
           sun4 *= sun4;
-          gl_FragColor = vec4(uMistColor + uSunGlowCol * (sun4 * 0.30), alpha);
+          gl_FragColor = vec4(uMistColor + uSunGlowCol * (sun4 * 0.32), alpha);
         }
       `
     });
@@ -747,8 +830,8 @@ export function initWeather() {
   }
 
   // 5. GPU-animated concentric surface splash rings + shared-buffer vertical splash crowns
-  const splashCount = isLow ? 60 : 180;
-  const splashGeo = new THREE.PlaneGeometry(0.36, 0.36);
+  const splashCount = isLow ? 64 : 180;
+  const splashGeo = new THREE.PlaneGeometry(0.42, 0.42);
   splashGeo.rotateX(-Math.PI / 2);
 
   const splashData = new Float32Array(splashCount * 4);
@@ -777,59 +860,104 @@ export function initWeather() {
     uniforms: {
       uTime: weatherUniforms.uTime,
       uRainIntensity: weatherUniforms.uRainIntensity,
-      uRainColor: { value: weather.rainColor }
+      uRainColor: { value: weather.rainColor },
+      uSunGlowCol: { value: weather.sunGlowCol }
     },
     vertexShader: `
       attribute vec4 aSplash;
       attribute float aSplashLife;
       uniform float uTime;
       uniform float uRainIntensity;
+      uniform vec3 uRainColor;
+      uniform vec3 uSunGlowCol;
       varying float vSplashAlpha;
       varying float vAge;
-      varying float vRingR;
+      varying vec2 vLocalPos;
+      varying vec2 vRot;
+      varying float vSeed;
+      varying vec3 vColor;
       void main() {
         float age = (uTime - aSplash.w) / max(0.05, aSplashLife);
         if (aSplash.y < -500.0 || age < 0.0 || age >= 1.0 || uRainIntensity <= 0.01) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           vSplashAlpha = 0.0;
           vAge = 0.0;
-          vRingR = 2.0;
+          vLocalPos = vec2(2.0);
+          vRot = vec2(1.0, 0.0);
+          vSeed = 0.0;
+          vColor = vec3(0.0);
           return;
         }
         vec2 dxz = aSplash.xz - cameraPosition.xz;
         float dSq = dot(dxz, dxz);
-        if (dSq > 400.0) {
+        if (dSq > 256.0) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           vSplashAlpha = 0.0;
           vAge = 0.0;
-          vRingR = 2.0;
+          vLocalPos = vec2(2.0);
+          vRot = vec2(1.0, 0.0);
+          vSeed = 0.0;
+          vColor = vec3(0.0);
           return;
         }
-        float rnd = fract(sin(dot(aSplash.xz, vec2(12.9898, 78.233))) * 43758.5453);
-        float scale = mix(0.68, 1.24, rnd);
+        vec2 rSeed = fract(aSplash.xz * vec2(0.1031, 0.1030));
+        rSeed += dot(rSeed, rSeed + 33.33);
+        float rnd = fract(rSeed.x * rSeed.y);
+        float rnd2 = fract((rSeed.x + rSeed.y) * 19.37);
+        float ang = rnd2 * 6.2831853;
+        float scale = mix(0.72, 1.28, rnd);
         vec3 wp = vec3(aSplash.x + position.x * scale, aSplash.y, aSplash.z + position.z * scale);
-        float distFade = 1.0 - smoothstep(11.5, 20.0, sqrt(dSq));
-        vSplashAlpha = sin(age * 3.14159265) * distFade * (0.28 + uRainIntensity * 0.36);
+        float distFade = 1.0 - smoothstep(9.0, 16.0, sqrt(dSq));
+        float lifeEnv = smoothstep(0.0, 0.045, age) * (1.0 - age * 0.88);
+        vSplashAlpha = lifeEnv * distFade * (0.34 + uRainIntensity * 0.40);
         vAge = age;
-        vRingR = length(position.xz) / 0.18;
+        vLocalPos = position.xz / 0.21;
+        vRot = vec2(cos(ang), sin(ang));
+        vSeed = rnd;
+        vColor = uRainColor * 1.12 + uSunGlowCol * 0.42;
         gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
       }
     `,
     fragmentShader: `
-      uniform vec3 uRainColor;
       varying float vSplashAlpha;
       varying float vAge;
-      varying float vRingR;
+      varying vec2 vLocalPos;
+      varying vec2 vRot;
+      varying float vSeed;
+      varying vec3 vColor;
       void main() {
-        if (vSplashAlpha <= 0.004 || vRingR > 1.0) discard;
-        float r1 = 0.22 + vAge * 0.72;
-        float w1 = 1.0 - smoothstep(0.0, 0.15, abs(vRingR - r1));
-        float r2 = max(0.0, vAge * 0.62 - 0.10);
-        float w2 = (1.0 - smoothstep(0.0, 0.12, abs(vRingR - r2))) * smoothstep(0.18, 0.40, vAge) * 0.55;
+        if (vSplashAlpha <= 0.004) discard;
+        float r2 = dot(vLocalPos, vLocalPos);
+        if (r2 > 1.0) discard;
+        float r = sqrt(max(r2, 1e-8));
+        vec2 dir = vLocalPos / r;
+        float c = dir.x * vRot.x + dir.y * vRot.y;
+        float s = dir.y * vRot.x - dir.x * vRot.y;
+        float c2 = c * c;
+        float lobe5 = c * (16.0 * c2 * c2 - 20.0 * c2 + 5.0);
+        float lobe3 = s * (4.0 * s * s - 3.0);
+        float petal = 0.56 + 0.28 * lobe5 + 0.16 * lobe3;
+
+        float core = max(0.0, 1.0 - r * (4.4 + vAge * 8.0)) * (1.0 - smoothstep(0.0, 0.34, vAge));
+
+        float splatT = min(vAge * 1.45, 1.0);
+        float splatR = (0.09 + splatT * 0.58) * (0.64 + 0.42 * petal);
+        float splatEdge = max(0.0, 1.0 - abs(r - splatR) * (10.5 + splatT * 6.0));
+        float fingerMask = smoothstep(mix(0.18, 0.52, splatT), 0.92, petal + vSeed * 0.12);
+        float splatFade = (1.0 - splatT * splatT) * smoothstep(0.0, 0.07, vAge);
+        float splatter = splatEdge * splatEdge * fingerMask * splatFade * 1.15;
+
+        float r1 = 0.18 + vAge * 0.72;
+        float w1 = max(0.0, 1.0 - abs(r - r1) * 7.2);
+        float r2Ring = max(0.0, vAge * 0.58 - 0.10);
+        float w2 = max(0.0, 1.0 - abs(r - r2Ring) * 8.5) * smoothstep(0.16, 0.38, vAge) * 0.52;
         float ringMask = max(w1 * w1, w2 * w2);
-        float alpha = vSplashAlpha * ringMask;
-        if (alpha <= 0.004) discard;
-        gl_FragColor = vec4(uRainColor * 1.12, alpha);
+
+        float mask = max(ringMask * 0.85, max(core * 0.95, splatter));
+        float alpha = vSplashAlpha * mask;
+        if (alpha <= 0.005) discard;
+        vec3 col = vColor + vec3(0.20, 0.22, 0.25) * (core + splatter * 0.55);
+        gl_FragColor = vec4(col, min(0.86, alpha));
       }
     `
   });
@@ -846,8 +974,8 @@ export function initWeather() {
   let crownMesh = null;
   let crownMat = null;
   if (!isLow) {
-    const crownGeo = new THREE.PlaneGeometry(0.18, 0.22);
-    crownGeo.translate(0, 0.11, 0);
+    const crownGeo = new THREE.PlaneGeometry(0.28, 0.30);
+    crownGeo.translate(0, 0.15, 0);
     crownGeo.setAttribute('aSplash', splashAttr);
     crownGeo.setAttribute('aSplashLife', splashLivesAttr);
 
@@ -858,22 +986,31 @@ export function initWeather() {
       uniforms: {
         uTime: weatherUniforms.uTime,
         uRainIntensity: weatherUniforms.uRainIntensity,
-        uRainColor: { value: weather.rainColor }
+        uRainColor: { value: weather.rainColor },
+        uSunGlowCol: { value: weather.sunGlowCol }
       },
       vertexShader: `
         attribute vec4 aSplash;
         attribute float aSplashLife;
         uniform float uTime;
         uniform float uRainIntensity;
+        uniform vec3 uRainColor;
+        uniform vec3 uSunGlowCol;
         varying float vCrownAlpha;
+        varying float vCrownT;
         varying vec2 vUv;
+        varying float vFlip;
+        varying vec3 vColor;
         void main() {
           vUv = uv;
           float rawAge = (uTime - aSplash.w) / max(0.05, aSplashLife);
-          float crownT = rawAge / 0.56;
+          float crownT = rawAge / 0.72;
           if (aSplash.y < -500.0 || crownT < 0.0 || crownT >= 1.0 || uRainIntensity <= 0.01) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             vCrownAlpha = 0.0;
+            vCrownT = 0.0;
+            vFlip = 1.0;
+            vColor = vec3(0.0);
             return;
           }
           vec2 toCamXZ = cameraPosition.xz - aSplash.xz;
@@ -881,38 +1018,84 @@ export function initWeather() {
           if (dSq > 196.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             vCrownAlpha = 0.0;
+            vCrownT = 0.0;
+            vFlip = 1.0;
+            vColor = vec3(0.0);
             return;
           }
-          float rnd = fract(sin(dot(aSplash.xz, vec2(12.9898, 78.233))) * 43758.5453);
-          float scaleX = (0.65 + rnd * 0.55) * (0.60 + crownT * 0.70);
-          float scaleY = (0.65 + rnd * 0.65) * sin(crownT * 3.14159265);
+          vec2 rSeed = fract(aSplash.xz * vec2(0.1031, 0.1030));
+          rSeed += dot(rSeed, rSeed + 33.33);
+          float rnd = fract(rSeed.x * rSeed.y);
+          float rnd2 = fract((rSeed.x + rSeed.y) * 19.37);
+          float scale = 0.74 + rnd * 0.56;
           vec2 fwdXZ = dSq > 1e-6 ? toCamXZ * inversesqrt(dSq) : vec2(0.0, 1.0);
           vec2 rightXZ = vec2(fwdXZ.y, -fwdXZ.x);
           vec3 wp = vec3(
-            aSplash.x + rightXZ.x * position.x * scaleX,
-            aSplash.y - 0.02 + position.y * scaleY,
-            aSplash.z + rightXZ.y * position.x * scaleX
+            aSplash.x + rightXZ.x * position.x * scale,
+            aSplash.y - 0.015 + position.y * scale,
+            aSplash.z + rightXZ.y * position.x * scale
           );
-          float distFade = 1.0 - smoothstep(6.0, 14.0, sqrt(dSq));
-          vCrownAlpha = distFade * (1.0 - crownT * crownT) * (0.28 + uRainIntensity * 0.34);
+          float distFade = 1.0 - smoothstep(6.5, 14.0, sqrt(dSq));
+          vCrownAlpha = distFade * (1.0 - crownT * crownT * 0.85) * (0.36 + uRainIntensity * 0.38);
+          vCrownT = crownT;
+          vFlip = rnd2 > 0.5 ? 1.0 : -1.0;
+          vColor = uRainColor * 1.15 + uSunGlowCol * 0.50;
           gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
         }
       `,
       fragmentShader: `
-        uniform vec3 uRainColor;
         varying float vCrownAlpha;
+        varying float vCrownT;
         varying vec2 vUv;
+        varying float vFlip;
+        varying vec3 vColor;
+
+        float dropDot(vec2 p, vec2 c, float radiusSq) {
+          vec2 d = vec2((p.x - c.x) * 0.47, p.y - c.y);
+          float d2 = dot(d, d);
+          return 1.0 - smoothstep(radiusSq * 0.25, radiusSq, d2);
+        }
+
         void main() {
-          if (vCrownAlpha <= 0.004) discard;
-          float x = vUv.x * 2.0 - 1.0;
+          if (vCrownAlpha <= 0.005) discard;
+          float x = (vUv.x * 2.0 - 1.0) * vFlip;
           float y = vUv.y;
-          float fanSpread = 0.16 + y * 0.62;
-          float outerJet = 1.0 - smoothstep(0.06, 0.24, abs(abs(x) - fanSpread));
-          float centerJet = (1.0 - smoothstep(0.0, 0.22, abs(x))) * (1.0 - smoothstep(0.25, 0.85, y)) * 0.65;
-          float vEnv = smoothstep(0.0, 0.18, y) * (1.0 - smoothstep(0.55, 1.0, y));
-          float alpha = vCrownAlpha * max(outerJet, centerJet) * vEnv;
-          if (alpha <= 0.004) discard;
-          gl_FragColor = vec4(uRainColor * 1.15, alpha);
+          float t = vCrownT;
+
+          float cupPhase = min(t * 1.75, 1.0);
+          float cupH = 0.38 * sin(cupPhase * 3.14159265);
+          float fan = 0.14 + y * 1.12 + t * 0.28;
+          float cupWall = (1.0 - smoothstep(0.05, 0.21, abs(abs(x) - fan)))
+                        * smoothstep(0.0, 0.10, y)
+                        * (1.0 - smoothstep(cupH * 0.65, max(cupH + 0.06, 0.12), y))
+                        * (1.0 - cupPhase * 0.82);
+
+          float jetT = clamp((t - 0.08) * 1.65, 0.0, 1.0);
+          float jetH = 0.56 * sin(jetT * 3.14159265);
+          float jet = (1.0 - smoothstep(0.0, 0.16, abs(x)))
+                    * smoothstep(0.0, 0.12, y)
+                    * (1.0 - smoothstep(jetH * 0.72, max(jetH + 0.06, 0.13), y))
+                    * smoothstep(0.08, 0.16, t) * (1.0 - jetT * 0.75) * 0.85;
+
+          float droplets = 0.0;
+          if (t > 0.05) {
+            float dt = t - 0.05;
+            float gTerm = 1.55 * dt * dt;
+            float y1 = 1.92 * dt - gTerm;
+            float y2 = 1.58 * dt - gTerm;
+            float y3 = 1.28 * dt - gTerm;
+            float y4 = 2.08 * dt - gTerm;
+            if (y1 > 0.01) droplets = max(droplets, dropDot(vec2(x, y), vec2(0.68 * dt, y1), 0.0022));
+            if (y2 > 0.01) droplets = max(droplets, dropDot(vec2(x, y), vec2(-0.82 * dt, y2), 0.0020));
+            if (y3 > 0.01) droplets = max(droplets, dropDot(vec2(x, y), vec2(0.92 * dt, y3), 0.0017));
+            if (y4 > 0.01) droplets = max(droplets, dropDot(vec2(x, y), vec2(-0.46 * dt, y4), 0.0020));
+            droplets *= smoothstep(0.05, 0.12, t) * (1.0 - smoothstep(0.72, 1.0, t));
+          }
+
+          float mask = max(max(cupWall, jet), droplets * 1.25);
+          float alpha = vCrownAlpha * mask;
+          if (alpha <= 0.005) discard;
+          gl_FragColor = vec4(vColor + vec3(0.22, 0.24, 0.28) * droplets, min(0.88, alpha));
         }
       `
     });
@@ -1047,10 +1230,15 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     weatherUniforms.uIndoorBounds.value.set(indoorZone.minX, indoorZone.maxX, indoorZone.minZ, indoorZone.maxZ);
   }
   if (!indoorZone) {
-    const snowTarget = biomeAt(player.x, player.z) === 'alpine';
-    const snowRate = snowTarget ? 0.012 : 0.0025;
+    if (prevIndoorZone || weather.biomeTimer <= 0) {
+      weather.cachedSnowTarget = biomeAt(player.x, player.z) === 'alpine';
+      weather.biomeTimer = 0.25;
+    } else {
+      weather.biomeTimer -= safeDt;
+    }
+    const snowRate = weather.cachedSnowTarget ? 0.012 : 0.0025;
     weatherUniforms.uSnowAccumulation.value = THREE.MathUtils.clamp(
-      weatherUniforms.uSnowAccumulation.value + (snowTarget ? snowRate : -snowRate) * safeDt, 0, 1
+      weatherUniforms.uSnowAccumulation.value + (weather.cachedSnowTarget ? snowRate : -snowRate) * safeDt, 0, 1
     );
   }
   weatherUniforms.uTime.value = elapsed;
@@ -1156,8 +1344,8 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     const showRain = rain > 0.01 && !indoorZone;
     weather.rainMesh.visible = showRain;
     if (showRain) {
-      const maxRain = weather.rainMesh.userData.maxCount || 1750;
-      const capRain = isLowRuntime ? Math.min(maxRain, 750) : maxRain;
+      const maxRain = weather.rainMesh.userData.maxCount || 1650;
+      const capRain = isLowRuntime ? Math.min(maxRain, 650) : maxRain;
       weather.rainMesh.count = Math.max(1, Math.min(capRain, Math.ceil(capRain * Math.min(1, rain))));
       weather.rainMat.uniforms.uRainGust.value = weather.windGust;
       weather.rainMat.uniforms.uRainFallBase.value = weather.fallBase;
@@ -1177,7 +1365,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
   // Forward-biased splashes with capped respawns per frame (shared buffer with crownMesh)
   if (weather.splashMesh && weather.splashAttr) {
     const maxSplashes = weather.splashMesh.userData.maxCount || weather.splashes.length;
-    const capSplashes = isLowRuntime ? Math.min(maxSplashes, 60) : maxSplashes;
+    const capSplashes = isLowRuntime ? Math.min(maxSplashes, 64) : maxSplashes;
     const activeSplashes = indoorZone ? 0 : Math.floor(capSplashes * rain);
     weather.splashMesh.visible = activeSplashes > 0;
     weather.splashMesh.count = activeSplashes;
@@ -1191,38 +1379,55 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
       const pz = camera.position.z;
       const arr = weather.splashAttr.array;
       const maxRespawns = isLowRuntime ? 14 : 32;
+      const start = weather.splashCursor % activeSplashes;
       let respawns = 0;
-      let dirtyMin = Infinity;
-      let dirtyMax = -1;
+      let nextCursor = start;
+      let dirtyAMin = Infinity;
+      let dirtyAMax = -1;
+      let dirtyBMin = Infinity;
+      let dirtyBMax = -1;
 
-      for (let i = 0; i < activeSplashes; i++) {
+      for (let step = 0; step < activeSplashes; step++) {
+        const i = (start + step) % activeSplashes;
         const sp = weather.splashes[i];
         const age = elapsed - sp.birth;
         if (age < 0 || age >= sp.life || !(arr[i * 4 + 1] >= -500)) {
           let ang, rad;
-          if (hasFwd && Math.random() < 0.74) {
-            ang = camAng + (Math.random() - 0.5) * 2.52;
-            rad = Math.sqrt(2.5 + Math.random() * 380.0);
+          if (hasFwd && Math.random() < 0.78) {
+            ang = camAng + (Math.random() - 0.5) * 2.35;
+            rad = Math.sqrt(1.2 + Math.random() * 224.0);
           } else {
             ang = Math.random() * Math.PI * 2;
-            rad = Math.sqrt(1.5 + Math.random() * 100.0);
+            rad = Math.sqrt(1.0 + Math.random() * 72.0);
           }
           const sx = px + Math.cos(ang) * rad;
           const sz = pz + Math.sin(ang) * rad;
           const stale = age < 0 || age > sp.life * 1.5 || !(arr[i * 4 + 1] >= -500);
           sp.birth = elapsed - Math.random() * (stale ? sp.life : 0.04);
           arr[i * 4 + 0] = sx;
-          arr[i * 4 + 1] = terrainH(sx, sz) + 0.03;
+          arr[i * 4 + 1] = terrainH(sx, sz) + 0.04;
           arr[i * 4 + 2] = sz;
           arr[i * 4 + 3] = sp.birth;
-          if (i < dirtyMin) dirtyMin = i;
-          if (i > dirtyMax) dirtyMax = i;
+          if (i >= start) {
+            if (i < dirtyAMin) dirtyAMin = i;
+            if (i > dirtyAMax) dirtyAMax = i;
+          } else {
+            if (i < dirtyBMin) dirtyBMin = i;
+            if (i > dirtyBMax) dirtyBMax = i;
+          }
+          nextCursor = (i + 1) % activeSplashes;
           if (++respawns >= maxRespawns) break;
         }
       }
-      if (dirtyMax >= dirtyMin) {
+      weather.splashCursor = nextCursor;
+      if (dirtyAMax >= dirtyAMin || dirtyBMax >= dirtyBMin) {
         weather.splashAttr.clearUpdateRanges();
-        weather.splashAttr.addUpdateRange(dirtyMin * 4, (dirtyMax - dirtyMin + 1) * 4);
+        if (dirtyAMax >= dirtyAMin) {
+          weather.splashAttr.addUpdateRange(dirtyAMin * 4, (dirtyAMax - dirtyAMin + 1) * 4);
+        }
+        if (dirtyBMax >= dirtyBMin) {
+          weather.splashAttr.addUpdateRange(dirtyBMin * 4, (dirtyBMax - dirtyBMin + 1) * 4);
+        }
         weather.splashAttr.needsUpdate = true;
       }
     }
@@ -1362,5 +1567,8 @@ export function disposeWeather() {
   weather.windTravelX = 0;
   weather.windTravelZ = 0;
   weather.fallBase = 0;
+  weather.splashCursor = 0;
+  weather.biomeTimer = 0;
+  weather.cachedSnowTarget = false;
   weather.initialized = false;
 }

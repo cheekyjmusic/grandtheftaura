@@ -16,7 +16,7 @@
 // =============================================================================
 import * as THREE from 'three';
 import { enterableZones, gameState, mapShapes, terrainH, under } from '../state.js';
-import { setBrightnessBumpEnabled, syncBrightnessBump } from '../assets.js';
+import { setBrightnessBumpEnabled, detailSurface } from '../assets.js';
 import { makeMat, realWindowGlassMat, worldRoot } from '../engine.js';
 import { registerDoor } from '../doors.js';
 import { UNIT_BOX, flushInstances, addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
@@ -432,9 +432,7 @@ function getPBRNoiseTex() {
  *          + procedural roughnessMap so sunlight grazes streets unevenly.
  *   road markings (high roughness, bright color) -> envMapIntensity 0.25 to prevent neon glow
  *
- * allowMaps=true ONLY at boot (before prewarmLods): attaching a roughnessMap
- * changes the shader permutation. Later passes are uniform-only (envMapIntensity)
- * so they can never trigger a mid-game shader recompile.
+ * Both passes fill missing surface maps once. Extra roughness maps are boot-only.
  */
 export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
   if (!root) return 0;
@@ -444,11 +442,11 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
   // Allocation-free: the old version built a throwaway [o.material] array for every node of the
   // scene on every pass (tens of thousands of arrays -> GC churn each time it re-scanned).
   const handle = (m) => {
-    if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) return;
+    if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhongMaterial || m.isMeshLambertMaterial)) return;
     pbrSeen.add(m);
-    if (m.userData.authoredPBR) return;
+    detailSurface(m);
+    if (!m.isMeshStandardMaterial || m.userData.authoredPBR) return;
     n++;
-    syncBrightnessBump(m);
     const roughness = m.roughness ?? 1;
     const metalness = m.metalness ?? 0;
     const isBright = m.color && (m.color.r > 0.85 && m.color.g > 0.85 && m.color.b > 0.85);
@@ -492,7 +490,7 @@ export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onPr
   root.traverse((o) => {
     const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
     for (const m of mats) {
-      if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) continue;
+      if (!m || pbrSeen.has(m) || !(m.isMeshStandardMaterial || m.isMeshPhongMaterial || m.isMeshLambertMaterial)) continue;
       pbrSeen.add(m);
       pending.push(m);
     }
@@ -505,8 +503,8 @@ export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onPr
     const end = Math.min(i + 80, pending.length);
     for (let j = i; j < end; j++) {
       const m = pending[j];
-      if (m.userData.authoredPBR) continue;
-      syncBrightnessBump(m);
+      detailSurface(m);
+      if (!m.isMeshStandardMaterial || m.userData.authoredPBR) continue;
       const roughness = m.roughness ?? 1;
       const metalness = m.metalness ?? 0;
       const isBright = m.color && (m.color.r > 0.85 && m.color.g > 0.85 && m.color.b > 0.85);

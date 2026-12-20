@@ -1,3 +1,6 @@
+import { coverRect } from './groundCover.js';
+import { loadTexture, syncBrightnessBump } from './assets.js';
+import { weatherUniforms, applyWetnessShader } from './weather.js';
 import * as THREE from 'three';
 import {
   I88, ahRy, ahRz, aviationBeacons, mapShapes, roadC, terrainH
@@ -8,7 +11,7 @@ import {
   reserveFootprint, rngFor, signBoxMaterials
 } from './worldkit.js';
 import { addKeepout, addKeepoutPath } from './worldObjects/keepouts.js';
-import { loopNormals, ribbonGeometry } from './worldTerrain.js';
+import { loopNormals, ribbonGeometry, worldGround } from './worldTerrain.js';
 
 const matCache = new Map();
 const ownedMats = [];
@@ -17,17 +20,49 @@ function cached(key, make) {
   if (!m) { m = make(); m.userData.shared = true; matCache.set(key, m); ownedMats.push(m); }
   return m;
 }
-const asphalt = (rx, ry, hex = 0x313946) => cached(`as|${hex}|${rx}|${ry}`,
-  () => makeMat(hex, { texType: 'asphalt', repeatX: rx, repeatY: ry, roughness: 0.86, bumpScale: 0.015 }));
+// Project in metres so long runs, junctions and curved strips share the same grain.
+function pavement(kind, hex) {
+  return cached(kind + hex, () => {
+    const stripe = kind === 'stripe';
+    const mat = new THREE.MeshStandardMaterial({
+      color: hex, roughness: stripe ? 0.64 : 0.9, metalness: 0,
+      map: loadTexture('assets/textures/' + (kind === 'deck' ? 'concrete' : 'road') + '.png'),
+      polygonOffset: stripe, polygonOffsetFactor: stripe ? -1 : 0,
+      polygonOffsetUnits: stripe ? -1 : 0
+    });
+    if (kind === 'road') mat.color.lerp(new THREE.Color(0xffffff), 0.34);
+    syncBrightnessBump(mat);
+    applyWetnessShader(mat, kind === 'deck' ? 'concrete' : 'asphalt');
+    const wet = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+    mat.customProgramCacheKey = () => key() + '|pavement-' + kind;
+    mat.onBeforeCompile = (shader, renderer) => {
+      wet(shader, renderer);
+      shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
+        #ifdef USE_MAP
+          vMapUv = vWetWorldPos.xz / ${stripe ? 'vec2(2.4,1.8)' : 'vec2(6.0,4.5)'};
+          #ifdef USE_BUMPMAP
+            vBumpMapUv = vMapUv;
+          #endif
+        #endif
+        #include <project_vertex>`);
+      if (stripe) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+        #ifdef USE_MAP
+          float aggregate = texture2D(map, vMapUv).g;
+          if (aggregate < 0.09) discard;
+          diffuseColor.rgb *= 0.48 + 0.52 * smoothstep(0.12, 0.53, aggregate);
+        #endif`);
+    };
+    return mat;
+  });
+}
+const asphalt = (hex = 0x313946) => pavement('road', hex);
 const concrete = (rx, ry, hex = 0xd1d5db) => cached(`co|${hex}|${rx}|${ry}`,
   () => makeMat(hex, { texType: 'concrete', repeatX: rx, repeatY: ry, roughness: 0.88 }));
 const paint = (hex) => cached(`pt|${hex}`, () => new THREE.MeshBasicMaterial({ color: hex }));
 
-// Textured road line materials using new procedural textures
-const yellowLineMat = () => cached('yellow_line_tex',
-  () => makeMat(0xe8b400, { texType: 'road_line_yellow', repeatX: 1, repeatY: 1, roughness: 0.7, metalness: 0.1, transparent: true, opacity: 0.95 }));
-const whiteLineMat = () => cached('white_line_tex',
-  () => makeMat(0xe8eef4, { texType: 'road_line_white', repeatX: 1, repeatY: 1, roughness: 0.65, metalness: 0.05, transparent: true, opacity: 0.95 }));
+const stripeMat = hex => pavement('stripe', hex);
+const yellowLineMat = () => stripeMat(0xf1bd39);
+const whiteLineMat = () => stripeMat(0xe8e6da);
 
 const steelMat = () => cached('steel',
   () => makeMat(0xe2e8f0, { texType: 'brushedsteel', metalness: 0.92, roughness: 0.18, flatShading: false }));
@@ -41,10 +76,7 @@ const stoneMat = (rx = 5, ry = 2) => cached(`st|${rx}|${ry}`,
 function surfaceMat(row, w, d) {
   const s = row.surface || 'asphalt';
   const hex = row.color;
-  if (s === 'asphalt') {
-    const long = Math.max(2, Math.round(Math.max(w, d) / 6));
-    return d >= w ? asphalt(2, long, hex ?? 0x313946) : asphalt(long, 2, hex ?? 0x313946);
-  }
+  if (s === 'asphalt') return asphalt(hex);
   const rep = row.repeat || [Math.max(1, Math.round(w / 3)), Math.max(1, Math.round(d / 3))];
   return groundMat(s, {
     color: hex ?? 0xffffff, repeatX: rep[0], repeatY: rep[1], roughness: row.roughness ?? 0.9
@@ -66,8 +98,8 @@ function resolveY(spec, x, z, fallback = 0.18) {
 }
 
 function dashLine({ axis = 'z', from, to, step = 6, y = 0.05, at = 0, color = 0xfacc15,
-                    len = 2.5, wide = 0.26, thick = 0.09, skip = null, useTexture = true }) {
-  const m = useTexture && color === 0xfacc15 ? yellowLineMat() : (useTexture && color === 0xf8fafc ? whiteLineMat() : paint(color));
+                    len = 2.5, wide = 0.26, thick = 0.006, skip = null, useTexture = true }) {
+  const m = useTexture && color === 0xfacc15 ? yellowLineMat() : (useTexture && color === 0xf8fafc ? whiteLineMat() : stripeMat(color));
   for (let t = from; t <= to + 1e-6; t += step) {
     if (skip && t > skip[0] - 2 && t < skip[1] + 2) continue;
     if (axis === 'z') inst(UNIT_BOX, m, at, y, t, wide, thick, len);
@@ -75,8 +107,8 @@ function dashLine({ axis = 'z', from, to, step = 6, y = 0.05, at = 0, color = 0x
   }
 }
 function zebraCross(z, cx, halfW, y, color = 0xf8fafc) {
-  const m = color === 0xf8fafc ? whiteLineMat() : paint(color);
-  for (let s = -halfW + 1; s <= halfW - 1; s += 2) inst(UNIT_BOX, m, cx + s, y, z, 1.2, 0.03, 5.0);
+  const m = color === 0xf8fafc ? whiteLineMat() : stripeMat(color);
+  for (let s = -halfW + 1; s <= halfW - 1; s += 2) inst(UNIT_BOX, m, cx + s, y, z, 1.2, 0.006, 5.0);
 }
 function mapRect(x, z, w, d, color = '#334155', border = '#475569') {
   mapShapes.push({ x, z, w, d, color, border, enterable: false });
@@ -93,7 +125,79 @@ export function buildGantry(parent, x, z, y, halfW, text, bg = '#065f46', fg = '
     signBoxMaterials(text, bg, fg), { name: `Gantry: ${text}` });
 }
 
+// A single draw per district. Animate only the grate and the adjacent wet gutter.
+function trenchDrains(group, positions) {
+  if (!positions.length) return;
+  const mat = cached('trench', () => {
+    const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    m.customProgramCacheKey = () => 'trench-v1';
+    m.onBeforeCompile = shader => {
+      shader.uniforms.flowTime = weatherUniforms.uTime;
+      shader.uniforms.rain = weatherUniforms.uRainIntensity;
+      shader.vertexShader = 'varying vec2 drainUV;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\n drainUV = uv;');
+      shader.fragmentShader = 'varying vec2 drainUV; uniform float flowTime, rain;\n' +
+        shader.fragmentShader.replace('#include <color_fragment>', `
+          vec2 p = abs(drainUV - 0.5);
+          float grate = step(p.y, 0.23);
+          float rim = step(0.42, p.x) + step(0.215, p.y);
+          float bar = smoothstep(0.27, 0.36, abs(fract(drainUV.y * 38.0) - 0.5));
+          float iron = max(bar, clamp(rim, 0.0, 1.0));
+          vec3 base = mix(vec3(0.095), vec3(0.008 + 0.063 * iron), grate);
+          if (rain > 0.001) {
+            float phase = p.y * 64.0 + flowTime * 5.0 + sin(p.x * 37.0);
+            float glint = pow(0.5 + 0.5 * sin(phase), 5.0);
+            float flow = (1.0 - smoothstep(0.32, 0.5, p.x)) * (1.0 - grate * iron);
+            base = mix(base, vec3(0.036,0.069,0.089) + glint * 0.17, rain * flow);
+          }
+          diffuseColor.rgb = base;`);
+    };
+    return m;
+  });
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.43, 3.8).rotateX(-Math.PI/2), mat, positions.length);
+  const matrix = new THREE.Matrix4();
+  positions.forEach(([x,y,z,ns],i) => mesh.setMatrixAt(i, matrix.makeRotationY(ns ? 0 : Math.PI/2).setPosition(x,y,z)));
+  group.add(mesh);
+}
+
+// Crossarms and ceramic insulators share the pole batch. Span sag is baked once.
+function distributionLine(group, points, ns, ground) {
+  if (points.length < 2) return;
+  const poles = new THREE.InstancedMesh(UNIT_BOX, cached('utility', () =>
+    makeMat(0xffffff, { roughness: 0.84 })), points.length * 5);
+  const matrix = new THREE.Matrix4(), color = new THREE.Color(), wire = [];
+  let index = 0;
+  const elevation = typeof ground === 'function' ? ground : () => ground;
+  function part(x,y,z,w,h,d,tint) {
+    poles.setMatrixAt(index, matrix.makeScale(w,h,d).setPosition(x,elevation(x,z)+y,z));
+    poles.setColorAt(index++, color.setHex(tint));
+  }
+  for (let i = 0; i < points.length; i++) {
+    const [x,z] = points[i];
+    part(x,4.6,z,0.21,9.2,0.21,0x80624a);
+    part(x,9.08,z,ns ? 2.5 : 0.15,0.16,ns ? 0.15 : 2.5,0x584337);
+    for (const offset of [-1,0,1]) {
+      const dx = ns ? offset : 0, dz = ns ? 0 : offset;
+      part(x+dx,9.28,z+dz,0.12,0.26,0.12,0x9ea8a4);
+      if (!i) continue;
+      const [ax,az] = points[i-1];
+      const sag = Math.hypot(x-ax,z-az) * 0.022;
+      for (let j = 0; j < 8; j++) {
+        for (let k = j; k <= j+1; k++) {
+          const t = k / 8;
+          wire.push(ax + (x-ax)*t + dx, elevation(ax,az)*(1-t) + elevation(x,z)*t + 9.41 - 4*sag*t*(1-t), az + (z-az)*t + dz);
+        }
+      }
+    }
+  }
+  const lines = new THREE.BufferGeometry();
+  lines.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
+  group.add(poles, new THREE.LineSegments(lines, cached('wire', () => new THREE.LineBasicMaterial({color:0x242629}))));
+}
+
 export function buildRoadGrid(row) {
+  const drains = [], paintTransforms = [];
+  const dashColor = row.dash?.color ?? 0xfacc15;
   const parent = P(row);
   const g = new THREE.Group();
   g.userData.studioName = row.name || row.id || 'Road grid';
@@ -101,7 +205,9 @@ export function buildRoadGrid(row) {
 
   const boxes = [];
   const top = num(row.top, 0.08), thick = num(row.thick, 0.08);
-  const dash = row.dash, cross = row.cross;
+  const graded = /^rd\/(sv_grid|eg_grid|la_west|la_nsub[12]|jx_north)$/.test(row.id);
+  const height = graded ? (x,z) => worldGround(x,z) + .085 : () => top;
+  const cross = row.cross;
   const solid = row.solid !== false;
 
   const run = (a, other, isNS) => {
@@ -110,35 +216,67 @@ export function buildRoadGrid(row) {
     const mat = surfaceMat({ ...row, surface: row.surface || 'asphalt' }, w, d);
     for (const c of a.at) {
       const x = isNS ? c : a.c, z = isNS ? a.c : c;
-      makeBox(g, w, thick, d, x, top - thick / 2, z, mat, { recv: true });
+      coverRect(x,z,w,d,top);
+      if (graded) {
+        const plane = new THREE.PlaneGeometry(w,d,Math.ceil(w/1.2),Math.ceil(d/1.2));
+        plane.rotateX(-Math.PI/2);
+        const p = plane.attributes.position;
+        for(let i=0;i<p.count;i++) p.setY(i,height(x+p.getX(i),z+p.getZ(i)) + (isNS ? 0 : .002));
+        plane.computeVertexNormals();
+        const mesh = new THREE.Mesh(plane,mat);
+        mesh.position.set(x,0,z);
+        mesh.receiveShadow = true;
+        g.add(mesh);
+      } else makeBox(g, w, thick, d, x, top - thick / 2, z, mat, { recv: true });
       if (solid) boxes.push(addSolidBox(x - w / 2, x + w / 2, top - thick, top, z - d / 2, z + d / 2, row.tag || 'road_surface', true));
       reserve(x, z, w, d);
       addKeepout(x, z, Math.max(w, d) * 0.5 + 1, 'road');
       if (row.map) mapRect(x, z, w, d, row.map[0], row.map[1]);
+      const utility = [];
+      const verge = c + a.w / 2 + 0.72;
+      for (let p = a.c - a.d / 2 + 18; p < a.c + a.d / 2 - 6; p += 24) {
+        if (other?.at.some(o => Math.abs(p-o) < other.w / 2 + 3)) continue;
+        const side = drains.length % 2 ? 1 : -1;
+        const edge = c + side * (a.w / 2 - 0.38);
+        drains.push(isNS ? [edge,height(edge,p)+0.009,p,true] : [p,height(p,edge)+0.009,edge,false]);
+        if (isNS && a.at.indexOf(c) % 2 === 0) utility.push([verge,p]);
+      }
+      distributionLine(g, utility, true, height);
+      const dash = row.dash ?? { span: a.d / 2 - 4, step: 8 };
       if (dash) {
-        const useTex = dash.useTexture !== false && (dash.color ?? 0xfacc15) === 0xfacc15;
-        const pm = useTex ? yellowLineMat() : paint(dash.color ?? 0xfacc15);
         for (let t = -dash.span; t <= dash.span; t += dash.step) {
           const p = a.c + t;
           if (other && other.at.some((o) => Math.abs(p - o) < 7.5)) continue;
-          if (isNS) inst(UNIT_BOX, pm, c, dash.y, p, 0.26, 0.09, 2.5);
-          else inst(UNIT_BOX, pm, p, dash.y, c, 2.5, 0.09, 0.26);
+          const mark = new THREE.Matrix4().makeRotationY(isNS ? 0 : Math.PI/2);
+          const mx = isNS ? c : p, mz = isNS ? p : c;
+          const tilt = Math.atan2(height(mx,mz-1)-height(mx,mz+1),2);
+          mark.premultiply(new THREE.Matrix4().makeRotationX(tilt));
+          paintTransforms.push(mark.setPosition(mx,height(mx,mz)+.014,mz));
         }
       }
     }
   };
   run(row.ns, row.ew, true);
   run(row.ew, row.ns, false);
+  trenchDrains(g, drains);
+  if (paintTransforms.length) {
+    const dashGeo = new THREE.PlaneGeometry(0.18, 2.5).rotateX(-Math.PI/2);
+    const dashMat = dashColor === 0xfacc15 ? yellowLineMat() : stripeMat(dashColor);
+    const marks = new THREE.InstancedMesh(dashGeo, dashMat, paintTransforms.length);
+    paintTransforms.forEach((matrix,i) => marks.setMatrixAt(i,matrix));
+    marks.receiveShadow = true;
+    g.add(marks);
+  }
 
   if (cross && row.ns && row.ew) {
     const useTex = cross.useTexture !== false && (cross.color ?? 0xf1f5f9) === 0xf8fafc;
-    const cm = useTex ? whiteLineMat() : paint(cross.color ?? 0xf1f5f9);
+    const cm = useTex ? whiteLineMat() : stripeMat(cross.color ?? 0xf1f5f9);
     for (const ix of row.ns.at) for (const iz of row.ew.at) {
       for (let s = -4; s <= 4; s += 2) {
-        inst(UNIT_BOX, cm, ix + s, cross.y, iz - cross.off, 0.85, 0.095, 2.1);
-        inst(UNIT_BOX, cm, ix + s, cross.y, iz + cross.off, 0.85, 0.095, 2.1);
-        inst(UNIT_BOX, cm, ix - cross.off, cross.y, iz + s, 2.1, 0.095, 0.85);
-        inst(UNIT_BOX, cm, ix + cross.off, cross.y, iz + s, 2.1, 0.095, 0.85);
+        inst(UNIT_BOX, cm, ix + s, top + 0.006, iz - cross.off, 0.85, 0.006, 2.1);
+        inst(UNIT_BOX, cm, ix + s, top + 0.006, iz + cross.off, 0.85, 0.006, 2.1);
+        inst(UNIT_BOX, cm, ix - cross.off, top + 0.006, iz + s, 2.1, 0.006, 0.85);
+        inst(UNIT_BOX, cm, ix + cross.off, top + 0.006, iz + s, 2.1, 0.006, 0.85);
       }
     }
   }
@@ -150,6 +288,7 @@ export function buildRoadRun(row) {
   const [x, z] = row.at;
   const w = row.w, d = row.d;
   const top = num(row.top, 0.18);
+  coverRect(x,z,w,d,top);
   const thick = num(row.thick, Math.min(0.12, top));
   const mat = surfaceMat(row, w, d);
   const g = new THREE.Group();
@@ -166,6 +305,14 @@ export function buildRoadRun(row) {
       boxes.push(addSolidBox(x - w / 2, x + w / 2, top - thick, top, a, b, row.tag || 'road_surface', true));
     }
   }
+  if (row.id === 'rd/desert_hwy') {
+    const poles = [];
+    for (let px = I88.x + 26; px < x + w/2; px += 36) {
+      if (Math.abs(px - I88.x) > I88.halfW + 2 && Math.abs(px - 300) > 11)
+        poles.push([px,z + d/2 + 1.2]);
+    }
+    distributionLine(g, poles, false, top);
+  }
   if (row.reserve !== false) reserve(x, z, w, d);
   addKeepout(x, z, Math.max(w, d) * 0.5 + 1, 'road');
   if (row.map !== false) mapRect(x, z, w, d, row.map?.[0] || '#334155', row.map?.[1] || '#475569');
@@ -175,8 +322,9 @@ export function buildRoadRun(row) {
       axis: row.dash.axis || (d >= w ? 'z' : 'x'),
       from: row.dash.from ?? (d >= w ? z0 + 6 : x - w / 2 + 6),
       to: row.dash.to ?? (d >= w ? z1 - 6 : x + w / 2 - 6),
-      step: row.dash.step ?? 6, y: row.dash.y ?? top + 0.01,
-      at: row.dash.axis === 'x' ? z : x,
+      step: row.dash.step ?? 6, y: top + 0.005,
+      at: (row.dash.axis ?? (d >= w ? 'z' : 'x')) === 'x' ? z : x,
+      len: row.dash.len ?? 2.5, wide: Math.min(row.dash.wide ?? 0.18, 0.2),
       color: row.dash.color ?? 0xfacc15, skip: row.gap,
       useTexture: row.dash.useTexture !== false
     });
@@ -211,7 +359,13 @@ function resolvePt(spec) {
   return new THREE.Vector3(0, 0, 0);
 }
 function ribbonMesh(parent, pts, halfW, dy, mat, name, opts = {}) {
-  const mesh = new THREE.Mesh(ribbonGeometry(pts, halfW, (p) => p.y + dy, opts), mat);
+  const geometry = ribbonGeometry(pts,halfW,p=>p.y+dy,opts);
+  if (opts.drape) {
+    const p = geometry.attributes.position;
+    for(let i=0;i<p.count;i++) p.setY(i,worldGround(p.getX(i),p.getZ(i))+dy);
+    geometry.computeVertexNormals();
+  }
+  const mesh = new THREE.Mesh(geometry, mat);
   mesh.receiveShadow = true;
   mesh.userData.studioName = name;
   parent.add(mesh);
@@ -259,7 +413,7 @@ export function buildRoadRibbon(row) {
   } else if (row.path === 'hills') {
     pts = [];
     const from = num(row.from, -196), to = num(row.to, -470), step = num(row.step, 3);
-    for (let x = from; x >= to; x -= step) pts.push(new THREE.Vector3(x, ahRy(x), ahRz(x)));
+    for (let x = from; x >= to; x -= step) pts.push(new THREE.Vector3(x, terrainH(x,ahRz(x)), ahRz(x)));
   } else {
     const raw = (row.pts || []).map(resolvePt);
     if (row.samples && raw.length > 2) {
@@ -271,10 +425,11 @@ export function buildRoadRibbon(row) {
   if (pts.length < 2) return { object: g, boxes };
 
   const mat = surfaceMat({ ...row, surface: row.surface || 'asphalt' }, halfW * 2, 40);
-  ribbonMesh(g, pts, halfW, dy, mat, row.name || 'Scenic road', { uvScale: row.uvScale ?? 8, alongX: row.path === 'mountain' });
+  const drape = row.path === 'hills' || !row.path && Array.isArray(row.pts);
+  ribbonMesh(g, pts, halfW, dy, mat, row.name || 'Scenic road', { uvScale: row.uvScale ?? 8, alongX: row.path === 'mountain', drape, cols:drape ? [-1,-.75,-.5,-.25,0,.25,.5,.75,1] : undefined });
   if (row.center !== undefined) {
-    const centerMat = row.center === 0xfacc15 ? yellowLineMat() : (row.center === 0xf8fafc ? whiteLineMat() : paint(row.center));
-    ribbonMesh(g, pts, 0.12, dy + 0.04, centerMat, 'Centre line');
+    const centerMat = row.center === 0xfacc15 ? yellowLineMat() : (row.center === 0xf8fafc ? whiteLineMat() : stripeMat(row.center));
+    ribbonMesh(g, pts, 0.12, dy + 0.009, centerMat, 'Centre line', {drape});
   }
   addKeepoutPath(pts, halfW + 2.5, 'road', 2);
   for (let i = 0; i < pts.length; i += 24) {
@@ -293,7 +448,7 @@ export function buildPullout(parent, p, normal, halfW, dy, name, boxes) {
   const cx = p.x + nx * side * (halfW + 3.2), cz = p.z + nz * side * (halfW + 3.2);
 
   makeBox(parent, 6.4, 0.12, 9, cx, p.y + dy - 0.02, cz,
-    asphalt(2, 3, 0x3a4048), { recv: true, ry: yaw, name: `Pullout: ${name}` });
+    asphalt(0x3a4048), { recv: true, ry: yaw, name: `Pullout: ${name}` });
   boxes.push(addSolidBox(cx - 4.6, cx + 4.6, p.y + dy - 0.14, p.y + dy + 0.04, cz - 4.6, cz + 4.6, 'vista_pullout', true));
 
   const ox = p.x + nx * side * (halfW + 5.4), oz = p.z + nz * side * (halfW + 5.4);
@@ -343,8 +498,8 @@ export function buildRoadLoop(row) {
   pts.forEach((p, i) => { p.y = sm[i]; });
   const normalAt = loopNormals(pts);
 
-  ribbonMesh(g, pts, halfW, dy, asphalt(2, 1, 0x2b3138), row.name || 'Loop carriageway', { uvScale: 9 });
-  const edge = paint(0xf1f5f9);
+  ribbonMesh(g, pts, halfW, dy, asphalt(0x2b3138), row.name || 'Loop carriageway', { uvScale: 9 });
+  const edge = stripeMat(0xf1f5f9);
   for (const s of [-1, 1]) {
     const m = new THREE.Mesh(ribbonGeometry(pts, 0.11, (p) => p.y + dy + 0.02, { offset: s * (halfW - 0.35) }), edge);
     m.material.side = THREE.DoubleSide;
@@ -354,7 +509,7 @@ export function buildRoadLoop(row) {
   for (let i = 0; i < pts.length - 1; i += 2) {
     const p = pts[i], { nx, nz, yaw } = normalAt(i);
     for (const off of [-0.28, 0.28]) {
-      inst(UNIT_BOX, dm, p.x + nx * off, p.y + dy + 0.03, p.z + nz * off, 0.2, 0.04, 3.4, 0, yaw, 0);
+      inst(UNIT_BOX, dm, p.x + nx * off, p.y + dy + 0.009, p.z + nz * off, 0.18, 0.006, 3.4, 0, yaw, 0);
     }
   }
 
@@ -429,40 +584,91 @@ export function buildFreeway(row) {
   g.userData.studioName = row.name || 'I-88 Interstate';
   parent.add(g);
 
-  const fwy = asphalt(4, 90, 0x1f2937);
-  const deck = concrete(4, 40, 0x27303d);
-  const barrier = concrete(24, 1, 0xd1d5db);
+  const fwy = pavement('road', 0x30343a);
+  const deck = pavement('deck', 0xa5a6a3);
+  const barrier = cached('i88barrier', () => makeMat(0xc9c7c1, { texType: 'concrete', wallDetail: true, roughness: 0.91 }));
   const tower = cached('i88tower', () => makeMat(0xdc2626, { metalness: 0.65, roughness: 0.32 }));
   const boxes = [];
   const box = (w, h, d, m, x, y, z, cast = false) => makeBox(g, w, h, d, x, y, z, m, { cast, recv: true });
   const S = (x0, x1, y0, y1, z0, z1, tag, climb) => boxes.push(addSolidBox(x0, x1, y0, y1, z0, z1, tag, climb));
 
   const yellow = yellowLineMat(), white = whiteLineMat(), stud = paint(0xffb020);
-  const markings = (z0, z1, yAt, angle = 0) => {
-    const mid = (z0 + z1) / 2, len = z1 - z0, ym = yAt(mid), lift = 0.035;
-    for (const off of [-0.3, 0.3]) inst(UNIT_BOX, yellow, X + off, ym + lift, mid, 0.22, 0.05, len - 0.4, angle);
-    for (const off of [-(HW - 0.9), HW - 0.9]) inst(UNIT_BOX, white, X + off, ym + lift, mid, 0.22, 0.05, len - 0.4, angle);
-    for (let z = z0 + 4; z < z1 - 3; z += 8) {
-      for (const off of [-5.5, 5.5]) inst(UNIT_BOX, white, X + off, yAt(z) + lift, z, 0.24, 0.05, 3.4, angle);
-      inst(UNIT_BOX, stud, X, yAt(z) + lift + 0.02, z, 0.2, 0.05, 0.2, angle);
+  // Ease the first and last fifth of each grade into a constant-slope centre.
+  const grade = (t) => {
+    const u = Math.min(t, 1 - t);
+    const h = u < 0.2 ? u * u / 0.32 : (u - 0.1) / 0.8;
+    return t < 0.5 ? h : 1 - h;
+  };
+  const markings = (z0, z1, yAt, curved = false) => {
+    const strip = (mat, off, a, b) => {
+      const ya = yAt(a), yb = yAt(b);
+      inst(UNIT_BOX, mat, X + off, (ya + yb) / 2 + 0.007, (a + b) / 2,
+        0.17, 0.006, Math.hypot(b - a, yb - ya), -Math.atan2(yb - ya, b - a));
+    };
+    // The middle 60% is straight, so each continuous line needs only one box there.
+    const count = curved ? 40 : 1;
+    for (let i = 0; i < count;) {
+      const next = curved && i === 8 ? 32 : i + 1;
+      const a = z0 + (z1 - z0) * i / count, b = z0 + (z1 - z0) * next / count;
+      i = next;
+      for (const s of [-1, 1]) {
+        strip(yellow, s * 0.22, a, b);
+        strip(white, s * (HW - 1.1), a, b);
+        for (let z = Math.floor((a - 1.7) / 8) * 8; z < b + 1.7; z += 8) {
+          const lo = Math.max(a, z - 1.7), hi = Math.min(b, z + 1.7);
+          if (hi > lo) strip(white, s * 5.5, lo, hi);
+        }
+      }
     }
+    for (let z = Math.ceil(z0 / 8) * 8; z < z1; z += 8)
+      inst(UNIT_BOX, stud, X, yAt(z) + 0.025, z, 0.13, 0.045, 0.12);
   };
   const flat = (z0, z1, y, thick = 0.14, m = fwy) => {
     box(W, thick, z1 - z0, m, X, y - thick / 2, (z0 + z1) / 2);
     S(X - HW, X + HW, y - thick, y, z0, z1, 'i88_surface', true);
     markings(z0, z1, () => y, 0);
   };
-  const ramp = (z0, z1, y0, y1) => {
-    const run = z1 - z0, rise = y1 - y0, hyp = Math.hypot(run, rise), ang = Math.atan2(rise, run);
-    makeBox(g, W, 0.4, hyp, X, (y0 + y1) / 2 - 0.2, (z0 + z1) / 2, fwy, { cast: true, recv: true, rx: -ang });
-    addRamp({ minX: X - HW, maxX: X + HW, minZ: z0, maxZ: z1, startY: y0, endY: y1, axis: 'z', dir: 1 });
-    markings(z0, z1, (z) => y0 + rise * ((z - z0) / run), -ang);
-  };
-  const slopedRail = (z0, z1, y0, y1) => {
-    const hyp = Math.hypot(z1 - z0, y1 - y0), ang = Math.atan2(y1 - y0, z1 - z0);
+  const pierGeo = new THREE.CylinderGeometry(0.8, 0.95, 1, 10);
+  const pierTransforms = [];
+  const support = (z, height) => {
     for (const s of [-1, 1]) {
-      makeBox(g, 0.7, 1.05, hyp, X + s * RAIL_X, (y0 + y1) / 2 + 0.52, (z0 + z1) / 2, barrier, { cast: true, recv: true, rx: -ang });
-      S(X + s * RAIL_X - 0.35, X + s * RAIL_X + 0.35, Math.min(y0, y1), Math.max(y0, y1) + 1.05, z0, z1, 'i88_rail', true);
+      const px = X + s * 8.4;
+      pierTransforms.push(new THREE.Matrix4().makeScale(1, height, 1).setPosition(px, height / 2, z));
+      S(px - 0.95, px + 0.95, 0.05, height, z - 0.95, z + 0.95, 'i88_pillar', false);
+    }
+    inst(UNIT_BOX, barrier, X, height - 0.22, z, W - 1.4, 0.55, 1.6, 0, 0, 0, {cast:true,recv:true});
+  };
+  const ramp = (z0, z1, y0, y1) => {
+    const run = z1 - z0;
+    const yAt = z => y0 + (y1 - y0) * grade(Math.max(0, Math.min(1, (z - z0) / run)));
+    // Bend a single slab and two rails. Keep one physics ramp for the whole span.
+    const slab = (x, width, height, lift, material) => {
+      const geo = new THREE.BoxGeometry(width, height, run, 1, 1, 40);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        pos.setY(i, pos.getY(i) + yAt((z0 + z1) / 2 + pos.getZ(i)) - y0);
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.position.set(x, y0 + lift, (z0 + z1) / 2);
+      mesh.castShadow = mesh.receiveShadow = true;
+      g.add(mesh);
+    };
+    slab(X, W, 0.5, -0.25, deck);
+    const ref = addRamp({ minX: X - HW, maxX: X + HW, minZ: z0, maxZ: z1,
+      startY: y0, endY: y1, axis: 'z', dir: 1 });
+    ref.heightAt = (_, z) => yAt(z);
+    markings(z0, z1, yAt, true);
+    for (let z = z0 + 9; z < z1 - 3; z += 18) {
+      if (yAt(z) > 3 && Math.abs(z - 72) > 8) support(z, yAt(z) - 0.5);
+    }
+    for (const s of [-1, 1]) {
+      const x = X + s * RAIL_X;
+      slab(x, 0.7, 1.05, 0.52, barrier);
+      for (let i = 0; i < 10; i++) {
+        const a = z0 + run * i / 10, b = z0 + run * (i + 1) / 10;
+        S(x - 0.35, x + 0.35, Math.min(yAt(a), yAt(b)), Math.max(yAt(a), yAt(b)) + 1.05, a, b, 'i88_rail', true);
+      }
     }
   };
   const flatRail = (z0, z1, y) => {
@@ -490,24 +696,12 @@ export function buildFreeway(row) {
   flat(F.southEnd, F.rampUpStart, F.groundY);
   barrierRun(F.southEnd, F.rampUpStart, F.groundY, openings);
   ramp(F.rampUpStart, F.rampUpEnd, F.groundY, F.deckY);
-  slopedRail(F.rampUpStart, F.rampUpEnd, F.groundY, F.deckY);
   flat(F.deckStart, F.deckEnd, F.deckY, 0.5, deck);
   flatRail(F.deckStart, F.deckEnd, F.deckY);
 
-  for (let z = F.deckStart + 6; z <= F.deckEnd - 4; z += 18) {
-    for (const s of [-1, 1]) {
-      const px = X + s * 8.4;
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.95, F.deckY - 0.5, 10), barrier);
-      col.position.set(px, (F.deckY - 0.5) / 2, z);
-      col.castShadow = true;
-      g.add(col);
-      S(px - 0.95, px + 0.95, 0.05, F.deckY - 0.5, z - 0.95, z + 0.95, 'i88_pillar', false);
-    }
-    box(W - 1.4, 0.55, 1.6, barrier, X, F.deckY - 0.72, z, true);
-  }
+  for (let z = F.deckStart + 6; z <= F.deckEnd - 4; z += 18) support(z, F.deckY - 0.5);
 
   ramp(F.bridgeRampStart, F.bridgeRampEnd, F.deckY, F.bridgeY);
-  slopedRail(F.bridgeRampStart, F.bridgeRampEnd, F.deckY, F.bridgeY);
   flat(F.bridgeStart, F.bridgeEnd, F.bridgeY, 0.65, deck);
   flatRail(F.bridgeStart, F.bridgeEnd, F.bridgeY);
 
@@ -550,35 +744,48 @@ export function buildFreeway(row) {
     g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(cp), 44, 0.24, 8, false), tower));
     for (let z = F.bridgeStart + 6; z <= F.bridgeEnd - 6; z += 6) {
       const h = cableY(z) - F.bridgeY;
-      if (h > 0.6) box(0.08, h, 0.08, steelMat(), cx, F.bridgeY + h / 2, z);
+      if (h > 0.6) inst(UNIT_BOX, steelMat(), cx, F.bridgeY + h / 2, z, 0.08, h, 0.08);
     }
   }
 
   ramp(F.rampDownStart, F.rampDownEnd, F.bridgeY, F.northY);
-  slopedRail(F.rampDownStart, F.rampDownEnd, F.bridgeY, F.northY);
   flat(F.rampDownEnd, F.northEnd, F.northY);
   barrierRun(F.rampDownEnd, F.northEnd, F.northY, openings);
 
   const poleGeo = new THREE.CylinderGeometry(0.12, 0.16, 9, 8);
-  const headGeo = new THREE.BoxGeometry(2.2, 0.2, 0.5);
-  const poleT = [], headT = [];
+  const headGeo = new THREE.SphereGeometry(1, 10, 5);
+  const poleT = [], headT = [], housingT = [];
   const lampAt = (x, y, z, s) => {
     const dm = new THREE.Object3D();
-    dm.position.set(x, y + 4.5, z); dm.updateMatrix(); poleT.push(dm.matrix.clone());
-    dm.position.set(x - s * 1.1, y + 9.0, z); dm.updateMatrix(); headT.push(dm.matrix.clone());
+    const part = (list, dx, dy, w, h, d, angle = 0) => {
+      dm.position.set(x - s * dx, y + dy, z);
+      dm.rotation.z = -s * angle;
+      dm.scale.set(w,h,d);
+      dm.updateMatrix();
+      list.push(dm.matrix.clone());
+    };
+    part(poleT, 0, 4.5, 1, 1, 1);
+    part(housingT, 1.03, 9.12, 2.14, 0.11, 0.11, 0.21);
+    part(housingT, 2.15, 9.31, 1.08, 0.16, 0.5);
+    part(headT, 2.15, 9.23, 0.49, 0.08, 0.22);
   };
   for (let z = F.southEnd + 10; z < F.rampUpStart - 4; z += 27) for (const s of [-1, 1]) lampAt(X + s * (HW + 1.6), F.groundY, z, s);
   for (let z = F.rampDownEnd + 12; z < F.northEnd - 6; z += 27) for (const s of [-1, 1]) lampAt(X + s * (HW + 1.6), F.northY, z, s);
   for (let z = F.deckStart + 10; z < F.deckEnd; z += 24) for (const s of [-1, 1]) lampAt(X + s * (HW - 0.1), F.deckY, z, s);
   for (let z = F.bridgeStart + 12; z < F.bridgeEnd; z += 24) for (const s of [-1, 1]) lampAt(X + s * (HW - 0.1), F.bridgeY, z, s);
-  const flush = (geometry, material, list) => {
+  const flush = (geometry, material, list, cast = false) => {
     if (!list.length) return;
     const im = new THREE.InstancedMesh(geometry, material, list.length);
+    im.castShadow = cast;
+    im.receiveShadow = true;
     list.forEach((m, i) => im.setMatrixAt(i, m));
     im.instanceMatrix.needsUpdate = true;
     g.add(im);
   };
-  flush(poleGeo, cached('i88pole', () => makeMat(0x6b7280, { metalness: 0.6 })), poleT);
+  const fixture = cached('i88pole', () => makeMat(0x87909a, { metalness: 0.6, roughness: 0.44 }));
+  flush(pierGeo, barrier, pierTransforms, true);
+  flush(poleGeo, fixture, poleT);
+  flush(UNIT_BOX, fixture, housingT);
   flush(headGeo, paint(0xfff7d6), headT);
 
   const gantryY = (spec, z) => {
@@ -588,7 +795,7 @@ export function buildFreeway(row) {
     if (spec === 'north') return F.northY;
     if (spec === 'deck+') {
       const t = (z - F.bridgeRampStart) / (F.bridgeRampEnd - F.bridgeRampStart);
-      return F.deckY + (F.bridgeY - F.deckY) * Math.max(0, Math.min(1, t));
+      return F.deckY + (F.bridgeY - F.deckY) * grade(Math.max(0, Math.min(1, t)));
     }
     return F.groundY;
   };
@@ -683,7 +890,7 @@ export function buildPulloutRow(row) {
   const yaw = num(row.yaw, 0);
   const boxes = [];
   const m = makeBox(P(row), row.w ?? 6.4, 0.12, row.d ?? 9, x, y - 0.02, z,
-    asphalt(2, 3, 0x3a4048), { recv: true, ry: yaw, name: `Pullout: ${row.name || ''}` });
+    asphalt(0x3a4048), { recv: true, ry: yaw, name: `Pullout: ${row.name || ''}` });
   const hw = (row.w ?? 6.4) / 2 + 1.4, hd = (row.d ?? 9) / 2 + 0.2;
   boxes.push(addSolidBox(x - hw, x + hw, y - 0.14, y + 0.04, z - hd, z + hd, 'vista_pullout', true));
   addKeepout(x, z, Math.max(hw, hd) + 2, 'pullout');
@@ -694,20 +901,21 @@ export function buildPulloutRow(row) {
 export function buildRunway(row) {
   const [x, z] = row.at;
   const w = row.w ?? 22, d = row.d ?? 240, y = num(row.y, 0.29);
+  coverRect(x,z,w,d,y);
   const g = new THREE.Group();
   g.userData.studioName = row.name || 'Runway';
   P(row).add(g);
-  makeBox(g, w, 0.08, d, x, y - 0.04, z, asphalt(6, 40, 0x1e293b), { recv: true });
+  makeBox(g, w, 0.08, d, x, y - 0.04, z, asphalt(0x1e293b), { recv: true });
   const box = addSolidBox(x - w / 2, x + w / 2, y - 0.08, y, z - d / 2, z + d / 2, 'runway', true);
   reserve(x, z, w, d);
   addKeepout(x, z, d / 2 + 2, 'runway');
 
   const wm = whiteLineMat(), em = paint(0x38bdf8);
   for (const tz of [z - d / 2 + 13, z + d / 2 - 13]) {
-    for (let s = -8; s <= 8; s += 3.2) inst(UNIT_BOX, wm, x + s, y + 0.005, tz, 1.4, 0.09, 7.5);
+    for (let s = -8; s <= 8; s += 3.2) inst(UNIT_BOX, wm, x + s, y + 0.005, tz, 1.4, 0.006, 7.5);
   }
   for (let t = z - d / 2 + 27; t <= z + d / 2 - 27; t += 12) {
-    inst(UNIT_BOX, wm, x, y + 0.005, t, 0.45, 0.09, 5.5);
+    inst(UNIT_BOX, wm, x, y + 0.005, t, 0.45, 0.006, 5.5);
     inst(UNIT_BOX, em, x - (w / 2 - 0.4), y + 0.17, t, 0.35, 0.35, 0.35);
     inst(UNIT_BOX, em, x + (w / 2 - 0.4), y + 0.17, t, 0.35, 0.35, 0.35);
   }
@@ -725,7 +933,7 @@ export function buildSpeedwayTrack(row) {
   const CZ = num(row.centerZ, 807), R = num(row.radius, 69), TW = num(row.trackW, 18);
   const SL = num(row.straightLen, 180), MX = num(row.straightMidX, -50);
   const zS = CZ - R, zN = CZ + R;
-  const track = asphalt(6, 40, 0x1e293b);
+  const track = asphalt(0x1e293b);
   const kerb = concrete(18, 2, 0xd1d5db);
   const red = cached('spRed', () => makeMat(0xef4444, { roughness: 0.6 }));
   const white = whiteLineMat();
@@ -790,7 +998,7 @@ export function buildSpeedwayPit(row) {
   const garage = cached('garage', () => makeMat(0x334155, { texType: 'corrugated', metalness: 0.7 }));
   const pitWhite = whiteLineMat();
 
-  makeBox(g, w, 0.08, d, x, 0.22, z, asphalt(30, 2), { recv: true });
+  makeBox(g, w, 0.08, d, x, 0.22, z, asphalt(), { recv: true });
   boxes.push(addSolidBox(x - w / 2, x + w / 2, 0.18, 0.26, z - d / 2, z + d / 2, 'pit_lane', true));
   reserve(x, z, w, d);
   makeBox(g, w, 0.75, 0.5, x, 0.64, z - d / 2 - 0.4, kerb);

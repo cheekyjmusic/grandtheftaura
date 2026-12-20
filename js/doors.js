@@ -29,6 +29,9 @@ const NEAR_R = 14;            // candidates for interaction / auto-close bookkee
 const AUTO_CLOSE_DIST = 16;
 const AUTO_CLOSE_AFTER = 7;   // seconds open before auto-close can trigger
 const OPEN_SPEED = 3.4;       // 1/seconds -> ~0.3s swing
+const KICK_OPEN_SPEED = 11.5; // fast burst swing when sprinting
+const KICK_OVERSHOOT = 1.12;  // slams slightly past normal open stop, then rebounds
+const KICK_REBOUND = 0.94;
 const MAX_SWING = Math.PI * 0.5 * 0.94;
 
 const doors = [];
@@ -153,6 +156,7 @@ export function registerDoor(def) {
     color: def.color ?? 0x6b4a2f,
     hinge: def.hinge === -1 ? -1 : 1,
     open: false, angle: 0, target: 0,
+    lastDir: 1, kickDir: 1, speed: OPEN_SPEED, kickBounce: 0, kickSilent: false,
     openedAt: 0,
     box: null, group: null, leaves: null, active: false
   };
@@ -252,7 +256,7 @@ function poseDoor(d) {
   if (!d.leaves) return;
   const a = d.angle;
   if (d.kind === 'roller') {
-    d.leaves[0].pivot.scale.y = Math.max(0.1, 1 - a * 0.9);
+    d.leaves[0].pivot.scale.y = Math.max(0.1, 1 - Math.abs(a) * 0.9);
     return;
   }
   for (const l of d.leaves) l.pivot.rotation.y = -l.sign * a * MAX_SWING;
@@ -285,14 +289,54 @@ export function getNearestDoor() {
   return best;
 }
 
+function canKickDoor(d) {
+  return Boolean(d && !d.open && d.kind !== 'roller');
+}
+
+function doorKickDir(d) {
+  const nx = Math.sin(d.yaw), nz = Math.cos(d.yaw); // local +Z points out of building
+  const sideDot = (player.x - d.x) * nx + (player.z - d.z) * nz;
+  if (Math.abs(sideDot) >= 0.08) return sideDot >= 0 ? 1 : -1;
+  // Fallback to player facing vector if standing right on the wall plane
+  const fwdDot = -Math.sin(player.yaw) * nx + -Math.cos(player.yaw) * nz;
+  return fwdDot <= 0 ? 1 : -1;
+}
+
 export function doorPromptText() {
   const d = getNearestDoor();
   if (!d) return null;
-  return d.open ? 'CLOSE DOOR' : 'OPEN DOOR';
+  if (d.open) return 'CLOSE DOOR';
+  return (canKickDoor(d) && player.sprinting) ? 'KICK DOOR' : 'OPEN DOOR';
 }
 
-function doorSound(d, opening) {
+function doorSlamSound(d) {
   try {
+    if (d.style === 'metal') {
+      sfx.tone(110, 34, 0.16, 'square', 0.14);
+    } else if (d.style === 'glass') {
+      sfx.tone(190, 58, 0.12, 'triangle', 0.12);
+    } else {
+      sfx.tone(95, 30, 0.14, 'triangle', 0.15);
+    }
+  } catch (_) { /* audio may not be unlocked yet */ }
+}
+
+function doorSound(d, opening, kicked = false) {
+  try {
+    if (kicked) {
+      if (d.style === 'metal') {
+        sfx.tone(150, 38, 0.22, 'sawtooth', 0.22);
+        sfx.tone(420, 120, 0.08, 'square', 0.12);
+      } else if (d.style === 'glass') {
+        sfx.tone(240, 75, 0.16, 'triangle', 0.18);
+        sfx.tone(110, 42, 0.2, 'sawtooth', 0.16);
+      } else {
+        sfx.tone(125, 36, 0.19, 'triangle', 0.24);
+        sfx.tone(260, 70, 0.07, 'square', 0.11);
+      }
+      if (typeof sfx.hit === 'function') sfx.hit();
+      return;
+    }
     if (d.style === 'garage') {
       sfx.tone(opening ? 90 : 130, opening ? 150 : 70, 0.5, 'sawtooth', 0.07);
     } else if (d.style === 'metal') {
@@ -305,32 +349,55 @@ function doorSound(d, opening) {
   } catch (_) { /* audio may not be unlocked yet */ }
 }
 
-export function setDoorOpen(d, open, silent = false) {
+export function setDoorOpen(d, open, silent = false, opts = null) {
   if (!d || d.open === open) return false;
+  const kick = Boolean(open && opts && opts.kick && d.kind !== 'roller');
+  const kickDir = kick ? (opts.kickDir === -1 ? -1 : 1) : 1;
   d.open = open;
-  d.target = open ? 1 : 0;
-  if (open) { dropBox(d); d.openedAt = performance.now() / 1000; }
+  if (open) {
+    d.lastDir = kick ? kickDir : 1;
+    d.kickDir = d.lastDir;
+    d.kickBounce = kick ? 1 : 0;
+    d.kickSilent = silent;
+    d.speed = kick ? KICK_OPEN_SPEED : OPEN_SPEED;
+    d.target = kick ? kickDir * KICK_OVERSHOOT : 1;
+    dropBox(d);
+    d.openedAt = performance.now() / 1000;
+  } else {
+    d.kickBounce = 0;
+    d.kickSilent = false;
+    d.speed = OPEN_SPEED;
+    d.target = 0;
+  }
   if (!animating.includes(d)) animating.push(d);
-  if (!silent) doorSound(d, open);
+  if (!silent) doorSound(d, open, kick);
   return true;
 }
 
-export function setDoorOpenRemote(id, open) {
+export function setDoorOpenRemote(id, open, kick = false, kickDir = 1) {
   const d = byId.get(id);
-  if (d) setDoorOpen(d, !!open, false);
+  if (d) setDoorOpen(d, !!open, false, kick ? { kick: true, kickDir: kickDir === -1 ? -1 : 1 } : null);
 }
 
 export function tryToggleNearbyDoor() {
   if (gameState.inCar || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return false;
   const d = getNearestDoor();
   if (!d) return false;
+  let kicked = false;
+  let kickDir = 1;
   if (d.open) {
     if (playerInDoorway(d)) { pushFeed('SOMETHING IS IN THE WAY', 'border-l-amber-400'); return true; }
     setDoorOpen(d, false);
+  } else if (canKickDoor(d) && player.sprinting) {
+    kicked = true;
+    kickDir = doorKickDir(d);
+    setDoorOpen(d, true, false, { kick: true, kickDir });
+    try { hooks.triggerDoorKick?.(d, kickDir); } catch (_) { /* no visual hook */ }
   } else {
     setDoorOpen(d, true);
   }
-  try { hooks.mpWorldEvent({ t: 'door', id: d.id, open: d.open }); } catch (_) { /* offline */ }
+  const ev = kicked ? { t: 'door', id: d.id, open: d.open, kick: true, kickDir } : { t: 'door', id: d.id, open: d.open };
+  try { hooks.mpWorldEvent(ev); } catch (_) { /* offline */ }
   return true;
 }
 
@@ -360,13 +427,27 @@ export function updateDoors(dt) {
     for (let i = animating.length - 1; i >= 0; i--) {
       const d = animating[i];
       const diff = d.target - d.angle;
-      const step = OPEN_SPEED * dt;
+      const step = (d.speed || OPEN_SPEED) * dt;
       if (Math.abs(diff) <= step) d.angle = d.target; else d.angle += Math.sign(diff) * step;
       poseDoor(d);
       if (d.angle === d.target) {
+        if (d.kickBounce === 1) {
+          if (!d.kickSilent) doorSlamSound(d);
+          d.kickBounce = 2;
+          d.speed = 4.2;
+          d.target = d.kickDir * KICK_REBOUND;
+          continue;
+        }
+        if (d.kickBounce === 2) {
+          d.kickBounce = 0;
+          d.speed = 2.4;
+          d.target = d.kickDir * 1.0;
+          continue;
+        }
+        d.speed = OPEN_SPEED;
         if (!d.open && !d.box) {
           // fully shut: re-arm collision unless the player has wandered into the doorway
-          if (playerInDoorway(d, 0.2)) { d.open = true; d.target = 1; continue; }
+          if (playerInDoorway(d, 0.2)) { d.open = true; d.target = d.lastDir || 1; continue; }
           addBox(d);
         }
         animating.splice(i, 1);

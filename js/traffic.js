@@ -1,3 +1,4 @@
+import { REDROCK } from './worldPlan.js';
 import * as THREE from 'three';
 import { AO, collidesHorizontally, computeSupportFloor, gameState, hooks, npcs, player, pushFeed, terrainH } from './state.js';
 import { camera, scene } from './engine.js';
@@ -527,16 +528,20 @@ const EXTRA_ROUTES = [
   { name: 'NORTH LA E',    n: 4, speed: 12.2, twoWay: true,  pts: [[188, 838], [440, 838], [440, 1006], [188, 1006]] },
   { name: 'ROUTE 40',      n: 6, speed: 22.0, twoWay: false, pts: [[360, 43], [430, 45], [520, 53], [610, 61], [700, 81], [760, 93], [830, 79], [900, 53], [900, 47], [830, 73], [760, 87], [700, 75], [610, 55], [520, 47], [430, 39], [360, 37]] },
   { name: 'DUSTBOWL',      n: 3, speed: 18.5, twoWay: false, pts: [[444, -100], [520, -112], [590, -164], [630, -224], [645, -290], [690, -350], [720, -430], [706, -520], [712, -520], [726, -430], [696, -350], [651, -290], [636, -230], [596, -170], [526, -122], [444, -92]] },
-  { name: 'TOKYO N',       n: 6, speed: 13.2, twoWay: true,  pts: [[1890, 806], [2220, 806], [2220, 1010], [1890, 1010]] },
-  { name: 'TOKYO S',       n: 4, speed: 13.2, twoWay: true,  pts: [[1890, 294], [2220, 294], [2220, 474], [1890, 474]] },
-  { name: 'TOKYO CORE',    n: 6, speed: 12.4, twoWay: true,  pts: [[1890, 490], [2190, 490], [2190, 790], [1890, 790]] }
+  { name: 'TOKYO S',       n: 8, speed: 13.2, twoWay: true,  pts: [[2190, 806], [2490, 806], [2490, 986], [2190, 986]] },
+  { name: 'TOKYO N',       n: 10, speed: 13.2, twoWay: true,  pts: [[2190, 294], [2490, 294], [2490, 474], [2190, 474]] },
+  { name: 'GINZA', n: 6, speed: 10.2, twoWay:true, pts:[[2250,354],[2430,354],[2430,414],[2250,414]] },
+  { name: 'AKARI LOCAL', n: 6, speed: 10.8, twoWay:true, pts:[[2250,866],[2430,866],[2430,926],[2250,926]] },
+  { name: 'TOKYO CORE',    n: 6, speed: 12.4, twoWay: true,  pts: [[2190, 490], [2490, 490], [2490, 790], [2190, 790]] }
 ];
 
 function* extraRegionTraffic() {
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8], [0xb91c1c, 0xf8fafc], [0xf59e0b, 0x111827]];
   let id = 900, k = 0;
   for (const R of EXTRA_ROUTES) {
-    const routes = R.twoWay ? createTwoWayRoutes(R.pts) : [createRoute(R.pts)];
+    const points = ['ROUTE 40','DUSTBOWL'].includes(R.name)
+      ? R.pts.map(([x,z])=>[x+REDROCK.dx,z+REDROCK.dz]) : R.pts;
+    const routes = R.twoWay ? createTwoWayRoutes(points) : [createRoute(points)];
     for (let i = 0; i < R.n; i++) {
       const route = routes[i % routes.length];
       const laneSlot = Math.floor(i / routes.length);
@@ -1523,6 +1528,7 @@ export function updateCityTraffic(dt) {
       vehicle.speed = vehicle.trafficSpeed;
       vehicle.velX = Math.sin(_pt0.yaw) * vehicle.trafficSpeed;
       vehicle.velZ = Math.cos(_pt0.yaw) * vehicle.trafficSpeed;
+      if (vehicle.x>2100 || vehicle.z<-700) vehicle.y=terrainH(vehicle.x,vehicle.z)+.12;
       vehicle.root.position.set(vehicle.x, vehicle.y, vehicle.z);
       vehicle.root.rotation.y = vehicle.yaw;
       if (vehicle.driver && vehicle.driver.mesh) vehicle.driver.mesh.visible = false;
@@ -1541,6 +1547,7 @@ export function updateCityTraffic(dt) {
       vehicle.speed = vehicle.trafficSpeed;
       vehicle.velX = Math.sin(_pt0.yaw) * vehicle.trafficSpeed;
       vehicle.velZ = Math.cos(_pt0.yaw) * vehicle.trafficSpeed;
+      if (vehicle.x>2100 || vehicle.z<-700) vehicle.y=terrainH(vehicle.x,vehicle.z)+.12;
       vehicle.root.position.set(vehicle.x, vehicle.y, vehicle.z);
       vehicle.root.rotation.y = vehicle.yaw;
       if (vehicle.driver && vehicle.driver.mesh) vehicle.driver.mesh.visible = false;

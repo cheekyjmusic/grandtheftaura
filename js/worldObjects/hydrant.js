@@ -1,3 +1,4 @@
+import { propPart } from '../propModels.js';
 // Local axes and metre units are identical in both placement systems.
 import * as THREE from 'three';
 import { geo, resolveMat } from '../worldkit.js';
@@ -5,6 +6,8 @@ const iron = {hex:0x434850, roughness:0.64, metalness:0.59};
 const paint = {hex:0xad3929, roughness:0.53, metalness:0.38};
 const brass = {hex:0xc99963, roughness:0.43, metalness:0.65};
 export function hydrantParts() {
+  const model = propPart('hydrant');
+  if (model) return [{ ...model, tier:'detail', p:[0,0,0], s:[1,1,1], r:[0,0,0] }];
   const parts=[];
   function add(m,p,s,r=[0,0,0],g='cyl',cast=false) {
     parts.push({m,p,s,r,g,cast,tier:'detail'});
@@ -27,7 +30,7 @@ export function hydrantParts() {
 export function hydrantGroup(){
   const group=new THREE.Group();
   for(const p of hydrantParts()){
-    const mesh=new THREE.Mesh(geo(p.g),resolveMat(p.m));
+    const mesh=new THREE.Mesh(p.geometry ?? geo(p.g),resolveMat(p.m));
     mesh.position.fromArray(p.p); mesh.scale.fromArray(p.s); mesh.rotation.set(...p.r);
     mesh.castShadow=p.cast; mesh.receiveShadow=true;
     group.add(mesh);

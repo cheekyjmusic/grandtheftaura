@@ -1,3 +1,4 @@
+import { propPart } from '../propModels.js';
 // =============================================================================
 // worldObjects/streetLife.js — small street furniture that makes the city feel lived in.
 //
@@ -25,9 +26,10 @@ const P = (fp, params = ['at', 'ry', 'y', 's', 'color']) => ({ kind: 'prop', val
 const prop_trashcan = {
   ...P([0.7, 0.7]),
   build(ctx) {
+    const model = propPart('trashcan');
     const c = ctx.color ?? 0x3d4a3f;
     return {
-      parts: [cyl(c, [0, 0.45, 0], [0.55, 0.9, 0.55], { cast: true }), cyl(0x2b332c, [0, 0.93, 0], [0.62, 0.08, 0.62]),
+      parts: model ? [{ ...model, tier: 'detail' }] : [cyl(c, [0, 0.45, 0], [0.55, 0.9, 0.55], { cast: true }), cyl(0x2b332c, [0, 0.93, 0], [0.62, 0.08, 0.62]),
         small(0x1b1b1b, [0, 0.7, 0.28], [0.3, 0.06, 0.02])],
       solids: [solidBox(-0.3, 0.3, 0, 0.95, -0.3, 0.3, 'prop', true)]
     };

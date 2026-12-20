@@ -403,7 +403,8 @@ export function batchStaticGroup(group) {
 
   group.traverse((obj) => {
     if (obj === group || !obj.isMesh) return;
-    if (obj.isInstancedMesh || obj.isSkinnedMesh) return;
+    // The normalized merge only retains position, normal and UV.
+    if (obj.isInstancedMesh || obj.isSkinnedMesh || obj.material?.vertexColors) return;
     if (!obj.geometry || !obj.material || Array.isArray(obj.material)) return;
     if (obj.morphTargetInfluences || (Array.isArray(obj.animations) && obj.animations.length > 0)) return;
     if (isExcludedFromBatch(obj, group)) return;
@@ -1568,7 +1569,7 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
     const partCast = part.castShadow !== undefined ? !!part.castShadow : !!part.cast;
     const partRecv = part.receiveShadow !== undefined ? !!part.receiveShadow : !!part.recv;
     out.parts.push({
-      geometry: geo(part.g || 'box'),
+      geometry: part.geometry ?? geo(part.g || 'box'),
       material: resolveMat(part.m),
       x: w[0], y: w[1], z: w[2],
       sx: s[0] * buildXf.s, sy: s[1] * buildXf.s, sz: s[2] * buildXf.s,

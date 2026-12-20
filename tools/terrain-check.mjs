@@ -5,13 +5,14 @@ import PLAN from '../js/worldPlan.js';
 
 // Exercise the game meshes in Node with only the browser services stubbed.
 const stubs = {
+  'assets.js': 'export const loadTexture=()=>null, syncBrightnessBump=()=>{}',
   'levelData.js': 'export const levelData={}, terrainHeightOffset=()=>0',
-  'worldkit.js': 'export const UNIT_BOX=0, dist2=0, geo=0, inst=0, reserveFootprint=0, signBoxMaterials=0, querySolidBoxes=()=>[], addSolidBox=0, addRamp=0, groundMat=0, groundTexture=0, makeBox=0, registerBuilder=0, resolveMat=()=>undefined, rngFor=()=>()=>0.5',
+  'worldkit.js': 'import {BoxGeometry} from \'three\'; export const UNIT_BOX=new BoxGeometry(), dist2=0, geo=0, inst=0, reserveFootprint=()=>{}, signBoxMaterials=0, querySolidBoxes=()=>[], addSolidBox=0, addRamp=0, defineGeo=()=>{}, prefabs={}, definePrefabs=p=>Object.assign(prefabs,p), groundMat=kind=>kind, groundTexture=kind=>kind, makeBox=0, registerBuilder=0, resolveMat=()=>undefined, rngFor=()=>()=>0.5',
   'engine.js': "import {Group,MeshStandardMaterial} from 'three';export const scene=new Group(), sunLight=null, camera=null, procTextures={}, worldRoot=new Group(), makeMat=()=>new MeshStandardMaterial()",
   'water.js': 'export const OCEAN_HIGHLIGHT=String(), buildOceanSeabed=0, createWaterSurface=0, getOceanBedY=0, registerFloatingProp=0, waterBodies=[]',
   'items.js': 'export const spawnParticles=0',
   'foliage.js': 'export const plantSpray=0, barkMaterial=0',
-  'weather.js': 'export const weatherUniforms={}'
+  'weather.js': 'export const weatherUniforms={}, applyWetnessShader=()=>{}'
 };
 registerHooks({
   resolve(id, ctx, next) {
@@ -32,6 +33,13 @@ export const state=await import('../js/state.js');
 export const world=await import('../js/worldData.js');
 const terrain=await import('../js/worldTerrain.js');
 await terrain.terrainReady;
+const {ShaderLib}=await import('three');
+const shader={...ShaderLib.standard,uniforms:{}};
+terrain.makeTerrainBlendMaterial().onBeforeCompile(shader);
+assert.equal(shader.uniforms.uGrass.value,'grass');
+assert(shader.fragmentShader.includes('float ventDist'));
+assert(shader.fragmentShader.indexOf('vec3 totalEmissiveRadiance')>=0);
+assert(shader.fragmentShader.indexOf('vec3 totalEmissiveRadiance')<shader.fragmentShader.indexOf('float ventDist'));
 const start=performance.now();
 let vertices=0, triangles=0;
 for(const row of world.TERRAIN){
@@ -85,15 +93,99 @@ for(let z=-1600;z<-800;z+=5)for(let x=-900;x<900;x+=5){
 console.log({meadow});
 assert(meadow>100);
 
-const {buildRoadRibbon}=await import('../js/worldRoads.js');
+// Measure the coastline on the actual triangle mesh at 5 m spacing.
+let islandArea=0;
+for(let x=2000;x<3300;x+=5)for(let z=0;z<2750;z+=5){
+  if(ground(x,z)>PLAN.SEA) islandArea+=25;
+}
+assert(Math.abs(islandArea/1168650-2)<.03);
+const {x:vx,z:vz}=PLAN.VOLCANO;
+for(let i=0;i<16;i++){
+  const a=i*Math.PI/8;
+  assert(ground(vx+40*Math.cos(a),vz+40*Math.sin(a))>ground(vx,vz)+35,'crater rim');
+}
+for(const [x,z,h] of [...PLAN.villages,...PLAN.hamlets]){
+  for(const dx of [-46,0,46])for(const dz of [-20,0,20])
+    assert(Math.abs(ground(x+dx,z+dz)-h)<.2,'settlement grade at '+[x,z]);
+}
+assert(ground(0,-384)>ground(0,-240)+4);
+assert(ground(-260,648)>ground(-260,456)+4);
+assert(ground(2220,324)>ground(2220,444)+2);
+console.log({islandArea,craterFloor:ground(vx,vz)});
+
+const {buildRoadRibbon,buildRoadGrid}=await import('../js/worldRoads.js');
+for(const row of world.ROADS.filter(r=>/^rd\/(sv_grid|eg_grid|la_west|la_nsub[12]|jx_north)$/.test(r.id))){
+  const {object}=buildRoadGrid(row);
+  const road=object.children[0], points=road.geometry.attributes.position;
+  for(let i=0;i<points.count;i+=13){
+    const y=ground(road.position.x+points.getX(i), road.position.z+points.getZ(i));
+    assert(Math.abs(points.getY(i)-y-.085)<.002,row.id);
+  }
+}
+for(const row of world.ROADS.filter(r=>['rd/jx_pass','rd/jx_paddy','rd/eg_redrock','rd/frost_access','rd/westside_row','rd/hills_villas','rd/dz_route40','rd/dz_dustbowl'].includes(r.id))){
+  const {pts}=buildRoadRibbon(row);
+  for(let i=1;i<pts.length;i++){
+    const a=pts[i-1], b=pts[i];
+    assert(Math.abs(b.y-a.y)<.20*Math.hypot(b.x-a.x,b.z-a.z),row.id+' grade');
+  }
+}
 for(const row of world.ROADS.filter(r=>r.path==='mountain'||/^rd\/la_(west_parkway|school_link|east_parkway|dock_link)$/.test(r.id))){
   const {pts,object}=buildRoadRibbon(row);
   assert(pts.length>2 && object.children.length>0,row.id);
   for(const p of pts)assert(Math.abs(ground(p.x,p.z)-p.y)<.2,row.id+' at '+p.z);
 }
 
+const air=PLAN.AIRFIELD;
+for(let x=air.hangerX0;x<=air.rx1;x+=4){
+  for(let z=air.rz-air.rh;z<=air.rz+air.rh;z+=3) assert(Math.abs(ground(x,z)-air.y)<.01,'air base');
+}
+assert.equal(PLAN.planBiome(air.spawnX,air.rz),'desert');
+assert.equal(PLAN.planBiome(-870,-505),'alpine');
+assert.notEqual(PLAN.planBiome(-390,240),'alpine');
+assert.notEqual(PLAN.planBiome(250,60),'desert');
+const paddies=world.PLACEMENTS.filter(r=>r.prefab==='prop_paddy');
+assert.equal(paddies.length,54);
+for(const r of paddies){
+  const water=world.WATER.find(w=>w.id==='wat/jp_'+r.id);
+  assert(water.y>r.y && water.y<r.y+.4);
+  for(const x of water.bounds.slice(0,2)) for(const z of water.bounds.slice(2))
+    assert(Math.abs(ground(x,z)-r.y)<.1,r.id+' field grade');
+}
+const highrises=world.PLACEMENTS.filter(r=>r.prefab==='tower'&&r.noScale);
+assert(highrises.filter(r=>r.at[0]>2000).length>=10);
+assert(highrises.filter(r=>r.id.startsWith('ws/')).length>=4);
+for(const r of highrises){
+  assert.equal(r.program.reduce((sum,[,n])=>sum+n,0),r.floors-1);
+  assert(Math.abs(ground(...r.at)-r.baseY)<.25,r.id+' foundation');
+}
 const {chunkGenerator}=await import('../js/grass.js');
 state.expandWorldBounds(-1800,3000,-2200,2200);
+await import('../js/worldObjects/cityKit.js');
+const {prefabs}=await import('../js/worldkit.js');
+const {coverAt,clearCover}=await import('../js/groundCover.js');
+for(const r of world.PLACEMENTS.filter(r=>r.prefab==='lot')){
+  const [x,z]=r.at;
+  const lot=prefabs.lot.build({...r,xf:{x,z,y:r.y}});
+  if(r.surface==='grass')assert.equal(lot.parts[0].m,'grass');
+}
+// Cedar Heights park has two intersecting paths and a central pond.
+assert(coverAt(9,-470)?.grass);
+assert(!coverAt(0,-470)?.grass);
+const park=chunkGenerator(0,-12);
+let result;
+do {result=park.next();} while(!result.done);
+const lawn=result.value;
+let blades=0;
+for(let k=0;k<lawn.count;k++){
+  const m=lawn.instanceMatrix.array, i=k*16;
+  const layer=coverAt(m[i+12],m[i+14]);
+  if(!layer)continue;
+  assert(layer.grass && Math.abs(layer.y-m[i+13]-.015)<.001);
+  blades++;
+}
+assert(blades>20);
+console.log({blades});
+clearCover();
 let tufts=0, high=0;
 const begin=performance.now();
 for(let cx=-20;cx<20;cx+=2)for(let cz=-38;cz<-22;cz+=2){

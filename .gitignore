@@ -7,7 +7,8 @@
 session-state/
 
 # Local scripts and notes
-start-windows.bat
+Play.bat
+play.py
 scriptstojoin.txt
 .qwen/
 
