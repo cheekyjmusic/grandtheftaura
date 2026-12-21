@@ -1,3 +1,4 @@
+import { kingpinProp } from './kingpinProps.js';
 import { interiorMesh } from './interiorModels.js';
 // =============================================================================
 // doors.js — openable doors (press F)
@@ -108,6 +109,15 @@ function leafGeometry(style, w, h, hex) {
     }
     parts.push(bx(0.5, 0.1, 0.12, 0, -h + 1.0, 0.08, 0x30343a));
     hit = { frame: mergeGeometries(parts), glass: null };
+  } else if (style === 'rustySteel') {
+    parts.push(bx(w, h, t, cx, h / 2, 0, hex));
+    for (let i = 0; i < 22; i++) {
+      const x = -w * (0.07 + ((i * 17) % 23) / 26);
+      const y = h * (0.04 + ((i * 11) % 23) / 25);
+      parts.push(bx(w * (0.035 + i % 4 * 0.019), h * (0.025 + i % 3 * 0.033), .008, x, y, t / 2, i % 2 ? 0x855132 : 0x52352a));
+    }
+    parts.push(bx(.08, .13, .18, -w + .15, h * .49, 0, 0x303533));
+    hit = { frame: mergeGeometries(parts), glass: null };
   } else if (style === 'metal') {
     parts.push(bx(w, h, t, cx, h / 2, 0, hex));
     parts.push(bx(w * 0.62, 0.16, t * 1.5, cx, h * 0.72, 0, 0x1d242b));     // vision slit
@@ -154,6 +164,7 @@ export function registerDoor(def) {
     w: def.w, h: def.h,
     kind: def.kind || 'single',
     style: def.style || 'wood',
+    locked: Boolean(def.locked),
     color: def.color ?? 0x6b4a2f,
     hinge: def.hinge === -1 ? -1 : 1,
     open: false, angle: 0, target: 0,
@@ -222,6 +233,12 @@ function buildMesh(d) {
       leaves.push({ pivot, sign: hingeSign });
       return;
     }
+    const rusty = style === 'rustySteel' && kingpinProp('rusty_keep_out_door');
+    if (rusty) {
+      rusty.scale.set(w / 1.47 * hingeSign, (d.h - .03) / 2.47, 1);
+      pivot.add(rusty); g.add(pivot); leaves.push({ pivot, sign: hingeSign });
+      return;
+    }
     const geo = leafGeometry(style, w, d.h - 0.03, d.color);
     const leaf = new THREE.Mesh(geo.frame, mat);
     leaf.castShadow = true;
@@ -230,6 +247,22 @@ function buildMesh(d) {
     // geometry has its hinge at x=0 extending toward -x; mirror for a +x... hinge on the -x side
     if (hingeSign < 0) leaf.scale.x = -1;
     pivot.add(leaf);
+    if (style === 'rustySteel') {
+      if (!_matCache.has('keepOut')) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512; canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#d4c4a4'; ctx.fillRect(0, 0, 512, 256);
+        ctx.strokeStyle = '#9b382b'; ctx.lineWidth = 18; ctx.strokeRect(12, 12, 488, 232);
+        ctx.fillStyle = '#201b19'; ctx.font = 'bold 86px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('KEEP OUT', 256, 128);
+        const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+        _matCache.set('keepOut', new THREE.MeshStandardMaterial({ map: texture, roughness: .88 }));
+      }
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(w * .77, w * .385), _matCache.get('keepOut'));
+      sign.position.set(-hingeSign * w / 2, d.h * .72, .046);
+      pivot.add(sign);
+    }
     if (geo.glass) {
       const gl = new THREE.Mesh(geo.glass, _glassMat);
       gl.renderOrder = 3;
@@ -315,13 +348,14 @@ function doorKickDir(d) {
 export function doorPromptText() {
   const d = getNearestDoor();
   if (!d) return null;
+  if (d.locked) return 'LOCKED DOOR';
   if (d.open) return 'CLOSE DOOR';
   return (canKickDoor(d) && player.sprinting) ? 'KICK DOOR' : 'OPEN DOOR';
 }
 
 function doorSlamSound(d) {
   try {
-    if (d.style === 'metal') {
+    if (d.style === 'metal' || d.style === 'rustySteel') {
       sfx.tone(110, 34, 0.16, 'square', 0.14);
     } else if (d.style === 'glass') {
       sfx.tone(190, 58, 0.12, 'triangle', 0.12);
@@ -334,7 +368,7 @@ function doorSlamSound(d) {
 function doorSound(d, opening, kicked = false) {
   try {
     if (kicked) {
-      if (d.style === 'metal') {
+      if (d.style === 'metal' || d.style === 'rustySteel') {
         sfx.tone(150, 38, 0.22, 'sawtooth', 0.22);
         sfx.tone(420, 120, 0.08, 'square', 0.12);
       } else if (d.style === 'glass') {
@@ -349,7 +383,7 @@ function doorSound(d, opening, kicked = false) {
     }
     if (d.style === 'garage') {
       sfx.tone(opening ? 90 : 130, opening ? 150 : 70, 0.5, 'sawtooth', 0.07);
-    } else if (d.style === 'metal') {
+    } else if (d.style === 'metal' || d.style === 'rustySteel') {
       sfx.tone(opening ? 210 : 150, opening ? 150 : 60, 0.16, 'square', 0.08);
     } else if (opening) {
       sfx.tone(300, 205, 0.16, 'triangle', 0.08);
@@ -360,11 +394,15 @@ function doorSound(d, opening, kicked = false) {
 }
 
 export function setDoorOpen(d, open, silent = false, opts = null) {
-  if (!d || d.open === open) return false;
+  if (!d || d.open === open || (open && d.locked)) return false;
   const kick = Boolean(open && opts && opts.kick && d.kind !== 'roller');
   const kickDir = kick ? (opts.kickDir === -1 ? -1 : 1) : 1;
   d.open = open;
   if (open) {
+    if (d.style === 'rustySteel' && !gameState.kingpinDoorOpened) {
+      gameState.kingpinDoorOpened = true;
+      if (!gameState.kingpinJobReceived) gameState.kingpinEntrancePending = true;
+    }
     d.lastDir = kick ? kickDir : 1;
     d.kickDir = d.lastDir;
     d.kickBounce = kick ? 1 : 0;
@@ -393,6 +431,7 @@ export function tryToggleNearbyDoor() {
   if (gameState.inCar || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return false;
   const d = getNearestDoor();
   if (!d) return false;
+  if (d.locked) { pushFeed('THE DOOR IS LOCKED', 'border-l-amber-400'); return true; }
   let kicked = false;
   let kickDir = 1;
   if (d.open) {

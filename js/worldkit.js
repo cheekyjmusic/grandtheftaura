@@ -1609,7 +1609,7 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
         x: wp[0], y: wp[1], z: wp[2],
         yaw: buildXf.ry + (dr.ry || 0),
         w: dr.w * buildXf.s, h: dr.h * buildXf.s,
-        kind: dr.kind, style: dr.style, color: dr.color, hinge: dr.hinge
+        kind: dr.kind, style: dr.style, color: dr.color, hinge: dr.hinge, locked: dr.locked
       });
     }
   }

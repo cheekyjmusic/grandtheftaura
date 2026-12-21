@@ -1,3 +1,4 @@
+import { tryTalkToKingpin, advanceKingpinDialogue } from './worldSystems/kingpin.js';
 import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, aura, climb, flashEdge, gameState, hooks, inputState, keys, manholeOpen, meteorDrop, npcs, player, pushFeed, sausageRefillZones, under } from './state.js';
 import { canvas } from './engine.js';
@@ -5,7 +6,7 @@ import { sfx } from './audio.js';
 import { RIGHT_WEAPONS, buySurfboard, tryToggleNearbyFridge, useLeftHandItem } from './items.js';
 import { tryToggleNearbyDoor } from './doors.js';
 import { enterVehicle, exitCurrentCar, getNearestVehicle, vehicles } from './vehicles.js';
-import { tryStep, tryVault, findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack } from './player.js';
+import { tryStep, tryVault, findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack, setWakeupSkipHeld } from './player.js';
 import { swimState, toggleJet } from './water.js';
 import { savePrefs } from './prefs.js';
 
@@ -32,7 +33,7 @@ window.addEventListener('contextmenu', (e) => {
 });
 
 canvas.addEventListener('mousedown', (e) => {
-  if (gameState.screen !== 'playing' || gameState.introActive) return;
+  if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
   sfx.unlock();
 
@@ -64,7 +65,7 @@ canvas.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mousemove', (e) => {
-  if (gameState.screen !== 'playing' || gameState.introActive) return;
+  if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
 
   if (document.pointerLockElement === canvas) {
@@ -84,12 +85,18 @@ window.addEventListener('mouseup', (e) => {
 });
 
 window.addEventListener('wheel', (e) => {
-  if (gameState.screen !== 'playing' || gameState.introActive) return;
+  if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || gameState.inCar || meteorDrop.active) return;
   hooks.cycleRightWeapon(e.deltaY > 0 ? 1 : -1);
 }, { passive: true });
 
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && gameState.introActive && !e.repeat) setWakeupSkipHeld(true);
+  if (gameState.kingpinDialogueActive) {
+    e.preventDefault();
+    if (e.code === 'Space' && !e.repeat) advanceKingpinDialogue();
+    return;
+  }
   if (gameState.introActive) { e.preventDefault(); return; }
   const code = e.code;
   if(gameState.screen==='playing' && !gameState.inventoryOpen && !gameState.mapOpen && !gameState.settingsOpen)keys[code]=true;
@@ -111,7 +118,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
-  if (gameState.screen !== 'playing' || gameState.introActive) return;
+  if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
   sfx.unlock();
 
   if (swimState.jet && code !== 'KeyV' && code !== 'KeyM') {
@@ -120,6 +127,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (code === 'KeyE') {
     if (gameState.mapOpen || gameState.settingsOpen) return;
+    if (!e.repeat && tryTalkToKingpin()) return;
 
     if (!gameState.inventoryOpen && !gameState.inCar && !meteorDrop.active) {
       for (const zone of sausageRefillZones) {
@@ -282,10 +290,12 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') setWakeupSkipHeld(false);
   keys[e.code] = false;
 });
 
 hooks.releaseControls=()=>{
+  setWakeupSkipHeld(false);
   player.jumpBuffer=player.stepTime=0;
   inputState.fireTap=null;player.pulseCharge=0;
   for (const code of Object.keys(keys)) keys[code] = false;

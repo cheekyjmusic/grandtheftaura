@@ -41,8 +41,8 @@ export function withoutRenderFade(fn) {
   }
 }
 
-export function updateRenderDistanceUniform(flying) {
-  const d = effectiveRenderDistance(flying);
+export function updateRenderDistanceUniform(flying, scale = 1) {
+  const d = flying ? effectiveRenderDistance(true) : Math.max(RD_LIMITS.min, distance * scale);
   currentEffRD = d;
   const start = d * FADE_START;
   const invRange = 1.0 / Math.max(d - start, 1.0);

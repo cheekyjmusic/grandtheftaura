@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<base href="../">
+<title>Vehicle GLB smoke test</title>
+<script type="importmap">
+{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}
+</script>
+<pre id="report">Loading vehicles…</pre>
+<script type="module">
+const report = document.querySelector('#report');
+function check(result, message) {
+  if (!result) throw new Error(message);
+}
+try {
+  const T = await import('three');
+  const A = await import('./js/vehicleAssets.js');
+  const V = await import('./js/vehicles.js');
+  report.textContent = '';
+  const cfg = { name: 'QA', x: 0, y: 0, z: 0, yaw: 0, scale: 1 };
+  for (const opts of [{}, {isCoupe:false}, {isSupercar:true}, {isPolice:true,isSupercar:true}]) {
+    const car = V.buildSportsCar({...cfg, ...opts});
+    const other = V.buildSportsCar({...cfg, ...opts});
+    const find = (v, slot) => v.chassis.children.find(o => o.userData.slot === slot);
+    const body = find(car, 'paint');
+    const original = body.geometry.attributes.position.array.slice();
+    const unchanged = o => original.every((x,i) => x === o.geometry.attributes.position.array[i]);
+    const tire = car.wheelSpinners[0].children[0];
+    check(tire.userData.slot === 'rubber', 'Tire order');
+    const rubber = tire.material;
+    V.popVehicleTire(car, 0);
+    check(tire.material !== rubber && car.poppedTires.has(0), 'Puncture');
+    V.damageVehicle(car, 18, new T.Vector3(0, .41, 2.28));
+    check(car.hp < car.maxHp && !unchanged(body), 'Dent');
+    check(unchanged(find(other,'paint')), 'Damage leaked to another vehicle');
+    check(!find(car,'glass').visible && find(other,'glass').visible, 'Window break');
+    V.repairVehicle(car);
+    check(unchanged(body) && find(car,'glass').visible && tire.material === rubber, 'Repair');
+    V.damageVehicle(car, 29, new T.Vector3(.1,.75,1.75));
+    V.damageVehicle(car, 28, new T.Vector3(-1,.6,0));
+    check(!car.hoodPart && !car.doorLeftPivot && car.doorRightPivot && car._looseVehicleParts.length === 2, 'Detachment');
+    check(!!car.lr === !!opts.isPolice && !!car.lb === !!opts.isPolice, 'Police lights');
+    report.textContent += 'PASS car damage ' + JSON.stringify(opts) + '\n';
+  }
+  for (const [factory, count, options] of [
+    [A.buildSportsCarMesh,4], [A.buildSportsCarMesh,4,{isCoupe:false}],
+    [A.buildSportsCarMesh,4,{isSupercar:true}], [A.buildBusMesh,6], [A.buildSemiTruckMesh,10],
+    [A.buildSemiTruckMesh,10,{hasSleeper:false}], [A.buildTrailerMesh,8],
+    [A.buildMotorcycleMesh,2], [A.buildJetskiMesh,0]
+  ]) {
+    const v = factory(options);
+    check(v.wheelSpinners.length === count, 'Wheel count');
+    let triangles = 0, displays = 0;
+    v.root.traverse(o => {
+      if (!o.isMesh) return;
+      triangles += o.geometry.index.count / 3;
+      if (o.userData.slot.startsWith('car')) {
+        displays++;
+        const uv = o.geometry.attributes.uv;
+        check(uv && Math.min(...uv.array) === 0 && Math.max(...uv.array) === 1 && !o.material.map.flipY, 'UV');
+      }
+    });
+    check(displays === (v.isBus || v.isSemiTruck || count === 4 ? 2 : 0), 'Displays');
+    report.textContent += 'PASS ' + v.name + ' ' + JSON.stringify(options || {}) + ' ' + triangles + ' triangles\n';
+  }
+  const truck = A.buildSemiTruckMesh({x:5,z:9,yaw:1});
+  const trailer = A.buildTrailerMesh({hasReeferUnit:false,hasAeroSkirts:false,landingGearDown:true});
+  A.coupleTrailerToTruck(truck,trailer,.3);
+  const hitch = truck.root.localToWorld(truck.fifthWheelAnchor.clone());
+  check(hitch.distanceTo(trailer.root.localToWorld(trailer.kingpinAnchor.clone())) < 1e-5, 'Trailer hitch');
+  check(!trailer.reefer.parent && !trailer.skirts.parent && !trailer.legsUp.parent && trailer.legsDown.parent, 'Trailer options');
+  report.textContent += 'Complete';
+} catch (error) {
+  report.textContent += '\nFAIL ' + error.stack;
+  throw error;
+}
+</script>
+

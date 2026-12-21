@@ -740,6 +740,7 @@
             }
         }
 
+        body.kingpin-cinematic-active #hud, body.kingpin-cinematic-active #multiplayer-hud, body.kingpin-cinematic-active #lock-hint { visibility:hidden !important; }
         body.intro-active #hud,
         body.intro-active #lock-hint, body.intro-active #ammo-hud-card { visibility: hidden; }
 
@@ -1180,9 +1181,23 @@
 
     <div id="error-banner" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 glass-panel-glossy-amber px-5 py-3 text-xs text-rose-300 max-w-md text-center"></div>
 
+    <div id="kingpin-cinematic" aria-hidden="true" style="display:none;position:fixed;inset:0;z-index:999;pointer-events:none;color:#fff;font-family:Arial,sans-serif">
+        <div style="position:absolute;inset:0 0 auto;height:12vh;background:#000"></div>
+        <div style="position:absolute;inset:auto 0 0;height:16vh;background:#000;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px">
+            <strong id="kingpin-cinematic-speaker" style="color:#d6baa1;font-size:13px;text-transform:uppercase;letter-spacing:2px"></strong>
+            <div id="kingpin-cinematic-line" style="font-size:clamp(16px,2vw,25px);max-width:90vw"></div>
+            <div id="kingpin-cinematic-next" style="font-size:12px;color:#b5b5b5;letter-spacing:1px">SPACE · CONTINUE</div>
+        </div>
+    </div>
     <div id="hud" class="fixed inset-0 z-20 pointer-events-none">
         <div id="street-card" hidden><strong></strong><span></span></div>
         <div id="job-marker" hidden></div>
+        <div id="mission-compass" style="position:absolute;top:14px;left:50%;transform:translateX(-50%);width:min(420px,72vw);height:58px;color:#e8e4de;font:600 11px 'Chakra Petch',sans-serif;text-shadow:0 1px 4px #000;pointer-events:none">
+          <div id="mission-compass-heading" style="text-align:center;letter-spacing:2px;font-size:12px"></div>
+          <div id="mission-compass-tape" style="position:absolute;left:0;right:0;top:19px;height:22px;overflow:hidden;border-bottom:1px solid #ffffff60;background:linear-gradient(90deg,transparent,#111a,transparent)"></div>
+          <div style="position:absolute;left:50%;top:19px;height:25px;border-left:1px solid #fff"></div>
+          <div id="mission-compass-marker" hidden style="position:absolute;top:37px;transform:translateX(-50%);color:#ffce75;font-weight:bold;white-space:nowrap"></div>
+        </div>
         <div class="fixed top-4 left-4 flex flex-col items-start gap-2">
             <div id="top-status-row" class="flex flex-col items-start gap-2">
                 <div id="ao-compass"></div>
@@ -1442,6 +1457,7 @@
     </div>
 
     <div id="wake-eyes" aria-hidden="true" style="display:none;position:fixed;inset:0;z-index:100;pointer-events:none;background:black"></div>
+    <div id="cutscene-skip" class="glass-panel" hidden aria-hidden="true"><span class="cutscene-skip-fill"></span><span class="cutscene-skip-label">skip cutscene</span></div>
 
     <div id="pause-menu" class="menu-shell" style="display: none;">
         <div class="menu-title">

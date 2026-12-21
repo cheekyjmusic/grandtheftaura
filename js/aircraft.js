@@ -3698,13 +3698,13 @@ function crash(message) {
   jetState.crashPos.copy(crashSite);
   jetState.crashCamTimer = 2.2;
   if (ac.id === 'boeing') {
-    placePlayerAt(ac.spawn.x - 16, ac.spawn.z, 1, 0);
     pushFeed(`${message} — AIRLINER CRASHED! NEW AIRLINER WILL ARRIVE AT LAX.`, 'border-l-rose-500');
   } else {
-    hangarSpawn();
     pushFeed(`${message} — JET EXPLODED! NEW JET WILL BE READY AT THE BUNKER.`, 'border-l-rose-500');
     hooks.mpWorldEvent({ t: 'jet_crash', x: crashSite.x, y: crashSite.y, z: crashSite.z });
   }
+  gameState.damageCooldown = 0;
+  hooks.applyPlayerDamage(gameState.maxHp, message);
 }
 
 export function damageJet(amount) {

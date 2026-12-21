@@ -1,5 +1,31 @@
 {
   "name": "grandtheftaura",
   "version": "1.0.0",
-  "main": "electron-main.js"
+  "description": "Grand Theft Aura",
+  "main": "electron-main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder && powershell -Command \"Remove-Item -Recurse -Force dist/win-unpacked -ErrorAction SilentlyContinue\""
+  },
+  "build": {
+    "appId": "com.cheekyjmusic.grandtheftaura",
+    "productName": "Grand Theft Aura",
+    "files": [
+      "**/*",
+      "!Play.bat",
+      "!play.py",
+      "!tools",
+      "!.vs",
+      "!.vscode",
+      "!out"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "assets/images/icon.ico"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^25.1.8"
+  }
 }

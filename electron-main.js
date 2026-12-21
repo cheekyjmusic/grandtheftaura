@@ -1,4 +1,5 @@
 const { app, BrowserWindow } = require('electron');
+const path = require('path');
 
 // Force the dedicated/discrete GPU (NVIDIA/AMD) instead of integrated graphics
 app.commandLine.appendSwitch('force_high_performance_gpu');
@@ -17,6 +18,7 @@ function createWindow() {
     height: 720,
     autoHideMenuBar: true, // Hides the default File/Edit/View top menu
     backgroundColor: '#000000', // Prevents a bright white flash while loading
+	icon: path.join(__dirname, 'assets/images/icon.ico'),
     webPreferences: {
       contextIsolation: true,
       backgroundThrottling: false // Keeps FPS uncapped even if the window loses focus briefly

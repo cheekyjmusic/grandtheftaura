@@ -23,7 +23,7 @@ import {
 } from './state.js';
 import { sfx } from './audio.js';
 import { buildSurfboard, spawnParticles } from './items.js';
-import { buildJetskiMesh } from './vehicleModels.js';
+import { buildJetskiMesh } from './vehicleAssets.js';
 import { vehicles } from './vehicles.js';
 
 import {

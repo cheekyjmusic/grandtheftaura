@@ -5,7 +5,7 @@ import { makeMat, regHigh, worldRoot } from '../engine.js';
 import {
   UNIT_BOX, addRamp, addSolidBox, flushInstances, makeBox, resolveMat, xform
 } from '../worldkit.js';
-import { buildSportsCarMesh, buildMotorcycleMesh } from '../vehicleModels.js';
+import { buildSportsCarMesh, buildMotorcycleMesh } from '../vehicleAssets.js';
 import {
   flatRoof, foundY, gableRoof, hexStr, mapRect, neon, shell, wallMat, wallWithWindow, zone
 } from './shell.js';

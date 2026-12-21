@@ -7,7 +7,7 @@ import { hooks } from './state.js';
 import { makeMat, makeSharedMat } from './engine.js';
 import { applyModelPreset } from './assets.js';
 import { buildSportsCar } from './vehicles.js';
-import { buildSportsCarMesh } from './vehicleModels.js';
+import { buildSportsCarMesh } from './vehicleAssets.js';
 
 const _boxGeoCache = new Map();
 function sharedBoxGeo(sx, sy, sz) {
@@ -831,14 +831,10 @@ function faceDisp(x, y, z, shape) {
   // nose: ridge, tip, alae, base
   const nY = F.noseY;
   d += A.nose * (
-    0.005 * gaussN(ax, 0.0075) * gaussN(y - (nY + 0.056), 0.012) +
-    0.010 * gaussN(ax, 0.0085) * gaussN(y - (nY + 0.042), 0.012) +
-    0.016 * gaussN(ax, 0.0095) * gaussN(y - (nY + 0.028), 0.012) +
-    0.022 * gaussN(ax, 0.0105) * gaussN(y - (nY + 0.014), 0.011) +
-    0.019 * gaussN(ax, 0.0125) * gaussN(y - nY, 0.010) +
-    0.009 * gaussN(ax - 0.0175, 0.0075) * gaussN(y - (nY - 0.004), 0.0075) +
-    0.008 * gaussN(ax, 0.008) * gaussN(y - (nY - 0.010), 0.006) -
-    0.004 * gaussN(ax, 0.01) * gaussN(y - (nY - 0.020), 0.006));
+    0.016 * gaussN(x, .008) * gaussN(y - nY - .024, .023) +
+    0.019 * gaussN(x, .009) * gaussN(y - nY - .003, .009) +
+    0.010 * gaussN(ax - .015, .005) * gaussN(y - nY + .003, .006) +
+    0.005 * gaussN(x, .0035) * gaussN(y - nY + .008, .005));
   // brow ridge, eye sockets, forehead, temples
   d += A.brow * 0.008 * gaussN(ax - 0.032, 0.029) * gaussN(y - (F.browY - 0.004), 0.008);
   d -= 0.007 * gaussN(ax - F.eyeX, 0.017) * gaussN(y - F.eyeY, 0.011);
@@ -864,10 +860,18 @@ function buildHead(acc, S, lod, yOffset) {
   const prof = headProfile(shape);
   const rows = HEAD_ROWS[shape];
   let ys = rows.map((r) => r[0]);
-  if (lod === 'high') { const o = []; for (let i = 0; i < ys.length - 1; i++) { o.push(ys[i], (ys[i] + ys[i + 1]) / 2); } o.push(ys[ys.length - 1]); ys = o; }
+  if (lod !== 'low') {
+    // Concentrate loops around the mouth, nose and eyelids.
+    const spacing = lod === 'high' ? .0026 : .0058;
+    ys = ys.flatMap((y,i) => {
+      if (!i) return [y];
+      const prev = rows[i-1][0];
+      const n = Math.ceil((y-prev) / (y <= .136 && y > 0 ? spacing : spacing*4));
+      return Array.from({length:n}, (_,j) => mixN(prev,y,(j+1)/n));
+    });
+  }
   else if (lod === 'low') ys = ys.filter((_, i) => i % 2 === 0 || i === ys.length - 1);
-  else ys = ys.filter((y, i) => !(i === 14 || i === 15) );   // medium: drop two cranium rings
-  const N = lod === 'high' ? 36 : lod === 'low' ? 12 : 20;
+  const N = lod === 'high' ? 76 : lod === 'low' ? 16 : 40;
   const e = 2 / 2.3;
   const hs = S.headScale;
   const sec = [];
@@ -878,7 +882,11 @@ function buildHead(acc, S, lod, yOffset) {
     const ring = [];
     for (let k = 0; k <= N; k++) {
       let ph = -Math.PI + (2 * Math.PI * k) / N;
-      ph = ph - 0.28 * Math.sin(ph);
+      if (lod === 'low') ph -= .28 * Math.sin(ph);
+      else {
+        const t = Math.abs(ph)/Math.PI;
+        ph = Math.sign(ph) * (t < .64 ? .92*t/.64 : .92+(Math.PI-.92)*(t-.64)/.36);
+      }
       const s = Math.sin(ph), c = Math.cos(ph);
       let x = rx * Math.sign(s) * Math.pow(Math.abs(s), e);
       let z = c > 0 ? -zf * Math.pow(c, e) : zb * Math.pow(-c, e);
@@ -933,10 +941,10 @@ function buildHead(acc, S, lod, yOffset) {
   // ears (tucked naturally against skull with recessed concha AO)
   const ear = prof(0.088, sec);
   for (const side of [-1, 1]) {
-    const ex = side * (ear[0] - 0.0042) * hs, ey = (0.089 * hs) + HEAD_Y + (yOffset || 0), ez = 0.016 * hs;
+    const ex = side * ear[0] * hs, ey = (0.089 * hs) + HEAD_Y + (yOffset || 0), ez = 0.016 * hs;
     const e0 = acc.count;
-    ellipsoid(acc, [ex, ey, ez], [0.0066 * hs, 0.029 * hs, 0.0165 * hs], {
-      rings: lod === 'low' ? 3 : 5, seg: lod === 'low' ? 5 : 8, axis: [side * 0.07, 1, 0.22], ref: [1, 0, 0], w: W,
+    ellipsoid(acc, [ex, ey, ez], [0.009 * hs, 0.029 * hs, 0.0165 * hs], {
+      rings: lod === 'low' ? 3 : 12, seg: lod === 'low' ? 5 : 18, axis: [side * 0.07, 1, 0.22], ref: [1, 0, 0], w: W,
       uv: [0.03, 0.03]
     });
     acc.shade(e0, acc.count, (x, yw, z) => {
@@ -1653,11 +1661,17 @@ function buildClothing(S, P, cfg, lod) {
     const start = acc.count;
     const topY = 0.548;
     const nodes = [];
-    for (const y of stepList(hemY, topY, L.step)) {
+    const shirt = topStyle === 'tshirt' || topStyle === 'longsleeve';
+    const levels = stepList(hemY, topY, L.step);
+    if (shirt && lod !== 'low') levels.splice(1,0,hemY+.003,hemY+.014,hemY+.017);
+    for (const y of levels) {
       const [rx, zf, zb] = P.torso(y, sec);
       let o = off;
       if (topStyle === 'tank') o *= 0.9;
-      nodes.push({ p: [0, y, (zb - zf) / 2], rx: rx + o, rz: (zf + zb) / 2 + o, col: bodyC });
+      const binding = shirt && y < hemY+.016;
+      if (binding) o += .002;
+      const tint = binding ? (y < hemY+.002 ? .62 : .85) : shirt && y > .431 ? .79 : 1;
+      nodes.push({ p: [0, y, (zb - zf) / 2], rx: rx + o, rz: (zf + zb) / 2 + o, col: mulRgb(bodyC,tint) });
     }
     if (topStyle === 'tank') {
       // armholes: lower the shell to under the arms; straps added separately
@@ -1700,6 +1714,19 @@ function buildClothing(S, P, cfg, lod) {
   const boxOn = (c, sz, color, o = {}) => { const s = acc.count; boxGeo(acc, c, sz, { col: color, w: o.w || [[BONE.TORSO, 1]], rot: o.rot }); acc.shade(s, acc.count, clothAO); };
   const frontZ = (y, poff) => { const [, zf, zb] = P.torso(y, sec); return (zb - zf) / 2 - ((zf + zb) / 2 + poff); };
 
+  if (lod !== 'low' && (topStyle === 'tshirt' || topStyle === 'longsleeve')) {
+    // Patch pocket with a turned top, pointed base and woven tab.
+    const pocket = (lo, hi, lift, tint, cx = .078, width = .044) =>
+      frontPanel(lo, hi, y => width * (.61 + .39*smoothN(.29,.304,y)),
+        off+lift, mulRgb(bodyC,tint), {cx,rows:Math.max(2,Math.ceil((hi-lo)*95)),cols:8});
+    pocket(.29,.394,.002,.85);
+    pocket(.382,.395,.0035,1.16);
+    pocket(.381,.384,.004,.55);
+    pocket(.354,.376,.005,1.9,.12,.005);
+    if (lod === 'high') {
+      for (let i=0;i<12;i++) pocket(.387,.3885,.0045,2.4,.039+i*.007,.0024);
+    }
+  }
   // ---------------- style-specific torso details
   if (topStyle === 'suit' || topStyle === 'jacket' || topStyle === 'labcoat') {
     const vTop = 0.545, vBot = topStyle === 'jacket' ? 0.10 : topStyle === 'labcoat' ? 0.20 : 0.22;
@@ -1796,6 +1823,16 @@ function buildClothing(S, P, cfg, lod) {
           ? (topStyle === 'cop' ? bodyC : cuffC) : bodyC;
         nodes.push({ p: [side * (S.shoulderX + armSlant(d)), SHOULDER_Y - d, 0], rx: (r + o + fold) * 0.97, rz: (r + o + fold) * 1.03, col, w: armWeights(side, d) });
       }
+      if (lod !== 'low') {
+        const edge = nodes.pop();
+        const prev = nodes.at(-1);
+        // Roll the fabric back at the wrist or sleeve opening.
+        const depth = Math.min(.019,(prev.p[1]-edge.p[1])*.9);
+        for (const [t,r,tint] of [[1,0,1],[.9,.001,.48],[.78,.002,1.65],[.62,.002,1.65],[.52,.002,.61],[.15,.002,.71],[0,0,.62],[-.06,-.005,.47]]) {
+          nodes.push({...edge,p:[edge.p[0],edge.p[1]+t*depth,0],
+            rx:edge.rx+r,rz:edge.rz+r,col:mulRgb(edge.col,tint)});
+        }
+      }
       tube(acc, nodes, { seg: L.seg, uvScale: uvs, capStart: true });
       acc.shade(st, acc.count, clothAO);
     }
@@ -1865,6 +1902,14 @@ function buildClothing(S, P, cfg, lod) {
         nodes2.push({ p: [side * S.hipX, HIP_JOINT_Y - d, calf * r * 0.5], rx: (r + o) * 0.98, rz: (r + o) * (1 + calf), col: c, w: legWeights(side, d) });
       }
       tube(acc, nodes2, { seg: L.seg, uvScale: uvs, capStart: true });
+      if (lod !== 'low') {
+        // Raised outer seam follows the same rings and weights as the leg.
+        const angle = side > 0 ? 0 : Math.PI;
+        const seam = nodes2.filter(n => n.p[1] < -.07).map(n => ({
+          ...n, rx:n.rx+.0014, rz:n.rz+.0014, col:mulRgb(n.col,.66)
+        }));
+        if (seam.length > 1) tube(acc,seam,{seg:2,arc:[angle-.046,angle+.046],uvScale:uvs});
+      }
       acc.shade(ls, acc.count, clothAO);
       if (bottomStyle === 'cargo') {
         const cs = acc.count;

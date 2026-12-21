@@ -9,7 +9,7 @@ export const PIXEL_RENDER_SCALE = 1.0;
 
 // Dynamic resolution multiplier (1 = full). Driven by the frame-time governor in main.js.
 export const renderScale = { dyn: 1 };
-const TIER_MAX_DPR = { low: 0.85, medium: 1.0, high: 1.35 };
+const TIER_MAX_DPR = { low: 0.85, medium: 1.0, high: 1.0 };
 function effectivePixelRatio(tier) {
   const maxDpr = TIER_MAX_DPR[tier] ?? 1.0;
   return Math.min(window.devicePixelRatio || 1, maxDpr) * PIXEL_RENDER_SCALE * renderScale.dyn;
@@ -84,15 +84,14 @@ export function onGraphicsTier(cb) { _tierListeners.push(cb); }
 
 const shadowRight = new THREE.Vector3(), shadowUp = new THREE.Vector3();
 const shadowCenter = new THREE.Vector3();
-let _tierNow = 'medium';
 export function updateSunPosition(targetPos) {
   sunAnchor.set(targetPos?.x || 0, Math.max(0, targetPos?.y || 0), targetPos?.z || 0);
   const now = performance.now();
   // Recenter after real displacement, not every time a player oscillates
   // across a grid boundary. Spare frame time can refresh moving casters.
   const moved = shadowCenter.distanceToSquared(sunAnchor) > SHADOW_CELL ** 2;
-  const live = _tierNow === 'high' && renderScale.dyn >= 0.88 && gameState.screen === 'playing';
-  if (moved || now - lastShadowTime > (live ? 125 : 1200)) invalidateShadows();
+  // Moving casters need the current pose even when resolution scales down.
+  if (gameState.screen === 'playing' || moved || now - lastShadowTime > 1200) invalidateShadows();
   if (!Number.isFinite(lastShadowTime) || renderer?.shadowMap.needsUpdate) {
     shadowCenter.copy(sunAnchor);
     // Quantize in the shadow camera's actual image plane. Snapping world
@@ -1672,9 +1671,11 @@ export function applyGraphicsTier(tier) {
       renderer.shadowMap.enabled = false;
     } else {
       renderer.shadowMap.enabled = true;
-      const targetSize = isHigh ? 2048 : 1024;
-      sunLight.shadow.normalBias = isHigh ? 0.022 : 0.042;
-      sunLight.shadow.bias = isHigh ? -0.00014 : -0.00024;
+      // r170 PCFSoft uses a fixed texel kernel. Widen its world-space
+      // footprint while reducing the depth pixels drawn per frame.
+      const targetSize = isHigh ? 1024 : 768;
+      sunLight.shadow.normalBias = isHigh ? 0.042 : 0.055;
+      sunLight.shadow.bias = isHigh ? -0.00024 : -0.0003;
       if (sunLight.shadow.mapSize.width !== targetSize) {
         sunLight.shadow.mapSize.width = targetSize;
         sunLight.shadow.mapSize.height = targetSize;
@@ -1687,7 +1688,6 @@ export function applyGraphicsTier(tier) {
     resizeRenderer();
   }
 
-  _tierNow = tier;
   applySmoothShading(scene, tier, true);
   for (const cb of _tierListeners) { try { cb(tier); } catch (_) { /* ignore */ } }
 }

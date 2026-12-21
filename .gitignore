@@ -6,7 +6,9 @@
 .vs/
 session-state/
 
+*.exe
 # Local scripts and notes
+dist/
 Play.bat
 play.py
 scriptstojoin.txt

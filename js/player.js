@@ -1,3 +1,4 @@
+import { updateKingpin, kingpinTalkPrompt } from './worldSystems/kingpin.js';
 import { startAmbulance, removeAmbulance, ambulancePatientView, ambulanceArrive, ambulanceDoors, poseDoctors, departAmbulance, dropX, dropZ } from './ambulanceRespawn.js';
 import { mirrorNeedsPlayerPose } from './bathroomMirrors.js';
 // BAT_CHARGE_SWING_V1
@@ -1751,7 +1752,8 @@ const meleeSampleCache = new WeakMap();
 
 function meleeTargetBoxes() {
   const targets = meleeVehicleBoxes(player.x, player.z);
-  for (const target of [...npcs.filter(n => n.spawned && !n.asleep), ...AO.cops]) {
+  const kingpinTarget = hooks.kingpinTarget?.();
+  for (const target of [...npcs.filter(n => n.spawned && !n.asleep), ...AO.cops, ...(kingpinTarget ? [kingpinTarget] : [])]) {
     if (Math.hypot(target.x-player.x, target.z-player.z) > 4) continue;
     const y = target.y ?? target.mesh?.position.y ?? player.y;
     targets.push({
@@ -1829,7 +1831,8 @@ export function evaluateMeleeHit(hit) {
     return;
   }
   if (box.target) {
-    if (AO.cops.includes(box.target)) hurtCop(box.target, damage);
+    if (box.target.kingpin) hooks.provokeKingpin?.();
+    else if (AO.cops.includes(box.target)) hurtCop(box.target, damage);
     else damageNpc(box.target, damage, player.yaw + Math.PI);
     sfx.hit();
     return;
@@ -2103,10 +2106,25 @@ export function triggerMeteorLanding(targetX, targetZ, startAlt = 260) {
 }
 
 let wakeupTime = 0;
+let wakeupSkipStarted = null;
 let wakeupFov = 72;
 let wakeupGroundY = 0;
 const wakeupHip = new THREE.Vector3();
 const wakeupHipOffset = new THREE.Vector3();
+
+export function setWakeupSkipHeld(held) {
+  const prompt = getEl('cutscene-skip');
+  if (held && gameState.introActive && !cinematicRespawnActive && gameState.screen === 'playing') {
+    if (wakeupSkipStarted === null) wakeupSkipStarted = performance.now();
+    if (prompt) prompt.hidden = false;
+  } else {
+    wakeupSkipStarted = null;
+    if (prompt) {
+      prompt.hidden = true;
+      prompt.style.setProperty('--skip-progress', '0%');
+    }
+  }
+}
 
 export function starterSpawn() {
   return { x: STARTER_HOME.x - 0.3, y: STARTER_HOME.y + 0.08,
@@ -2114,6 +2132,7 @@ export function starterSpawn() {
 }
 
 function finishWakeup() {
+  setWakeupSkipHeld(false);
   gameState.introActive = false;
   gameState.thirdPerson = 0;
   document.body.classList.remove('intro-active');
@@ -2137,6 +2156,7 @@ function finishWakeup() {
 }
 
 export function startWakeup() {
+  setWakeupSkipHeld(false);
   wakeupTime = 0;
   wakeupFov = camera.fov;
   wakeupGroundY = STARTER_HOME.y + .08;
@@ -2154,6 +2174,11 @@ export function startWakeup() {
 }
 
 function updateWakeup(dt) {
+  if (wakeupSkipStarted !== null) {
+    const progress = Math.min(1, (performance.now() - wakeupSkipStarted) / 2000);
+    getEl('cutscene-skip')?.style.setProperty('--skip-progress', `${progress * 100}%`);
+    if (progress >= 1) wakeupTime = 21;
+  }
   wakeupTime += dt;
   const t = wakeupTime;
   const { x, y, z } = STARTER_HOME;
@@ -2255,11 +2280,15 @@ let savedThirdPerson = 0;
 let respawnFov = 72;
 let ambulanceRoot;
 let respawnGround = 0;
+let heartAttackIntro = false;
+let ambulanceRecoveryPending = false;
 
-export function triggerCinematicRespawn() {
+export function triggerCinematicRespawn(manual = false) {
   if (cinematicRespawnActive) return;
+  setWakeupSkipHeld(false);
   cinematicRespawnActive = true;
   cinematicRespawnTimer = 0;
+  heartAttackIntro = manual;
   savedThirdPerson = gameState.thirdPerson || 0;
   hooks.releaseAircraftForRespawn?.();
   respawnFov = camera.fov;
@@ -2295,7 +2324,7 @@ export function triggerCinematicRespawn() {
   document.body.classList.add('intro-active');
   const eyes = getEl('wake-eyes');
   if (eyes) {
-    eyes.style.display = 'block';
+    eyes.style.display = manual ? 'none' : 'block';
     eyes.style.opacity = '1';
     eyes.style.background = '#000';
   }
@@ -2303,13 +2332,16 @@ export function triggerCinematicRespawn() {
   if (banner) banner.style.display = 'none';
   fpRoot.visible = fpKickLeg.visible = tpRig.visible = false;
   refreshFlashlightBeam();
-  // Stream the starter home before revealing the ambulance interior.
+  ambulanceRecoveryPending = !manual;
+}
+
+function beginAmbulanceRecovery() {
+  // Regular world streaming can prepare the destination during the closed-eye shot.
   player.x = dropX;
   player.z = dropZ;
   player.y = STARTER_HOME.y;
   player.vy = player.pvx = player.pvz = 0;
   player.grounded = true;
-  forceChunkUpdateAt(player.x, player.z);
   respawnGround = computeSupportFloor(dropX, dropZ, STARTER_HOME.y + .08, player.radius);
   ambulanceRoot = startAmbulance();
   pushFeed('MEDICAL RESPONSE IN PROGRESS', 'border-l-rose-500');
@@ -2354,10 +2386,54 @@ function finishCinematicRespawn() {
 
 function updateCinematicRespawn(dt) {
   cinematicRespawnTimer += dt;
+  if (ambulanceRecoveryPending) {
+    ambulanceRecoveryPending = false;
+    beginAmbulanceRecovery();
+  }
   const t = cinematicRespawnTimer;
   const ease = (a, b) => THREE.MathUtils.smoothstep(t, a, b);
   const eyes = getEl('wake-eyes');
   fpRoot.visible = fpKickLeg.visible = false;
+  if (heartAttackIntro) {
+    const clutch = ease(0, .65);
+    const kneel = ease(1.05, 2.65);
+    tpRig.visible = true;
+    tpRig.position.set(player.x, player.y, player.z);
+    tpRig.rotation.set(0, player.yaw, 0);
+    tpHip.position.y = .88 - .46 * kneel;
+    tpHip.rotation.set(.18 * kneel, 0, 0);
+    tpTorso.rotation.set(-.35 * clutch - .22 * kneel, 0, 0);
+    tpHead.rotation.set(.2 * kneel, 0, 0);
+    tpArmL.rotation.set(1.05 * clutch, -.55 * clutch, -.35 * clutch);
+    tpArmR.rotation.set(1.15 * clutch, .55 * clutch, .35 * clutch);
+    tpElbowL.rotation.x = tpElbowR.rotation.x = 1.65 * clutch;
+    tpLegL.rotation.x = tpLegR.rotation.x = 1.35 * kneel;
+    tpKneeL.rotation.x = tpKneeR.rotation.x = -1.65 * kneel;
+    const pulse = Math.pow(Math.max(0, Math.sin(t * 10)), 3);
+    if (eyes) {
+      eyes.style.display = 'block';
+      eyes.style.opacity = String(Math.max(.12 + .55 * pulse, ease(2.85, 3.45)));
+      eyes.style.background = `radial-gradient(ellipse at center, transparent 30%, rgba(105, 0, 0, .85) 78%, black 100%)`;
+    }
+    const cy = player.y + 1.35 - kneel * .35;
+    const cx = player.x - Math.sin(player.yaw) * 3.3;
+    const cz = player.z - Math.cos(player.yaw) * 3.3;
+    const safe = resolveCameraPosition(player.x, cy, player.z, cx, cy + .25, cz);
+    camera.position.set(safe.x, safe.y, safe.z);
+    camera.lookAt(player.x, cy, player.z);
+    camera.fov = 75 - pulse * 4;
+    camera.updateProjectionMatrix();
+    if (t >= 3.45) {
+      heartAttackIntro = false;
+      cinematicRespawnTimer = 0;
+      tpRig.visible = false;
+      camera.fov = 75;
+      camera.updateProjectionMatrix();
+      if (eyes) { eyes.style.opacity = '1'; eyes.style.background = '#000'; }
+      beginAmbulanceRecovery();
+    }
+    return;
+  }
   if (t < 5.1) {
     tpRig.visible = false;
     poseDoctors(true);
@@ -2371,13 +2447,14 @@ function updateCinematicRespawn(dt) {
     return;
   }
   if (eyes) eyes.style.display = 'none';
+  respawnGround = computeSupportFloor(dropX, dropZ, STARTER_HOME.y + .08, player.radius);
   ambulanceArrive(ease(5.1, 8.8));
   ambulanceDoors(ease(8.9, 10.0) * (1 - ease(13.1, 14.0)));
   const kick = ease(10.3, 10.8) * (1 - ease(10.8, 11.3));
   poseDoctors(false, kick);
   const x = ambulanceRoot.position.x;
   const y = ambulanceRoot.position.y;
-  camera.position.set(STARTER_HOME.x - 3.6 + (1 - ease(5.1, 8.8)) * 12, respawnGround + 1.85, dropZ - 3.2);
+  camera.position.set(dropX + 1.2 + (1 - ease(5.1, 8.8)) * 13, respawnGround + 2.15, dropZ - 3.15);
   camera.lookAt(x - 2.0, y + 1.25, dropZ);
   if (t >= 10.0) {
     tpRig.visible = true;
@@ -2394,6 +2471,7 @@ function updateCinematicRespawn(dt) {
     tpArmR.rotation.set(.8 * fall, 0, .5 * fall);
     tpLegL.rotation.x = tpLegR.rotation.x = .7 * ejection * (1 - recover);
     tpKneeL.rotation.x = tpKneeR.rotation.x = -.8 * ejection * (1 - recover);
+    camera.position.set(dropX - 1.2, respawnGround + 2.05, dropZ - 3.1);
     camera.lookAt((x - 2.6 + tpRig.position.x) / 2, y + 1.15, dropZ);
   }
   if (t >= 14.1) finishCinematicRespawn();
@@ -2456,7 +2534,7 @@ export function updateZoneAndPrompts(force = false) {
     zone = wb && wb.isOcean ? 'OPEN WATER' : 'RIVER SWIM';
   }
   gameState.zoneName = zone;
-  const blocked = meteorDrop.active || gameState.inventoryOpen || gameState.mapOpen ||
+  const blocked = gameState.kingpinDialogueActive || meteorDrop.active || gameState.inventoryOpen || gameState.mapOpen ||
     gameState.settingsOpen || climb.on || player.mantle.active;
   let action = '', talk = '', street = '', utility = '', utilityKey = 'RMB';
   if (!blocked) {
@@ -2493,6 +2571,7 @@ export function updateZoneAndPrompts(force = false) {
           break;
         }
       }
+      if (!talk) talk = kingpinTalkPrompt();
       if (!talk) for (const npc of npcs) {
         if (!npc.spawned || npc.asleep) continue;
         const dx = player.x-npc.x, dz = player.z-npc.z;
@@ -2940,6 +3019,20 @@ function enforceCameraClearance() {
 }
 
 export function stepSimulation(dt, elapsed) {
+  const wasKingpinCutscene = gameState.kingpinDialogueActive;
+  if (updateKingpin(dt, playerRig)) {
+    updateZoneAndPrompts();
+    fpRoot.visible = false;
+    tpRig.visible = true;
+    if (heldThird) heldThird.visible = false;
+    if (heldLeftThird) heldLeftThird.visible = false;
+    hooks.updateHUD();
+    return;
+  }
+  if (wasKingpinCutscene) {
+    if (heldThird) heldThird.visible = true;
+    if (heldLeftThird) heldLeftThird.visible = true;
+  }
   if (cinematicRespawnActive) {
     updateCinematicRespawn(dt);
     hooks.updateHUD();
@@ -4689,7 +4782,7 @@ export function auraFrame(dt, t) {
         : `SWIMMING · O₂ ${Math.round(swimState.oxygen)}%`);
     } else {
       const twoPi = Math.PI * 2;
-      const d = COMPASS_DIRS[((Math.round((((-player.yaw % twoPi) + twoPi) % twoPi) / (Math.PI / 4))) + 4) % 8];
+      const d = COMPASS_DIRS[((Math.round((((-player.yaw % twoPi) + twoPi) % twoPi) / (Math.PI / 4)))) % 8];
       setTextCached(cp, u ? `SEWERS · DEPTH ${Math.round(-player.y)}m` : `${d} · ALT ${Math.max(0, Math.round(player.y))}m`);
     }
   }

@@ -4,9 +4,10 @@ import * as THREE from '../vendor/three.module.js';
 // Use the same rest pose, garment patterns and weight solver as characterModels.
 const src = fs.readFileSync('js/characterModels.js','utf8')
   .replace(/^import .*$/gm,'').replace(/^export /gm,'')
-  .replace('high\' ? 36 : lod','high\' ? 96 : lod')
-  .replace('ear[0] - 0.0042','ear[0] + 0.002')
-  .replace('0.0066 * hs','0.009 * hs')
+  .replace("lod === 'high' ? 76", "lod === 'high' ? 112")
+  .replace("lod === 'high' ? .0026", "lod === 'high' ? .0016")
+  .replace('stepList(hemY, topY, L.step)', 'stepList(hemY, topY, .019)')
+  .replace('tube(acc, nodes, { seg: L.seg + 2, sq: 2.3, uvScale: uvs', 'tube(acc, nodes, { seg: 36, sq: 2.3, uvScale: uvs')
   .replace('sd * 0.075, 0.02, (P.torso(0.02, sec)[2]) + poff * 0.8 + 0.0025','sd * 0.075, -0.085, 0.093')
   .replace('const topY = 0.548','const topY = 0.517')
   .replace('[0.530, 0.540, 0.552, 0.562]', '[.510,.514,.518,.523]')

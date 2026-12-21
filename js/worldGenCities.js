@@ -18,6 +18,8 @@ const hashStr = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) 
 const pick = (r, a) => a[Math.floor(r() * a.length) % a.length];
 const r1 = (v) => Math.round(v * 10) / 10;
 const PI = Math.PI;
+export let kingpinFactory = null;
+export let kingpinMissionHouse = null;
 
 const SIDEWALK = 0xb7bcc3, LAWN = 0x6a9a4a, ASPHALT = 0x3a414c, CONCRETE = 0xa8adb3, PAVER = 0xc2b59b;
 const WALLS_BRICK = [0xa55a3c, 0x9a4f35, 0xb0623f, 0x8e5a44];
@@ -161,10 +163,13 @@ const A = {
     o.lot(x, z, w + 0.6, d + 0.6, 0x9aa0a6, top);
     const bd = d / 2 - (c.starterHome ? 4.8 : 2.5);
     for (const side of [1, -1]) {
-      o.bld('bld_warehouse', x + (rng() - 0.5) * 2, z + side * (d / 2 - bd / 2 - 1.2), top + 0.03, {
+      const hideout = c.starterHome && side === -1;
+      const building = o.bld('bld_warehouse', x + (rng() - 0.5) * 2, z + side * (d / 2 - bd / 2 - 1.2), top + 0.03, {
         w: r1(w - 4 - rng() * 6), d: r1(bd), h: r1(7.5 + rng() * 4), wall: pick(rng, [0x9aa3ad, 0xa7b0b8, 0x8e99a4, 0xb08968]),
-        doors: Math.max(2, Math.floor(w / 10)), ry: side > 0 ? 0 : PI
+        doors: Math.max(2, Math.floor(w / 10)), ry: side > 0 || hideout ? 0 : PI,
+        ...(hideout ? { kingpinHideout: true } : {})
       });
+      if (hideout) kingpinFactory = building;
     }
     o.lot(x, z, w - 2, 3.2, ASPHALT, top + 0.02);
   },
@@ -427,6 +432,8 @@ function eastgate() {
     LIFE[MAP[j][i]]?.(cc);
     o.lamp(x - 37, z - 37, top); o.lamp(x + 37, z + 37, top);
   }
+  kingpinMissionHouse = o.rows.find(row => row.prefab === 'bld_house' && Math.abs(row.at[0] - 364) <= row.w / 2 && Math.abs(row.at[1] + 359) <= row.d / 2) || null;
+  if (kingpinMissionHouse) kingpinMissionHouse.kingpinTarget = true;
   o.add({ id: 'eg/starter_home', prefab: 'bld_cardboard_home', at: [STARTER_HOME.x, STARTER_HOME.z], y: STARTER_HOME.y, validate: false });
   o.add({ id: 'eg/starter_fire', prefab: 'prop_newspaper_fire', at: [STARTER_HOME.x + 4.1, STARTER_HOME.z + 2.1], y: STARTER_HOME.y, validate: false });
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [196, -424], y: 0.02 + cityRise(196,-424), validate: false });

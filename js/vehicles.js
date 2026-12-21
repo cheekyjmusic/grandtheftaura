@@ -2,11 +2,13 @@ import { breakVehicleWindows, resetGlass, shootVehicleWindow } from './glass.js'
 import { updateLodBranch } from './perfCull.js';
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
+import { STARTER_HOME } from './worldPlan.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   CAR_PTS, collidesHorizontally, computeSupportFloor, gameState, hooks, inputState,
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
-import { camera, worldRoot } from './engine.js';
+import { camera, worldRoot, renderScale } from './engine.js';
 import { stepDynamics, getSpec, getDynState, resetDynState, RPM_LIMIT, G_TIRE } from './vehicleDynamics.js';
 import { getWeatherState } from './weather.js';
 import { timeUniforms } from './timeCycle.js';
@@ -32,11 +34,10 @@ import {
   buildSemiTruckMesh,
   buildSportsCarMesh,
   buildTrailerMesh,
-  buildMotorcycleMesh,
-  buildVehicleLodProxy
-} from './vehicleModels.js';
+  buildMotorcycleMesh
+} from './vehicleAssets.js';
 
-export { buildBusMesh, buildSportsCarMesh, buildSemiTruckMesh, buildTrailerMesh } from './vehicleModels.js';
+export { buildBusMesh, buildSportsCarMesh, buildSemiTruckMesh, buildTrailerMesh } from './vehicleAssets.js';
 
 export const vehicles = [];
 
@@ -318,6 +319,7 @@ function wheelHalfZ(v) {
   if (v.isBus) return 2.80 * (v.carScale || BUS_DEFAULT_SCALE);
   if (v.isSemiTruck) return 3.35 * (v.carScale || TRUCK_DEFAULT_SCALE);
   if (v.isTrailer) return 5.55 * (v.carScale || TRAILER_DEFAULT_SCALE);
+  if (v.isBicycle) return 0.69 * (v.carScale || 1);
   if (v.isMotorcycle) return 1.10 * (v.carScale || DEFAULT_SCALE);
   return (v.isTank ? 2.05 : 1.38) * (v.carScale || DEFAULT_SCALE);
 }
@@ -341,6 +343,7 @@ function roofTopLocal(v) {
   if (v.isSemiTruck) return 3.60;
   if (v.isTrailer) return 3.94;
   if (v.isTank) return 1.90;
+  if (v.isBicycle) return 1.24;
   if (v.isMotorcycle) return 1.10;
   return v.isSupercar ? 1.29 : 1.65;
 }
@@ -1109,6 +1112,7 @@ export function seatCapacity(v) {
   if (!v) return 0;
   if (v.isTrailer) return 0;
   if (v.isBus) return BUS_SEAT_COUNT;
+  if (v.isBicycle) return 1;
   if (v.isMotorcycle) return 2;
   if (v.isTank) return 2;
   if (v.isSemiTruck) return 2;
@@ -1134,6 +1138,7 @@ function seatLocalPos(v, seatIndex, out = _seatTmp) {
   if (v.isSemiTruck) {
     return seatIndex === 0 ? out.set(-0.58, 2.26, 0.62) : out.set(0.58, 2.26, 0.62);
   }
+  if (v.isBicycle) return out.set(0, 1.08, -0.25);
   if (v.isMotorcycle) {
     return seatIndex === 0 ? out.set(0, 1.18, -0.05) : out.set(0, 1.15, 0.55);
   }
@@ -1217,6 +1222,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
     isCoupe: parts.isCoupe,
     isBus: Boolean(parts.isBus),
     isMotorcycle: Boolean(parts.isMotorcycle),
+    isBicycle: Boolean(cfg.isBicycle),
     isTank: Boolean(cfg.isTank),
     isSemiTruck: Boolean(parts.isSemiTruck),
     isTrailer: Boolean(parts.isTrailer),
@@ -1379,6 +1385,50 @@ export function buildTrailer(cfg = {}) {
   const parts = buildTrailerMesh({ ...merged, y: spawnY });
   worldRoot.add(parts.root);
   return createVehicleRecord(merged, parts, spawnY);
+}
+
+export async function spawnStarterBicycle() {
+  if (vehicles.some(v => v.isBicycle)) return;
+  const { scene } = await new GLTFLoader().loadAsync('assets/models/vehicles/pvc_bike.glb');
+  const x = STARTER_HOME.x - 0.4;
+  const z = STARTER_HOME.z + 3.05;
+  const y = getVehicleSupportY(x, z, 0.3, 0.5) + 0.02;
+  const yaw = Math.PI / 2;
+  const root = new THREE.Group();
+  root.position.set(x, y, z);
+  root.rotation.order = 'YXZ';
+  root.rotation.y = yaw;
+  const chassis = new THREE.Group();
+  root.add(chassis);
+  chassis.add(scene);
+  scene.traverse(o => {
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+  });
+  const front = scene.getObjectByName('FrontWheel');
+  const rear = scene.getObjectByName('RearWheel');
+  const frontSteer = new THREE.Group();
+  frontSteer.position.copy(front.position);
+  scene.add(frontSteer);
+  frontSteer.attach(front);
+  const name = 'PVC BICYCLE';
+  worldRoot.add(root);
+  return createVehicleRecord({ name, x, z, yaw, isBicycle: true }, {
+    root, chassis, isMotorcycle: true, carScale: 1, wheelRadius: 0.35,
+    wheelPivots: [frontSteer], wheelSpinners: [front, rear],
+    cameraSeat: new THREE.Vector3(0, 1.75, -0.25),
+    cameraYaw: yaw + Math.PI, cameraPitch: 0.25,
+    cameraLookIdle: 2, lastCameraYaw: yaw
+  }, y);
+}
+
+function updateBicycleWheelie(v, active, dt) {
+  const target = active ? 0.66 : 0;
+  v.wheelie = (v.wheelie || 0) + (target - (v.wheelie || 0)) * Math.min(1, dt * 8);
+  const angle = v.wheelie;
+  // Lift about the rear tire contact, keeping it planted on the road.
+  v.chassis.rotation.x = -angle;
+  v.chassis.position.y = 0.69 * Math.sin(angle);
+  v.chassis.position.z = -0.69 * (1 - Math.cos(angle));
 }
 
 export function buildMotorcycle(cfg = {}) {
@@ -2544,7 +2594,7 @@ export function stepVehicleDriving(dt, elapsed) {
     resetDynState(v);
   }
   const water = updateVehicleWater(v, dt);
-  const engineDead = water.floodLatch || v.destroyed || (v.fuel ?? v.maxFuel) <= 0;
+  const engineDead = water.floodLatch || v.destroyed || (!v.isBicycle && (v.fuel ?? v.maxFuel) <= 0);
   const roofDown = v.isMotorcycle ? 0 : roofDownFactor(v);
   let roofContact = roofDown > ROOF_DOWN_FACTOR;
   const driveEnabled = !water.active && !roofDown && !v.destroyed;
@@ -2552,14 +2602,15 @@ export function stepVehicleDriving(dt, elapsed) {
   const animLock = Boolean(v.entryAnim);
   const forwardPressed = Boolean(keys['KeyW'] || keys['ArrowUp']);
   const reversePressed = Boolean(keys['KeyS'] || keys['ArrowDown']);
-  const direction = animLock || forwardPressed === reversePressed ? 0 : forwardPressed ? 1 : -1;
+  const wheeliePressed = v.isBicycle && !animLock && reversePressed && keys.Space;
+  const direction = animLock || wheeliePressed || forwardPressed === reversePressed ? 0 : forwardPressed ? 1 : -1;
   const braking = animLock || (forwardPressed && reversePressed) || direction * v.speed < -0.45;
   const throttleInput = !braking && direction && !engineDead && driveEnabled ? 1 : 0;
   const brakeInput = braking ? 1 : 0;
   const steerInput = animLock ? 0 : ((keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0));
-  const handbrake = animLock ? 0 : (keys['Space'] ? 1 : 0);
+  const handbrake = animLock || wheeliePressed ? 0 : (keys['Space'] ? 1 : 0);
 
-  if (!engineDead && !water.active) {
+  if (!v.isBicycle && !engineDead && !water.active) {
     const burn = (0.006 + (throttleInput ? 0.05 : 0) + Math.abs(v.speed) * 0.0009) * dt;
     v.fuel = Math.max(0, (v.fuel ?? v.maxFuel) - burn);
   }
@@ -2578,7 +2629,7 @@ export function stepVehicleDriving(dt, elapsed) {
   const steerMul = tune('steerMultiplier') * (v.isBus ? 0.66 : 1);
   const gripMulData = tune('gripMultiplier');
 
-  updateAutomaticGear(v, throttleInput ? direction : 0, driveEnabled, dt);
+  if (!v.isBicycle) updateAutomaticGear(v, throttleInput ? direction : 0, driveEnabled, dt);
   const gIdx = v.gearIndex;
   const prevSpeed = v.speed;
 
@@ -2656,6 +2707,33 @@ export function stepVehicleDriving(dt, elapsed) {
     vForward *= Math.max(0, 1 - 2.0 * dt);
     vLateral *= Math.max(0, 1 - 2.0 * dt);
     v.speed = vForward;
+  } else if (dynMode && v.isBicycle) {
+    const pedal = !animLock && !engineDead && grounded && driveEnabled;
+    vForward = groundVelocity.x * headX + groundVelocity.z * headZ;
+    const side = keys.KeyA && !keys.KeyD ? 1 : keys.KeyD && !keys.KeyA ? -1 : 0;
+    if (pedal && side && side !== v.pedalSide) {
+      if (v.pedalSide && elapsed - v.pedalTime < 0.42) {
+        v.pedalBoost = Math.min(1, (v.pedalBoost || 0) + 0.40);
+      }
+      v.pedalSide = side;
+      v.pedalTime = elapsed;
+    }
+    if (!pedal || elapsed - (v.pedalTime ?? -10) > 0.42) {
+      v.pedalBoost = Math.max(0, (v.pedalBoost || 0) - dt * 2.5);
+    }
+    const boost = pedal ? v.pedalBoost || 0 : 0;
+    const maxSpeed = 6 + boost * 6;
+    const accel = pedal ? (forwardPressed ? 3 : 0) + boost * 5 : 0;
+    const stop = pedal && !wheeliePressed && (reversePressed || handbrake || (forwardPressed && reversePressed));
+    const target = stop ? 0 : maxSpeed;
+    const rate = stop ? 9 : vForward > target ? 2 : accel;
+    if (stop || vForward > target) vForward = Math.max(target, vForward - rate * dt);
+    else vForward = Math.min(target, Math.max(0, vForward) + rate * dt);
+    if (!accel && !stop) vForward = Math.max(0, vForward - dt * 0.8);
+    vLateral *= Math.exp(-9 * dt);
+    v.steerAngle += (steerInput * (1 - boost * 0.88) * 0.42 - v.steerAngle) * Math.min(1, dt * 10);
+    v.speed = vForward;
+    v.rpm = 0;
   } else if (dynMode) {
     const spec = getSpec(v, { halfZ: wheelHalfZ(v), halfX: wheelHalfX(v), wheelR: wheelRadius(v) * (v.carScale || 1) });
     const dd = getDynState(v);
@@ -3016,6 +3094,7 @@ export function stepVehicleDriving(dt, elapsed) {
   v.root.rotation.z = v.roll;
   v.chassis.rotation.x = v.pitchSway;
   v.chassis.rotation.z = v.rollSway;
+  if (v.isBicycle) updateBicycleWheelie(v, wheeliePressed && grounded && driveEnabled, dt);
   if (v.wheelPivots && v.wheelPivots[0]) v.wheelPivots[0].rotation.y = v.steerAngle;
   if (v.wheelPivots && v.wheelPivots[1]) v.wheelPivots[1].rotation.y = v.steerAngle;
   if (dyn) {
@@ -3028,7 +3107,7 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   if (dyn && onLimiter) v.rpm = RPM_LIMIT - 100 + Math.sin(elapsed * 55) * 240;
-  sfx.updateEngine(!engineDead && !water.active, (engineDead || water.active) ? 0 : v.rpm, Boolean(throttleInput) && driveEnabled, onLimiter);
+  sfx.updateEngine(!v.isBicycle && !engineDead && !water.active, (engineDead || water.active) ? 0 : v.rpm, Boolean(throttleInput) && driveEnabled, onLimiter);
 
   player.x = v.x;
   player.y = v.y + 0.06;
@@ -3069,7 +3148,7 @@ export function stepVehicleDriving(dt, elapsed) {
 }
 
 function settleParkedCar(v, dt) {
-  const rest = getVehicleSupportY(v.x, v.z, v.y + 0.65, v.isBus ? 1.3 : 0.85) + 0.02 + bodySupportOffset(v);
+  const rest = getVehicleSupportY(v.x, v.z, v.y + 0.65, v.isBus ? 1.3 : v.isBicycle ? 0.35 : 0.85) + 0.02 + bodySupportOffset(v);
   v.vy = v.vy || 0;
   if (rest > v.y + 0.08) {
     v.y = rest;
@@ -3349,12 +3428,12 @@ function updateVehicleLod(v, activeHere) {
   const d2 = Math.min(camD2, plyD2);
 
   const tier = gameState.settings.graphics;
-  const limit = tier === 'high' ? 135 : tier === 'low' ? 62 : VEHICLE_LOD_FULL_DISTANCE;
+  const limit = (tier === 'high' ? 135 : tier === 'low' ? 62 : VEHICLE_LOD_FULL_DISTANCE) * renderScale.dyn ** 2;
   const baseFullDist = Number.isFinite(v.lodFullDistance)
-    ? Math.min(limit, Math.max(48, v.lodFullDistance)) : limit;
+    ? Math.min(limit, v.lodFullDistance) : limit;
   const effectiveDist = v._lodUsingProxy ? baseFullDist : (baseFullDist + VEHICLE_LOD_HYSTERESIS);
 
-  if (activeHere || v.entryAnim || d2 < effectiveDist * effectiveDist) {
+  if (activeHere || v.entryAnim || (v.isBicycle && d2 < VEHICLE_LOD_FAR2) || d2 < effectiveDist * effectiveDist) {
     v._lodUsingProxy = false;
     setVehicleFullVisible(v, true);
     if (v._lodProxy) v._lodProxy.visible = false;
@@ -3431,6 +3510,10 @@ export function suspFrame(dt, t) {
       v.root.rotation.z = v.roll;
       v.chassis.rotation.x = v.pitchSway || 0;
       v.chassis.rotation.z = v.rollSway || 0;
+      if (v.isBicycle) {
+        if (!motoDriven) updateBicycleWheelie(v, false, dt);
+        else v.chassis.rotation.x = -(v.wheelie || 0);
+      }
       if (v.wheelPivots && v.wheelPivots[0]) v.wheelPivots[0].rotation.y = v.steerAngle;
       if (v.wheelPivots && v.wheelPivots[1]) v.wheelPivots[1].rotation.y = v.steerAngle;
       if (!motoDriven) {

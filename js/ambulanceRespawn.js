@@ -108,8 +108,12 @@ export function removeAmbulance() {
   ambulance.route = null;
 }
 
-export function startAmbulance() {
+export function prewarmAmbulance() {
   if (!ambulance) ambulance = buildAmbulance();
+}
+
+export function startAmbulance() {
+  prewarmAmbulance();
   ambulance.route = null;
   ambulance.cabinLight.visible = true;
   ambulance.flashTime = 0;

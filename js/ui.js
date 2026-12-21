@@ -2475,6 +2475,8 @@ function captureSave() {
       ak47Ammo: Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30,
       ak47Reserve: Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270,
       jobs: hooks.saveJobs?.(),
+      kingpinJobReceived: gameState.kingpinJobReceived,
+      kingpinDoorOpened: gameState.kingpinDoorOpened,
       weaponAmmo: gameState.weaponAmmo,
       rightWeapons: gameState.rightWeapons,
       activeRightWeapon: gameState.activeRightWeapon,
@@ -2522,7 +2524,7 @@ function nextWorldName() {
   return `world${number}`;
 }
 function persistWorld() {
-  if (!activeWorld || hooks.mpActive() || gameState.introActive || meteorDrop.active || gameState.screen === 'start') return;
+  if (!activeWorld || hooks.mpActive() || gameState.introActive || gameState.kingpinDialogueActive || meteorDrop.active || gameState.screen === 'start') return;
   try {
     const worlds = readWorlds();
     const world = worlds.find(entry => entry.id === activeWorld.id);
@@ -2620,6 +2622,11 @@ function loadWorld(data) {
   player.peakAirY = player.y;
 
   const st = data.state;
+  gameState.kingpinJobReceived = Boolean(st.kingpinJobReceived);
+  gameState.kingpinDialogueActive = false;
+  gameState.kingpinDoorOpened = Boolean(st.kingpinDoorOpened || st.kingpinJobReceived);
+  gameState.kingpinEntrancePending = false;
+  gameState.kingpinHostile = false;
   player.mantle.active=false;
   player.attackTimer=player.slideTimer=player.stepCD=player.combo=player.pulseCharge=0;
   hooks.resetWeapons?.();hooks.releaseControls?.();hooks.restoreJobs?.(st.jobs);
@@ -2855,6 +2862,17 @@ export function renderMapCanvas(cv, center) {
     ctx.globalCompositeOperation = 'destination-in';
     ctx.drawImage(getFullMapEdgeMask(cv.width, cv.height), 0, 0);
     ctx.restore();
+    const coordinates = `X ${Math.round(player.x)}  Y ${Math.round(player.y)}  Z ${Math.round(player.z)}`;
+    ctx.save();
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    const labelWidth = ctx.measureText(coordinates).width + 20;
+    ctx.fillStyle = 'rgba(3, 8, 16, 0.85)';
+    ctx.fillRect(cv.width - labelWidth - 12, 12, labelWidth, 30);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText(coordinates, cv.width - 22, 20);
+    ctx.restore();
   }
 
 }
@@ -2999,7 +3017,7 @@ export function initUI() {
   getEl('btn-pause-respawn').onclick = () => {
     sfx.uiClick();
     setScreen('playing');
-    triggerCinematicRespawn();
+    triggerCinematicRespawn(true);
   };
 
   getEl('btn-pause-exit').onclick = () => {

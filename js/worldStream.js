@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { aura, buildingLods, hooks, player, skyscrapers } from './state.js';
 import { worldRoot } from './engine.js';
+import { updateLodBranch } from './perfCull.js';
 import { makeSlicer } from './yield.js';
 import {
   addSolidBox, compilePrefab, dist2, getStreamCells, removeSolidBoxes, rngFor
@@ -129,6 +130,10 @@ export function registerCell(cell) {
   if (!Number.isFinite(c.r) || c.r <= 0) c.r = opts.defaultOn;
   if (!c.mode) c.mode = (c.prefab || c.legacy) ? 'stream' : 'lod';
   if (c.tier === 'far') c.mode = 'inverse';
+  if (c.mode !== 'stream' && c.group?.isGroup &&
+      c.group.updateMatrixWorld === THREE.Object3D.prototype.updateMatrixWorld) {
+    c.group.updateMatrixWorld = updateLodBranch;
+  }
   c.r = Number.isFinite(c.r) ? c.r : opts.defaultOn;
   c.off = Number.isFinite(c.off) && c.off > c.r ? c.off : Math.max(c.r * 1.22, c.r + 12);
 
@@ -591,7 +596,7 @@ export default {
 // streaming membership, colliders, door state or the light/shadow configuration.
 const viewPlanes = new THREE.Frustum(), vp = new THREE.Matrix4();
 const skippedRooms = [];
-export function cullRooms(camera, shadows) {
+export function cullRooms(camera, shadowFrustum) {
   if (revealAll) return;
   camera.updateMatrixWorld();
   viewPlanes.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
@@ -607,7 +612,8 @@ export function cullRooms(camera, shadows) {
       // Include both sides of swinging doors and animated trim.
       c._bounds=new THREE.Box3().setFromObject(g).expandByScalar(3);
     }
-    if(c._lit || (shadows && c._casts) || c._bounds.isEmpty()) continue;
+    if(c._lit || c._bounds.isEmpty()) continue;
+    if(c._casts && shadowFrustum && shadowFrustum.intersectsBox(c._bounds)) continue;
     tested++;
     if(viewPlanes.intersectsBox(c._bounds)) continue;
     g.visible=false;

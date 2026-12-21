@@ -7,7 +7,7 @@ import { freeGeo } from './items.js';
 import { getPlacement, querySolidBoxes } from './worldkit.js';
 import { buildNpcMeshRaw } from './npcs.js';
 import { buildSportsCar, buildVehicle, vehicles, VEHICLE_LOD_FAR2 } from './vehicles.js';
-import { coupleTrailerToTruck } from './vehicleModels.js';
+import { coupleTrailerToTruck } from './vehicleAssets.js';
 
 import { makeSlicer, yieldToMain as yieldFrame } from './yield.js';
 

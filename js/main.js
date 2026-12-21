@@ -1,9 +1,9 @@
-import { updateAmbulance } from './ambulanceRespawn.js';
+import { prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
 import './renderDistance.js';
 import { terrainReady } from './worldTerrain.js';
 import { timing, sample, skipFrame } from './sessionStats.js';
 import { worldBoxes, npcs } from './state.js';
-import { vehicles, updateMenuVehicles } from './vehicles.js';
+import { vehicles, updateMenuVehicles, spawnStarterBicycle } from './vehicles.js';
 import { streamStats, cullRooms, restoreRooms } from './worldStream.js';
 import { registerPerfSources } from './engine.js';             
 import * as THREE from 'three';
@@ -279,8 +279,6 @@ const _sizeV = new THREE.Vector2();
 const _sunDir = new THREE.Vector3();
 
 function configureRendererAndLighting() {
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   if (sunLight) sunLight.castShadow = true;
   tuneBaseLighting(scene, sunLight, hemiLight);
   upgradeSceneFog(scene);
@@ -533,6 +531,7 @@ let dynNoRaiseUntil = 0;
 let dynUpWait = 8000;
 let dynLastUp = -1e9;
 let dynSlowFrames = 0;
+let distanceScale = 1;
 function adaptResolution(now) {
   if (
     blackDiag.bypassDynRes ||
@@ -565,12 +564,12 @@ function adaptResolution(now) {
     dynSlowFrames = 0;
   }
   dynEma += (raw - dynEma) * 0.05;
-  if (dynEma > 20.5 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
+  if (dynEma > 18 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
     if (now - dynLastUp < 12000) dynUpWait = Math.min(60000, dynUpWait * 2);
     dynLevel++;
     setDynamicResolution(DYN_STEPS[dynLevel]);
-    dynNoDropUntil = now + 3000; dynNoRaiseUntil = now + dynUpWait; dynEma = 16.7;
-  } else if (dynEma < 17.8 && dynLevel > 0 && now >= dynNoRaiseUntil) {
+    dynNoDropUntil = now + 900; dynNoRaiseUntil = now + dynUpWait; dynEma = 16.7;
+  } else if (dynEma < 16.95 && dynLevel > 0 && now >= dynNoRaiseUntil) {
     if (now - dynLastUp > 24000) dynUpWait = Math.max(8000, Math.round(dynUpWait * 0.5));
     dynLevel--;
     dynLastUp = now;
@@ -662,7 +661,7 @@ async function prepareFirstView() {
   updateTimeCycle(0, 0);
   skyGroup.position.copy(camera.position);
   setCullMaxDist(updateRenderDistanceUniform(false) * 1.03);
-  updateDetailCull(camera, gameState.settings.graphics === 'low');
+  updateDetailCull(camera);
   const frustum = new THREE.Frustum();
   const materials = new Map(), textures = new Set(), objects = [];
   function collect(o) {
@@ -816,7 +815,9 @@ function animate(now) {
   if (gameState.settings?.renderDistance !== undefined) {
     setRenderDistance(gameState.settings.renderDistance);
   }
-  const rdEff = updateRenderDistanceUniform(flyingNow);
+  // Ease the fog boundary between tiers without changing the saved distance.
+  distanceScale += (renderScale.dyn ** 1.5 - distanceScale) * (1 - Math.exp(-dt * 3));
+  const rdEff = updateRenderDistanceUniform(flyingNow, distanceScale);
   setCullMaxDist(rdEff * 1.03);
   if (!flyingNow) {
     const farGround = Math.max(FAR_GROUND_MIN, Math.ceil(rdEff * 1.06));
@@ -829,7 +830,7 @@ function animate(now) {
     skyGroup.traverse((o) => { if (!o.userData.noDetailCull) o.userData.noDetailCull = true; });
   }
   updateWorldWobble(elapsed, 0);
-  updateDetailCull(camera, gameState.settings.graphics === 'low');
+  updateDetailCull(camera);
 
   if (scene.fog && scene.fog.isFogExp2) {
     const safeBaseDensity = Number.isFinite(bio?.groundDensity) ? bio.groundDensity : 0.0028;
@@ -885,9 +886,9 @@ function animate(now) {
       }
     }
   }
-  cullRooms(camera, shadows);
   try {
   beginWorldView(worldRoot, camera, shadows ? sunLight : null);
+  cullRooms(camera, shadows ? sunLight.shadow.getFrustum() : null);
   try {
     renderWaterPrePasses(renderer, scene, camera, {
       waterLayerOnly: false,
@@ -1020,10 +1021,12 @@ async function boot() {
   await initGrassAsync({ onProgress: (done, total) => updateLoadingProgress(62 + Math.round((done / Math.max(total, 1)) * 10), 'Planting foliage') });
   await updateLoadingProgress(74, 'Sunnyvale Beach built');
   await buildCityTrafficAsync({ onProgress: (done, total) => updateLoadingProgress(74 + Math.round((done / Math.max(total, 1)) * 7), 'Spawning city traffic') });
+  await spawnStarterBicycle();
   initAircraft();
   await updateLoadingProgress(82, 'Preparing aircraft');
   buildSewerRats();
   prewarmWildlife();
+  prewarmAmbulance();
   await updateLoadingProgress(83, 'Warming up game systems');
   await updateLoadingProgress(84, 'Preparing game systems');
   await texturesReady;

@@ -53,14 +53,15 @@ export function installDetailCull(renderer) {
           (bounds.min.y > state.waterCeiling ||
            bounds.min.x > state.cx + 110 || bounds.max.x < state.cx - 110 ||
            bounds.min.z > state.cz + 110 || bounds.max.z < state.cz - 110)) return false;
-      if (!state.inShadow && !object.userData.noDetailCull) {
+      if (!object.userData.noDetailCull) {
         const dx = Math.max(bounds.min.x - state.cx, 0, state.cx - bounds.max.x);
         const dz = Math.max(bounds.min.z - state.cz, 0, state.cz - bounds.max.z);
         const d2 = dx * dx + dz * dz;
         const mat = object.material;
-        if (d2 > state.maxDistSq && mat.fog && !mat.isShaderMaterial && !mat.userData?.noRenderFade) return false;
+        if (!state.inShadow && d2 > state.maxDistSq && mat.fog && !mat.isShaderMaterial && !mat.userData?.noRenderFade) return false;
         // Apply the low-tier small-detail test only if every member fails it.
-        if (state.low && object._memberRadius ** 2 * object.matrixWorld.getMaxScaleOnAxis() ** 2 < state.kMainSq * d2) return false;
+        const threshold = state.inShadow ? state.kShadowSq : state.kMainSq;
+        if (object._memberRadius ** 2 * object.matrixWorld.getMaxScaleOnAxis() ** 2 < threshold * d2) return false;
       }
       return true;
     }
@@ -131,8 +132,7 @@ export function installDetailCull(renderer) {
   }
 }
 
-export function updateDetailCull(camera, low = false) {
-  state.low = low;
+export function updateDetailCull(camera) {
   camera.getWorldPosition(_v);
   state.cx = _v.x; state.cy = _v.y; state.cz = _v.z;
 }

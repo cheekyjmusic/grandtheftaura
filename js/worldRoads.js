@@ -224,6 +224,10 @@ export function buildRoadGrid(row) {
         for(let i=0;i<p.count;i++) p.setY(i,height(x+p.getX(i),z+p.getZ(i)) + (isNS ? 0 : .002));
         plane.computeVertexNormals();
         const mesh = new THREE.Mesh(plane,mat);
+        // A sphere around a long street overlaps most of the city.
+        plane.computeBoundingBox();
+        mesh._batchBox = plane.boundingBox;
+        mesh._memberRadius = Infinity;
         mesh.position.set(x,0,z);
         mesh.receiveShadow = true;
         g.add(mesh);

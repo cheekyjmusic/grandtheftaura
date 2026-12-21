@@ -110,7 +110,8 @@ export function createBurstPool(parent) {
   let live = 0, cursor = 0;
 
   function spawn(x, y, z, hex, count = 10, speed = 5.5, type) {
-    const smoke = type === 'smoke' || smokeColors.has(hex);
+    const smallSmoke = type === 'smallSmoke';
+    const smoke = smallSmoke || type === 'smoke' || smokeColors.has(hex);
     const fire = hex === 0xf97316;
     const spark = sparkColors.has(hex);
     const drop = hex === 0xb91c1c || hex === 0x991b1b;
@@ -120,11 +121,11 @@ export function createBurstPool(parent) {
       const spread = speed * (smoke ? 0.36 : 1);
       p.dx = (Math.random() - 0.5) * spread;
       p.dz = (Math.random() - 0.5) * spread;
-      p.dy = smoke ? 0.65 + Math.random() : Math.random() * speed * 0.8 + 1.1;
+      p.dy = smallSmoke ? .25 + Math.random() * .18 : smoke ? 0.65 + Math.random() : Math.random() * speed * 0.8 + 1.1;
       p.gravity = smoke ? -0.25 : fire ? 3 : 14;
       p.remaining = p.life = (smoke ? 1.25 : fire ? 0.38 : 0.55) * (0.75 + Math.random() * 0.5);
       p.color.setHex(hex).multiplyScalar(spark || fire ? 2.2 : 1);
-      p.size = smoke ? 0.45 : fire ? 0.32 : drop || spark ? 0.058 : 0.13;
+      p.size = smallSmoke ? .07 : smoke ? 0.45 : fire ? 0.32 : drop || spark ? 0.058 : 0.13;
       p.aspect = spark ? 2.6 : drop || fire ? 1.45 : 1;
       p.softness = smoke || fire ? 0 : 0.49;
       p.smoke = smoke;

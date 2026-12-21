@@ -113,6 +113,7 @@ import {
   HAIRSTYLES,
   OUTFIT_PRESETS,
   buildCharacterRig,
+  setCharacterLOD,
   buildPlayerRigMesh,
   createFirstPersonArm,
   buildHairMesh,
@@ -698,7 +699,7 @@ export async function prepareNearbyRigs(visit, slice) {
 
 // Distance-based NPC LOD: full detail + shadows up close, shadows dropped in the
 // mid band, and hidden once past the fog (they despawn shortly after anyway).
-const NPC_LOD_MID2 = 55 * 55;
+const NPC_LOD_MID2 = 35 * 35;
 const NPC_LOD_FAR2 = 118 * 118;
 function ensureNpcLodCache(npc) {
   if (npc._lodMeshes) return;
@@ -707,12 +708,18 @@ function ensureNpcLodCache(npc) {
   npc._lodMeshes = meshes;
   npc._lodShadow = null;
 }
-function updateNpcLod(npc) {
+function updateNpcLod(npc, canSwitch) {
   ensureNpcLodCache(npc);
   const dx = npc.x - camera.position.x;
   const dy = (npc.y || 0) - camera.position.y;
   const dz = npc.z - camera.position.z;
   const d2 = dx * dx + dy * dy + dz * dz;
+  // Bound geometry rebuilds during crowds and avoid thrashing at the boundary.
+  const lod = npc.mesh.userData.lodState?.current;
+  const switchTo = lod === 'medium' && d2 > 24 ** 2 ? 'low'
+    : lod === 'low' && d2 < 19 ** 2 ? 'medium' : null;
+  const changed = canSwitch && switchTo && setCharacterLOD(npc.mesh, switchTo);
+  if (changed) npc._lodShadow = null;
   if (d2 < NPC_LOD_MID2) {
     if (!npc.mesh.visible) npc.mesh.visible = true;
     if (npc._lodShadow !== true) {
@@ -728,6 +735,7 @@ function updateNpcLod(npc) {
       npc._lodShadow = false;
     }
   }
+  return changed;
 }
 
 const _targets = [];
@@ -863,6 +871,7 @@ export function updateNPCs(dt, elapsed) {
   }
 
   let liveNpcs = 0;
+  let canSwitchLod = true;
   for (let i = 0; i < npcs.length; i++) {
     const npc = npcs[i];
     // Far, not-yet-spawned NPCs only need re-checking every few frames (nobody crosses 60m in 8 frames).
@@ -894,7 +903,7 @@ export function updateNPCs(dt, elapsed) {
     }
     if (!npc.spawned || !npc.mesh) continue;
 
-    updateNpcLod(npc);
+    if (updateNpcLod(npc, canSwitchLod)) canSwitchLod = false;
 
     // Ambient chatter: vendors, beggars, clerks call out to a player who walks past.
     if (npc.barks && !npc.asleep && !npc.hostile && npc.fleeTimer <= 0) {
@@ -1974,6 +1983,8 @@ function despawnNpc(npc) {
     worldRoot.remove(npc.mesh);
     freeGeo(npc.mesh);
     npc.mesh = null;
+    npc._lodMeshes = null;
+    npc._lodShadow = null;
   }
   if (npc.sleepZGroup) {
     worldRoot.remove(npc.sleepZGroup);

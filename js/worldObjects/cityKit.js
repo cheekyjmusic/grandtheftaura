@@ -79,6 +79,17 @@ function addBuildingShell(parts, solids, o) {
       const P = (along, y, across) => (alongX ? [along, y, across] : [across, y, along]);
       const S = (len, hgt, dep) => (alongX ? [len, hgt, dep] : [dep, hgt, len]);
       if (opening.kind === 'window') {
+        if (o.boardedWindows) {
+          const count = Math.ceil(opening.h / .22);
+          const height = (opening.h + .14) / count;
+          const wood = { hex: 0x73604a, texType: 'wood', roughness: .96, wallDetail: true };
+          for (let i = 0; i < count; i++) {
+            parts.push(box({ ...wood, hex: [0x73604a, 0x67523e, 0x8b7454][i % 3] }, P(opening.x, opening.y - halfH - .07 + (i + .5) * height, outer + depthSign * .035), S(opening.w + .22, height - .012, .07), { cast: true, recv: true }));
+          }
+          const pos = P(opening.x, opening.y, outer), size = S(opening.w + .22, opening.h + .14, .16);
+          solids.push({ b: [pos[0]-size[0]/2,pos[0]+size[0]/2,pos[1]-size[1]/2,pos[1]+size[1]/2,pos[2]-size[2]/2,pos[2]+size[2]/2], tag: 'boarded_window', climb: false });
+          continue;
+        }
         const frame = o.frame ?? 0x475569;
         const gw = opening.w - 0.1, gh = opening.h - 0.1;
         const panePos = P(opening.x, opening.y, mid);
@@ -128,7 +139,7 @@ function addBuildingShell(parts, solids, o) {
             ry: face === 'f' ? 0 : face === 'b' ? Math.PI : face === 'r' ? Math.PI / 2 : -Math.PI / 2,
             w: opening.w, h: opening.h, kind, style,
             color: opening.color ?? o.doorColor ?? 0x6b4a2f,
-            hinge: opening.hinge ?? 1
+            hinge: opening.hinge ?? 1, locked: Boolean(opening.locked)
           });
         }
       }
@@ -191,7 +202,7 @@ function addWindowRow(count, length, y, width = 1.25, height = 1.3, spacing = 3.
 }
 
 const bld_house = {
-  kind: 'building', validate: false, params: ['at', 'w', 'd', 'floors', 'wall', 'roof', 'variant', 'ry', 'y'],
+  kind: 'building', validate: false, params: ['at', 'w', 'd', 'floors', 'wall', 'roof', 'variant', 'ry', 'y', 'kingpinTarget'],
   footprint: (r) => [num(r.w, 10), num(r.d, 9)],
   build(ctx) {
     const w = num(ctx.w, 10), d = num(ctx.d, 9), fl = num(ctx.floors, 1), H = fl * 3.0;
@@ -207,7 +218,8 @@ const bld_house = {
     }
     addBuildingShell(parts, solids, {
       w, d, h: H, wall, floor: { hex: 0xd6d3d1, texType: 'concrete', roughness: 0.85 }, frame: 0x6b7280,
-      doorX: w * 0.18, doors: [{ face: 'f', x: w * 0.18, w: 1.3, h: 2.3 }],
+      doorX: w * 0.18, doors: [{ face: 'f', x: w * 0.18, w: 1.3, h: 2.3, locked: Boolean(ctx.kingpinTarget) }],
+      boardedWindows: Boolean(ctx.kingpinTarget),
       doorColor: HOUSE_DOORS[Math.floor(hash01(w * 3.1 + d * 1.7 + (ctx.wall || 0) * 0.00001) * HOUSE_DOORS.length)], doorStyle: 'wood',
       sill: 0xe4ded0, windows: { f: front, b: back, l: sides, r: sides }
     });
@@ -305,11 +317,37 @@ const bld_block = {
 };
 
 const bld_warehouse = {
-  kind: 'building', validate: false, params: ['at', 'w', 'd', 'h', 'wall', 'doors', 'ry', 'y', 'store'],
+  kind: 'building', validate: false, params: ['at', 'w', 'd', 'h', 'wall', 'doors', 'ry', 'y', 'store', 'kingpinHideout'],
   footprint: (r) => [num(r.w, 36), num(r.d, 24)],
   build(ctx) {
     const w = num(ctx.w, 36), d = num(ctx.d, 24), h = num(ctx.h, 8.5), store = !!ctx.store;
     const parts = [], solids = [], wall = { hex: ctx.wall ?? 0x9aa3ad, texType: 'concrete', repeatX: 8, repeatY: 2, roughness: 0.9, wallDetail: true };
+    if (ctx.kingpinHideout) {
+      const darkBrick = { hex: 0x403332, texType: 'brick', roughness: 0.94, wallDetail: true };
+      addBuildingShell(parts, solids, { w, d, h, wall: darkBrick, floor: 0x656665,
+        doors: [{ face: 'f', x: 0, w: 1.5, h: 2.5, style: 'rustySteel', color: 0x655d53 }], frame: 0x433d36 });
+      parts.push({ g: 'prism', m: 0x6c7580, p: [0, h + 0.9, 0], s: [d + 0.6, 1.8, w + 0.6], ry: Math.PI / 2, cast: true });
+      const officeStart = -d / 2 + 9;
+      const panel = (x, y, z, sx, sy, sz, color) => {
+        parts.push(box(color, [x, y, z], [sx, sy, sz], { cast: true, recv: true }));
+        solids.push({ b: [x-sx/2,x+sx/2,y-sy/2,y+sy/2,z-sz/2,z+sz/2], tag: 'building_wall', climb: false });
+      };
+      for (const side of [-1, 1]) {
+        const length = d / 2 - officeStart;
+        panel(side * 1.85, h / 2, officeStart + length / 2, .24, h, length, darkBrick);
+        panel(side * 4.2, h / 2, -d / 2 + 4.5, .24, h, 9, darkBrick);
+        panel(side * 3.025, h / 2, officeStart, 2.6, h, .24, darkBrick);
+      }
+      panel(0, 3.3, 0, 8.4, .18, d - .24, 0x434542);
+      for (let z = d / 2 - 2; z > officeStart; z -= 4) {
+        parts.push(box({ hex: 0xffe6bb, emissive: 0xffd18b, emissiveIntensity: .8 }, [0, 3.17, z], [1.2, .08, .25]));
+      }
+      const bossZ = -d / 2 + 3;
+      addChair(parts, 0, .08, bossZ, 0x292725);
+      panel(1.55, .53, bossZ, 1.05, 1.05, .85, 0x57483b);
+      parts.push(box({ hex: 0xffd9af, emissive: 0xffa958, emissiveIntensity: .8 }, [0, 3.17, bossZ + 1], [2.0, .08, .35]));
+      return { parts, solids, doors: parts.doors };
+    }
     const loadingCount = store ? 1 : Math.max(1, Math.floor(num(ctx.doors, Math.floor(w / 9))));
     const doors = store
       ? [{ face: 'f', x: 0, w: 2.8, h: 2.8 }]

@@ -1,0 +1,206 @@
+import * as THREE from 'three';
+import { kingpinProp } from '../kingpinProps.js';
+import { camera, worldRoot } from '../engine.js';
+import { buildCharacterRig } from '../characterModels.js';
+import { addLeftItemToBag, buildLeftItemMesh, spawnParticles, traceSolid } from '../items.js';
+import { gameState, hooks, meteorDrop, player, pushFeed } from '../state.js';
+import { sfx } from '../audio.js';
+import { kingpinFactory, kingpinMissionHouse } from '../worldGenCities.js';
+
+let hideout, kingpin, rig, bossPosition, stackPosition, stack, cigarette, lighter, ember, minigun, tracer;
+let entranceTime = 0, entranceFinished = false, entranceShot = '', entranceShotTime = 0, cinematicVisible = false;
+let shot, look, time = 0, lineIndex = 0;
+let hostileTime = 0, shotCooldown = 0, tracerTime = 0, idleTime = 0, smokeTimer = 0, discarded, tossOrigin;
+let missionOutline, outlineHouse, compassTicks;
+const lines = [
+  ['Dina Meto', 'Why are you here?'], ['Player', 'I need a job'],
+  ['Dina Meto', 'I got a something for you.'],
+  ['Dina Meto', 'you know the house down the building?... Blow it up.']
+];
+const smooth = (t, a, b) => THREE.MathUtils.smoothstep(t, a, b);
+const vec = (x,y,z) => new THREE.Vector3(x,y,z);
+const atBoss = (x,y,z) => bossPosition.clone().add(vec(x,y,z));
+const el = id => document.getElementById(id);
+
+function poseStanding(amount) {
+  kingpin.position.copy(atBoss(0, -.18*(1-amount), .7*amount));
+  kingpin.rotation.y = Math.PI;
+  rig.torso.rotation.x = -.22*Math.sin(amount*Math.PI);
+  for (const side of ['L','R']) {
+    rig['leg'+side].rotation.set((1-amount)*Math.PI/2,0,0);
+    rig['knee'+side].rotation.set(-(1-amount)*Math.PI/2,0,0);
+    rig['arm'+side].rotation.set(.42*(1-amount),0,0);
+    rig['elbow'+side].rotation.set(.68*(1-amount),0,0);
+  }
+}
+function aimBone(bone, child, target) {
+  const dir = target.clone().sub(bone.getWorldPosition(vec(0,0,0))).normalize();
+  dir.applyQuaternion(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
+  bone.quaternion.setFromUnitVectors(child.position.clone().normalize(),dir);
+  bone.updateMatrixWorld(true);
+}
+function reach(actor, side, target) {
+  const arm=actor['arm'+side], elbow=actor['elbow'+side], hand=actor['hand'+side];
+  actor.tpRig.updateMatrixWorld(true);
+  const shoulder=arm.getWorldPosition(vec(0,0,0));
+  const a=elbow.position.length(), b=hand.position.length();
+  const direction=target.clone().sub(shoulder), distance=THREE.MathUtils.clamp(direction.length(),.08,a+b-.008);
+  direction.normalize();
+  const pole=vec(side==='L'?-1:1,-.45,0).applyQuaternion(actor.tpRig.quaternion);
+  pole.addScaledVector(direction,-pole.dot(direction)).normalize();
+  const along=(a*a+distance*distance-b*b)/(2*distance);
+  aimBone(arm,elbow,shoulder.clone().addScaledVector(direction,along).addScaledVector(pole,Math.sqrt(Math.max(0,a*a-along*along))));
+  aimBone(elbow,hand,shoulder.clone().addScaledVector(direction,distance));
+}
+function updateEntrance(dt) {
+  if (!gameState.kingpinDoorOpened && !gameState.kingpinJobReceived) {
+    entranceTime=0; entranceFinished=false; poseStanding(0);
+    if(cigarette)cigarette.visible=false; if(lighter)lighter.visible=false; if(ember)ember.visible=false;
+    return;
+  }
+  entranceTime=Math.min(4.1,entranceTime+dt);
+  poseStanding(smooth(entranceTime,0,1.15));
+  if (entranceTime>1.15) {
+    const pocket=smooth(entranceTime,1.15,1.55), lift=smooth(entranceTime,1.55,2.3), stow=smooth(entranceTime,2.8,3.55);
+    const raised=smooth(entranceTime,1.55,2.2)*(1-smooth(entranceTime,2.7,3.15));
+    reach(rig,'L',atBoss(.29,1.18,1.02).lerp(atBoss(.21,.91,.75),pocket*(1-lift)).lerp(atBoss(.18,1.55,1.00),raised));
+    reach(rig,'R',atBoss(-.29,1.18,1.02).lerp(atBoss(-.21,.91,.75),pocket*(1-lift)).lerp(atBoss(-.16,1.46,1.0),raised));
+    if (stow > 0) reach(rig, 'L', atBoss(.29,1.18,1.02).lerp(atBoss(.21,.91,.75),stow));
+    if(cigarette)cigarette.visible=entranceTime>1.55;
+    if(lighter)lighter.visible=entranceTime>1.55&&entranceTime<3.55;
+    if(ember)ember.visible=entranceTime>=2.55;
+  }
+  entranceFinished=entranceTime>=4.1;
+}
+function paperTexture(wanted, headline='') {
+  const canvas=document.createElement('canvas'); canvas.width=384;canvas.height=512;
+  const ctx=canvas.getContext('2d');ctx.fillStyle=wanted?'#dcc8a2':'#c8c2aa';ctx.fillRect(0,0,384,512);
+  ctx.fillStyle='#3c3026';ctx.textAlign='center';ctx.font='bold 36px Georgia';ctx.fillText(wanted?'WANTED':'EASTGATE TIMES',192,47);ctx.fillRect(20,64,344,3);
+  if(wanted){
+    ctx.fillStyle='#b9ab90';ctx.fillRect(62,82,260,272);
+    ctx.fillStyle='#28252a';ctx.beginPath();ctx.ellipse(192,344,112,73,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#a97956';ctx.beginPath();ctx.ellipse(192,210,72,94,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#211a15';ctx.beginPath();ctx.ellipse(192,151,76,41,0,Math.PI,Math.PI*2);ctx.fill();
+    ctx.fillRect(126,142,18,46);ctx.fillRect(241,142,17,46);ctx.fillRect(146,186,36,6);ctx.fillRect(202,186,36,6);
+    ctx.fillRect(155,199,13,8);ctx.fillRect(216,199,13,8);ctx.fillRect(172,257,40,5);
+    ctx.font='bold 42px Georgia';ctx.fillText('DINA METO',192,402);ctx.font='bold 23px Georgia';ctx.fillText('WANTED FOR DYNAMITE CRIMES',192,443);ctx.font='20px Georgia';ctx.fillText('EASTGATE POLICE DEPARTMENT',192,483);
+  }else{
+    ctx.font='bold 32px Georgia';headline.split('|').forEach((word,i)=>ctx.fillText(word,192,110+i*36));
+    ctx.fillStyle='#77766e';ctx.fillRect(24,170,336,150);ctx.fillStyle='#44443e';ctx.fillRect(35,247,89,73);ctx.fillRect(134,218,105,102);ctx.fillRect(250,263,100,57);
+    ctx.fillStyle='#a9a99e';for(let i=0;i<6;i++){ctx.beginPath();ctx.ellipse(183+i*14,212-i*5,46,21,-.2,0,Math.PI*2);ctx.fill();}
+    ctx.fillStyle='#393731';for(let c=0;c<3;c++)for(let i=0;i<12;i++)ctx.fillRect(24+c*115,337+i*12,80+((i*7+c*5)%25),2);
+  }
+  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;return texture;
+}
+function paper(wanted, headline, x,y,z,yaw=0){
+  const mesh=new THREE.Mesh(new THREE.PlaneGeometry(wanted?.62:.76,wanted?.83:1.01),new THREE.MeshStandardMaterial({map:paperTexture(wanted,headline),roughness:.92,side:THREE.DoubleSide}));
+  mesh.position.copy(atBoss(x,y,z));mesh.rotation.y=yaw;hideout.add(mesh);
+}
+function decorate(){
+  const board=kingpinProp('kingpin_billboard');if(board){board.position.copy(atBoss(0,2.05,-2.78));hideout.add(board);}
+  paper(true,'',-2.35,1.9,-2.76);paper(true,'',2.35,1.95,-2.76);
+  paper(false,'DYNAMITE BLAST|ROCKS EASTGATE',-4.04,1.85,-.8,Math.PI/2);paper(false,'METO LINKED TO|FACTORY EXPLOSION',-4.04,1.74,.25,Math.PI/2);
+  paper(false,'WAREHOUSE BLAST|POLICE INVESTIGATE',4.04,1.9,-.5,-Math.PI/2);paper(false,'METO WANTED|AFTER CITY BLASTS',4.04,1.78,.55,-Math.PI/2);
+  for(let offset=7.4;offset<kingpinFactory.d-4;offset+=3.4){
+    const side=Math.round(offset/3.4)%2===0?-1:1;
+    paper(true,'',side*1.71,1.7,offset,-side*Math.PI/2);
+    const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(atBoss(-side*1.64,1.37,offset+.7));pack.rotation.set(0,-side*Math.PI/2,Math.PI/2);hideout.add(pack);}
+  }
+}
+function buildHideout(){
+  const {at,y,d}=kingpinFactory;bossPosition=vec(at[0],y,at[1]-d/2+3);stackPosition=atBoss(1.55,1.16,0);hideout=new THREE.Group();
+  rig=buildCharacterRig({age:'adult',gender:'male',hairColor:0x1c1713,hairstyle:'short',shirtColor:0x26252b,pantsColor:0x18191b,skinColor:0xa97956,visible:true});kingpin=rig.tpRig;hideout.add(kingpin);poseStanding(0);
+  minigun=kingpinProp('kingpin_minigun');if(minigun){minigun.visible=false;hideout.add(minigun);}
+  const trail=new THREE.BufferGeometry();trail.setAttribute('position',new THREE.Float32BufferAttribute(new Float32Array(6),3));tracer=new THREE.Line(trail,new THREE.LineBasicMaterial({color:0xfcd28b,transparent:true,opacity:.7}));tracer.frustumCulled=false;tracer.visible=false;hideout.add(tracer);
+  cigarette=kingpinProp('cigarette');lighter=kingpinProp('lighter');
+  if(cigarette){cigarette.position.set(0,-.045,-.04);cigarette.rotation.z=Math.PI/2;cigarette.visible=false;rig.handR.add(cigarette);ember=new THREE.Mesh(new THREE.SphereGeometry(.0035,8,6),new THREE.MeshStandardMaterial({color:0x592818,emissive:0xe65a14,emissiveIntensity:.55}));ember.position.y=.044;ember.visible=false;cigarette.add(ember);}
+  if(lighter){lighter.position.set(0,-.04,-.025);lighter.visible=false;rig.handL.add(lighter);}
+  stack=new THREE.Group();stack.position.copy(stackPosition);for(let i=0;i<5;i++){const stick=buildLeftItemMesh('dynamite');stick.position.set(i<3?(i-1)*.095:(i-3.5)*.095,i<3?0:.095,0);stack.add(stick);}hideout.add(stack);
+  for(const [x,z,ry] of [[.29,-.23,.2],[-.26,-.23,-.12]]){const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(stackPosition).add(vec(x,-.04,z));pack.rotation.y=ry;hideout.add(pack);}}
+  decorate();
+  for(const z of [1,6,11,16,21]){if(bossPosition.z+z>at[1]+d/2-1)continue;const light=new THREE.PointLight(0xffc78d,12,8,2);light.position.set(at[0],y+2.95,bossPosition.z+z);hideout.add(light);}
+  worldRoot.add(hideout);
+}
+function nearby(){return bossPosition&&!gameState.inCar&&!meteorDrop.active&&Math.hypot(player.x-bossPosition.x,player.z-bossPosition.z)<2.65&&Math.abs(player.y-bossPosition.y)<1.6;}
+function outsideLair(){const [x,z]=kingpinFactory.at;return player.z>=z+kingpinFactory.d/2||player.z<=z-kingpinFactory.d/2||Math.abs(player.x-x)>kingpinFactory.w/2;}
+export function kingpinTalkPrompt(){return nearby()&&!gameState.kingpinDialogueActive&&!gameState.kingpinHostile&&entranceFinished?'TALK TO DINA METO':'';}
+function dialogue(speaker,text){el('npc-dialogue-name').textContent=speaker;el('npc-dialogue-text').textContent=text;el('npc-dialogue').style.display=text?'block':'none';}
+function cinematic(on){if(cinematicVisible===on)return;cinematicVisible=on;document.body.classList.toggle('kingpin-cinematic-active',on);el('kingpin-cinematic').style.display=on?'block':'none';}
+function showLine(){const line=lines[lineIndex];el('kingpin-cinematic-speaker').textContent=line?.[0]||'';el('kingpin-cinematic-line').textContent=line?.[1]||'';el('kingpin-cinematic-next').style.visibility=line?'visible':'hidden';}
+export function advanceKingpinDialogue(){if(!gameState.kingpinDialogueActive||entranceShot||lineIndex>=lines.length)return;lineIndex++;time=0;showLine();}
+function roomInBag(){return gameState.leftHotbar.some(slot=>!slot||slot.id==='dynamite');}
+function lockControls(){gameState.kingpinDialogueActive=true;gameState.dialogueTimer=0;hooks.releaseControls?.();gameState.isAiming=false;player.pvx=player.pvz=player.vy=0;dialogue('','');cinematic(true);}
+function beginConversation(){lockControls();player.x=bossPosition.x;player.z=bossPosition.z+1.75;player.y=bossPosition.y+.08;player.yaw=0;player.pitch=0;shot=atBoss(-2.1,1.55,1.45);look=atBoss(0,1.3,1.45);time=lineIndex=0;showLine();}
+export function tryTalkToKingpin(){
+  if(gameState.kingpinHostile||!nearby()||gameState.inventoryOpen||gameState.mapOpen||gameState.settingsOpen)return false;
+  if(gameState.kingpinJobReceived){dialogue('Dina Meto','You have the job.');gameState.dialogueTimer=3;return true;}
+  if(!roomInBag()){pushFeed('MAKE ROOM IN YOUR INVENTORY TO ACCEPT THE JOB','border-l-amber-400');return true;}
+  gameState.kingpinDoorOpened=true;if(entranceFinished)beginConversation();return true;
+}
+function posePlayer(actor){actor.tpRig.visible=true;actor.tpRig.position.set(player.x,player.y,player.z);actor.tpRig.rotation.set(0,player.yaw,0);actor.hip.position.y=.88;for(const joint of [actor.hip,actor.torso,actor.head,actor.armL,actor.armR,actor.elbowL,actor.elbowR,actor.legL,actor.legR,actor.kneeL,actor.kneeR])joint.rotation.set(0,0,0);actor.tpRig.updateMatrixWorld(true);}
+function walkPose(actor,t){const stride=Math.sin(t*8.8);actor.legL.rotation.x=stride*.48;actor.legR.rotation.x=-stride*.48;actor.kneeL.rotation.x=-Math.max(0,stride)*.46;actor.kneeR.rotation.x=-Math.max(0,-stride)*.46;actor.armL.rotation.x=-stride*.36;actor.armR.rotation.x=stride*.36;actor.hip.position.y+=Math.abs(stride)*.025;}
+function startEntrance(){gameState.kingpinEntrancePending=false;lockControls();entranceShot='boss';entranceShotTime=entranceTime=0;entranceFinished=false;for(const id of ['kingpin-cinematic-speaker','kingpin-cinematic-line'])el(id).textContent='';el('kingpin-cinematic-next').style.visibility='hidden';}
+function updateEntranceShot(dt,actor){
+  entranceShotTime+=dt;
+  if(entranceShot==='boss'){updateEntrance(dt);posePlayer(actor);camera.position.copy(atBoss(-1.1,1.65,4.3).lerp(atBoss(-.82,1.48,2.55),smooth(entranceShotTime,0,2.1)));camera.lookAt(atBoss(0,1.25,.58));if(entranceShotTime>=4.35){entranceShot='walk';entranceShotTime=0;}return;}
+  const crossing=Math.min(1,entranceShotTime/4.4);player.x=bossPosition.x;player.y=bossPosition.y+.08;player.z=bossPosition.z+13-7.1*crossing;player.yaw=0;player.pitch=0;posePlayer(actor);walkPose(actor,entranceShotTime);camera.position.copy(atBoss(-1.48,1.5,9.45));camera.lookAt(atBoss(.75,1.25,9.45));
+  if(crossing>=1){entranceShot='';if(roomInBag())beginConversation();else{player.z=bossPosition.z+1.75;gameState.kingpinDialogueActive=false;cinematic(false);pushFeed('MAKE ROOM IN YOUR INVENTORY TO ACCEPT THE JOB','border-l-amber-400');}}
+}
+function handoff(actor){
+  const moving=time<1.35?smooth(time,0,.65):1-smooth(time,1.35,2);kingpin.position.x=bossPosition.x+1.15*moving;kingpin.rotation.y=Math.PI+Math.PI/2*moving;
+  if(time>.45&&time<=1.2)reach(rig,'L',stackPosition);
+  if(time>=1.2&&time<2.85){reach(rig,'L',stackPosition.clone().lerp(atBoss(.18,1.19,1.23),smooth(time,1.2,2.15)));stack.position.copy(rig.handL.getWorldPosition(vec(0,0,0)));stack.position.y-=.03;}
+  if(time>=2.1&&time<3.2){reach(actor,'R',atBoss(.18,1.19,1.23));if(time>=2.85){stack.position.copy(actor.handR.getWorldPosition(vec(0,0,0)));stack.position.y-=.04;}}
+  return time>=3.2;
+}
+function afterConversation(dt){idleTime+=dt;kingpin.rotation.y=Math.PI*(1-smooth(idleTime,.8,2.3));const gesture=Math.sin(Math.PI*smooth(idleTime,0,.9));reach(rig,'R',vec(.26-.1*gesture,1.18+.23*gesture,-.26).applyQuaternion(kingpin.quaternion).add(kingpin.position));if(cigarette)cigarette.visible=true;smokeTimer-=dt;if(smokeTimer<=0&&cigarette?.visible){smokeTimer=.7;const p=cigarette.getWorldPosition(vec(0,0,0));spawnParticles(p.x,p.y+.025,p.z,0x9ca3af,2,.16,'smallSmoke');}}
+function resetHostile(){gameState.kingpinHostile=false;hostileTime=shotCooldown=tracerTime=idleTime=smokeTimer=0;tossOrigin=null;if(minigun)minigun.visible=false;if(tracer)tracer.visible=false;if(discarded){discarded.removeFromParent();discarded=null;}kingpin.rotation.y=Math.PI;}
+function updateHostile(dt){
+  hostileTime+=dt;tracerTime-=dt;tracer.visible=tracerTime>0;poseStanding(1);kingpin.rotation.y=Math.atan2(kingpin.position.x-player.x,kingpin.position.z-player.z);if(lighter)lighter.visible=false;
+  if(cigarette?.visible&&!tossOrigin){tossOrigin=cigarette.getWorldPosition(vec(0,0,0));discarded=cigarette.clone(true);hideout.add(discarded);cigarette.visible=false;}
+  if(discarded&&hostileTime<1.1){const t=Math.min(1,hostileTime/.65);discarded.position.copy(tossOrigin).lerp(atBoss(4.02,1,.55),t);discarded.position.y+=Math.sin(t*Math.PI)*.55-smooth(hostileTime,.65,1.1)*.9;discarded.rotation.z=t*9;}
+  const draw=smooth(hostileTime,.45,1.35), grip=vec(.14,.92+.26*draw,-.15-.25*draw).applyQuaternion(kingpin.quaternion).add(kingpin.position);
+  if(minigun){minigun.visible=hostileTime>.55;minigun.position.copy(grip);minigun.rotation.copy(kingpin.rotation);minigun.scale.setScalar(.25+.75*draw);}
+  reach(rig,'R',grip);if(hostileTime>.65)reach(rig,'L',vec(-.12,1.13,-.43).applyQuaternion(kingpin.quaternion).add(kingpin.position));
+  if(hostileTime<1.45||gameState.hp<=0||gameState.introActive||gameState.inCar)return;
+  shotCooldown-=dt;if(shotCooldown>0)return;shotCooldown=.16;
+  const muzzle=vec(0,0,-.57).applyQuaternion(kingpin.quaternion).add(grip),targetY=player.y+(player.crouching?.65:1.2),hit=traceSolid(muzzle.x,muzzle.y,muzzle.z,player.x,targetY,player.z),end=vec(player.x,targetY,player.z).lerp(muzzle,hit.nearestBox?1-hit.nearestT:0);
+  const positions=tracer.geometry.attributes.position;positions.setXYZ(0,muzzle.x,muzzle.y,muzzle.z);positions.setXYZ(1,end.x,end.y,end.z);positions.needsUpdate=true;tracer.visible=true;tracerTime=.065;
+  spawnParticles(muzzle.x,muzzle.y,muzzle.z,0xfbbf24,3,1.3);sfx.tone(105,36,.075,'square',.075);if(!hit.nearestBox)hooks.applyPlayerDamage?.(12,'DINA METO');
+}
+hooks.kingpinTarget=()=>{if(!kingpin||!hideout.visible||gameState.kingpinDialogueActive)return null;const p=kingpin.position;return {kingpin:true,name:'Dina Meto',spawned:true,asleep:false,x:p.x,y:p.y,z:p.z};};
+hooks.provokeKingpin=()=>{if(!kingpin||gameState.kingpinDialogueActive||gameState.kingpinHostile||outsideLair())return;gameState.kingpinHostile=true;hostileTime=shotCooldown=0;tossOrigin=null;pushFeed('DINA METO IS HOSTILE','border-l-rose-500');};
+export function updateKingpin(dt,actor){
+  updateMissionNavigation();if(!kingpinFactory)return false;const [x,z]=kingpinFactory.at,close=Math.hypot(player.x-x,player.z-z)<65;
+  if(!hideout&&close)buildHideout();if(!hideout)return false;if(!hideout.parent)worldRoot.add(hideout);hideout.visible=close;stack.visible=!gameState.kingpinJobReceived;
+  if(gameState.kingpinEntrancePending&&close&&!gameState.kingpinDialogueActive)startEntrance();if(entranceShot&&gameState.kingpinDialogueActive){updateEntranceShot(dt,actor);return gameState.kingpinDialogueActive;}
+  if(!gameState.kingpinDialogueActive){entranceShot='';cinematic(false);if(gameState.kingpinHostile&&outsideLair())resetHostile();if(close){if(gameState.kingpinHostile)updateHostile(dt);else{if(hostileTime>0)resetHostile();updateEntrance(dt);if(gameState.kingpinJobReceived&&entranceFinished)afterConversation(dt);}}return false;}
+  time+=dt;poseStanding(1);posePlayer(actor);if(cigarette)cigarette.visible=lineIndex<lines.length;if(lighter)lighter.visible=false;
+  if(lineIndex<lines.length)reach(rig,'R',atBoss(-.29,1.18,1.02));
+  const face=atBoss(0,1.52,.7),view=atBoss(-1.55,1.6,2.02);
+  if(lineIndex===1){face.set(player.x,player.y+1.52,player.z);view.copy(atBoss(-1.3,1.58,.4));actor.armR.rotation.x=.14+.12*Math.sin(time*3);}
+  else if(lineIndex===2){rig.armR.rotation.x=.18+.14*Math.sin(time*3);rig.elbowR.rotation.x=.35;}
+  else if(lineIndex===3){const blend=smooth(time,0,1.15);face.lerp(stackPosition,blend);view.lerp(stackPosition.clone().add(vec(-.7,.65,1.2)),blend);}
+  else if(lineIndex===lines.length){view.copy(atBoss(-2.1,1.65,1.65));face.copy(atBoss(.35,1.25,1.35));if(handoff(actor)){if(addLeftItemToBag('dynamite',5)){gameState.kingpinJobReceived=true;idleTime=smokeTimer=0;stack.visible=false;sfx.pickup();pushFeed('RECEIVED 5 STICKS OF DYNAMITE','border-l-amber-400');hooks.syncEquippedMeshes();hooks.updateHUD();}stack.position.copy(stackPosition);poseStanding(1);cinematic(false);gameState.kingpinDialogueActive=false;return false;}}
+  shot.lerp(view,1-Math.exp(-dt*4));look.lerp(face,1-Math.exp(-dt*5));camera.position.copy(shot);camera.lookAt(look);return true;
+}
+
+function createMissionOutline(row){
+  const w=row.w/2+.17,d=row.d/2+.17,h=row.floors*3,points=[];const edge=(a,b)=>points.push(...a,...b),corners=[[-w,-d],[w,-d],[w,d],[-w,d]];
+  for(let i=0;i<4;i++){const [ax,az]=corners[i],[bx,bz]=corners[(i+1)%4];edge([ax,.15,az],[bx,.15,bz]);edge([ax,h,az],[bx,h,bz]);edge([ax,.15,az],[ax,h,az]);}
+  if(row.variant==='hip'){for(const [x,z] of corners)edge([x,h,z],[0,h+2.4,0]);}
+  else if(row.variant==='flat'){for(let i=0;i<4;i++){const [ax,az]=corners[i],[bx,bz]=corners[(i+1)%4];edge([ax,h+.4,az],[bx,h+.4,bz]);}}
+  else{for(const z of [-d,d]){edge([-w,h,z],[0,h+2.5,z]);edge([w,h,z],[0,h+2.5,z]);}edge([0,h+2.5,-d],[0,h+2.5,d]);}
+  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
+  const outline=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0xffcc77,transparent:true,opacity:.65,depthWrite:false}));outline.position.set(row.at[0],row.y,row.at[1]);outline.rotation.y=row.ry||0;outline.renderOrder=4;worldRoot.add(outline);return outline;
+}
+function updateMissionNavigation(){
+  const headingEl=el('mission-compass-heading'),tape=el('mission-compass-tape'),marker=el('mission-compass-marker');if(!headingEl||!tape||!marker)return;
+  if(!compassTicks)compassTicks=Array.from({length:13},()=>{const tick=document.createElement('span');tick.style.cssText='position:absolute;top:0;transform:translateX(-50%);font-size:10px;color:#ddd;white-space:nowrap';tape.appendChild(tick);return tick;});
+  const wrap=angle=>((angle%360)+360)%360, heading=wrap(-player.yaw*180/Math.PI), directions=['N','NE','E','SE','S','SW','W','NW'];headingEl.textContent=`${directions[Math.round(heading/45)%8]} ${Math.round(heading)%360}\u00B0`;
+  const center=Math.round(heading/15)*15;compassTicks.forEach((tick,i)=>{const bearing=center+(i-6)*15,angle=wrap(bearing);tick.style.left=`${50+(bearing-heading)/1.8}%`;tick.textContent=angle%45===0?directions[angle/45]:'|';});
+  const active=Boolean(gameState.kingpinJobReceived&&kingpinMissionHouse);marker.hidden=!active;
+  if(active){const dx=kingpinMissionHouse.at[0]-player.x,dz=kingpinMissionHouse.at[1]-player.z,bearing=wrap(Math.atan2(dx,-dz)*180/Math.PI),delta=((bearing-heading+540)%360)-180;marker.style.left=`${THREE.MathUtils.clamp(50+delta/1.8,10,90)}%`;marker.textContent=`${delta< -75?'\u25C0':delta>75?'\u25B6':'\u25C6'} ${Math.round(Math.hypot(dx,dz))} m`;
+    if(outlineHouse!==kingpinMissionHouse){if(missionOutline){missionOutline.removeFromParent();missionOutline.geometry.dispose();missionOutline.material.dispose();}outlineHouse=kingpinMissionHouse;missionOutline=createMissionOutline(outlineHouse);}if(!missionOutline.parent)worldRoot.add(missionOutline);}
+  if(missionOutline)missionOutline.visible=active;
+}

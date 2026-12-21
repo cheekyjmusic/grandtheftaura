@@ -4,6 +4,8 @@ from pathlib import Path
 from mathutils import Vector
 
 root = Path.cwd()
+import runpy
+sculpt = runpy.run_path(str(root/'tools/character_sculpt.py'))['sculpt']
 data = json.loads((root/'hero.json').read_text())
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -93,7 +95,7 @@ for name in ['Skin','Outfit','Trainers','Hair']:
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     tree = mat.node_tree
-    shader = tree.nodes.get('Principled BSDF')
+    shader = next(n for n in tree.nodes if n.type == 'BSDF_PRINCIPLED')
     shader.inputs['Roughness'].default_value = dict(Skin=.64,Outfit=.87,Hair=.68,Trainers=.7)[name]
     if name == 'Skin':
         src = tree.nodes.new('ShaderNodeTexImage')
@@ -113,15 +115,19 @@ for name in ['Skin','Outfit','Trainers','Hair']:
         for vert in bm.verts:
             x,z,y = vert.co
             # Soft diagonal creases across the lower back and tension at the armpits.
-            if abs(x)<.19 and -.03<y<.43:
+            if abs(x)<.22 and -.035<y<.46:
                 a = math.exp(-((y-.094)/.10)**2)
                 b = math.exp(-((y-.33)/.07)**2)*min(1,abs(x)/.16)**3
                 d = a*math.sin(94*y+8*math.sin(7*x)+3*math.sin(19*x+y*15))
                 d += b*math.sin(116*y-50*abs(x))
-                vert.co.y += .004*d*z/.12
+                fade = min(1,(.22-abs(x))/.06,(y+.035)/.05,(.46-y)/.05)
+                vert.co.y += .004*d*z/.12*fade
         bm.to_mesh(mesh)
         bm.free()
         mesh.update()
+    if name in ('Skin', 'Outfit'):
+        sculpt(mesh, name == 'Skin', 'man')
+        mesh.normals_split_custom_set_from_vertices([v.normal[:] for v in mesh.vertices])
 
 bpy.ops.export_scene.gltf(filepath=str(root/'assets/models/mateo.glb'),export_format='GLB',export_animations=False)
 scene.render.engine='CYCLES'

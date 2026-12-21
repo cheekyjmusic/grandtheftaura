@@ -114,6 +114,11 @@ export const RIGHT_WEAPONS = {
 };
 
 export const LEFT_ITEMS = {
+  dynamite: {
+    id: 'dynamite', name: 'Dynamite', stat: 'MISSION ITEM', color: '#c74436',
+    desc: 'Five sticks supplied by the kingpin for the job.',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M7 7h10M7 17h10" stroke="#252525" stroke-width="2"/></svg>'
+  },
   surfboard: {
     id: 'surfboard', name: 'High Tide Surfboard', stat: 'SURF [RMB]', color: '#22d3ee',
     desc: 'Ready on shore or mount in the water with right click. Right-click again to stow.',
@@ -437,7 +442,7 @@ function buildFirearmModel(id) {
 export function buildPickupMesh(type, id) {
   const g = new THREE.Group();
   let color = 0xf59e0b;
-  let mesh = displayItemModel(id, type === 'right' ? 1.05 : 0.48);
+  let mesh = id === 'dynamite' ? buildLeftItemMesh(id) : displayItemModel(id, type === 'right' ? 1.05 : 0.48);
   if (mesh) {
     if (type === 'right') {
       color = { bat: 0xd97706, crowbar: 0xef4444, pipe: 0x94a3b8, machete: 0xcbd5e1,
@@ -1006,7 +1011,10 @@ export function buildLeftItemMesh(id) {
   const model = itemModel(id);
   if (model) return model;
   const g = new THREE.Group();
-  if (id === 'medkit') {
+  if (id === 'dynamite') {
+    part(g, cylGeo(.044, .044, .23, 12), weaponMat('liDynamite', 0xb1382c), 0, 0, 0, Math.PI / 2);
+    part(g, cylGeo(.045, .045, .046, 12), weaponMat('liDynamiteLabel', 0xd7c09d), 0, 0, 0, Math.PI / 2);
+  } else if (id === 'medkit') {
     part(g, boxGeo(0.18, 0.14, 0.09), weaponMat('liWhite', 0xf8fafc), 0, 0, 0);
     part(g, boxGeo(0.08, 0.026, 0.10), weaponMat('liRed', 0xef4444), 0, 0, 0, 0, 0, 0, false);
     part(g, boxGeo(0.026, 0.08, 0.10), weaponMat('liRed', 0xef4444), 0, 0, 0, 0, 0, 0, false);
@@ -1677,8 +1685,10 @@ export function updateProjectileWieners(dt) {
     const {nearestBox,nearestT}=traceSolid(x0,y0,z0,w.x,w.y,w.z);
     const dxs=w.x-x0, dzs=w.z-z0, span=dxs*dxs+dzs*dzs;
     let first=null, firstT=nearestT;
-    for (let n = 0; n < npcs.length; n++) {
-      const npc = npcs[n];
+    const kingpinTarget = hooks.kingpinTarget?.();
+    const projectileTargets = kingpinTarget ? [...npcs, kingpinTarget] : npcs;
+    for (let n = 0; n < projectileTargets.length; n++) {
+      const npc = projectileTargets[n];
       if (!npc.spawned || npc.asleep) continue;
       const t=span<1e-8?0:Math.min(1,Math.max(0,((npc.x-x0)*dxs+(npc.z-z0)*dzs)/span));
       if (t>=firstT) continue;
@@ -1691,7 +1701,8 @@ export function updateProjectileWieners(dt) {
     if(first){
       const npc=first;
       w.x=x0+dxs*firstT; w.z=z0+dzs*firstT; w.y=y0+(w.y-y0)*firstT;
-      if (authority) {
+      if (npc.kingpin) hooks.provokeKingpin?.();
+      else if (authority) {
         const wasAwake = !npc.asleep;
         const prevStun=npc.stunTimer || 0;
         hooks.damageNpc(npc, bullet ? damage : 48, Math.atan2(w.vx, w.vz));
@@ -1863,6 +1874,7 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
   const item = LEFT_ITEMS[slot.id];
   if (!item) return;
   player.leftUseTimer = 0.32;
+  if (item.id === 'dynamite') return;
   if (item.id === 'surfboard') {
     gameState.activeLeftSlot = slotIndex;
     gameState.boardReady = !gameState.boardReady;

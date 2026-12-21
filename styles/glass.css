@@ -380,3 +380,26 @@ html[data-gfx="low"] {
 @media (prefers-reduced-motion: reduce) {
     #weapon-wheel-panel, .glass-panel-glossy-amber, .glass-panel-amber { animation: none; }
 }
+#cutscene-skip {
+    position: fixed;
+    right: max(24px, env(safe-area-inset-right));
+    bottom: max(24px, env(safe-area-inset-bottom));
+    z-index: 102;
+    overflow: hidden;
+    isolation: isolate;
+    pointer-events: none;
+    border-radius: 14px;
+    padding: 12px 24px;
+    font-weight: 700;
+    text-transform: lowercase;
+}
+
+#cutscene-skip[hidden] { display: none; }
+
+#cutscene-skip .cutscene-skip-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--skip-progress, 0%);
+    background: rgba(236, 72, 153, 0.72);
+    z-index: -1;
+}
