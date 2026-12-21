@@ -1064,7 +1064,7 @@ export const LEGACY_SLOTS = [
   'water_surface', 'river_system', 'ocean_seabed',
   'road_grid', 'road_run', 'road_ribbon', 'road_loop', 'freeway_i88',
   'bridge_river', 'bridge_deck', 'ramp_driveable', 'pullout',
-  'tower', 'house_walkin', 'house_suburban', 'shop_hotdog', 'shop_bank', 'shop_dealer',
+  'tower', 'house_walkin', 'house_suburban', 'shop_hotdog', 'shop_pawn', 'shop_bank', 'shop_dealer',
   'shop_armory', 'shop_diner', 'apartment_block', 'container_stack', 'hospital',
   'concert_hall', 'cathedral', 'gothic_cathedral', 'nuclear_facility', 'nuclear', 'arena', 'hangar', 'terminal_lax', 'theme_building', 'atc_tower',
   'temple', 'hideout', 'estate_house', 'estate_wall', 'estate_gate', 'mesa',
@@ -1096,7 +1096,7 @@ const TERRAIN_OWNED = new Set([
 ]);
 
 const ADAPTED = new Set([
-  'house_walkin', 'house_suburban', 'shop_hotdog', 'shop_bank', 'shop_dealer',
+  'house_walkin', 'house_suburban', 'shop_hotdog', 'shop_pawn', 'shop_bank', 'shop_dealer',
   'shop_armory', 'tower', 'prop_lamppost', 'prop_hydrant', 'prop_shelter',
   'prop_cart', 'prop_fountain', 'vehicle',
   'seawall', 'retaining_wall', 'boat_slips', 'shop_marina',
@@ -1132,6 +1132,7 @@ export function registerLegacyBuilders(B = {}) {
 
   reg('penthouse', B.penthouse, { footprint: [24, 18], params: ['at', 'w', 'd', 'floors', 'accent', 'name'] });
   reg('surf_shop', B.surf_shop, { footprint: [16, 10], params: ['at', 'w', 'd'] });
+  reg('shop_pawn', (r) => B.shop_pawn(r.at[0], r.at[1]), { footprint: [22, 18], params: ['at'] });
   reg('shop_hotdog', (r) => B.shop_hotdog(r.at[0], r.at[1]), { footprint: [11.4, 9.6], params: ['at'] });
   reg('shop_bank',   (r) => B.shop_bank(r.at[0], r.at[1]),   { footprint: [16.4, 13.6], params: ['at'] });
   reg('shop_dealer', (r) => B.shop_dealer(r.at[0], r.at[1]), { footprint: [15.6, 12.6], params: ['at'] });

@@ -657,7 +657,9 @@ const L_PLACEMENTS = [
     sign: 'AURA ARENA • LOS AURA LIVE', led: 0xa855f7 },
   { id: 'la/bank', prefab: 'shop_bank', at: [12, 492] },
   { id: 'la/dealer', prefab: 'shop_dealer', at: [-36, 492] },
-  { id: 'la/hotdog', prefab: 'shop_hotdog', at: [12, 588] },
+  { id: 'la/pawn', prefab: 'shop_pawn', at: [12, 581.5] },
+  { id: 'la/pawn_car_1', prefab: 'vehicle', at: [7.45, 594.8], y: .35, ry: PI, name: 'Parked sedan', body: 0x606b75, coupe: false },
+  { id: 'la/pawn_car_2', prefab: 'vehicle', at: [19.45, 594.8], y: .35, ry: PI, name: 'Parked coupe', body: 0x743b36, coupe: true },
 
   { id: 'lax/tarmac', prefab: 'slab', at: [324, 565], w: 288, d: 260, y: 0.25, h: 0.08,
     surface: 'concrete', color: 0x64748b, repeat: [24, 24], roughness: 0.88,

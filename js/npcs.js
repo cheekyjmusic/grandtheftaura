@@ -420,7 +420,7 @@ function makeNpcRecord(def, idx) {
     y: def.y ?? (def.sewer ? SFY + 0.02 : 0.18), yaw: def.yaw || 0,
     shirt: clan ? clan.shirt : def.shirt, pants: clan ? clan.pants : def.pants,
     bandana: clan ? clan.bandana : null, line: def.line,
-    age: def.age || 'adult', skin: def.skin, hair: def.hair, hairstyle: def.hairstyle,
+    age: def.age || 'adult', gender: def.gender, skin: def.skin, hair: def.hair, hairstyle: def.hairstyle,
     topStyle: def.topStyle, bottomStyle: def.bottomStyle, shoeStyle: def.shoeStyle,
     hat: def.hat, glasses: def.glasses, height: def.height, build: def.build,
     sewer: !!def.sewer, crackhead: !!def.crackhead, homeRadius: def.homeRadius || 0,
@@ -451,7 +451,7 @@ NPC_ROSTER.forEach((def) => npcs.push(makeNpcRecord(def, npcs.length)));
 const buildingNPCs = [];
 const BUILDING_NPC_PREFABS = new Set([
   'bld_house', 'bld_block', 'bld_warehouse', 'bld_strip', 'bld_adobe', 'bld_stilt_hut',
-  'house_walkin', 'house_suburban', 'gas_station', 'shop_hotdog', 'shop_bank', 'shop_dealer',
+  'house_walkin', 'house_suburban', 'gas_station', 'shop_hotdog', 'shop_pawn', 'shop_bank', 'shop_dealer',
   'shop_armory', 'shop_diner', 'apartment_block', 'surf_shop'
 ]);
 
@@ -478,7 +478,7 @@ export function registerBuildingNPCs(placements) {
     const scale = xf.s || 1;
     const defaults = {
       house_walkin: [15, 12.5], house_suburban: [16, 13.5], gas_station: [14, 10],
-      shop_hotdog: [11.4, 9.6], shop_bank: [16.4, 13.6], shop_dealer: [64, 32],
+      shop_hotdog: [11.4, 9.6], shop_pawn: [22, 18], shop_bank: [16.4, 13.6], shop_dealer: [64, 32],
       shop_armory: [20, 22], shop_diner: [10, 10], apartment_block: [24, 24]
     };
     const [defaultW, defaultD] = defaults[row.prefab] || [10, 9];
@@ -502,6 +502,8 @@ export function registerBuildingNPCs(placements) {
       shopper('SUPERMARKET SHOPPER', -w * 0.28, d * 0.5 - 2.8, 3.8);
       shopper('GROCERY SHOPPER', -w * 0.12, 0, 4.0);
       shopper('FRESH FOOD SHOPPER', w * 0.12, 0, 4.0);
+    } else if (row.prefab === 'shop_pawn') {
+      occupants.push({ name: 'VIC THE PAWNBROKER', gender: 'male', hairstyle: 'short', topStyle: 'longsleeve', bottomStyle: 'pants', role: 'stationary', shirt: 0x334b37, pants: 0x463b31, line: 'What have you got for me?', ...at(0,-7.1) });
     } else if (row.prefab === 'shop_hotdog') {
       const hasAuthoredNpc = npcs.some((npc) => !npc.buildingId
         && Math.abs(npc.x - xf.x) < w / 2 && Math.abs(npc.z - xf.z) < d / 2);
@@ -547,6 +549,7 @@ export function registerBuildingNPCs(placements) {
       def.yaw = Math.atan2(xf.x - def.x, xf.z - def.z);
       def.buildingId = placement.id;
       const npc = makeNpcRecord(def, 100000 + buildingNPCs.length);
+      npc.pawnOwner = row.prefab === 'shop_pawn';
       npc.surfVendor = row.prefab === 'surf_shop' && def.role === 'worker';
       npcs.push(npc);
       buildingNPCs.push(npc);
@@ -985,6 +988,16 @@ export function updateNPCs(dt, elapsed) {
 
     if (u.hip && u._baseHipY === undefined) u._baseHipY = u.hip.position.y;
     npc.mesh.rotation.x = 0;
+    if (npc.pawnOwner) {
+      npc.mesh.position.set(npc.homeX, groundY, npc.homeZ);
+      npc.mesh.rotation.y = npc.yaw;
+      if (u.hip) u.hip.position.y = u._baseHipY;
+      u.legL.rotation.x = u.legR.rotation.x = 0;
+      if (u.kneeL && u.kneeR) u.kneeL.rotation.x = u.kneeR.rotation.x = 0;
+      u.armL.rotation.x = u.armR.rotation.x = .08;
+      if (u.elbowL && u.elbowR) u.elbowL.rotation.x = u.elbowR.rotation.x = .12;
+      continue;
+    }
     if (npc.attackCooldown > 0) npc.attackCooldown -= dt;
     if (npc.punchTimer > 0) npc.punchTimer -= dt;
     if(npc.relayLock>0)npc.relayLock-=dt;

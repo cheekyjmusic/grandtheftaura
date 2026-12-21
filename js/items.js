@@ -11,6 +11,7 @@ import {
 import { camera, makeMat, scene, worldRoot } from './engine.js';
 import { querySolidBoxes, removeSolidBox } from './worldkit.js';
 import { sfx } from './audio.js';
+import { placeProp } from './propPlacement.js';
 
 export const RIGHT_WEAPONS = {
   fists: {
@@ -1874,7 +1875,16 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
   const item = LEFT_ITEMS[slot.id];
   if (!item) return;
   player.leftUseTimer = 0.32;
-  if (item.id === 'dynamite') return;
+  if (item.id === 'dynamite') {
+    if (!placeProp()) return;
+    slot.count -= 1;
+    if (slot.count <= 0) gameState.leftHotbar[slotIndex] = null;
+    sfx.uiClick();
+    hooks.syncEquippedMeshes();
+    hooks.updateHUD();
+    if (gameState.inventoryOpen) hooks.renderInventoryModal();
+    return;
+  }
   if (item.id === 'surfboard') {
     gameState.activeLeftSlot = slotIndex;
     gameState.boardReady = !gameState.boardReady;

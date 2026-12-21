@@ -2147,19 +2147,10 @@ function guestDisconnected(id) {
   for (const [idx, v] of vehicles.entries()) {
     const occupant = v.occupants.find(entry => entry.id === id);
     if (!occupant) continue;
-    const wasDriver = occupant.seat === 0;
     const exitEvent = { t: 'car_seat_exit', car: v.uid, id, seat: occupant.seat, by: id };
     applyRemoteCarSeatEvent(exitEvent);
     broadcast({ type: 'wevt', ev: exitEvent });
-    if (wasDriver) {
-      const next = v.occupants.slice().sort((a, b) => a.seat - b.seat)[0];
-      if (next) {
-        const promoteEvent = { t: 'car_seat_promote', car: v.uid, id: next.id, seat: 0, by: id };
-        applyRemoteCarSeatEvent(promoteEvent);
-        multiplayer.carOwners.set(idx, next.id);
-        broadcast({ type: 'wevt', ev: promoteEvent });
-      }
-    }
+
   }
   if (multiplayer.remoteJet?.owner === id) { multiplayer.remoteJet = null; multiplayer.remoteJetBuf = null; }
   const remote = multiplayer.remotePlayers.get(id);
@@ -2555,7 +2546,7 @@ function guestData(data) {
       const v = vehicles[idx];
       if (v && !gameState.inCar && !player.inCar && Math.hypot((v.x ?? 0) - player.x, (v.z ?? 0) - player.z) < 12) {
         multiplayer.grantBypass = idx;
-        enterVehicle(idx);
+        enterVehicle(idx, 0);
       }
       multiplayer.grantBypass = -1;
       if (!gameState.inCar && !player.inCar) {

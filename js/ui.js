@@ -1,3 +1,4 @@
+import { closePawn, pawnInventoryText, savePawnState, restorePawnState } from './pawn.js';
 import * as THREE from 'three';
 import PLAN_FULL, { EXTENT as PLAN_EXT } from './worldPlan.js';
 import { revealAllCells, restoreCulling } from './worldStream.js';
@@ -7,7 +8,7 @@ import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene,
 import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
 import { sfx } from './audio.js';
 import { weaponReadout, LEFT_ITEMS, RIGHT_WEAPONS, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
-import { exitCurrentCar, vehicles } from './vehicles.js';
+import { exitCurrentCar, vehicles, saveBicycleState, restoreBicycleState } from './vehicles.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
 import { syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding, starterSpawn, startWakeup } from './player.js';
 
@@ -2094,6 +2095,7 @@ export function setScreen(nextScreen) {
 }
 
 export function closeSubModals() {
+  closePawn();
   gameState.inventoryOpen = false;
   gameState.mapOpen = false;
   gameState.settingsOpen = false;
@@ -2117,6 +2119,7 @@ export function openInventoryModal() {
 }
 
 export function closeInventoryModal() {
+  closePawn();
   gameState.inventoryOpen = false;
   setDisp(getEl('inventory-menu'), 'none');
 }
@@ -2124,6 +2127,9 @@ export function closeInventoryModal() {
 export function renderInventoryModal() {
   const grid = getEl('inv-left-grid');
   if (!grid) return;
+  let goods = document.getElementById('pawn-inventory-goods');
+  if (!goods) { goods=document.createElement('p'); goods.id='pawn-inventory-goods'; goods.style.cssText='margin:8px 0;color:#e6c686;font-size:13px'; grid.after(goods); }
+  goods.textContent = pawnInventoryText() ? 'Pawnable goods - '+pawnInventoryText() : '';
   grid.innerHTML = '';
   for (let i = 0; i < 5; i++) {
     const slot = gameState.leftHotbar[i];
@@ -2464,13 +2470,15 @@ export function closeMapModal() {
 function captureSave() {
   return {
     title: 'Grand Theft Aura',
-    version: 8,
+    version: 9,
     timestamp: new Date().toISOString(),
     player: { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch },
+    bicycle: saveBicycleState(),
     state: {
       hp: gameState.hp,
       stamina: gameState.stamina,
       cash: gameState.cash,
+      pawn: savePawnState(),
       hotdogAmmo: gameState.hotdogAmmo,
       ak47Ammo: Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30,
       ak47Reserve: Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270,
@@ -2599,6 +2607,7 @@ async function importSaveFromFile(file) {
 }
 function loadWorld(data) {
   if (gameState.inCar) exitCurrentCar(true);
+  restoreBicycleState(data.bicycle);
   meteorDrop.active = false;
   meteorGroup.visible = false;
   meteorReticle.visible = false;
@@ -2622,6 +2631,7 @@ function loadWorld(data) {
   player.peakAirY = player.y;
 
   const st = data.state;
+  restorePawnState(st.pawn);
   gameState.kingpinJobReceived = Boolean(st.kingpinJobReceived);
   gameState.kingpinDialogueActive = false;
   gameState.kingpinDoorOpened = Boolean(st.kingpinDoorOpened || st.kingpinJobReceived);

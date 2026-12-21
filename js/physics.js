@@ -973,9 +973,9 @@ export function raycastGround(x, y, z, maxDist = 4.0, excludeCollider = null) {
 export function computeVehicleHalfExtents(v) {
   const safe = v || {};
   const scale = (Number.isFinite(safe.carScale) && safe.carScale > 0) ? safe.carScale : 1;
-  const hw = (safe.isBus ? 1.20 : safe.isTank ? 1.62 : (safe.isSemiTruck || safe.isTrailer) ? 1.26 : safe.isMotorcycle ? 0.45 : 1.06) * scale;
-  const hl = (safe.isBus ? 4.40 : safe.isTank ? 2.90 : safe.isSemiTruck ? 4.20 : safe.isTrailer ? 6.30 : safe.isMotorcycle ? 1.10 : 2.30) * scale;
-  const hh = (safe.isBus ? 1.55 : safe.isTank ? 1.10 : safe.isSemiTruck ? 1.80 : safe.isTrailer ? 2.00 : safe.isMotorcycle ? 0.65 : 0.95) * scale;
+  const hw = (safe.isBicycle ? 0.16 : safe.isBus ? 1.20 : safe.isTank ? 1.62 : (safe.isSemiTruck || safe.isTrailer) ? 1.26 : safe.isMotorcycle ? 0.45 : 1.06) * scale;
+  const hl = (safe.isBicycle ? 0.72 : safe.isBus ? 4.40 : safe.isTank ? 2.90 : safe.isSemiTruck ? 4.20 : safe.isTrailer ? 6.30 : safe.isMotorcycle ? 1.10 : 2.30) * scale;
+  const hh = (safe.isBicycle ? 0.20 : safe.isBus ? 1.55 : safe.isTank ? 1.10 : safe.isSemiTruck ? 1.80 : safe.isTrailer ? 2.00 : safe.isMotorcycle ? 0.65 : 0.95) * scale;
   return { x: hw, y: hh, z: hl };
 }
 

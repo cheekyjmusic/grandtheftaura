@@ -6,7 +6,7 @@ import { sfx } from './audio.js';
 import { freeGeo } from './items.js';
 import { getPlacement, querySolidBoxes } from './worldkit.js';
 import { buildNpcMeshRaw } from './npcs.js';
-import { buildSportsCar, buildVehicle, vehicles, VEHICLE_LOD_FAR2 } from './vehicles.js';
+import { bodyHalfLength, bodyHalfWidth, buildSportsCar, buildVehicle, vehicles, VEHICLE_LOD_FAR2 } from './vehicles.js';
 import { coupleTrailerToTruck } from './vehicleAssets.js';
 
 import { makeSlicer, yieldToMain as yieldFrame } from './yield.js';
@@ -83,16 +83,12 @@ function trafficGlassMaterial() {
   return _trafficGlass;
 }
 
-const DIM_TRAILER = Object.freeze({ hx: 1.25, hz: 4.8, frontOffset: 4.8, wheelR: 0.48 });
-const DIM_SEMI = Object.freeze({ hx: 1.25, hz: 3.6, frontOffset: 3.8, wheelR: 0.52 });
-const DIM_BUS = Object.freeze({ hx: 1.15, hz: 2.8, frontOffset: 2.9, wheelR: 0.44 });
-const DIM_CAR = Object.freeze({ hx: 0.96, hz: 2.15, frontOffset: 2.2, wheelR: 0.38 });
-
 function getVehicleDimensions(v) {
-  if (v.isTrailer) return DIM_TRAILER;
-  if (v.isSemiTruck) return DIM_SEMI;
-  if (v.isBus) return DIM_BUS;
-  return DIM_CAR;
+  if (v._dim) return v._dim;
+  const hx = bodyHalfWidth(v);
+  const hz = bodyHalfLength(v);
+  const wheelR = (v.wheelRadius || 0.38) * (v.carScale || 1);
+  return v._dim = { hx, hz, frontOffset: hz, wheelR };
 }
 
 function playTrafficHorn(v) {
@@ -490,6 +486,7 @@ function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorInd
   vehicle.isTraffic = true;
   vehicle.trafficRoute = route;
   vehicle.trafficProgress = progress;
+  speed *= speed >= 17 ? 1.36 : 1.17;
   vehicle.trafficSpeed = speed;
   vehicle.speed = speed;
   vehicle._probePhase = (driverId % 10) / 10;
@@ -623,7 +620,6 @@ export function buildCityTraffic() {
     applyRealVehicleGlass(vehicle);
     vehicle.isTraffic = false;
     vehicle.speed = 0;
-    vehicle.lodFullDistance = 24;
     trafficCars.push(vehicle);
   });
 
@@ -865,7 +861,6 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
     applyRealVehicleGlass(vehicle);
     vehicle.isTraffic = false;
     vehicle.speed = 0;
-    vehicle.lodFullDistance = 24;
     trafficCars.push(vehicle);
   });
   if (onProgress) await onProgress(3, 5);
@@ -1123,7 +1118,7 @@ function getCornerSpeedCap(vehicle, route, baseSpeed) {
       const span = Math.min(segLen[cur], segLen[next]);
       const radius = Math.max(3.5, Math.min(12.0, span * 0.5) / turnAngle);
       const vTurn = Math.max(minTurnSpd, Math.sqrt(latAccel * radius));
-      const vSafe = Math.sqrt(vTurn * vTurn + 2 * comfortBrake * distAhead);
+      const vSafe = Math.sqrt(vTurn * vTurn + 2 * comfortBrake * Math.max(0, distAhead - 5));
       if (vSafe < cap) cap = vSafe;
     }
     distAhead += segLen[next];
@@ -1283,8 +1278,8 @@ function senseTrafficAhead(vehicle, activePlayerCar) {
   const brakeCap = isHeavy ? 15.0 : 22.0;
   const stopDist = (spd * spd) / (2 * brakeCap);
   const lookDist = frontOffset + Math.max(TRAFFIC_OBSTACLE_PROBE, stopDist + spd * 0.55 + 4.5);
-  const crossRange = Math.max(22.0, Math.min(38.0, spd * 1.45 + 6.0));
-  const staticMax = frontOffset + Math.min(28.0, Math.max(8.0, stopDist + spd * 0.5 + 3.5));
+  const crossRange = Math.max(22.0, Math.min(68.0, spd * 1.75 + 6.0));
+  const staticMax = frontOffset + Math.max(10, stopDist + spd * 0.65 + 5);
 
   const best = _senseResult;
   best.blocked = false;
@@ -1343,7 +1338,7 @@ function senseTrafficAhead(vehicle, activePlayerCar) {
         const otherDim = other._dim;
 
         // 3a. Same-route traffic ahead (width-aware lateral corridor for semis/buses)
-        if (other.isTraffic && other.trafficRoute === myRoute) {
+        if (other.isTraffic && other.trafficRoute === myRoute && fx * other._fx + fz * other._fz > 0.8) {
           if (ahead > 0.5 && ahead <= lookDist + 6.0) {
             const latClear = Math.max(TRAFFIC_LATERAL_CLEAR, dim.hx + otherDim.hx + 0.25);
             if (Math.abs(lat) < latClear) {
@@ -1359,7 +1354,7 @@ function senseTrafficAhead(vehicle, activePlayerCar) {
         const otherSpd = other._spd;
         const ofx = other._fx, ofz = other._fz;
         const headingDot = fx * ofx + fz * ofz;
-        const reason = other === activePlayerCar ? 'player' : 'vehicle';
+        const reason = other === activePlayerCar ? 'player' : other.isTraffic ? 'traffic' : 'vehicle';
 
         // 3b. Direct lane corridor (in-lane obstacles & oncoming wrong-way drivers)
         if (ahead > 0.4 && ahead < lookDist + 6.0 && Math.abs(lat) < dim.hx + otherDim.hx + 0.35) {
@@ -1452,7 +1447,22 @@ function resolveTrafficSlide(vehicle, nx, nz) {
   if (!isStaticBoxBlocked(vehicle.x, nz, baseY, r)) { vehicle.z = nz; return; }
 }
 
+let trafficFrame = 0;
+
+// Preserve bumper spacing across route wrap and transitions into local steering.
+function routeClearance(vehicle, route) {
+  let free = Infinity;
+  if (!route.cars) return free;
+  for (const other of route.cars) {
+    if (other === vehicle) continue;
+    const gap = wrapDistance(other.trafficProgress - vehicle.trafficProgress, route.totalLength);
+    free = Math.min(free, gap - vehicle._dim.frontOffset - other._dim.hz - 4);
+  }
+  return Math.max(0, free);
+}
+
 export function updateCityTraffic(dt) {
+  trafficFrame++;
   const stepDt = Math.min(Math.max(dt || 0, 0), TRAFFIC_MAX_DT);
   if (stepDt <= 0) return;
 
@@ -1469,11 +1479,20 @@ export function updateCityTraffic(dt) {
     clearGrid(_vehGridUsed);
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
-      if (!v || !Number.isFinite(v.x) || !Number.isFinite(v.z)) continue;
+      if (!v || v.despawned || !Number.isFinite(v.x) || !Number.isFinite(v.z)) continue;
       v._fx = Math.sin(v.yaw);
       v._fz = Math.cos(v.yaw);
       v._spd = Math.hypot(v.velX || 0, v.velZ || 0) || Math.abs(v.speed || 0);
       v._dim = getVehicleDimensions(v);
+      if (v.isTraffic && v.trafficRoute && !v.destroyed) {
+        const route = v.trafficRoute;
+        if (!route.cars) route.cars = [];
+        if (route.frame !== trafficFrame) {
+          route.frame = trafficFrame;
+          route.cars.length = 0;
+        }
+        route.cars.push(v);
+      }
       insertIntoGrid(_vehGrid, _vehGridUsed, v.x, v.z, v);
     }
 
@@ -1491,7 +1510,10 @@ export function updateCityTraffic(dt) {
 
   for (let ti = 0; ti < trafficCars.length; ti++) {
     const vehicle = trafficCars[ti];
+    if (vehicle.destroyed || vehicle.despawned) continue;
 
+    const wasRouteOnly = vehicle._routeOnly;
+    vehicle._routeOnly = false;
     if (guest) {
       const gdx = vehicle.x - px, gdz = vehicle.z - pz;
       const gSpd = vehicle.speed || 0;
@@ -1518,21 +1540,29 @@ export function updateCityTraffic(dt) {
     const ldx = vehicle.x - px, ldz = vehicle.z - pz;
     const distSq = ldx * ldx + ldz * ldz;
 
+    vehicle._routeOnly = distSq > (wasRouteOnly ? TRAFFIC_LOD_DIST_SQ : (TRAFFIC_LOD_DIST + 12) ** 2);
     // Tier-2 distant LOD (>260m): throttle route & transform updates to 0.25s intervals
-    if (distSq > TRAFFIC_LOD_FAR_DIST_SQ) {
+    // Tier-1 mid LOD (140m..260m): smooth route glide every frame with zero sensor cost
+    if (vehicle._routeOnly) {
       vehicle._lodAcc = (vehicle._lodAcc || 0) + stepDt;
-      if (vehicle._lodAcc < TRAFFIC_LOD_INTERVAL) continue;
+      if (distSq > TRAFFIC_LOD_FAR_DIST_SQ && vehicle._lodAcc < TRAFFIC_LOD_INTERVAL) continue;
       const lodDt = vehicle._lodAcc;
       vehicle._lodAcc = 0;
-      vehicle.trafficProgress = wrapDistance(vehicle.trafficProgress + vehicle.trafficSpeed * lodDt, route.totalLength);
+      vehicle._probeTimer = 0;
+      vehicle._reverseTimer = vehicle._stuckTimer = 0;
+      vehicle._laneShift = vehicle._laneShiftTarget = 0;
+      const cruise = getCornerSpeedCap(vehicle, route, vehicle.trafficSpeed);
+      const free = routeClearance(vehicle, route);
+      const advance = Math.min(cruise, free / 0.85) * lodDt;
+      vehicle.trafficProgress = wrapDistance(vehicle.trafficProgress + advance, route.totalLength);
       routePointInto(route, vehicle.trafficProgress, _pt0);
       vehicle.x = _pt0.x;
       vehicle.z = _pt0.z;
       vehicle.yaw = _pt0.yaw;
       vehicle._segIdx = _pt0.segIdx;
-      vehicle.speed = vehicle.trafficSpeed;
-      vehicle.velX = Math.sin(_pt0.yaw) * vehicle.trafficSpeed;
-      vehicle.velZ = Math.cos(_pt0.yaw) * vehicle.trafficSpeed;
+      vehicle.speed = advance / lodDt;
+      vehicle.velX = Math.sin(_pt0.yaw) * vehicle.speed;
+      vehicle.velZ = Math.cos(_pt0.yaw) * vehicle.speed;
       if (vehicle.x>2100 || vehicle.z<-700) vehicle.y=terrainH(vehicle.x,vehicle.z)+.12;
       vehicle.root.position.set(vehicle.x, vehicle.y, vehicle.z);
       vehicle.root.rotation.y = vehicle.yaw;
@@ -1540,24 +1570,6 @@ export function updateCityTraffic(dt) {
       continue;
     }
 
-    // Tier-1 mid LOD (140m..260m): smooth route glide every frame with zero sensor cost
-    if (distSq > TRAFFIC_LOD_DIST_SQ) {
-      vehicle._lodAcc = 0;
-      vehicle.trafficProgress = wrapDistance(vehicle.trafficProgress + vehicle.trafficSpeed * stepDt, route.totalLength);
-      routePointInto(route, vehicle.trafficProgress, _pt0);
-      vehicle.x = _pt0.x;
-      vehicle.z = _pt0.z;
-      vehicle.yaw = _pt0.yaw;
-      vehicle._segIdx = _pt0.segIdx;
-      vehicle.speed = vehicle.trafficSpeed;
-      vehicle.velX = Math.sin(_pt0.yaw) * vehicle.trafficSpeed;
-      vehicle.velZ = Math.cos(_pt0.yaw) * vehicle.trafficSpeed;
-      if (vehicle.x>2100 || vehicle.z<-700) vehicle.y=terrainH(vehicle.x,vehicle.z)+.12;
-      vehicle.root.position.set(vehicle.x, vehicle.y, vehicle.z);
-      vehicle.root.rotation.y = vehicle.yaw;
-      if (vehicle.driver && vehicle.driver.mesh) vehicle.driver.mesh.visible = false;
-      continue;
-    }
     vehicle._lodAcc = 0;
 
     // Ensure cached heading/dimensions exist even if a vehicle is outside the vehicles array
@@ -1593,33 +1605,30 @@ export function updateCityTraffic(dt) {
     }
 
     // Smart lane shift: pull right for oncoming traffic, or pass left around stationary/slow vehicles
-    if (vehicle._oncoming && leadDist < 22.0) {
+    if (vehicle._oncoming && leadDist < 22.0 && senseSideClear(vehicle, 1.65)) {
       vehicle._laneShiftTarget = 1.65;
       vehicle._passHoldTimer = 0.85;
       vehicle._passWaitTimer = 0;
     } else if (
       blocked &&
-      leadDist < 18.0 &&
-      (
-        (leadSpeed < 0.6 && (vehicle._blockReason === 'vehicle' || vehicle._blockReason === 'world' || vehicle._blockReason === 'player')) ||
-        (vehicle._blockReason === 'traffic' && leadSpeed < vehicle.trafficSpeed * 0.72)
-      )
+      leadDist < 18.0 && leadSpeed < 0.6 &&
+      (vehicle._blockReason === 'vehicle' || vehicle._blockReason === 'world')
     ) {
       vehicle._passWaitTimer = (vehicle._passWaitTimer || 0) + stepDt;
-      const passDelay = vehicle._blockReason === 'traffic' ? 0.9 : 0.7;
+      const passDelay = 1.4;
       if (vehicle._passWaitTimer > passDelay && vehicle._laneShiftTarget === 0 && senseSideClear(vehicle, TRAFFIC_PASS_OFFSET)) {
         vehicle._laneShiftTarget = TRAFFIC_PASS_OFFSET;
-        vehicle._passHoldTimer = vehicle._blockReason === 'traffic' ? 2.8 : 2.2;
+        vehicle._passHoldTimer = 2.2;
         vehicle._passWaitTimer = 0;
       }
     } else if (!blocked) {
       vehicle._passWaitTimer = 0;
     }
 
-    if (vehicle._passHoldTimer > 0) {
+    if (vehicle._laneShiftTarget !== 0) {
       vehicle._passHoldTimer -= stepDt;
       if (vehicle._passHoldTimer <= 0 && !blocked && vehicle._laneShiftTarget !== 0) {
-        if (senseSideClear(vehicle, 0)) {
+        if (senseSideClear(vehicle, -vehicle._laneShift)) {
           vehicle._laneShiftTarget = 0;
         } else {
           vehicle._passHoldTimer = 0.35;
@@ -1635,7 +1644,7 @@ export function updateCityTraffic(dt) {
     syncProgressToPosition(vehicle, route);
     const curSpeed = vehicle.speed || 0;
     const isHeavy = Boolean(vehicle.isSemiTruck || vehicle.isBus);
-    const lookAheadDist = Math.min(18.0, Math.max(5.5, Math.abs(curSpeed) * 0.55 + 3.2));
+    const lookAheadDist = Math.min(14, Math.max(4, Math.abs(curSpeed) * 0.42 + 2));
     routePointInto(route, vehicle.trafficProgress + lookAheadDist, _ptSteer);
     const steerSeg = _ptSteer.segIdx;
     const laneShift = vehicle._laneShift || 0;
@@ -1656,32 +1665,26 @@ export function updateCityTraffic(dt) {
       const minGap = vehicle._blockReason === 'intersection' ? 2.4 : 3.2;
       const brakeCap = isHeavy ? 15.0 : 22.0;
       const matchSpd = Math.min(cruiseSpeed, leadSpeed);
-      const closingBrake = curSpd > matchSpd ? ((curSpd * curSpd - matchSpd * matchSpd) / (2 * brakeCap)) : 0;
-      const desiredHeadway = minGap + curSpd * 0.72 + closingBrake;
-      if (leadDist <= minGap) {
-        targetSpeed = 0;
-      } else if (leadDist < desiredHeadway) {
-        const ratio = Math.max(0, (leadDist - minGap) / Math.max(0.5, desiredHeadway - minGap));
-        targetSpeed = matchSpd + (cruiseSpeed - matchSpd) * (ratio * ratio);
-        if (leadSpeed < 0.5) targetSpeed = Math.min(targetSpeed, cruiseSpeed * ratio);
-      }
+      const gap = Math.max(0, leadDist - minGap - curSpd * TRAFFIC_OBSTACLE_INTERVAL);
+      const safeSpeed = Math.sqrt(matchSpd * matchSpd + 2 * brakeCap * 0.72 * gap);
+      targetSpeed = Math.min(cruiseSpeed, safeSpeed, gap / 0.95);
     }
 
     // Reverse recovery only when boxed in and unable to pass laterally
-    if (blocked && curSpeed < TRAFFIC_STUCK_SPEED && vehicle._laneShiftTarget === 0) {
+    if (blocked && vehicle._blockReason === 'world' && curSpeed < TRAFFIC_STUCK_SPEED && vehicle._laneShiftTarget === 0) {
       vehicle._stuckTimer = (vehicle._stuckTimer || 0) + stepDt;
-    } else if (!blocked || curSpeed >= TRAFFIC_STUCK_SPEED) {
+    } else {
       vehicle._stuckTimer = 0;
     }
 
     if (vehicle._reverseTimer > 0) {
       vehicle._reverseTimer -= stepDt;
-      targetSpeed = senseRearClear(vehicle) ? -vehicle.trafficSpeed * 0.38 : 0;
+      targetSpeed = senseRearClear(vehicle) ? -3.5 : 0;
     } else if (vehicle._stuckTimer > TRAFFIC_STUCK_TIME) {
       if (senseRearClear(vehicle)) {
         vehicle._reverseTimer = TRAFFIC_REVERSE_TIME;
         vehicle._reverseSteer = senseSideClear(vehicle, TRAFFIC_PASS_OFFSET) ? -0.35 : 0.35;
-        targetSpeed = -vehicle.trafficSpeed * 0.38;
+        targetSpeed = -3.5;
       }
       vehicle._stuckTimer = 0;
     }

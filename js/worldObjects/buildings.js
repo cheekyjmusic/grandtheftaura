@@ -345,6 +345,130 @@ export function buildSuburbanHouse(o) {
   return rec;
 }
 
+export function buildPawnShop(x, z) {
+  const w = 22, d = 18, y = 0.18;
+  const S = shell({ x, z, y, w, d, h: 4.7, t: 0.36, doorW: 2.8, doorH: 2.9,
+    wallMat: M(0x9d5948, { texType: 'brick', wallDetail: true, roughness: .9 }), name: 'LOS AURA PAWN', doorStyle: 'glass',
+    side: [2.2, 1.4, 2.0], front: 'auto', floorMat: M(0xd6d3d1, { texType: 'concrete' }) });
+  const { g, solid } = S;
+  const wood = M(0x643921, { texType: 'wood', roughness: .45 });
+  const trim = M(0x382419, { texType: 'wood', roughness: .35 });
+  const metal = M(0x312c28, { metalness: .65 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xbce5e9, transparent: true, opacity: .18, roughness: .08, depthWrite: false });
+  const cream = M(0xe2d6c2, { roughness: .78 });
+  const warm = M(0xffe2a9, { emissive: 0xffc675, emissiveIntensity: 1.8 });
+  flatRoof(S, metal, { over: .6, thick: .36 });
+  const inn = new THREE.Group();
+  inn.userData.studioName = 'Pawn shop showroom';
+  g.add(inn);
+  const box = (w, h, d, px, py, pz, m) => makeBox(inn, w, h, d, px, py, pz, m);
+  const goods = ['table_lamp', 'clay_pot', 'safe', 'wall_art', 'clay_pot', 'table_lamp'];
+  const jewelry = [0xd4af37, 0xb5bac1, 0xc98744];
+  function displayCase(px, pz, length, rotation) {
+    const display = new THREE.Group();
+    display.position.set(px, .09, pz);
+    display.rotation.y = rotation;
+    inn.add(display);
+    const B = (w,h,d,x,y,z,m) => makeBox(display,w,h,d,x,y,z,m);
+    B(length,.53,1.12,0,.265,0,wood);
+    B(length+.06,.06,1.18,0,.56,0,trim);
+    B(length,.035,1.12,0,.92,0,glass);
+    for (const edge of [-.56,.56]) {
+      B(length,.34,.025,0,.74,edge,glass);
+      B(length,.04,.045,0,.92,edge,metal);
+    }
+    for (const end of [-length/2,length/2]) B(.025,.34,1.12,end,.74,0,glass);
+    for (let i=0;i<Math.floor(length/1.05);i++) {
+      const sx=-length/2+.54+i*1.05;
+      B(.94,.035,.85,sx,.61,0,M(i%2?0x202c33:0x493332));
+      placeInterior(display,goods[i%goods.length],[sx,.64,-.19],0,[.30,.30,.30]);
+      for (let j=0;j<3;j++) {
+        const ring=new THREE.Mesh(sharedGeo('pawn_jewelry_ring',()=>new THREE.TorusGeometry(.065,.013,6,12)),M(jewelry[j],{metalness:.8,roughness:.2}));
+        ring.rotation.x=-Math.PI/2;
+        ring.position.set(sx-.24+j*.23,.66,.22);
+        display.add(ring);
+      }
+      if(i>0) B(.035,.34,1.12,sx-.52,.74,0,metal);
+    }
+    const halfX=rotation? .58:length/2, halfZ=rotation?length/2:.58;
+    solid(x+px-halfX,x+px+halfX,y,y+1.04,z+pz-halfZ,z+pz+halfZ,'pawn_case',true);
+  }
+  // Two side counters frame a wide aisle; the rear counter is the checkout.
+  displayCase(-5.4,-.9,9.8,Math.PI/2);
+  displayCase(5.4,-.9,9.8,Math.PI/2);
+  displayCase(0,-5.9,8.2,0);
+  // Built-in display cabinetry follows both side walls behind the counters.
+  for (const side of [-1,1]) {
+    const cabinetX=side*9.95, face=-side*Math.PI/2;
+    for (const bayZ of [-6,-2.8,.4,3.6,6.8]) {
+      const cabinet=new THREE.Group(); cabinet.position.set(cabinetX,.12,bayZ); cabinet.rotation.y=face; inn.add(cabinet);
+      const B=(w,h,d,x,y,z,m)=>makeBox(cabinet,w,h,d,x,y,z,m);
+      B(2.9,3.15,.12,0,1.58,-.32,wood);
+      B(2.9,.56,.77,0,.28,0,trim);
+      for(const px of [-1.44,1.44]) B(.12,3.15,.77,px,1.58,0,wood);
+      for(const shelfY of [.61,1.35,2.09,2.83]) {
+        B(2.86,.09,.73,0,shelfY,0,wood);
+        B(2.73,.035,.035,0,shelfY+.055,.35,warm);
+        for(let slot=0;slot<3;slot++) {
+          const type=goods[(slot+Math.round(shelfY*3)+Math.round(bayZ+8))%goods.length];
+          placeInterior(cabinet,type,[-.87+slot*.87,shelfY+.07,0],0,[.78,.78,.78]);
+        }
+      }
+      solid(x+cabinetX-.42,x+cabinetX+.42,y,y+3.28,z+bayZ-1.5,z+bayZ+1.5,'pawn_display',false);
+    }
+  }
+  for(const px of [-8,-5.5,5.5,8]) placeInterior(inn,'wall_art',[px,2.5,-8.65],0,[1.2,1.2,1.2]);
+  placeInterior(inn,'safe',[-7,.1,-7.55],0,[1,1,1]);
+  placeInterior(inn,'desk',[3,.1,-7.55],0,[1,1,1]);
+  placeInterior(inn,'television',[7,1.05,-8.2],0,[1,1,1]);
+  placeInterior(inn,'tv_stand',[7,.1,-8.2],0,[1.4,1.8,1]);
+  // Recessed ceiling and continuous coves light the brick and glass displays.
+  box(w-.75,.13,d-.75,0,4.35,0,cream);
+  for(const px of [-8,8]) {
+    box(3.7,.24,d-.8,px,4.04,0,cream);
+    box(.12,.045,d-.8,px*.78,3.9,0,warm);
+    for(const pz of [-6,-3,0,3,6]) {
+      const lamp=new THREE.Mesh(sharedGeo('pawn_downlight',()=>new THREE.CylinderGeometry(.13,.13,.035,16)),warm);
+      lamp.position.set(px,3.9,pz); inn.add(lamp);
+    }
+  }
+  for(const pz of [-5,0,5]) {
+    placeInterior(inn,'ceiling_light',[0,4.13,pz]);
+    const light=new THREE.PointLight(0xffdfae,24,14,2);
+    light.position.set(0,3.9,pz);inn.add(light);
+  }
+  // Queue posts keep the checkout aisle readable while leaving room for bulky goods.
+  for(const pz of [-3,-1,1]) {
+    const base=new THREE.Mesh(sharedGeo('pawn_post_base',()=>new THREE.CylinderGeometry(.20,.24,.055,16)),metal);
+    base.position.set(-1.8,.13,pz);inn.add(base);
+    box(.065,.94,.065,-1.8,.61,pz,metal);
+  }
+  for(const pz of [-2,0]) box(.045,.08,1.95,-1.8,1.02,pz,trim);
+  const paint = M(0xb91c1c);
+  for (const px of [-3.4,2.6]) box(.16,.04,3,px,.24,6.4,paint);
+  for (const pz of [4.9,7.9]) box(6,.04,.16,-.4,.24,pz,paint);
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas'); canvas.width=512; canvas.height=128;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle='#b91c1c'; ctx.font='bold 62px sans-serif'; ctx.textAlign='center'; ctx.fillText('Big items here',256,88);
+    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace=THREE.SRGBColorSpace;
+    const marker = new THREE.Mesh(new THREE.PlaneGeometry(5,1.25),new THREE.MeshBasicMaterial({ map:texture, transparent:true, depthWrite:false }));
+    marker.rotation.x=-Math.PI/2; marker.position.set(-.4,.27,6.4); inn.add(marker);
+  }
+  (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 90 });
+  // Asphalt forecourt, six marked parking bays and a clear entrance walkway.
+  const asphalt=M(0x34373a,{texType:'road',roughness:.95});
+  const stripe=M(0xe5e1d7,{roughness:.9});
+  makeBox(g,24,.12,14,0,.10,16,asphalt,{recv:true});
+  for(const side of [-1,1]) {
+    for(const offset of [3.1,6.0,8.9,11.8]) makeBox(g,.09,.018,5.7,side*offset,.17,13.3,stripe);
+    makeBox(g,8.7,.018,.09,side*7.45,.17,10.45,stripe);
+  }
+  makeBox(g,2.4,.05,3.2,0,.16,10.55,cream,{recv:true});
+  zone('LOS AURA PAWN SHOP', S.minX+.3,S.maxX-.3,S.minZ+.3,S.maxZ-.2);
+  mapRect(x,z,w,d,'#647461','#d5b272',true);
+  return { object:g, boxes:S.boxes, interior:inn };
+}
+
 export function buildHotdogStore(x, z) {
   const w = 11.4, d = 9.6, h = 4.2, y = 0.18;
   const S = shell({
@@ -1489,6 +1613,7 @@ export const BUILDING_BUILDERS = {
   house_walkin: buildWalkInHouse,
   house_suburban: buildSuburbanHouse,
   shop_hotdog: buildHotdogStore,
+  shop_pawn: buildPawnShop,
   shop_bank: buildReserveBank,
   shop_dealer: buildCarDealership,
   shop_armory: buildFirearmsArmory,

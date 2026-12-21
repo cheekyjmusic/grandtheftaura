@@ -1,3 +1,4 @@
+import { pawnPickup, tryTalkPawn, pawnIsOpen, closePawn, isCarryingPawnItem } from './pawn.js';
 import { tryTalkToKingpin, advanceKingpinDialogue } from './worldSystems/kingpin.js';
 import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, aura, climb, flashEdge, gameState, hooks, inputState, keys, manholeOpen, meteorDrop, npcs, player, pushFeed, sausageRefillZones, under } from './state.js';
@@ -40,7 +41,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (swimState.jet) return;
   if (e.button === 2) {
     e.preventDefault();
-    if (!gameState.inCar && !meteorDrop.active) useLeftHandItem(gameState.activeLeftSlot);
+    if (!gameState.inCar && !meteorDrop.active && !isCarryingPawnItem()) useLeftHandItem(gameState.activeLeftSlot);
     return;
   }
 
@@ -55,7 +56,7 @@ canvas.addEventListener('mousedown', (e) => {
   inputState.lastMouseX = e.clientX;
   inputState.lastMouseY = e.clientY;
 
-  if (e.button === 0 && !meteorDrop.active) {
+  if (e.button === 0 && !meteorDrop.active && !isCarryingPawnItem()) {
     if(player.stepTime>0||player.mantle.active||climb.on||player.ragdoll)return;
     inputState.fireTap=gameState.activeRightWeapon;
     inputState.isPrimaryFireHeld = true;
@@ -99,6 +100,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (gameState.introActive) { e.preventDefault(); return; }
   const code = e.code;
+  if (pawnIsOpen()) { if (code === 'Escape' || code === 'Tab' || code === 'KeyE') { e.preventDefault(); closePawn(); } return; }
   if(gameState.screen==='playing' && !gameState.inventoryOpen && !gameState.mapOpen && !gameState.settingsOpen)keys[code]=true;
 
   if(code==='Space' && gameState.screen==='playing') e.preventDefault();
@@ -127,7 +129,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (code === 'KeyE') {
     if (gameState.mapOpen || gameState.settingsOpen) return;
-    if (!e.repeat && tryTalkToKingpin()) return;
+    if (!e.repeat && (tryTalkPawn() || tryTalkToKingpin())) return;
 
     if (!gameState.inventoryOpen && !gameState.inCar && !meteorDrop.active) {
       for (const zone of sausageRefillZones) {
@@ -151,6 +153,10 @@ window.addEventListener('keydown', (e) => {
       for (const npc of npcs) {
         if (!npc.spawned || npc.asleep) continue;
         if (Math.hypot(player.x - npc.x, player.z - npc.z) < 2.5 && Math.abs(player.y - (npc.y ?? 0.18)) < 1.8) {
+          if (npc.pawnOwner) {
+            if (!e.repeat) tryTalkPawn(npc);
+            return;
+          }
           if (npc.surfVendor) {
             if (!e.repeat) buySurfboard();
             return;
@@ -179,6 +185,7 @@ window.addEventListener('keydown', (e) => {
 
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
 
+  if (code === 'KeyP' && !e.repeat) { pawnPickup(); return; }
   if(code==='KeyX' && !e.repeat){tryStep();return;}
   if(code==='KeyZ' && !e.repeat && !gameState.inCar && !meteorDrop.active){hooks.streetUse?.();return;}
   if (code === 'KeyV') {

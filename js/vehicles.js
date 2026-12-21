@@ -8,13 +8,13 @@ import {
   CAR_PTS, collidesHorizontally, computeSupportFloor, gameState, hooks, inputState,
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
-import { camera, worldRoot, renderScale } from './engine.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { camera, worldRoot } from './engine.js';
 import { stepDynamics, getSpec, getDynState, resetDynState, RPM_LIMIT, G_TIRE } from './vehicleDynamics.js';
 import { getWeatherState } from './weather.js';
 import { timeUniforms } from './timeCycle.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
-import { querySolidBoxes } from './worldkit.js';
 import {
   createVehicleBody,
   yawToQuat,
@@ -72,7 +72,7 @@ const ROOF_DOWN_FACTOR   = 0.30;
 const ROOF_SCRAPE_DRAG   = 3.6;
 const ROOF_RIGHT_SPEED   = 1.5;
 
-const VEHICLE_LOD_FULL_DISTANCE = 100;
+const VEHICLE_LOD_FULL_DISTANCE = 145;
 const VEHICLE_LOD_HYSTERESIS = 14;
 export const VEHICLE_LOD_FAR2 = 520 * 520;
 
@@ -166,63 +166,70 @@ function getDentPatchAssets() {
 
 const DRIFT_MARK_MAX = 180;
 const DRIFT_MARK_LIFE = 6.5;
-const driftMarks = [];
+// One dynamic strip batch. Each quad keeps its own fade and fixed world pose.
+const driftLife = new Float32Array(DRIFT_MARK_MAX);
 let driftMarkCursor = 0;
-let _driftGeo = null;
-let _driftBaseMat = null;
+let driftMesh = null;
 
 function ensureDriftAssets() {
-  if (_driftGeo) return;
-  _driftGeo = new THREE.PlaneGeometry(0.32, 0.95);
-  _driftGeo.rotateX(-Math.PI / 2);
-  _driftBaseMat = new THREE.MeshBasicMaterial({
-    color: 0x0b0f14,
-    transparent: true,
-    opacity: 0.5,
-    depthWrite: false
-  });
+  if (driftMesh) return;
+  const geo = new THREE.BufferGeometry();
+  const pos = new THREE.BufferAttribute(new Float32Array(DRIFT_MARK_MAX * 12), 3);
+  const color = new THREE.BufferAttribute(new Float32Array(DRIFT_MARK_MAX * 16), 4);
+  const indices = [];
+  for (let i = 0; i < DRIFT_MARK_MAX * 4; i += 4) {
+    indices.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+    for (let j = i; j < i + 4; j++) color.setXYZW(j, 1, 1, 1, 0);
+  }
+  geo.setIndex(indices);
+  geo.setAttribute('position', pos.setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('color', color.setUsage(THREE.DynamicDrawUsage));
+  driftMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    color: 0x0b0f14, transparent: true, vertexColors: true, depthWrite: false
+  }));
+  driftMesh.frustumCulled = false;
+  driftMesh.renderOrder = 2;
+  worldRoot.add(driftMesh);
 }
 
 function spawnDriftMark(x, y, z, yaw) {
   ensureDriftAssets();
-  let mark;
-  if (driftMarks.length < DRIFT_MARK_MAX) {
-    mark = new THREE.Mesh(_driftGeo, _driftBaseMat.clone());
-    mark.renderOrder = 2;
-    worldRoot.add(mark);
-    driftMarks.push(mark);
-  } else {
-    mark = driftMarks[driftMarkCursor];
-    driftMarkCursor = (driftMarkCursor + 1) % DRIFT_MARK_MAX;
+  const slot = driftMarkCursor;
+  driftMarkCursor = (slot + 1) % DRIFT_MARK_MAX;
+  driftLife[slot] = DRIFT_MARK_LIFE;
+  const { position, color } = driftMesh.geometry.attributes;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  for (let j = 0; j < 4; j++) {
+    const dx = j & 1 ? 0.16 : -0.16;
+    const dz = j & 2 ? 0.475 : -0.475;
+    position.setXYZ(slot * 4 + j, x + c * dx + s * dz, y + 0.03, z - s * dx + c * dz);
+    color.setW(slot * 4 + j, 0.5);
   }
-  mark.position.set(x, y + 0.03, z);
-  mark.rotation.y = yaw;
-  mark.material.opacity = 0.5;
-  mark.userData.life = DRIFT_MARK_LIFE;
-  mark.visible = true;
+  position.needsUpdate = color.needsUpdate = true;
+  driftMesh.visible = true;
 }
 
 function updateDriftMarks(dt) {
-  for (const mark of driftMarks) {
-    if (mark.userData.life <= 0) continue;
-    mark.userData.life -= dt;
-    if (mark.userData.life <= 0) {
-      mark.visible = false;
-      mark.material.opacity = 0;
-    } else {
-      mark.material.opacity = 0.5 * (mark.userData.life / DRIFT_MARK_LIFE);
-    }
+  if (!driftMesh?.visible) return;
+  const color = driftMesh.geometry.attributes.color;
+  let live = false;
+  for (let i = 0; i < DRIFT_MARK_MAX; i++) {
+    if (driftLife[i] <= 0) continue;
+    const life = driftLife[i] = Math.max(0, driftLife[i] - dt);
+    if (life > 0) live = true;
+    for (let j = 0; j < 4; j++) color.setW(i * 4 + j, 0.5 * life / DRIFT_MARK_LIFE);
   }
+  color.needsUpdate = true;
+  driftMesh.visible = live;
 }
 
 function clearDriftMarks() {
-  for (const mark of driftMarks) {
-    mark.visible = false;
-    mark.userData.life = 0;
-    if (mark.parent) mark.parent.remove(mark);
-    if (mark.material) mark.material.dispose();
-  }
-  driftMarks.length = 0;
+  if (!driftMesh) return;
+  driftMesh.removeFromParent();
+  driftMesh.geometry.dispose();
+  driftMesh.material.dispose();
+  driftMesh = null;
+  driftLife.fill(0);
   driftMarkCursor = 0;
 }
 
@@ -325,6 +332,7 @@ function wheelHalfZ(v) {
 }
 function wheelRadius(v) { return v.wheelRadius || 0.38; }
 function chaseDistance(v) {
+  if (v.isBicycle) return 4.6 * (v.carScale || 1);
   return 11.4 * (v.carScale || DEFAULT_SCALE) * (v.isBus ? 1.45 : v.isSemiTruck || v.isTrailer ? 1.7 : v.isMotorcycle ? 0.85 : 1);
 }
 function chaseLookHeight(v) { return v.isBus ? 1.70 : (v.isSemiTruck ? 2.30 : v.isMotorcycle ? 1.10 : 0.95); }
@@ -332,8 +340,11 @@ function chaseLookHeight(v) { return v.isBus ? 1.70 : (v.isSemiTruck ? 2.30 : v.
 function footprintLayout(v) {
   const scale = footprintScale(v);
   if (v.isBus) return { d: 2.35 * scale, r: 1.18 * scale, offsets: [1.35, 0.45, -0.45, -1.35] };
-  if (v.isSemiTruck) return { d: 3.0 * scale, r: 1.2 * scale, offsets: [1.6, 0.5, -0.6, -1.7] };
-  if (v.isTrailer) return { d: 3.4 * scale, r: 1.2 * scale, offsets: [1.8, 0.6, -0.6, -1.8] };
+  if (v.isSemiTruck || v.isTrailer) {
+    const r = bodyHalfWidth(v);
+    const d = bodyHalfLength(v) - r;
+    return { d, r, offsets: v.isTrailer ? [1, 0.5, 0, -0.5, -1] : [1, 1 / 3, -1 / 3, -1] };
+  }
   if (v.isMotorcycle) return { d: 0.62 * scale, r: 0.42 * scale, offsets: [0.85, 0, -0.85] };
   return { d: 1.02 * scale, r: 0.96 * scale, offsets: [1.15, 0, -1.15] };
 }
@@ -348,12 +359,12 @@ function roofTopLocal(v) {
   return v.isSupercar ? 1.29 : 1.65;
 }
 function roofHeight(v) { return roofTopLocal(v) * (v.carScale || DEFAULT_SCALE); }
-function bodyHalfWidth(v) {
+export function bodyHalfWidth(v) {
   const s = v.carScale || DEFAULT_SCALE;
   if (v.isMotorcycle) return 0.45 * s;
   return (v.isBus ? 1.20 : v.isTank ? 1.62 : (v.isSemiTruck || v.isTrailer) ? 1.26 : 1.06) * s;
 }
-function bodyHalfLength(v) {
+export function bodyHalfLength(v) {
   const s = v.carScale || DEFAULT_SCALE;
   if (v.isMotorcycle) return 1.10 * s;
   return (v.isBus ? 4.40 : v.isTank ? 2.90 : v.isSemiTruck ? 4.20 : v.isTrailer ? 6.30 : 2.30) * s;
@@ -582,8 +593,8 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
   }
 
   const radius = Math.min(2.35, (0.85 + clampedSev * 0.72) * scale);
-  const maxDepth = Math.min(0.44, (0.09 + clampedSev * 0.24) * scale);
-  const maxTotalDisp = 0.54 * scale;
+  const maxDepth = Math.min(0.44, (0.025 + clampedSev * 0.19) * scale);
+  const maxTotalDisp = 0.36 * scale;
 
   v.chassis.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry) return;
@@ -592,18 +603,6 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
     if (obj.userData && obj.userData._isDentPatch) return;
     if (isWheelMesh(v, obj)) return;
 
-    if (obj.geometry.type === 'BoxGeometry' && !obj.userData._subdividedBox) {
-      const p = obj.geometry.parameters;
-      if (p && (p.widthSegments || 1) <= 2 && (p.heightSegments || 1) <= 2 && (p.depthSegments || 1) <= 2) {
-        const subGeo = new THREE.BoxGeometry(p.width, p.height, p.depth, 4, 3, 4);
-        if (obj.userData._deformCloned && obj.geometry) obj.geometry.dispose();
-        obj.geometry = subGeo;
-        obj.userData._subdividedBox = true;
-        obj.userData._deformCloned = true;
-      }
-    }
-
-    obj.updateMatrixWorld(true);
     _defMeshInv.copy(obj.matrixWorld).invert();
     _defMeshHit.copy(worldContact).applyMatrix4(_defMeshInv);
     _defMeshDir.copy(_defLocalDir).transformDirection(v.chassis.matrixWorld).transformDirection(_defMeshInv);
@@ -629,6 +628,18 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
       }
     }
 
+    if (obj.geometry.type === 'BoxGeometry' && !obj.userData._subdividedBox) {
+      const p = obj.geometry.parameters;
+      if (p && (p.widthSegments || 1) <= 2 && (p.heightSegments || 1) <= 2 && (p.depthSegments || 1) <= 2) {
+        const subGeo = new THREE.BoxGeometry(p.width, p.height, p.depth, 4, 3, 4);
+        if (obj.userData._deformCloned && obj.geometry) obj.geometry.dispose();
+        obj.geometry = subGeo;
+        obj.userData._subdividedBox = true;
+        obj.userData._deformCloned = true;
+      }
+    }
+
+    obj.updateMatrixWorld(true);
     if (!obj.userData._deformCloned) {
       obj.geometry = obj.geometry.clone();
       obj.userData._deformCloned = true;
@@ -684,6 +695,7 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
       pos.needsUpdate = true;
       obj.geometry.computeVertexNormals();
       obj.geometry.computeBoundingSphere();
+      obj.geometry.computeBoundingBox();
     }
   });
 
@@ -709,6 +721,7 @@ export function igniteVehicle(v, shortFuse = false) {
 export function explodeVehicle(v) {
   if (!v || v.destroyed) return;
   v.destroyed = true;
+  if (v.isTraffic || v.trafficRoute) v.wreckLifetime = 2.5;
   v.onFire = false;
   v.hp = 0;
   v.speed = 0;
@@ -909,8 +922,8 @@ export function damageVehicle(v, amount, worldContact = null, worldInwardNormal 
   const dmg = amount * resistance;
   v.hp = Math.max(0, (v.hp ?? v.maxHp) - dmg);
 
-  if (worldContact) {
-    const severity = Math.min(1.5, Math.max(0.15, dmg / 26));
+  if (worldContact && (!crashGlass || dmg > 8)) {
+    const severity = crashGlass ? Math.min(1.2, (dmg - 8) / 44) : Math.min(1.5, Math.max(0.15, dmg / 26));
     deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity);
     if (crashGlass && severity > 0.5) {
       breakVehicleGlass(v, worldContact);
@@ -1161,6 +1174,23 @@ function seatSideSign(seatIndex, v = null) {
   return (seatIndex % 2 === 0) ? -1 : 1;
 }
 
+function nearestEntrySeat(v) {
+  const local = v.root.worldToLocal(new THREE.Vector3(player.x, player.y, player.z));
+  let best = -1;
+  let distance = Infinity;
+  for (let seat = 0; seat < seatCapacity(v); seat++) {
+    const anchor = seatLocalPos(v, seat);
+    const dx = local.x - anchor.x;
+    const dz = local.z - anchor.z;
+    const score = dx * dx + dz * dz;
+    if (score < distance) {
+      distance = score;
+      best = seat;
+    }
+  }
+  return best;
+}
+
 function firstFreeSeat(v) {
   const cap = seatCapacity(v);
   for (let s = 0; s < cap; s++) {
@@ -1319,6 +1349,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
 
 const vehicleColliders = new WeakSet();
 function ensureVehicleBody(v) {
+  if (v.despawned) return null;
   if (v._phys) return v._phys;
   if (!isPhysicsReady()) return null;
 
@@ -1390,8 +1421,9 @@ export function buildTrailer(cfg = {}) {
 export async function spawnStarterBicycle() {
   if (vehicles.some(v => v.isBicycle)) return;
   const { scene } = await new GLTFLoader().loadAsync('assets/models/vehicles/pvc_bike.glb');
-  const x = STARTER_HOME.x - 0.4;
-  const z = STARTER_HOME.z + 3.05;
+  // The cardboard shelter's doorway faces east.
+  const x = STARTER_HOME.x + 5.6;
+  const z = STARTER_HOME.z - 1.5;
   const y = getVehicleSupportY(x, z, 0.3, 0.5) + 0.02;
   const yaw = Math.PI / 2;
   const root = new THREE.Group();
@@ -1401,6 +1433,7 @@ export async function spawnStarterBicycle() {
   const chassis = new THREE.Group();
   root.add(chassis);
   chassis.add(scene);
+  scene.position.y += 0.025;
   scene.traverse(o => {
     if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
   });
@@ -1412,13 +1445,48 @@ export async function spawnStarterBicycle() {
   frontSteer.attach(front);
   const name = 'PVC BICYCLE';
   worldRoot.add(root);
-  return createVehicleRecord({ name, x, z, yaw, isBicycle: true }, {
+  const bike = createVehicleRecord({ name, x, z, yaw, isBicycle: true }, {
     root, chassis, isMotorcycle: true, carScale: 1, wheelRadius: 0.35,
     wheelPivots: [frontSteer], wheelSpinners: [front, rear],
-    cameraSeat: new THREE.Vector3(0, 1.75, -0.25),
+    cameraSeat: new THREE.Vector3(0, 1.65, -0.35),
     cameraYaw: yaw + Math.PI, cameraPitch: 0.25,
     cameraLookIdle: 2, lastCameraYaw: yaw
   }, y);
+  bike.laidDown = true;
+  bike.fallProgress = 1;
+  bike.starterPose = { x, y, z, yaw };
+  chassis.rotation.z = Math.PI / 2;
+  chassis.position.y = 0.38;
+  return bike;
+}
+
+export function saveBicycleState() {
+  const bike = vehicles.find(v => v.isBicycle);
+  if (!bike) return null;
+  return { x: bike.x, y: bike.y, z: bike.z, yaw: bike.yaw, laidDown: Boolean(bike.laidDown) };
+}
+
+export function restoreBicycleState(saved) {
+  const bike = vehicles.find(v => v.isBicycle);
+  if (!bike) return;
+  const pose = saved && [saved.x, saved.y, saved.z, saved.yaw].every(Number.isFinite)
+    ? saved : bike.starterPose;
+  if (!pose) return;
+  Object.assign(bike, { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw,
+    pitch: 0, roll: 0, speed: 0, velX: 0, velZ: 0, vy: 0, yawVel: 0,
+    pedalBoost: 0, cruiseBoost: 0, pedalSide: 0, wheelie: 0,
+    laidDown: true, fallProgress: 1 });
+  bike.root.position.set(bike.x, bike.y, bike.z);
+  bike.root.rotation.set(0, bike.yaw, 0, 'YXZ');
+  if (bike._phys) {
+    const h = computeVehicleHalfExtents(bike);
+    bike._phys.setKinematic(true);
+    bike._phys.body.setTranslation({ x: bike.x, y: bike.y + h.y, z: bike.z }, true);
+    bike._phys.body.setRotation(yawToQuat(bike.yaw), true);
+    bike._phys.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    bike._phys.syncPose();
+    bike._physOwned = false;
+  }
 }
 
 function updateBicycleWheelie(v, active, dt) {
@@ -1475,6 +1543,8 @@ export function resetVehicles() {
   }
   vehicles.length = 0;
   carCollisionCooldowns.clear();
+  for (const geo of proxyGeometryCache.values()) geo.dispose();
+  proxyGeometryCache.clear();
   clearDriftMarks();
 }
 
@@ -1571,15 +1641,7 @@ function releaseLocalSeat(idx, v) {
   if (wasDriver) {
     if (hooks.mpCarExit) hooks.mpCarExit(idx);
     broadcastSeat('car_seat_exit', v, mine.id, 0);
-    const next = v.occupants.slice().sort((a, b) => a.seat - b.seat)[0];
-    if (next) {
-      next.seat = 0;
-      broadcastSeat('car_seat_promote', v, next.id, 0);
-      if (next.local) {
-        v.localSeat = 0;
-        gameState.isPassenger = false;
-      }
-    }
+
   } else {
     if (hooks.mpCarExitSeat) hooks.mpCarExitSeat(idx, mine.seat);
     broadcastSeat('car_seat_exit', v, mine.id, mine.seat);
@@ -1594,6 +1656,13 @@ function finalizeExitCar(idx, v, exitSpot, silent = false) {
 
   if (v) {
     releaseLocalSeat(idx, v);
+    if (v.isBicycle) {
+      v.laidDown = true;
+      v.fallProgress = 0;
+      v.speed = v.velX = v.velZ = 0;
+      v.pedalBoost = v.cruiseBoost = 0;
+      v.wheelie = 0;
+    }
     if (v.flameL) v.flameL.visible = false;
     if (v.flameR) v.flameR.visible = false;
     if (!v.destroyed) {
@@ -1762,7 +1831,8 @@ export function getNearestVehicle(maxDist = 5.2) {
     if (v.entryAnim || v.destroyed) return;
     if (gameState.inCar && gameState.activeCarIndex === idx) return;
     if (v.water && v.water.floodLatch) return;
-    const freeSeat = firstFreeSeat(v);
+    const freeSeat = nearestEntrySeat(v);
+    if (v.occupants.some(o => o.seat === freeSeat)) return;
     const locked = hooks.mpCarLocked ? hooks.mpCarLocked(idx) : false;
     if (locked && freeSeat <= 0) return;
     if (freeSeat < 0) return;
@@ -1777,6 +1847,7 @@ export function getNearestVehicle(maxDist = 5.2) {
 }
 
 export function enterVehicle(idx, requestedSeat = null) {
+  if (hooks.isCarryingPawnItem?.()) { pushFeed('STORE OR SET DOWN THE TELEVISION FIRST', 'border-l-amber-400'); return false; }
   const v = vehicles[idx];
   if (!v || v.entryAnim || gameState.inCar) return;
   if (v.destroyed) {
@@ -1789,7 +1860,8 @@ export function enterVehicle(idx, requestedSeat = null) {
     sfx.uiClick();
     return;
   }
-  const seat = Number.isInteger(requestedSeat) ? requestedSeat : firstFreeSeat(v);
+  const seat = Number.isInteger(requestedSeat) ? requestedSeat : nearestEntrySeat(v);
+  if (seat !== nearestEntrySeat(v)) return;
   if (seat < 0 || seat >= seatCapacity(v) || v.occupants.some(occupant => occupant.seat === seat)) {
     pushFeed(`${v.name} IS FULL`, 'border-l-rose-500');
     sfx.uiClick();
@@ -1808,7 +1880,7 @@ export function enterVehicle(idx, requestedSeat = null) {
       return;
     }
   }
-  if (hooks.onVehicleEnter) hooks.onVehicleEnter(v);
+  if (takingDriverSeat && hooks.onVehicleEnter) hooks.onVehicleEnter(v);
 
   v.occupants.push({ id: me, seat, local: true });
   v.localSeat = seat;
@@ -1819,10 +1891,10 @@ export function enterVehicle(idx, requestedSeat = null) {
   const side = sideSign > 0 ? 'R' : 'L';
   if (!v.isMotorcycle) {
     if (side === 'R') {
-      v.doorTargetR = 1;
+      v.doorTargetR = 0;
       v.doorTargetL = 0;
     } else {
-      v.doorTargetL = 1;
+      v.doorTargetL = 0;
       v.doorTargetR = 0;
     }
     v.doorAutoCloseTimer = 0;
@@ -1840,8 +1912,10 @@ export function enterVehicle(idx, requestedSeat = null) {
 
   v.entryAnim = {
     type: 'enter',
+    liftBike: Boolean(v.isBicycle && v.laidDown),
     timer: 0,
-    duration: 1.55,
+    duration: Math.max(0.35, Math.hypot(outsideWorld.x - player.x, outsideWorld.z - player.z) / 2.8) + 1.0,
+    approachDuration: Math.max(0.35, Math.hypot(outsideWorld.x - player.x, outsideWorld.z - player.z) / 2.8),
     side,
     sideSign,
     seat,
@@ -1854,6 +1928,7 @@ export function enterVehicle(idx, requestedSeat = null) {
     weightDropped: false,
     doorClosedSound: false
   };
+  if (v.isBicycle) v.laidDown = false;
 
   gameState.inCar = true;
   gameState.activeCarIndex = idx;
@@ -1970,7 +2045,13 @@ function stepVehicleEntryExitAnim(v, dt) {
   const seatFloorWorld = v.root.localToWorld(_eaFloorW.copy(seatAnchor).setY(0.24));
 
   if (anim.type === 'enter') {
-    if (!v.isMotorcycle && rawT >= 0.88) {
+    const approachDuration = anim.approachDuration;
+    const boardingTime = anim.timer - approachDuration;
+    if (!v.isMotorcycle && boardingTime >= 0 && boardingTime < 0.8) {
+      if (anim.side === 'L') v.doorTargetL = 1;
+      else v.doorTargetR = 1;
+    }
+    if (!v.isMotorcycle && boardingTime >= 0.8) {
       v.doorTargetL = 0;
       v.doorTargetR = 0;
       if (!anim.doorClosedSound) {
@@ -1985,17 +2066,19 @@ function stepVehicleEntryExitAnim(v, dt) {
 
     if (anim.proxy) {
       anim.proxy.rig.visible = Boolean(gameState.thirdPerson);
-      const approachT = THREE.MathUtils.clamp((rawT - 0.12) / 0.48, 0, 1);
-      const sitT = THREE.MathUtils.clamp((rawT - 0.60) / 0.28, 0, 1);
-      const approachEase = approachT * approachT * (3 - 2 * approachT);
+      const approachT = THREE.MathUtils.clamp(anim.timer / approachDuration, 0, 1);
+      const sitT = THREE.MathUtils.clamp((boardingTime - 0.18) / 0.62, 0, 1);
+      const approachEase = approachT;
       const sitEase = sitT * sitT * (3 - 2 * sitT);
       const curPos = _eaCur.lerpVectors(anim.startPlayerPos, anim.outsidePos, approachEase);
       curPos.lerp(seatFloorWorld, sitEase);
       curPos.y -= duckDip * 0.5;
       anim.proxy.rig.position.copy(curPos);
-      const startYaw = v.yaw + (anim.sideSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
-      anim.proxy.rig.rotation.y = startYaw + (v.yaw - startYaw) * sitEase;
-      poseEntryProxy(anim.proxy, approachT < 1 ? 1 : sitT < 1 ? 0.65 : 0, anim.timer * 9.5, sitEase);
+      const walkYaw = Math.atan2(anim.outsidePos.x - anim.startPlayerPos.x, anim.outsidePos.z - anim.startPlayerPos.z);
+      const doorYaw = v.yaw - anim.sideSign * Math.PI * 0.5;
+      const targetYaw = approachT < 1 ? walkYaw : doorYaw + anim.sideSign * Math.PI * 0.5 * sitEase;
+      anim.proxy.rig.rotation.y += Math.atan2(Math.sin(targetYaw - anim.proxy.rig.rotation.y), Math.cos(targetYaw - anim.proxy.rig.rotation.y)) * Math.min(1, dt * 12);
+      poseEntryProxy(anim.proxy, approachT < 1 ? Math.min(1, approachT * 8, (1 - approachT) * 8) : 0, anim.timer * 10, sitEase);
     }
 
     if (!gameState.thirdPerson) {
@@ -2122,15 +2205,13 @@ function sweptFootprintHit(v, fromX, fromZ, toX, toZ, tx, tz, extraRadius) {
   const rr = r + extraRadius;
   const fx = Math.sin(v.yaw) * d;
   const fz = Math.cos(v.yaw) * d;
-  const travel = Math.hypot(toX - fromX, toZ - fromZ);
-  const steps = Math.max(1, Math.ceil(travel / 0.55));
-  for (let s = 0; s <= steps; s++) {
-    const t = s / steps;
-    const px = fromX + (toX - fromX) * t;
-    const pz = fromZ + (toZ - fromZ) * t;
-    for (const o of offsets) {
-      if (Math.hypot(px + fx * o - tx, pz + fz * o - tz) < rr) return true;
-    }
+  // Closest point on each wheel-line sweep. Work stays bounded even after a pose jump.
+  const dx = toX - fromX, dz = toZ - fromZ;
+  const lengthSq = dx * dx + dz * dz;
+  for (const o of offsets) {
+    const x = tx - fromX - fx * o, z = tz - fromZ - fz * o;
+    const t = lengthSq ? Math.max(0, Math.min(1, (x * dx + z * dz) / lengthSq)) : 0;
+    if ((x - t * dx) ** 2 + (z - t * dz) ** 2 < rr * rr) return true;
   }
   return false;
 }
@@ -2156,7 +2237,7 @@ function resolveVehicleCollisions(dt) {
   carCollisionSupportYs.length = numCars;
   for (let i = 0; i < numCars; i++) {
     const v = vehicles[i];
-    carCollisionLayouts[i] = v ? footprintLayout(v) : null;
+    carCollisionLayouts[i] = v && !v.despawned && !(v.isTraffic && v._routeOnly) ? footprintLayout(v) : null;
     if (v) carCollisionSupportYs[i] = v.y - bodySupportOffset(v) * 0.5;
   }
 
@@ -2321,10 +2402,10 @@ function resolveVehicleCollisions(dt) {
             const pCount = Math.min(16, Math.max(5, Math.floor(impactSpeed * 1.6)));
             spawnParticles(contactX, contactY, contactZ, 0xfbbf24, pCount, 4.8);
 
-            const baseCrashDmg = Math.max(3, (impactSpeed - 1.6) * 2.6);
+            const baseCrashDmg = Math.max(0, (impactSpeed - 3.5) * 2.1);
             const contactVec = new THREE.Vector3(contactX, contactY, contactZ);
-            damageVehicle(v1, baseCrashDmg * (m2 / m1), contactVec, new THREE.Vector3(-colNormalX, 0, -colNormalZ));
-            damageVehicle(v2, baseCrashDmg * (m1 / m2), contactVec, new THREE.Vector3(colNormalX, 0, colNormalZ));
+            damageVehicle(v1, baseCrashDmg * 2 * w1, contactVec, new THREE.Vector3(-colNormalX, 0, -colNormalZ));
+            damageVehicle(v2, baseCrashDmg * 2 * w2, contactVec, new THREE.Vector3(colNormalX, 0, colNormalZ));
 
             if ((isDriven1 || isDriven2) && impactSpeed > 7.5 && hooks.applyPlayerDamage) {
               hooks.applyPlayerDamage(Math.min(28, (impactSpeed - 7.5) * 1.5), 'VEHICLE COLLISION');
@@ -2346,21 +2427,12 @@ function resolveVehicleCollisions(dt) {
 
 function resolveWorldStrikes(v, fromX, fromZ, speedMag) {
   const now = performance.now();
-  const strikeReach = Math.max(Math.abs(v.x - fromX), Math.abs(v.z - fromZ)) + bodyHalfLength(v) + 1.0;
-  const lampCandidates = querySolidBoxes(
-    Math.min(fromX, v.x) - strikeReach,
-    Math.max(fromX, v.x) + strikeReach,
-    Math.min(fromZ, v.z) - strikeReach,
-    Math.max(fromZ, v.z) + strikeReach
-  );
-  const lampCandidatesByRef = new Set();
-  for (let li = 0; li < lampCandidates.length; li++) {
-    const box = lampCandidates[li];
-    if (box && box.lampPost) lampCandidatesByRef.add(box.lampPost);
-  }
-
-  for (const lp of (lampCandidatesByRef.size ? lampCandidatesByRef : lampPosts)) {
-    if (lp.state !== 'standing') continue;
+  const layout = footprintLayout(v);
+  const strikeReach = layout.d * 1.4 + layout.r + 1;
+  const minX = Math.min(fromX, v.x) - strikeReach, maxX = Math.max(fromX, v.x) + strikeReach;
+  const minZ = Math.min(fromZ, v.z) - strikeReach, maxZ = Math.max(fromZ, v.z) + strikeReach;
+  for (const lp of lampPosts) {
+    if (lp.state !== 'standing' || lp.x < minX || lp.x > maxX || lp.z < minZ || lp.z > maxZ) continue;
     const lpY = lp.pivot ? lp.pivot.position.y : 0.18;
     if (Math.abs(v.y - lpY) > 2.6 + (v.isBus ? 1.2 : 0)) continue;
     if (sweptFootprintHit(v, fromX, fromZ, v.x, v.z, lp.x, lp.z, 0.2)) {
@@ -2381,6 +2453,7 @@ function resolveWorldStrikes(v, fromX, fromZ, speedMag) {
 
   for (const npc of npcs) {
     if (!npc.spawned) continue;
+    if (npc.x < minX || npc.x > maxX || npc.z < minZ || npc.z > maxZ) continue;
     if (npc._carHitT && now - npc._carHitT < NPC_HIT_COOLDOWN) continue;
     const npcY = Number.isFinite(npc.y) ? npc.y : (npc.mesh ? npc.mesh.position.y : 0.18);
     if (Math.abs(v.y - npcY) > 3.0) continue;
@@ -2660,7 +2733,9 @@ export function stepVehicleDriving(dt, elapsed) {
   const groundVelocity = body.body.linvel();
   const normal = groundInfo.normal;
   const separatingSpeed = groundVelocity.x * normal.x + groundVelocity.y * normal.y + groundVelocity.z * normal.z;
-  const grounded = groundInfo.grounded && separatingSpeed < 2.5;
+  const bikeFloor = v.isBicycle ? getVehicleSupportY(v.x, v.z, v.y + 0.35, 0.18) : null;
+  const bikeOnFloor = v.isBicycle && Number.isFinite(bikeFloor) && Math.abs(v.y - bikeFloor) < 0.4;
+  const grounded = (groundInfo.grounded || bikeOnFloor) && separatingSpeed < 2.5;
   const wasGrounded = v._wasGrounded !== false;
 
   if (!dynMode) {
@@ -2709,11 +2784,13 @@ export function stepVehicleDriving(dt, elapsed) {
     v.speed = vForward;
   } else if (dynMode && v.isBicycle) {
     const pedal = !animLock && !engineDead && grounded && driveEnabled;
-    vForward = groundVelocity.x * headX + groundVelocity.z * headZ;
+    // Keep pedal momentum across physics interpolation and contact corrections.
+    vForward = v.speed || 0;
     const side = keys.KeyA && !keys.KeyD ? 1 : keys.KeyD && !keys.KeyA ? -1 : 0;
     if (pedal && side && side !== v.pedalSide) {
       if (v.pedalSide && elapsed - v.pedalTime < 0.42) {
         v.pedalBoost = Math.min(1, (v.pedalBoost || 0) + 0.40);
+        v.cruiseBoost = Math.max(v.cruiseBoost || 0, v.pedalBoost);
       }
       v.pedalSide = side;
       v.pedalTime = elapsed;
@@ -2722,17 +2799,18 @@ export function stepVehicleDriving(dt, elapsed) {
       v.pedalBoost = Math.max(0, (v.pedalBoost || 0) - dt * 2.5);
     }
     const boost = pedal ? v.pedalBoost || 0 : 0;
-    const maxSpeed = 6 + boost * 6;
-    const accel = pedal ? (forwardPressed ? 3 : 0) + boost * 5 : 0;
     const stop = pedal && !wheeliePressed && (reversePressed || handbrake || (forwardPressed && reversePressed));
+    if (stop) v.cruiseBoost = 0;
+    const maxSpeed = 9 + (v.cruiseBoost || 0) * 7;
+    const accel = pedal ? (forwardPressed ? 5 : 0) + boost * 7 : 0;
     const target = stop ? 0 : maxSpeed;
     const rate = stop ? 9 : vForward > target ? 2 : accel;
     if (stop || vForward > target) vForward = Math.max(target, vForward - rate * dt);
     else vForward = Math.min(target, Math.max(0, vForward) + rate * dt);
-    if (!accel && !stop) vForward = Math.max(0, vForward - dt * 0.8);
     vLateral *= Math.exp(-9 * dt);
     v.steerAngle += (steerInput * (1 - boost * 0.88) * 0.42 - v.steerAngle) * Math.min(1, dt * 10);
     v.speed = vForward;
+    v.pedalPhase = ((v.pedalPhase || 0) + vForward * dt * 2.8) % (Math.PI * 2);
     v.rpm = 0;
   } else if (dynMode) {
     const spec = getSpec(v, { halfZ: wheelHalfZ(v), halfX: wheelHalfX(v), wheelR: wheelRadius(v) * (v.carScale || 1) });
@@ -2783,7 +2861,7 @@ export function stepVehicleDriving(dt, elapsed) {
     _dynInp.speedScale = v.isTank ? 0.48 : 1;
     _dynInp.engineOn = !engineDead && !water.active;
     _dynInp.driveEnabled = driveEnabled;
-    _dynInp.powerMul = accelMul;
+    _dynInp.powerMul = accelMul * (v.isTank || v.isBus || v.isSemiTruck ? 1.15 : 1.65);
     _dynInp.brakeMul = brakeMul;
     _dynInp.steerMul = steerMul;
     _dynInp.gripMul = gripMulData * (1 - Math.min(0.72, (v.poppedTires?.size || 0) * 0.24));
@@ -2933,7 +3011,7 @@ export function stepVehicleDriving(dt, elapsed) {
   // Reduce gravity only during actual jumps, preserving normal road contact.
   body.body.setGravityScale(!grounded && !water.active && !roofDown
     ? 1 - 0.38 * Math.min(1, horizSpd / 30) : 1, true);
-  if (!grounded && wasGrounded && !water.active && !roofDown && horizSpd > 16 && targetVy > -2) {
+  if (!grounded && wasGrounded && !water.active && !roofDown && fwdSlope < -0.18 && horizSpd > 16 && targetVy > -2) {
     targetVy = Math.max(targetVy, Math.min(2.2, (horizSpd - 16) * 0.065));
   }
   body.body.setLinvel({ x: v.velX, y: targetVy, z: v.velZ }, true);
@@ -3203,15 +3281,22 @@ function stepVehicleFire(v, dt, t) {
   }
 }
 
+const proxyGeometryCache = new Map();
 let _lodSharedAssets = null;
 function getLodSharedAssets() {
   if (_lodSharedAssets) return _lodSharedAssets;
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
   const wheelGeo = new THREE.CylinderGeometry(1, 1, 1, 10);
   wheelGeo.rotateZ(Math.PI / 2);
+  const cabinGeo = boxGeo.clone();
+  const p = cabinGeo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    if (p.getY(i) > 0) p.setXYZ(i, p.getX(i) * 0.84, 0.5, p.getZ(i) * 0.66 - 0.045);
+  }
+  cabinGeo.computeVertexNormals();
   _lodSharedAssets = {
     boxGeo,
-    wheelGeo,
+    wheelGeo, cabinGeo,
     tireMat: new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9, metalness: 0.1 }),
     glassMat: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.18, metalness: 0.78 }),
     trimMat: new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.7, metalness: 0.45 }),
@@ -3233,7 +3318,6 @@ function ensureVehicleLodCache(v) {
   }
   v._lodFull = full;
   v._lodProxy = null;
-  v._lodShadow = null;
   v._lodUsingProxy = false;
 }
 
@@ -3257,7 +3341,7 @@ function buildVehicleProxy(v) {
   };
   const addWheel = (x, y, z, r, width) => {
     const m = new THREE.Mesh(wheelGeo, tireMat);
-    m.scale.set(r, width, r);
+    m.scale.set(width, r, r);
     m.position.set(x, y, z);
     m.castShadow = false;
     m.receiveShadow = false;
@@ -3271,7 +3355,7 @@ function buildVehicleProxy(v) {
   const ht = roofHeight(v);
   const wx = wheelHalfX(v);
   const wz = wheelHalfZ(v);
-  const wr = wheelRadius(v);
+  const wr = wheelRadius(v) * s;
 
   if (v.isSemiTruck) {
     const tireW = 0.34 * s;
@@ -3343,7 +3427,12 @@ function buildVehicleProxy(v) {
 
     addBox(paint.body, hw * 1.96, beltH, hl * 1.98, 0, base + beltH * 0.5, 0);
     addBox(paint.accent, hw * 1.99, beltH * 0.22, hl * 1.99, 0, base + beltH * 0.12, 0);
-    addBox(glassMat, hw * 1.66, cabinH * 0.84, cabinL, 0, base + beltH + cabinH * 0.40, cabinZ);
+    const cabin = addBox(glassMat, hw * 1.84, cabinH * 0.92, cabinL * 1.18, 0, base + beltH + cabinH * 0.44, cabinZ);
+    cabin.geometry = getLodSharedAssets().cabinGeo;
+    for (const side of [-1, 1]) {
+      addBox(trimMat, 0.12 * s, cabinH * 0.9, 0.105 * s, side * hw * 0.86, base + beltH + cabinH * 0.44, cabinZ);
+      addBox(paint.body, 0.23 * s, 0.12 * s, 0.18 * s, side * hw, base + beltH, cabinZ + cabinL * 0.36);
+    }
     addBox(paint.body, hw * 1.56, cabinH * 0.24, cabinL * 0.82, 0, base + beltH + cabinH * 0.88, cabinZ - cabinL * 0.04);
     if (v.isSupercar) {
       addBox(paint.accent, hw * 1.78, 0.08 * s, 0.24 * s, 0, base + beltH + 0.20 * s, -hl * 0.88);
@@ -3352,6 +3441,29 @@ function buildVehicleProxy(v) {
     addBox(taillightMat, hw * 1.62, 0.14 * s, 0.08 * s, 0, base + beltH * 0.66, -hl * 0.99);
   }
 
+  // Bake repeated parts once per shape. Paint stays independent of geometry.
+  const shape = [v.isSemiTruck, v.isTrailer, v.isBus, v.isTank, v.isMotorcycle,
+    v.isSupercar, v.isCoupe, s, hw, hl, ht, wx, wz, wr].join('|');
+  const groups = new Map();
+  for (const part of proxy.children) {
+    if (!groups.has(part.material)) groups.set(part.material, []);
+    groups.get(part.material).push(part);
+  }
+  let groupIndex = 0;
+  for (const parts of groups.values()) {
+    if (parts.length < 2) continue;
+    const key = shape + ':' + groupIndex++;
+    let geometry = proxyGeometryCache.get(key);
+    if (!geometry) {
+      geometry = mergeGeometries(parts.map(part => {
+        part.updateMatrix();
+        return part.geometry.clone().applyMatrix4(part.matrix);
+      }));
+      proxyGeometryCache.set(key, geometry);
+    }
+    proxy.remove(...parts);
+    proxy.add(new THREE.Mesh(geometry, parts[0].material));
+  }
   proxy.visible = false;
   v.root.add(proxy);
   proxy.updateMatrixWorld = updateLodBranch;
@@ -3359,12 +3471,8 @@ function buildVehicleProxy(v) {
 }
 
 function setVehicleFullVisible(v, on) {
+  // Hidden branches already skip the shadow pass. Preserve authored glass and light flags.
   for (const n of v._lodFull) n.visible = on;
-}
-
-function setVehicleShadows(v, on) {
-  for (const n of v._lodFull) n.traverse((o) => { if (o.isMesh) o.castShadow = on; });
-  v._lodShadow = on;
 }
 
 function ensureVehicleHeadlightBeams(v) {
@@ -3428,16 +3536,17 @@ function updateVehicleLod(v, activeHere) {
   const d2 = Math.min(camD2, plyD2);
 
   const tier = gameState.settings.graphics;
-  const limit = (tier === 'high' ? 135 : tier === 'low' ? 62 : VEHICLE_LOD_FULL_DISTANCE) * renderScale.dyn ** 2;
-  const baseFullDist = Number.isFinite(v.lodFullDistance)
-    ? Math.min(limit, v.lodFullDistance) : limit;
+  // Approximate projected length, including zoom. Resolution scaling must not change silhouettes.
+  const range = tier === 'high' ? 185 : tier === 'low' ? 105 : VEHICLE_LOD_FULL_DISTANCE;
+  const size = Math.max(0.8, Math.min(1.6, bodyHalfLength(v) / 3.1));
+  const zoom = Math.max(0.85, Math.min(2, camera.projectionMatrix.elements[5] / 1.43));
+  const baseFullDist = range * size * zoom;
   const effectiveDist = v._lodUsingProxy ? baseFullDist : (baseFullDist + VEHICLE_LOD_HYSTERESIS);
 
   if (activeHere || v.entryAnim || (v.isBicycle && d2 < VEHICLE_LOD_FAR2) || d2 < effectiveDist * effectiveDist) {
     v._lodUsingProxy = false;
     setVehicleFullVisible(v, true);
     if (v._lodProxy) v._lodProxy.visible = false;
-    if (v._lodShadow !== true) setVehicleShadows(v, true);
     return;
   }
 
@@ -3452,7 +3561,6 @@ function updateVehicleLod(v, activeHere) {
   if (!v._lodProxy) buildVehicleProxy(v);
   setVehicleFullVisible(v, false);
   v._lodProxy.visible = true;
-  if (v._lodShadow !== false) setVehicleShadows(v, false);
 }
 
 // The menu camera orbits before suspension or physics starts.
@@ -3469,7 +3577,17 @@ export function suspFrame(dt, t) {
   for (let vi = 0; vi < vehicles.length; vi++) {
     const v = vehicles[vi];
     const ch = v.chassis;
-    if (!ch) continue;
+    if (!ch || v.despawned) continue;
+    if (v.wreckLifetime != null) {
+      v.wreckLifetime -= dt;
+      if (v.wreckLifetime <= 0) {
+        v.despawned = true;
+        v.isTraffic = false;
+        destroyVehicleBody(v);
+        v.root.removeFromParent();
+        continue;
+      }
+    }
 
     updateVehicleLod(v, gameState.inCar && gameState.activeCarIndex === vi);
 
@@ -3513,6 +3631,18 @@ export function suspFrame(dt, t) {
       if (v.isBicycle) {
         if (!motoDriven) updateBicycleWheelie(v, false, dt);
         else v.chassis.rotation.x = -(v.wheelie || 0);
+        const lift = v.entryAnim?.type === 'enter' && v.entryAnim.liftBike
+          ? Math.min(1, v.entryAnim.timer / 0.85) : 1;
+        const upright = lift * lift * (3 - 2 * lift);
+        if (v.laidDown) v.fallProgress = Math.min(1, (v.fallProgress ?? 1) + dt / 0.55);
+        const fall = v.fallProgress ?? 1;
+        const fallen = v.laidDown ? fall * fall * (3 - 2 * fall) : 1 - upright;
+        if (fallen > 0) {
+          v.chassis.rotation.z = Math.PI * 0.5 * fallen;
+          v.chassis.position.y = 0.38 * Math.sin(Math.PI * 0.5 * fallen);
+        } else if (!motoDriven) {
+          v.chassis.position.y = 0;
+        }
       }
       if (v.wheelPivots && v.wheelPivots[0]) v.wheelPivots[0].rotation.y = v.steerAngle;
       if (v.wheelPivots && v.wheelPivots[1]) v.wheelPivots[1].rotation.y = v.steerAngle;
@@ -3563,10 +3693,8 @@ export function suspFrame(dt, t) {
     const acc = (v.speed - S.ps) / Math.max(dt, 0.001);
     S.ps = v.speed;
     const lat = -(v.steerAngle || 0) * v.speed * Math.abs(v.speed) * 0.03;
-    const bump = (Math.sin(v.x * 1.7 + v.z * 1.3) * 0.5 + Math.sin(v.x * 0.37) * 0.5)
-      * Math.min(1, Math.abs(v.speed) / 12) * 0.35;
-    const k = 70, c = 9;
-    S.hv += (-k * S.hy - c * S.hv + bump * 30) * dt;
+    const k = 48, c = 14;
+    S.hv += (-k * S.hy - c * S.hv) * dt;
     S.hy += S.hv * dt;
     S.pv += (-k * 0.9 * S.p - c * 0.8 * S.pv - Math.max(-14, Math.min(14, acc)) * 0.07 * k * 0.25) * dt;
     S.p += S.pv * dt;
@@ -3595,7 +3723,8 @@ export function suspFrame(dt, t) {
         continue;
       }
 
-      if (body && (Math.hypot(v.velX || 0, v.velZ || 0) > 0.05 || Math.abs(v.yawVel || 0) > 0.01)) {
+      if (v.isTraffic) v.yawVel = 0;
+      if (!v.isTraffic && body && (Math.hypot(v.velX || 0, v.velZ || 0) > 0.05 || Math.abs(v.yawVel || 0) > 0.01)) {
         const linvel = body.body.linvel();
         body.body.setLinvel({ x: v.velX, y: linvel.y, z: v.velZ }, true);
         body.body.setAngvel({ x: 0, y: v.yawVel || 0, z: 0 }, true);

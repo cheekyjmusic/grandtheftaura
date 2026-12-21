@@ -111,9 +111,11 @@ function shadeHex(hex, k) {
   return (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b);
 }
 export function armchair(parts, solids, x, y, z, ry = 0, n = 0) { sofa(parts, solids, x, y, z, ry, n, 1.0); }
-export function tvUnit(parts, solids, x, y, z, ry = 0, wide = 1.7) {
+export function tvUnit(parts, solids, x, y, z, ry = 0, wide = 1.7, removable = false) {
   const f = furn(parts, solids, x, y, z, ry);
-  if (!(interiorParts("television") && interiorPart(parts, "tv_stand", [x,y,z], ry, [wide/1.7,1,1]) && interiorPart(parts, "television", [x,y+.56,z], ry, [wide/1.7,1,1]))) {
+  if (removable) {
+    if (!interiorPart(parts, 'tv_stand', [x,y,z], ry, [wide/1.7,1,1])) f.b(0x3a2a20, 0,.26,0,wide,.52,.45);
+  } else if (!(interiorParts("television") && interiorPart(parts, "tv_stand", [x,y,z], ry, [wide/1.7,1,1]) && interiorPart(parts, "television", [x,y+.56,z], ry, [wide/1.7,1,1]))) {
     f.b(0x3a2a20, 0, 0.26, 0, wide, 0.52, 0.45, { cast: true });
     f.b(0x15171c, 0, 0.98, -0.02, wide * 0.72, 0.84, 0.06, { cast: true });  // TV frame
     f.b(TV, 0, 0.98, 0.015, wide * 0.68, 0.78, 0.02);                          // screen
@@ -362,7 +364,7 @@ export function wallAlongZ(parts, solids, x, za, zb, gaps = [], opts = {}) {
  * Three rooms along the back (bedroom | bathroom | kitchen), open living/dining room in front.
  * (w*0.28, d*0.28) — where the resident NPC stands — is deliberately left clear.
  */
-export function furnishHouse(parts, solids, w, d, seed = 0) {
+export function furnishHouse(parts, solids, w, d, seed = 0, removableTV = false) {
   const hw = w / 2 - 0.13, hd = d / 2 - 0.13;
   const pz = -d * 0.08;                         // wall between back rooms and the living room
   const xv1 = -w * 0.10, xv2 = w * 0.20;        // bedroom | bath | kitchen
@@ -417,7 +419,7 @@ export function furnishHouse(parts, solids, w, d, seed = 0) {
 
   // living room
   const lz = (pz + hd) / 2 + 0.35;
-  tvUnit(parts, solids, -hw + 0.32, 0.07, lz, Math.PI / 2, 1.5);
+  tvUnit(parts, solids, -hw + 0.32, 0.07, lz, Math.PI / 2, 1.5, removableTV);
   sofa(parts, solids, -w * 0.06, 0.07, lz, -Math.PI / 2, n, Math.min(2.2, d * 0.28));
   coffeeTable(parts, solids, -w * 0.22, 0.07, lz, Math.PI / 2);
   rug(parts, -w * 0.2, 0.07, lz, 2.0, Math.min(2.6, d * 0.34), pickH(FABRICS, n + 11), 0xe0d3b4, Math.PI / 2);

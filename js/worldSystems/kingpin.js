@@ -5,6 +5,7 @@ import { buildCharacterRig } from '../characterModels.js';
 import { addLeftItemToBag, buildLeftItemMesh, spawnParticles, traceSolid } from '../items.js';
 import { gameState, hooks, meteorDrop, player, pushFeed } from '../state.js';
 import { sfx } from '../audio.js';
+import { STARTER_HOME } from '../worldPlan.js';
 import { kingpinFactory, kingpinMissionHouse } from '../worldGenCities.js';
 
 let hideout, kingpin, rig, bossPosition, stackPosition, stack, cigarette, lighter, ember, minigun, tracer;
@@ -72,7 +73,15 @@ function updateEntrance(dt) {
   }
   entranceFinished=entranceTime>=4.1;
 }
+let wantedTexture;
 function paperTexture(wanted, headline='') {
+  if (wanted) {
+    if (!wantedTexture) {
+      wantedTexture = new THREE.TextureLoader().load('./assets/images/dinaWanted.png');
+      wantedTexture.colorSpace = THREE.SRGBColorSpace;
+    }
+    return wantedTexture;
+  }
   const canvas=document.createElement('canvas'); canvas.width=384;canvas.height=512;
   const ctx=canvas.getContext('2d');ctx.fillStyle=wanted?'#dcc8a2':'#c8c2aa';ctx.fillRect(0,0,384,512);
   ctx.fillStyle='#3c3026';ctx.textAlign='center';ctx.font='bold 36px Georgia';ctx.fillText(wanted?'WANTED':'EASTGATE TIMES',192,47);ctx.fillRect(20,64,344,3);
@@ -96,11 +105,40 @@ function paper(wanted, headline, x,y,z,yaw=0){
   const mesh=new THREE.Mesh(new THREE.PlaneGeometry(wanted?.62:.76,wanted?.83:1.01),new THREE.MeshStandardMaterial({map:paperTexture(wanted,headline),roughness:.92,side:THREE.DoubleSide}));
   mesh.position.copy(atBoss(x,y,z));mesh.rotation.y=yaw;hideout.add(mesh);
 }
+function chalkMark(tallies, x, y, z, yaw) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.strokeStyle = 'rgba(225, 218, 193, .86)';
+  ctx.fillStyle = 'rgba(225, 218, 193, .86)';
+  if (tallies) {
+    ctx.lineWidth = 7; ctx.lineCap = 'round';
+    for (let group = 0; group < 3; group++) {
+      const left = 38 + group * 155;
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath(); ctx.moveTo(left + i * 27, 57 + i * 3);
+        ctx.lineTo(left + i * 27 - 5, 195 - i * 2); ctx.stroke();
+      }
+      ctx.beginPath(); ctx.moveTo(left - 10, 156);
+      ctx.lineTo(left + 92, 91); ctx.stroke();
+    }
+  } else {
+    ctx.font = 'italic bold 94px Georgia'; ctx.textAlign = 'center';
+    ctx.translate(256, 143); ctx.rotate(-.06); ctx.fillText('rev3nge', 0, 0);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.35, .68),
+    new THREE.MeshStandardMaterial({ map: texture, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 }));
+  mesh.position.copy(atBoss(x, y, z)); mesh.rotation.y = yaw; hideout.add(mesh);
+}
 function decorate(){
   const board=kingpinProp('kingpin_billboard');if(board){board.position.copy(atBoss(0,2.05,-2.78));hideout.add(board);}
   paper(true,'',-2.35,1.9,-2.76);paper(true,'',2.35,1.95,-2.76);
   paper(false,'DYNAMITE BLAST|ROCKS EASTGATE',-4.04,1.85,-.8,Math.PI/2);paper(false,'METO LINKED TO|FACTORY EXPLOSION',-4.04,1.74,.25,Math.PI/2);
   paper(false,'WAREHOUSE BLAST|POLICE INVESTIGATE',4.04,1.9,-.5,-Math.PI/2);paper(false,'METO WANTED|AFTER CITY BLASTS',4.04,1.78,.55,-Math.PI/2);
+  chalkMark(false, -4.06, 2.65, 0, Math.PI/2);
+  chalkMark(true, 4.06, 2.65, 0, -Math.PI/2);
   for(let offset=7.4;offset<kingpinFactory.d-4;offset+=3.4){
     const side=Math.round(offset/3.4)%2===0?-1:1;
     paper(true,'',side*1.71,1.7,offset,-side*Math.PI/2);
@@ -179,7 +217,7 @@ function updateHostile(dt){
 hooks.kingpinTarget=()=>{if(!kingpin||!hideout.visible||gameState.kingpinDialogueActive)return null;const p=kingpin.position;return {kingpin:true,name:'Dina Meto',spawned:true,asleep:false,x:p.x,y:p.y,z:p.z};};
 hooks.provokeKingpin=()=>{if(!kingpin||gameState.kingpinDialogueActive||gameState.kingpinHostile||outsideLair())return;gameState.kingpinHostile=true;hostileTime=shotCooldown=0;tossOrigin=null;pushFeed('DINA METO IS HOSTILE','border-l-rose-500');};
 export function updateKingpin(dt,actor){
-  updateMissionNavigation();if(!kingpinFactory)return false;const [x,z]=kingpinFactory.at,close=Math.hypot(player.x-x,player.z-z)<65;
+  if(!kingpinFactory)return false;const [x,z]=kingpinFactory.at,close=Math.hypot(player.x-x,player.z-z)<65;
   if(!hideout&&close)buildHideout();if(!hideout)return false;if(!hideout.parent)worldRoot.add(hideout);hideout.visible=close;stack.visible=!gameState.kingpinJobReceived;
   if(gameState.kingpinEntrancePending&&close&&!gameState.kingpinDialogueActive)startEntrance();if(entranceShot&&gameState.kingpinDialogueActive){updateEntranceShot(dt,actor);return gameState.kingpinDialogueActive;}
   if(!gameState.kingpinDialogueActive){entranceShot='';cinematic(false);if(gameState.kingpinHostile&&outsideLair())resetHostile();if(close){if(gameState.kingpinHostile)updateHostile(dt);else{if(hostileTime>0)resetHostile();updateEntrance(dt);if(gameState.kingpinJobReceived&&entranceFinished)afterConversation(dt);}}return false;}
@@ -202,11 +240,23 @@ function createMissionOutline(row){
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
   const outline=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0xffcc77,transparent:true,opacity:.65,depthWrite:false}));outline.position.set(row.at[0],row.y,row.at[1]);outline.rotation.y=row.ry||0;outline.renderOrder=4;worldRoot.add(outline);return outline;
 }
-function updateMissionNavigation(){
+const compassDirection = new THREE.Vector3();
+export function updateMissionNavigation(){
   const headingEl=el('mission-compass-heading'),tape=el('mission-compass-tape'),marker=el('mission-compass-marker');if(!headingEl||!tape||!marker)return;
+  if(!compassTicks || !compassTicks[0].isConnected){tape.replaceChildren();compassTicks=null;}
   if(!compassTicks)compassTicks=Array.from({length:13},()=>{const tick=document.createElement('span');tick.style.cssText='position:absolute;top:0;transform:translateX(-50%);font-size:10px;color:#ddd;white-space:nowrap';tape.appendChild(tick);return tick;});
-  const wrap=angle=>((angle%360)+360)%360, heading=wrap(-player.yaw*180/Math.PI), directions=['N','NE','E','SE','S','SW','W','NW'];headingEl.textContent=`${directions[Math.round(heading/45)%8]} ${Math.round(heading)%360}\u00B0`;
+  camera.getWorldDirection(compassDirection);
+  const wrap=angle=>((angle%360)+360)%360, heading=wrap(Math.atan2(compassDirection.x,-compassDirection.z)*180/Math.PI), directions=['N','NE','E','SE','S','SW','W','NW'];headingEl.textContent=`${directions[Math.round(heading/45)%8]} ${Math.round(heading)%360}\u00B0`;
   const center=Math.round(heading/15)*15;compassTicks.forEach((tick,i)=>{const bearing=center+(i-6)*15,angle=wrap(bearing);tick.style.left=`${50+(bearing-heading)/1.8}%`;tick.textContent=angle%45===0?directions[angle/45]:'|';});
+  const home=el('home-compass-marker');
+  if(home){
+    const dx=STARTER_HOME.x-player.x,dz=STARTER_HOME.z-player.z;
+    const bearing=wrap(Math.atan2(dx,-dz)*180/Math.PI),delta=((bearing-heading+540)%360)-180;
+    home.style.left=`${THREE.MathUtils.clamp(50+delta/1.8,5,95)}%`;
+    home.firstElementChild.textContent=delta< -90?'\u25C0':'';
+    home.lastElementChild.textContent=delta>90?'\u25B6':'';
+    home.title=`Cardboard house - ${Math.round(Math.hypot(dx,dz))} m`;
+  }
   const active=Boolean(gameState.kingpinJobReceived&&kingpinMissionHouse);marker.hidden=!active;
   if(active){const dx=kingpinMissionHouse.at[0]-player.x,dz=kingpinMissionHouse.at[1]-player.z,bearing=wrap(Math.atan2(dx,-dz)*180/Math.PI),delta=((bearing-heading+540)%360)-180;marker.style.left=`${THREE.MathUtils.clamp(50+delta/1.8,10,90)}%`;marker.textContent=`${delta< -75?'\u25C0':delta>75?'\u25B6':'\u25C6'} ${Math.round(Math.hypot(dx,dz))} m`;
     if(outlineHouse!==kingpinMissionHouse){if(missionOutline){missionOutline.removeFromParent();missionOutline.geometry.dispose();missionOutline.material.dispose();}outlineHouse=kingpinMissionHouse;missionOutline=createMissionOutline(outlineHouse);}if(!missionOutline.parent)worldRoot.add(missionOutline);}

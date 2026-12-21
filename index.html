@@ -1193,9 +1193,10 @@
         <div id="street-card" hidden><strong></strong><span></span></div>
         <div id="job-marker" hidden></div>
         <div id="mission-compass" style="position:absolute;top:14px;left:50%;transform:translateX(-50%);width:min(420px,72vw);height:58px;color:#e8e4de;font:600 11px 'Chakra Petch',sans-serif;text-shadow:0 1px 4px #000;pointer-events:none">
-          <div id="mission-compass-heading" style="text-align:center;letter-spacing:2px;font-size:12px"></div>
-          <div id="mission-compass-tape" style="position:absolute;left:0;right:0;top:19px;height:22px;overflow:hidden;border-bottom:1px solid #ffffff60;background:linear-gradient(90deg,transparent,#111a,transparent)"></div>
+          <div id="mission-compass-heading" style="text-align:center;letter-spacing:2px;font-size:12px">N 0&#176;</div>
+          <div id="mission-compass-tape" style="position:absolute;left:0;right:0;top:19px;height:22px;overflow:hidden;border-bottom:1px solid #ffffff60;background:linear-gradient(90deg,transparent,#111a,transparent)"><span style="position:absolute;left:0">W</span><span style="position:absolute;left:50%">N</span><span style="position:absolute;right:0">E</span></div>
           <div style="position:absolute;left:50%;top:19px;height:25px;border-left:1px solid #fff"></div>
+          <div id="home-compass-marker" style="position:absolute;top:53px;transform:translateX(-50%);color:#8ee7ff;display:flex;align-items:center;gap:3px;white-space:nowrap" title="Cardboard house"><span></span><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-label="Home"><path d="M2 11 12 2l10 9h-3v10h-5v-7h-4v7H5V11z"/></svg><span></span></div>
           <div id="mission-compass-marker" hidden style="position:absolute;top:37px;transform:translateX(-50%);color:#ffce75;font-weight:bold;white-space:nowrap"></div>
         </div>
         <div class="fixed top-4 left-4 flex flex-col items-start gap-2">
@@ -1665,7 +1666,8 @@
             <div class="glass-panel-glossy w-full max-w-[420px] p-4 mt-3">
                 <div class="flex flex-wrap justify-center gap-3.5 text-[11px] font-tactical uppercase text-slate-300">
                     <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></span> PLAYER</span>
-                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 border border-amber-400 bg-red-500/70 inline-block"></span> HOTDOG STORE / WALK-IN</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 border border-amber-400 bg-red-500/70 inline-block"></span> SHOPS / WALK-IN</span>
+                    <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 border border-amber-300 bg-green-700/70 inline-block"></span> PAWN SHOP</span>
                     <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-slate-500 border border-amber-400/60 inline-block"></span> I-88 FREEWAY</span>
                     <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-amber-600 inline-block"></span> REDROCK DESERT</span>
                     <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-rose-500 inline-block"></span> VEHICLE</span>

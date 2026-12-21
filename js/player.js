@@ -1,9 +1,11 @@
+import { pawnPickupPrompt, pawnTalkPrompt, isCarryingPawnItem } from './pawn.js';
 import { updateKingpin, kingpinTalkPrompt } from './worldSystems/kingpin.js';
 import { startAmbulance, removeAmbulance, ambulancePatientView, ambulanceArrive, ambulanceDoors, poseDoctors, departAmbulance, dropX, dropZ } from './ambulanceRespawn.js';
 import { mirrorNeedsPlayerPose } from './bathroomMirrors.js';
 // BAT_CHARGE_SWING_V1
 import { meleeSamples, traceMelee } from './meleeCollision.js';
 import { loadPlayerModel } from './localPlayerModel.js';
+import { poseBikeHands, poseBikeRider } from './bikeRider.js';
 import * as THREE from 'three';
 import { hitWindow } from './glass.js';
 import { doorPromptText } from './doors.js';
@@ -14,7 +16,7 @@ import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, scene, s
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
 import { nearbyStock, nearbyFridge, LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, detonateBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, tryCollectStoreStock, updateProjectileWieners } from './items.js';
-import { GEAR_CAPS_MPH, collidesWithVehicle, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame, meleeVehicleBoxes, damageVehicle } from './vehicles.js';
+import { GEAR_CAPS_MPH, collidesWithVehicle, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame, meleeVehicleBoxes, damageVehicle, vehicles } from './vehicles.js';
 import { forceChunkUpdateAt } from './physics.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateSkyscraperInteriors } from './world.js';
 import { clearWantedLevel, copFrame, hurtCop, damageNpc, damageWildlife, bears, deer, rats, killRat, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
@@ -212,6 +214,7 @@ export const sleeveMat = makeClothMat(initialPlayerParams.bodyColor ?? 0x1e293b)
 
 export const fpRight = createFirstPersonArm(1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: shortPlayerSleeves });
 export const fpLeft = createFirstPersonArm(-1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: shortPlayerSleeves });
+let bikeHandsActive = false;
 
 // Keep the original fist and muzzle positions with the shorter tee sleeves.
 for (const arm of shortPlayerSleeves ? [fpLeft, fpRight] : []) {
@@ -2571,7 +2574,7 @@ export function updateZoneAndPrompts(force = false) {
           break;
         }
       }
-      if (!talk) talk = kingpinTalkPrompt();
+      if (!talk) talk = pawnTalkPrompt() || kingpinTalkPrompt();
       if (!talk) for (const npc of npcs) {
         if (!npc.spawned || npc.asleep) continue;
         const dx = player.x-npc.x, dz = player.z-npc.z;
@@ -2598,7 +2601,8 @@ export function updateZoneAndPrompts(force = false) {
   showAction('interact', 'F', action);
   showAction('talk', 'E', talk);
   showAction('street', 'Z', street);
-  showAction('utility', utilityKey, utility);
+  const pawnPrompt = blocked ? '' : pawnPickupPrompt();
+  showAction('utility', pawnPrompt ? 'P' : utilityKey, pawnPrompt || utility);
   pShow(getEl('mantle-prompt'), !blocked && !action && !talk && !street && !utility && !!findMantleTarget());
 }
 
@@ -3386,6 +3390,14 @@ export function stepSimulation(dt, elapsed) {
     camera.updateProjectionMatrix();
   }
 
+  if (bikeHandsActive && !(gameState.inCar && vehicles[gameState.activeCarIndex]?.isBicycle && !gameState.thirdPerson && !vehicles[gameState.activeCarIndex].entryAnim)) {
+    fpLeft.pivot.scale.set(1, 1, 1);
+    fpRight.pivot.scale.set(1, 1, 1);
+    fpLeft.itemMount.visible = fpRight.itemMount.visible = !isCarryingPawnItem();
+    if (heldThird) heldThird.visible = !isCarryingPawnItem();
+    if (heldLeftThird) heldLeftThird.visible = !isCarryingPawnItem();
+    bikeHandsActive = false;
+  }
   if (gameState.inCar) {
     wasSwimming = false;
     fpRoot.visible = false;
@@ -3393,6 +3405,19 @@ export function stepSimulation(dt, elapsed) {
     resetFpWallTuck();
     _camLastAnchor.valid = false;
     stepVehicleDriving(dt, elapsed);
+    const bike = vehicles[gameState.activeCarIndex];
+    if (bike?.isBicycle && !bike.entryAnim) {
+      if (gameState.thirdPerson) {
+        poseBikeRider(bike, playerRig);
+      } else {
+        fpRoot.visible = true;
+        fpRoot.position.set(0, 0, 0);
+        fpRoot.rotation.set(0, 0, 0);
+        fpLeft.itemMount.visible = fpRight.itemMount.visible = false;
+        poseBikeHands(bike, camera, fpLeft, fpRight);
+        bikeHandsActive = true;
+      }
+    }
   } else {
     sfx.updateEngine(false, 0, false);
     if (swimState.active && !wasSwimming) {
@@ -4515,6 +4540,11 @@ export function stepSimulation(dt, elapsed) {
         }
       }
 
+      if (isCarryingPawnItem() && !player.ragdoll) {
+        tpArmL.rotation.set(.95, 0, -.22);
+        tpArmR.rotation.set(.95, 0, .22);
+        tpElbowL.rotation.x = tpElbowR.rotation.x = .75;
+      }
       if (!gameState.thirdPerson) tpHead.rotation.x += player.pitch;
     }
 

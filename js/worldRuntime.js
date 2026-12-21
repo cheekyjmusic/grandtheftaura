@@ -61,6 +61,7 @@ import {
   spawnSmashCrate, spawnWorldPickup, registerStoreFixtures, resetStoreFixtures, updateStoreFixtures
 } from './items.js';
 import { buildSportsCar, buildSportsCarMesh, vehicles } from './vehicles.js';
+import { registerPawnSources, resetPawn, installPawnHooks } from './pawn.js';
 import { registerBuildingNPCs, registerStreetLifeNPCs, resetBuildingNPCs } from './npcs.js';
 import {
   getWaterDepthAt, getWaterHeightAt, isSwimming, resetWaterSystem, swimState, updateWater
@@ -733,6 +734,8 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   recomputeWorldBounds();
   updateWorldStream();
   registerBuildingNPCs(allPlacements().values());
+  registerPawnSources(allPlacements().values());
+  installPawnHooks();
   registerStreetLifeNPCs(allPlacements().values());
   registerStoreFixtures(allPlacements().values());
 
@@ -825,6 +828,8 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
   updateWorldStream();
   await finalizeSlice();
   registerBuildingNPCs(allPlacements().values());
+  registerPawnSources(allPlacements().values());
+  installPawnHooks();
   await finalizeSlice();
   registerStreetLifeNPCs(allPlacements().values());
   await finalizeSlice();
@@ -868,6 +873,7 @@ function pruneDetachedHighDetail() {
 }
 
 function clearBuiltWorld() {
+  resetPawn();
   resetBuildingNPCs();
   resetStoreFixtures();
   disposeTowerInteriors();

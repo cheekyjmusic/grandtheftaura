@@ -1,3 +1,4 @@
+import { updatePawn } from './pawn.js';
 import { prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
 import { STARTER_HOME } from './worldPlan.js';
 import { prepareHideout } from './worldSystems/kingpin.js';
@@ -23,11 +24,13 @@ import { buildWorldAsync } from './world.js';
 import { initGrassAsync, updateGrass } from './grass.js';
 import { buildSewerRats, prewarmWildlife, prepareNearbyRigs } from './npcs.js';
 import { syncEquippedMeshes, applyLevelParams, tpRig, fpRoot } from './player.js';
+import { updateMissionNavigation } from './worldSystems/kingpin.js';
 import { installStreet, updateStreet } from './afterHours.js';
 import { initInput } from './input.js';
 import { initUI, updateHUD, renderMapCanvas } from './ui.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
 import { warmMuzzleRig, traceSolid } from './items.js';
+import { updatePropPlacement } from './propPlacement.js';
 import { updateBathroomMirror, showBathroomMirror, hideBathroomMirror } from './bathroomMirrors.js';
 import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
@@ -878,8 +881,10 @@ function animate(now) {
   } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
     stepPhysics(dt);
     updateAircraft(dt, elapsed);
+    updateMissionNavigation();
     updateStreet(dt);
     updateCityTraffic(dt);
+    updatePawn();
     updateAmbulance(dt);
     updateRemoteWorld(dt, elapsed);
     minimapTimer += dt;
@@ -925,6 +930,7 @@ function animate(now) {
   }
   updateWorldWobble(elapsed, 0);
   updateDetailCull(camera);
+  updatePropPlacement();
 
   if (scene.fog && scene.fog.isFogExp2) {
     const safeBaseDensity = Number.isFinite(bio?.groundDensity) ? bio.groundDensity : 0.00084;

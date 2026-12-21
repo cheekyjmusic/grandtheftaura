@@ -235,7 +235,7 @@ const bld_house = {
     parts.push(box(0xd8d2c4, [w * 0.18, 0.1, d / 2 + 0.9], [2.4, 0.2, 1.7]));
     if (v !== 'flat') parts.push(box(roof, [w * 0.18, 2.75, d / 2 + 0.9], [2.6, 0.18, 1.9]));
     if (w >= 7 && d >= 6) {
-      furnishHouse(parts, solids, w, d, hash01(w * 1.37 + d * 2.11 + fl));
+      furnishHouse(parts, solids, w, d, hash01(w * 1.37 + d * 2.11 + fl), true);
     } else {
       sofa(parts, solids, -w*.14, .07, .35, 0, 0, 2.6);
       diningChair(parts, -w*.14, .04, -d*.18);
@@ -344,7 +344,9 @@ const bld_warehouse = {
       }
       const bossZ = -d / 2 + 3;
       addChair(parts, 0, .08, bossZ, 0x292725);
-      panel(1.55, .53, bossZ, 1.05, 1.05, .85, 0x57483b);
+      if (!interiorPart(parts, 'dining_table', [1.55, .005, bossZ], 0, [1.05 / 1.3, 1.05 / .78, .85 / .85])) {
+        panel(1.55, .53, bossZ, 1.05, 1.05, .85, 0x57483b);
+      }
       parts.push(box({ hex: 0xffd9af, emissive: 0xffa958, emissiveIntensity: .8 }, [0, 3.17, bossZ + 1], [2.0, .08, .35]));
       return { parts, solids, doors: parts.doors };
     }
