@@ -1,3 +1,4 @@
+import { placeInterior } from '../interiorModels.js';
 import * as THREE from 'three';
 import { aura, aviationBeacons, enterableZones, mapShapes, registerBuildingLod } from '../state.js';
 import { makeMat, regHigh, worldRoot } from '../engine.js';
@@ -109,25 +110,40 @@ export function buildWalkInHouse(o) {
   for (const s of [-1, 1]) B(g, 0.14, 2.85, 0.44, s * 1.3, 1.425, d / 2 - 0.18, trim);
 
   const sofa = M(0x334155, { texType: 'fabric', repeatX: 2, repeatY: 4, roughness: 0.95 });
-  B(inn, 1.1, 0.72, 2.5, -w / 2 + 1.0, 0.42, -0.2, sofa);
+  if (!placeInterior(inn, "sofa", [-w/2+1,.07,-.2], Math.PI/2, [2.5/2.1,.8,1.1/.92], 0x334155)) {
+    B(inn, 1.1, 0.72, 2.5, -w / 2 + 1.0, 0.42, -0.2, sofa);
+  }
+
   solid(x - w / 2 + 0.45, x - w / 2 + 1.55, y, y + 0.72, z - 1.45, z + 1.05, 'sofa', true);
-  B(inn, 1.1, 0.62, 1.6, -1.5, 0.38, -0.2, trim);
+  if (!placeInterior(inn, "coffee_table", [-1.5,.07,-.2], Math.PI/2, [1.6,.62/.42,2])) {
+    B(inn, 1.1, 0.62, 1.6, -1.5, 0.38, -0.2, trim);
+  }
+
   solid(x - 2.05, x - 0.95, y, y + 0.62, z - 1.0, z + 0.6, 'table', true);
 
-  B(inn, 2.8, 0.94, 1.1, w / 2 - 1.9, 0.54, -d / 2 + 1.0, M(0xe2e8f0, { texType: 'siding' }));
-  B(inn, 2.9, 0.09, 1.18, w / 2 - 1.9, 1.05, -d / 2 + 1.0,
-    M(0x334155, { texType: 'granite', repeatX: 3, repeatY: 1, roughness: 0.16, clearcoat: 0.9, flatShading: false }));
+  if (!placeInterior(inn, "counter", [w/2-1.9,.07,-d/2+1], 0, [2.8/.6,1,1.1/.62], 0xe2e8f0)) {
+    B(inn, 2.8, 0.94, 1.1, w / 2 - 1.9, 0.54, -d / 2 + 1.0, M(0xe2e8f0, { texType: 'siding' }));
+    B(inn, 2.9, 0.09, 1.18, w / 2 - 1.9, 1.05, -d / 2 + 1.0,
+      M(0x334155, { texType: 'granite', repeatX: 3, repeatY: 1, roughness: 0.16, clearcoat: 0.9, flatShading: false }));
+  }
   solid(x + w / 2 - 3.3, x + w / 2 - 0.5, y, y + 1.02, z - d / 2 + 0.45, z - d / 2 + 1.55, 'counter', true);
-  B(inn, 0.95, 2.05, 0.95, w / 2 - 0.9, 1.1, -d / 2 + 2.3,
-    M(0xdbeafe, { texType: 'brushedsteel', repeatX: 1, repeatY: 2, metalness: 0.9, roughness: 0.22, flatShading: false }));
+  if (!placeInterior(inn, "fridge", [w/2-.9,.07,-d/2+2.3], 0, [.95/.78,2.05/1.85,.95/.72])) {
+    B(inn, 0.95, 2.05, 0.95, w / 2 - 0.9, 1.1, -d / 2 + 2.3,
+      M(0xdbeafe, { texType: 'brushedsteel', repeatX: 1, repeatY: 2, metalness: 0.9, roughness: 0.22, flatShading: false }));
+  }
   solid(x + w / 2 - 1.4, x + w / 2 - 0.4, y, y + 2.07, z - d / 2 + 1.8, z - d / 2 + 2.8, 'fridge', true);
 
-  B(inn, 2.0, 0.55, 1.4, -w / 2 + 1.45, 0.35, -d / 2 + 1.15, M(0x92400e, { texType: 'wood' }));
-  B(inn, 1.88, 0.22, 1.28, -w / 2 + 1.45, 0.68, -d / 2 + 1.15,
-    M(0xf8fafc, { texType: 'fabric', repeatX: 2, repeatY: 2, roughness: 0.95 }));
+  if (!placeInterior(inn, "bed", [-w/2+1.45,.07,-d/2+1.15], Math.PI/2, [1.4/1.62,.77/.95,2/2.12], 0xb45309)) {
+    B(inn, 2.0, 0.55, 1.4, -w / 2 + 1.45, 0.35, -d / 2 + 1.15, M(0x92400e, { texType: 'wood' }));
+    B(inn, 1.88, 0.22, 1.28, -w / 2 + 1.45, 0.68, -d / 2 + 1.15,
+      M(0xf8fafc, { texType: 'fabric', repeatX: 2, repeatY: 2, roughness: 0.95 }));
+  }
   solid(x - w / 2 + 0.45, x - w / 2 + 2.45, y, y + 0.77, z - d / 2 + 0.45, z - d / 2 + 1.85, 'bed', true);
-  B(inn, 3.4, 0.03, 2.5, -1.5, 0.09, -0.2,
-    M(0x0284c7, { texType: 'fabric', repeatX: 4, repeatY: 3, roughness: 0.96 }), { recv: true });
+  if (!placeInterior(inn, "rug", [-1.5,.07,-.2], 0, [3.4,1,2.5], 0x0284c7)) {
+    B(inn, 3.4, 0.03, 2.5, -1.5, 0.09, -0.2,
+      M(0x0284c7, { texType: 'fabric', repeatX: 4, repeatY: 3, roughness: 0.96 }), { recv: true });
+  }
+
 
   gableRoof(g, w, d, h, 2.3, 0.55, rm);
   solid(minX, maxX, y + h - 0.2, y + h, minZ, maxZ, 'roof', true);
@@ -143,7 +159,7 @@ export function buildWalkInHouse(o) {
     M(0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.6 })
   );
   shade.position.set(-w / 2 + 0.9, 1.65, d / 2 - 1.2);
-  lod.add(stand, shade);
+  if (!placeInterior(lod, "floor_lamp", [-w/2+.9,.07,d/2-1.2])) lod.add(stand, shade);
   g.add(lod);
 
   batcher.flush();
@@ -233,11 +249,22 @@ export function buildSuburbanHouseBase(o) {
   B(g, gw * 0.8, gh * 0.78, 0.12, gx, gh * 0.39, gz + gd / 2 - 0.06,
     M(0xe7e5e4, { texType: 'siding', repeatX: 3, repeatY: 1 }));
 
-  B(g, 3.2, 0.72, 1.0, -w * 0.22, 0.42, 0.2, M(0x475569, { texType: 'fabric', roughness: 0.95 }));
-  B(g, 1.6, 0.48, 1.0, -w * 0.22, 0.28, 1.8, wood);
-  B(g, 2.0, 0.82, 1.3, w * 0.25, 0.45, -d * 0.22, M(0xf8fafc, { texType: 'fabric', roughness: 0.95 }));
-  B(g, 2.4, 1.0, 0.85, w * 0.28, 0.5, -d * 0.42, M(0xe2e8f0, { texType: 'siding' }));
-  B(g, 2.5, 0.1, 0.9, w * 0.28, 1.02, -d * 0.42, M(0x334155, { texType: 'granite' }));
+  if (!placeInterior(g, "sofa", [-w*.22,.07,.2], 0, [3.2/2.1,.8,1.0/.92], 0x475569)) {
+    B(g, 3.2, 0.72, 1.0, -w * 0.22, 0.42, 0.2, M(0x475569, { texType: 'fabric', roughness: 0.95 }));
+  }
+
+  if (!placeInterior(g, "coffee_table", [-w*.22,.07,1.8], 0, [1.6,.48/.42,1/.55])) {
+    B(g, 1.6, 0.48, 1.0, -w * 0.22, 0.28, 1.8, wood);
+  }
+
+  if (!placeInterior(g, "bed", [w*.25,.07,-d*.22], Math.PI/2, [1.3/1.62,.82/.95,2/2.12])) {
+    B(g, 2.0, 0.82, 1.3, w * 0.25, 0.45, -d * 0.22, M(0xf8fafc, { texType: 'fabric', roughness: 0.95 }));
+  }
+
+  if (!placeInterior(g, "counter", [w*.28,0,-d*.42], 0, [2.4/.6,1.1,.85/.62])) {
+    B(g, 2.4, 1.0, 0.85, w * 0.28, 0.5, -d * 0.42, M(0xe2e8f0, { texType: 'siding' }));
+    B(g, 2.5, 0.1, 0.9, w * 0.28, 1.02, -d * 0.42, M(0x334155, { texType: 'granite' }));
+  }
 
   B(g, w * 0.42, 0.18, 1.8, w * 0.16, h * 0.52 + 0.2, d / 2 + 0.7, trim, { cast: true });
   B(g, w * 0.42, 0.9, 0.06, w * 0.16, h * 0.52 + 0.75, d / 2 + 1.55, glass);
@@ -1310,8 +1337,8 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
   const boxes = suite.boxes;
   const batch = makeBoxBatcher();
   const box = (...args) => batch.add(g, ...args);
-  const solid = (bw, bh, bd, cx, cy, cz, mat, tag = 'wall') => {
-    box(bw, bh, bd, cx, cy, cz, mat, { cast: mat === stone, recv: true });
+  const solid = (bw, bh, bd, cx, cy, cz, mat, tag = 'wall', model = null) => {
+    if (!model) box(bw, bh, bd, cx, cy, cz, mat, { cast: mat === stone, recv: true });
     boxes.push(addSolidBox(x+cx-bw/2, x+cx+bw/2, y+cy-bh/2, y+cy+bh/2,
       z+cz-bd/2, z+cz+bd/2, tag, tag !== 'wall'));
   };
@@ -1348,21 +1375,25 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
     box(0.11, 0.1, Math.hypot(9,3.6), -half+3.12, base+2.8, 0, trim, { rx: Math.atan(0.4) });
     // Lounge, kitchen, sleeping alcove and recessed lighting.
     solid(0.18, 3.36, 5.6, 2, base+1.68, -6, stone);
-    solid(5, 0.9, 0.9, -2, base+0.45, -8.1, trim, 'counter');
-    box(5.1, 0.1, 1, -2, base+0.95, -8.1, stone);
-    solid(3.6, 0.52, 2.6, 5.5, base+0.26, -6, upholstery, 'bed');
-    box(1, 0.2, 2.4, 6.7, base+0.61, -6, stone);
-    solid(4, 0.5, 1.3, 3, base+0.25, 1, upholstery, 'sofa');
-    box(4, 0.55, 0.32, 3, base+0.76, 0.5, trim);
-    solid(2.4, 0.4, 1.1, 3, base+0.2, 3, wood, 'table');
-    box(5.6, 0.04, 4.8, 3, base+0.02, 2.5, trim);
+    const modelCounter = placeInterior(g, "counter", [-2,base,-8.1], 0, [5/.6,1,.9/.62], accent);
+    solid(5, 0.9, 0.9, -2, base+0.45, -8.1, trim, 'counter', modelCounter);
+    if (!modelCounter) box(5.1, 0.1, 1, -2, base+0.95, -8.1, stone);
+    const modelBed = placeInterior(g, "bed", [5.5,base,-6], -Math.PI/2, [2.6/1.62,.8,3.6/2.1], 0xe7d5ba);
+    solid(3.6, 0.52, 2.6, 5.5, base+0.26, -6, upholstery, 'bed', modelBed);
+    if (!modelBed) box(1, 0.2, 2.4, 6.7, base+0.61, -6, stone);
+    const modelSofa = placeInterior(g, "sofa", [3,base,1], 0, [4/2.1,1.1,1.3/.92], 0xe7d5ba);
+    solid(4, 0.5, 1.3, 3, base+0.25, 1, upholstery, 'sofa', modelSofa);
+    if (!modelSofa) box(4, 0.55, 0.32, 3, base+0.76, 0.5, trim);
+    solid(2.4, 0.4, 1.1, 3, base+0.2, 3, wood, 'table', placeInterior(g, 'coffee_table', [3,base,3], 0, [2.4,.4/.42,2]));
+    if (!placeInterior(g, 'rug', [3,base,2.5], 0, [5.6,1,4.8], accent)) box(5.6, 0.04, 4.8, 3, base+0.02, 2.5, trim);
     box(4, 0.06, 0.22, 0, top-0.28, 3, light);
     box(3, 0.06, 0.22, -3, top-0.28, -4, light);
   }
   // Furnish the setback suite as well as the lower apartments.
-  solid(3.6, 0.5, 2.6, 3.8, h+0.25, -3.6, upholstery, 'bed');
-  box(3.6, 0.12, 1.2, 3.8, h+0.56, -3, trim);
-  solid(2.8, 0.75, 0.9, -4, h+0.375, -4.9, wood, 'desk');
+  const suiteBed = placeInterior(g, 'bed', [3.8,h,-3.6], 0, [3.6/1.62,.8,2.6/2.1], accent);
+  solid(3.6, 0.5, 2.6, 3.8, h+0.25, -3.6, upholstery, 'bed', suiteBed);
+  if (!suiteBed) box(3.6, 0.12, 1.2, 3.8, h+0.56, -3, trim);
+  solid(2.8, 0.75, 0.9, -4, h+0.375, -4.9, wood, 'desk', placeInterior(g, 'desk', [-4,h,-4.9], 0, [2,1,.9/.7]));
   box(3, 0.08, 0.2, 0, h+3.52, -2, light);
   for (const side of [-1, 1]) {
     box(0.5, h, 5, side*w/2, h/2, -3, trim);

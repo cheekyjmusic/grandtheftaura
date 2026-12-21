@@ -1,3 +1,4 @@
+import { placeInterior } from '../interiorModels.js';
 import * as THREE from 'three';
 import { aura, enterableZones, hillsH } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
@@ -59,6 +60,9 @@ const K = {
   black: em(0x111317, 0.45),
   screen: em(0x0f172a, 0.2, 0x1e3a8a)
 };
+
+K.mirror.userData.mirrorSurface = "box";
+K.mirror.userData.authoredPBR = true;
 
 const geoCache = new Map();
 function sharedGeo(key, factory) {
@@ -181,6 +185,10 @@ export function buildEstateHouse(row) {
   const BS = (p, m, lx, ly, lz, a, b, d, cast = false) => {
     B(p, m, lx, ly, lz, a, b, d, cast);
     S(lx, ly, lz, a, b, d);
+  };
+  const furniture = (parent, name, lx, ly, lz, scale, yaw = 0, color) => {
+    const [rx, rz] = mapXZ(lx, lz);
+    return placeInterior(parent, name, [rx,ly,rz], yaw+rotSteps*Math.PI/2, scale, color);
   };
   const Water = (id, lx, ly, lz, a, d, opts = {}) => {
     const [rx, rz] = mapXZ(lx, lz);
@@ -406,7 +414,7 @@ export function buildEstateHouse(row) {
   for (const px of [-2.3, 2.3]) for (const pz of [-2.3, 2.3]) {
     Cyl(g, K.marble, egx + px, 1.65, egz + pz, 0.2, 0.24, 3.1, 10);
   }
-  B(g, K.sofa, egx, 0.42, egz - 1.2, 2.8, 0.75, 0.95);
+  if (!furniture(g, "sofa", egx, .045, egz-1.2, [2.8/2.1,.75/.92,.95/.92], 0, 0x334155)) B(g, K.sofa, egx, 0.42, egz - 1.2, 2.8, 0.75, 0.95);
   B(g, K.gold, egx, 0.95, egz, 0.6, 1.2, 0.6);
 
   for (const tz of [18, 24, 30, 34]) {
@@ -456,21 +464,25 @@ export function buildEstateHouse(row) {
   B(inn, K.lamp, 0, 5.88, 7.0, 2.3, 0.14, 2.3);
   B(inn, K.lamp, 0, 5.42, 7.0, 1.3, 0.14, 1.3);
 
-  BS(inn, K.stone, -17.3, 1.3, 6.0, 0.8, 2.6, 2.8);
-  B(inn, K.ember, -16.95, 0.65, 6.0, 0.25, 0.8, 1.4);
-  B(inn, K.gold, -17.15, 3.1, 6.0, 0.12, 1.1, 1.8);
-  BS(inn, K.sofa, -13.4, 0.42, 6.0, 1.1, 0.84, 4.2);
-  BS(inn, K.sofa, -11.8, 0.42, 3.6, 2.4, 0.84, 1.1);
-  BS(inn, K.marble, -11.4, 0.28, 6.0, 1.3, 0.56, 2.4);
-  B(inn, K.gold, -11.4, 0.58, 6.0, 0.5, 0.08, 0.8);
-  BS(inn, K.black, -9.0, 0.68, 9.5, 1.8, 0.34, 2.2);
-  for (const [px, pz] of [[-9.7, 10.3], [-8.3, 10.3], [-9.0, 8.6]]) {
-    B(inn, K.black, px, 0.34, pz, 0.14, 0.68, 0.14);
+  if (furniture(inn, "fireplace", -17.3,0,6,[2.8/1.05,2.6/1.17,.8/.47],Math.PI/2)) S(-17.3,1.3,6,.8,2.6,2.8); else {
+    BS(inn, K.stone, -17.3, 1.3, 6.0, 0.8, 2.6, 2.8);
+    B(inn, K.ember, -16.95, 0.65, 6.0, 0.25, 0.8, 1.4);
+    B(inn, K.gold, -17.15, 3.1, 6.0, 0.12, 1.1, 1.8);
   }
-  B(inn, K.white, -9.0, 0.66, 10.55, 1.4, 0.08, 0.25);
-  B(inn, K.black, -9.0, 0.38, 11.1, 0.9, 0.45, 0.42);
-  BS(inn, K.woodDark, -17.3, 1.5, 1.6, 0.55, 3.0, 2.0);
-  BS(inn, K.woodDark, -17.3, 1.5, 10.4, 0.55, 3.0, 2.0);
+  if (furniture(inn, "sofa", -13.4, (0.42)-0.84/2, 6.0, [4.2/2.1,0.84/.92,1.1/.92], Math.PI/2, 0x334155)) S(-13.4, 0.42, 6.0, 1.1, 0.84, 4.2); else BS(inn, K.sofa, -13.4, 0.42, 6.0, 1.1, 0.84, 4.2);
+  if (furniture(inn, "sofa", -11.8, (0.42)-0.84/2, 3.6, [2.4/2.1,0.84/.92,1.1/.92], 0, 0x334155)) S(-11.8, 0.42, 3.6, 2.4, 0.84, 1.1); else BS(inn, K.sofa, -11.8, 0.42, 3.6, 2.4, 0.84, 1.1);
+  if (furniture(inn, "coffee_table", -11.4, 0, 6, [2.4,0.56/.42,1.3/.55], Math.PI/2)) S(-11.4,.28,6,1.3,0.56,2.4); else BS(inn, K.marble, -11.4, 0.28, 6.0, 1.3, 0.56, 2.4);
+  B(inn, K.gold, -11.4, 0.58, 6.0, 0.5, 0.08, 0.8);
+  if (furniture(inn, "piano", -9, 0, 9.5, [1.8/1.55,.85/1.28,2.2/2])) S(-9,.68,9.5,1.8,.34,2.2); else {
+    BS(inn, K.black, -9.0, 0.68, 9.5, 1.8, 0.34, 2.2);
+    for (const [px, pz] of [[-9.7, 10.3], [-8.3, 10.3], [-9.0, 8.6]]) {
+      B(inn, K.black, px, 0.34, pz, 0.14, 0.68, 0.14);
+    }
+    B(inn, K.white, -9.0, 0.66, 10.55, 1.4, 0.08, 0.25);
+  }
+  if (!furniture(inn, "stool", -9,0,11.1,[.9/.34,.6/.38,.42/.34])) B(inn, K.black, -9.0, 0.38, 11.1, 0.9, 0.45, 0.42);
+  if (furniture(inn, "bookshelf", -17.3,0,1.6,[2/1.2,1.5,.55/.32],Math.PI/2)) S(-17.3,1.5,1.6,.55,3,2); else BS(inn, K.woodDark, -17.3, 1.5, 1.6, 0.55, 3.0, 2.0);
+  if (furniture(inn, "bookshelf", -17.3,0,10.4,[2/1.2,1.5,.55/.32],Math.PI/2)) S(-17.3,1.5,10.4,.55,3,2); else BS(inn, K.woodDark, -17.3, 1.5, 10.4, 0.55, 3.0, 2.0);
   B(inn, K.lamp, -11.8, 3.88, 6.0, 2.6, 0.1, 2.6);
 
   BS(inn, K.woodDark, -11.8, 0.42, -3.4, 4.6, 0.14, 1.5);
@@ -488,8 +500,10 @@ export function buildEstateHouse(row) {
   B(inn, K.chrome, -12.0, 2.6, -11.2, 2.4, 0.5, 0.9);
   B(inn, K.lamp, -11.8, 3.88, -6.0, 3.0, 0.1, 3.0);
 
-  BS(inn, K.woodDark, 9.8, 0.45, 8.2, 1.7, 0.9, 3.0);
-  B(inn, K.emerald, 9.8, 0.92, 8.2, 1.45, 0.06, 2.75);
+  if (furniture(inn, "pool_table", 9.8,0,8.2,[1,1,1])) S(9.8,.45,8.2,1.7,.9,3); else {
+    BS(inn, K.woodDark, 9.8, 0.45, 8.2, 1.7, 0.9, 3.0);
+    B(inn, K.emerald, 9.8, 0.92, 8.2, 1.45, 0.06, 2.75);
+  }
   B(inn, K.lamp, 9.8, 2.7, 8.2, 0.6, 0.18, 2.2);
   BS(inn, K.woodDark, 15.4, 0.55, 9.2, 1.1, 1.1, 4.2);
   B(inn, K.marble, 15.3, 1.12, 9.2, 1.3, 0.1, 4.4);
@@ -497,10 +511,10 @@ export function buildEstateHouse(row) {
   for (const bz of [7.8, 9.2, 10.6]) {
     B(inn, K.velvet, 14.3, 0.42, bz, 0.48, 0.84, 0.48);
   }
-  B(inn, K.screen, 11.8, 1.85, 0.35, 5.4, 2.5, 0.14);
+  if (!furniture(inn, "television", 11.8, .60, .35, [5.4/1.22,2.5/.84,2])) B(inn, K.screen, 11.8, 1.85, 0.35, 5.4, 2.5, 0.14);
   B(inn, K.black, 11.8, 0.52, 0.45, 5.0, 0.25, 0.35);
-  BS(inn, K.sofa, 11.8, 0.45, 3.2, 4.6, 0.9, 1.1);
-  BS(inn, K.sofa, 11.8, 0.55, 5.0, 4.6, 1.1, 1.1);
+  if (furniture(inn, "sofa", 11.8, (0.45)-0.9/2, 3.2, [4.6/2.1,0.9/.92,1.1/.92], 0, 0x334155)) S(11.8, 0.45, 3.2, 4.6, 0.9, 1.1); else BS(inn, K.sofa, 11.8, 0.45, 3.2, 4.6, 0.9, 1.1);
+  if (furniture(inn, "sofa", 11.8, (0.55)-1.1/2, 5.0, [4.6/2.1,1.1/.92,1.1/.92], 0, 0x334155)) S(11.8, 0.55, 5.0, 4.6, 1.1, 1.1); else BS(inn, K.sofa, 11.8, 0.55, 5.0, 4.6, 1.1, 1.1);
 
   B(inn, K.basinTile, 13.2, 0.08, -8.2, 5.2, 0.08, 4.2);
   BS(inn, K.marble, 13.2, 0.32, -6.12, 5.6, 0.64, 0.45);
@@ -519,7 +533,7 @@ export function buildEstateHouse(row) {
   BS(inn, K.black, 8.6, 0.3, -4.5, 0.8, 0.6, 1.8);
   B(inn, K.chrome, 8.6, 0.95, -5.0, 1.8, 0.08, 0.08);
   BS(inn, K.black, 8.6, 0.45, -8.5, 1.0, 0.9, 2.1);
-  B(inn, K.mirror, 6.3, 1.7, -6.5, 0.08, 2.6, 5.5);
+  if (!furniture(inn, "mirror", 6.3, 1.7, -6.5, [5.5/.52,2.6/.72,1], Math.PI/2)) B(inn, K.mirror, 6.3, 1.7, -6.5, 0.08, 2.6, 5.5);
 
   BS(inn, K.marble, -4.0, 0.45, -5.5, 0.9, 0.9, 0.9);
   const sculpture = B(inn, K.gold, -4.0, 1.25, -5.5, 0.45, 0.7, 0.45);
@@ -549,18 +563,23 @@ export function buildEstateHouse(row) {
   BS(inn, K.metal, 13.4, F2 + 1.9, -10.6, 0.4, 3.8, 2.8);
   B(inn, K.gold, 13.4, F2 + 3.0, -8.2, 0.45, 0.25, 2.2);
 
-  BS(inn, K.sofa, 0, F2 + 0.42, -3.5, 4.4, 0.84, 1.1);
-  BS(inn, K.marble, 0, F2 + 0.28, -5.2, 2.2, 0.56, 1.1);
+  if (furniture(inn, "sofa", 0, (F2 + 0.42)-0.84/2, -3.5, [4.4/2.1,0.84/.92,1.1/.92], 0, 0x334155)) S(0, F2 + 0.42, -3.5, 4.4, 0.84, 1.1); else BS(inn, K.sofa, 0, F2 + 0.42, -3.5, 4.4, 0.84, 1.1);
+  if (furniture(inn, "coffee_table", 0, F2, -5.2, [2.2,0.56/.42,1.1/.55], 0)) S(0,F2+.28,-5.2,2.2,0.56,1.1); else BS(inn, K.marble, 0, F2 + 0.28, -5.2, 2.2, 0.56, 1.1);
   B(inn, K.lamp, 0, MH - 0.15, -4.5, 2.8, 0.1, 2.8);
 
+  if (furniture(inn, "bed", -13.2, F2, -8.4, [3.2/1.62,1,3.6/2.1], 0, 0x991b1b)) S(-13.2, F2+.35, -8.4, 3.2,.7,3.6);
+  else {
   BS(inn, K.woodDark, -13.2, F2 + 0.35, -8.4, 3.2, 0.7, 3.6);
   B(inn, K.white, -13.2, F2 + 0.76, -8.4, 2.95, 0.22, 3.35);
   B(inn, K.crimson, -13.2, F2 + 0.88, -7.7, 2.98, 0.08, 1.9);
   B(inn, K.white, -14.0, F2 + 0.94, -9.7, 0.9, 0.16, 0.55);
   B(inn, K.white, -12.4, F2 + 0.94, -9.7, 0.9, 0.16, 0.55);
+  }
   for (const nx of [-15.4, -11.0]) {
-    BS(inn, K.woodDark, nx, F2 + 0.35, -9.6, 0.7, 0.7, 0.7);
-    B(inn, K.lamp, nx, F2 + 0.92, -9.6, 0.32, 0.42, 0.32);
+    if (furniture(inn, "nightstand", nx, F2, -9.6, [.7/.45,.7/.54,.7/.4])) S(nx,F2+.35,-9.6,.7,.7,.7);
+    else BS(inn, K.woodDark, nx, F2 + 0.35, -9.6, 0.7, 0.7, 0.7);
+    if (!furniture(inn, "table_lamp", nx, F2+.7, -9.6, [1.1,1.4,1.1])) B(inn, K.lamp, nx, F2 + 0.92, -9.6, 0.32, 0.42, 0.32);
+
   }
   B(inn, K.basinTile, -8.2, F2 + 0.06, -9.8, 2.3, 0.08, 1.2);
   BS(inn, K.marble, -8.2, F2 + 0.4, -9.12, 2.6, 0.8, 0.24);
@@ -577,7 +596,7 @@ export function buildEstateHouse(row) {
   });
   B(inn, K.lamp, -11.8, MH - 0.15, -6.5, 2.6, 0.1, 2.6);
 
-  BS(inn, K.woodDark, 9.2, F2 + 0.42, -5.2, 2.8, 0.84, 1.3);
+  if (furniture(inn, "desk", 9.2,F2,-5.2,[2.8/1.4,.84/.76,1.3/.7])) S(9.2,F2+.42,-5.2,2.8,.84,1.3); else BS(inn, K.woodDark, 9.2, F2 + 0.42, -5.2, 2.8, 0.84, 1.3);
   B(inn, K.black, 9.2, F2 + 0.55, -6.4, 0.85, 1.1, 0.85);
   B(inn, K.screen, 8.8, F2 + 1.1, -5.0, 0.9, 0.52, 0.08);
   B(inn, K.screen, 9.8, F2 + 1.1, -5.0, 0.9, 0.52, 0.08);
@@ -585,8 +604,8 @@ export function buildEstateHouse(row) {
   BS(inn, K.gold, 16.0, F2 + 0.35, -7.2, 1.2, 0.7, 1.6);
 
   const safeLx = 16.0, safeLy = F2 + 0.55, safeLz = -10.4;
-  const safe = B(inn, K.gold, safeLx, safeLy, safeLz, 1.1, 1.1, 0.9);
-  makeBox(safe,.36,.1,.1,0,.35,.5,K.redGlow);
+  const safe = furniture(inn, "safe", safeLx, safeLy-.55, safeLz, [1,1,1]) || B(inn, K.gold, safeLx, safeLy, safeLz, 1.1, 1.1, 0.9);
+  if (safe.isMesh) makeBox(safe,.36,.1,.1,0,.35,.5,K.redGlow);
   const cameras = [];
   for (const [lx,ly,lz,angle] of [[3.6,3.1,10.9,Math.PI+.4], [16.8,7.15,-10.9,-.48], [-4,3.4,12.6,.3]]) {
     const [rx,rz]=mapXZ(lx,lz);
@@ -829,6 +848,7 @@ export function buildHospital(row) {
   const spawnX = hx - 13.5 * sx;
   const spawnZ = hz - 0.4 * sz;
   aura.hospitalSpawn = { x: spawnX, z: spawnZ };
+  aura.hospitalAmbulance = { x: hx, z: hz + D / 2 + 8 };
   (aura.culls || []).push({ g: inn, x: hx, z: hz, r: row.cullR ?? 90 });
 
   enterableZones.push({

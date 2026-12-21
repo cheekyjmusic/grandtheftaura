@@ -1150,6 +1150,7 @@
         #wasted-screen {
             display: none;
         }
+        body.intro-active #wasted-screen { z-index: 101; background: #000; }
 
         #hud, #ammo-hud-card, #sniper-scope, #npc-dialogue, #pause-menu, #settings-menu, #inventory-menu, #radial-menu, #map-modal, #error-banner {
             display: none;
@@ -1183,21 +1184,15 @@
         <div id="street-card" hidden><strong></strong><span></span></div>
         <div id="job-marker" hidden></div>
         <div class="fixed top-4 left-4 flex flex-col items-start gap-2">
-            <div id="top-status-row" class="flex items-stretch gap-2">
-                <div class="glass-panel-glossy px-3.5 py-2 flex items-center gap-3">
-                    <div class="glass-panel-glossy flex items-baseline gap-0.5 text-emerald-400 font-display text-2xl leading-none p-1.5">
+            <div id="top-status-row" class="flex flex-col items-start gap-2">
+                <div id="ao-compass"></div>
+                <div class="flex flex-col p-2">
+                    <span class="text-[9px] font-tactical uppercase text-slate-400 leading-none">SECTOR</span>
+                    <span id="hud-zone" class="text-xs font-bold uppercase tracking-wider text-white mt-0.5">CENTRAL PLAZA</span>
+                </div>
+                    <div class="flex items-baseline gap-0.5 text-emerald-400 font-display text-2xl leading-none p-1.5">
                         <span>$</span><span id="hud-cash">150</span>
                     </div>
-                    <div class="h-6 w-px bg-white/15"></div>
-                    <div class="glass-panel-glossy flex flex-col p-2">
-                        <span class="text-[9px] font-tactical uppercase text-slate-400 leading-none">SECTOR</span>
-                        <span id="hud-zone" class="text-xs font-bold uppercase tracking-wider text-white mt-0.5">CENTRAL PLAZA</span>
-                    </div>
-                </div>
-            </div>
-
-            <div id="lock-hint" class="glass-panel-glossy-amber px-3 py-1.5 text-[11px] font-tactical uppercase text-amber-300 border-l-2 border-l-amber-400">
-                CLICK VIEWPORT TO LOCK AIM &bull; OR DRAG TO LOOK
             </div>
 
 
@@ -1223,50 +1218,23 @@
                 <div id="minimap-north" class="absolute w-5 h-5 -ml-2.5 -mt-2.5 rounded-full bg-rose-600 text-white font-display text-[10px] flex items-center justify-center border border-white/80 shadow pointer-events-none" style="left: 89px; top: 9px;">
                     N
                 </div>
-                <div class="glass-panel-glossy absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 text-[9px] font-tactical font-bold text-slate-300">
-                    MAP [M]
-                </div>
+
             </div>
 
             <!-- Health & Stamina Bars under Minimap -->
             <div class="mt-3 w-[178px] flex flex-col gap-2">
-                <div id="hud-hp-card" class="glass-panel-glossy px-3 py-2 flex items-center gap-2">
+                <div id="hud-hp-card" class="flex items-center gap-2">
                     <svg class="w-4 h-4 text-rose-400 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.9-9.5-9.2C1.1 8.4 2.6 5 6 5c2.1 0 3.4 1.2 4 2.3C10.6 6.2 11.9 5 14 5c3.4 0 4.9 3.4 3.5 6.8C19.5 16.1 12 21 12 21z"/></svg>
-                    <div class="glass-panel-glossy flex-1 h-5 bg-slate-950 border border-white/20 overflow-hidden p-0.5">
-                        <div id="hud-hp-bar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 100%;"></div>
+                    <div class="hud-vital-track">
+                        <div id="hud-hp-bar" class="h-full bg-red-500 transition-all duration-150" style="width: 100%;"></div>
                     </div>
-                    <span id="hud-hp-val" class="font-display text-sm font-bold text-white leading-none shrink-0">100</span>
                 </div>
 
-                <div id="hud-stam-card" class="glass-panel-glossy px-3 py-2 flex items-center gap-2">
-                    <svg class="w-4 h-4 text-sky-300 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>
-                    <div class="glass-panel-glossy flex-1 h-5 bg-slate-950 border border-white/20 overflow-hidden p-0.5">
-                        <div id="hud-stam-bar" class="h-full bg-sky-400 transition-all duration-100" style="width: 100%;"></div>
+                <div id="hud-stam-card" class="flex items-center gap-2">
+                    <svg class="w-4 h-4 text-green-400 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></svg>
+                    <div class="hud-vital-track">
+                        <div id="hud-stam-bar" class="h-full bg-green-500 transition-all duration-100" style="width: 100%;"></div>
                     </div>
-                    <span id="hud-stam-val" class="font-display text-sm font-bold text-sky-300 leading-none shrink-0">100%</span>
-                </div>
-            </div>
-
-            <div id="dual-hand-card" class="w-[196px] glass-panel-glossy p-2.5 flex flex-col gap-1.5 mt-3">
-                <div class="glass-panel-glossy flex items-center justify-between border-b border-white/10 pb-1.5 p-2">
-                    <div class="flex items-center gap-2 min-w-0">
-                        <div id="hud-rhand-icon" class="w-6 h-6 bg-amber-500/15 border border-amber-400/40 flex items-center justify-center shrink-0 text-amber-400"></div>
-                        <div class="min-w-0">
-                            <div class="text-[9px] font-tactical uppercase text-amber-400 leading-none">RIGHT [LMB]</div>
-                            <div id="hud-rhand-name" class="text-xs font-bold uppercase text-white truncate mt-0.5">FISTS</div>
-                        </div>
-                    </div>
-                    <span class="text-[10px] font-tactical text-slate-400 shrink-0">[Q]</span>
-                </div>
-                <div class="glass-panel-glossy flex items-center justify-between p-2">
-                    <div class="flex items-center gap-2 min-w-0">
-                        <div id="hud-lhand-icon" class="w-6 h-6 bg-sky-500/15 border border-sky-400/40 flex items-center justify-center shrink-0 text-sky-300"></div>
-                        <div class="min-w-0">
-                            <div class="text-[9px] font-tactical uppercase text-sky-400 leading-none">LEFT [RMB]</div>
-                            <div id="hud-lhand-name" class="text-xs font-bold uppercase text-white truncate mt-0.5">MEDKIT</div>
-                        </div>
-                    </div>
-                    <span class="text-[10px] font-tactical text-slate-400 shrink-0">[E]</span>
                 </div>
             </div>
 
@@ -1338,16 +1306,6 @@
             <div id="npc-dialogue-text" class="text-xs sm:text-sm text-white mt-0.5">"Beautiful day in Sunnyvale!"</div>
         </div>
 
-        <div class="fixed bottom-4 left-4 flex flex-col items-start gap-1.5">
-            <div id="watch-keybind-strip" class="glass-panel-glossy px-3 py-1 flex items-center gap-2 text-[9px] font-tactical font-bold uppercase text-slate-300">
-                <span>[C] CROUCH</span>
-                <span>[G] PICKPOCKET</span>
-                <span class="text-white/25">&bull;</span>
-                <span>[V] POV</span>
-                <span class="text-white/25">&bull;</span>
-                <span>[TAB] PAUSE</span>
-            </div>
-        </div>
 
         <div id="action-prompts" style="position:fixed;bottom:clamp(82px,15vh,150px);left:50%;transform:translateX(-50%);z-index:35;display:grid;justify-items:center;gap:6px;pointer-events:none;white-space:nowrap">
             <div id="interact-prompt" class="hidden glass-panel-glossy-amber px-3.5 py-2 flex items-center gap-2.5">
@@ -1434,7 +1392,7 @@
                 <div class="menu-settings-head"><div class="menu-settings-title">NEW WORLD</div><button id="btn-new-back" class="menu-settings-back">&lsaquo; BACK</button></div>
                 <form id="new-world-form" class="menu-setting-row">
                     <label for="world-name" class="menu-setting-label">WORLD NAME</label>
-                    <input id="world-name" type="text" maxlength="48" required autocomplete="off" placeholder="ENTER WORLD NAME" class="menu-btn px-3 py-2 font-display text-white outline-none" />
+                    <input id="world-name" type="text" maxlength="48" autocomplete="off" placeholder="OPTIONAL WORLD NAME" class="menu-btn px-3 py-2 font-display text-white outline-none" />
                     <button type="submit" class="menu-btn-primary py-3 font-display">START</button>
                     <div id="new-world-error" class="text-rose-400 text-xs" role="alert"></div>
                 </form>

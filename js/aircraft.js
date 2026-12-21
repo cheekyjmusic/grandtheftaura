@@ -5139,9 +5139,16 @@ export function initAircraft() {
   aura.ahHint = () => getAircraftInteractionHint() || (previousAhHint ? previousAhHint() : '');
   hooks.drawAircraftMapOverlay = drawAircraftMapOverlay;
   hooks.setAircraftScreen = setAircraftScreen;
+  hooks.releaseAircraftForRespawn = () => {
+    if (jetPassenger) leaveJet();
+    if (jetState.flying) leaveJet();
+    clearParachute();
+    ejectFreefall = null;
+    jetState.crashCamTimer = 0;
+  };
 
   bindWindowEvent('keydown', event => {
-    if (gameState.screen !== 'playing') return;
+    if (gameState.screen !== 'playing' || gameState.introActive) return;
     if (isUiBlocked()) return;
     keysJet[event.code] = true;
     if (event.code === 'KeyF') {

@@ -1,9 +1,10 @@
+import { interiorPart } from '../interiorModels.js';
 import { propPart } from '../propModels.js';
 import { coverRect } from '../groundCover.js';
 import * as THREE from 'three';
 import { defineGeo, definePrefabs, groundMat } from '../worldkit.js';
 import { HOUSE_PALETTE } from './cityKitData.js';
-import { furnishHouse, furnishBlockGround, furnishStrip, furnishWarehouse, furnishAdobe, ceilingLights } from './interiors.js';
+import { furnishHouse, furnishBlockGround, furnishStrip, furnishWarehouse, furnishAdobe, ceilingLights, sofa, diningChair, bathSink, toilet } from './interiors.js';
 
 defineGeo('prism', () => {
   const p = [
@@ -102,12 +103,14 @@ function addBuildingShell(parts, solids, o) {
           const cc = CURTAINS[Math.floor(hash01(hsh * 91.7) * CURTAINS.length)];
           const cw = Math.max(0.22, opening.w * 0.26);
           for (const side of [-1, 1]) {
-            parts.push(box(cc, P(opening.x + side * (halfW - cw / 2 - 0.02), opening.y + 0.05, inZ), S(cw, opening.h * 0.92, 0.05)));
+            const p = P(opening.x + side * (halfW - cw / 2 - 0.02), opening.y + 0.05, inZ - depthSign*.10);
+            if (!interiorPart(parts, "curtain", p, alongX ? 0 : Math.PI/2, [cw,opening.h*.92,.6], cc)) parts.push(box(cc, p, S(cw, opening.h * 0.92, 0.05)));
           }
           parts.push(box(0x3b2f2a, P(opening.x, opening.y + halfH - 0.03, inZ - depthSign * 0.015), S(opening.w, 0.04, 0.05)));
         } else if (hsh < (hiFloor ? 0.3 : 0.7)) {
           const drop = 0.25 + hash01(hsh * 37.1) * 0.5;
-          parts.push(box(0xe8e3d6, P(opening.x, opening.y + halfH - (opening.h * drop) / 2 - 0.04, inZ), S(opening.w - 0.1, opening.h * drop, 0.03)));
+          const p = P(opening.x, opening.y + halfH - (opening.h * drop) / 2 - 0.04, inZ - depthSign*.08);
+          if (!interiorPart(parts, "blind", p, alongX ? 0 : Math.PI/2, [opening.w-.1,opening.h*drop,1])) parts.push(box(0xe8e3d6, p, S(opening.w - 0.1, opening.h * drop, 0.03)));
         }
       } else {
         const trim = o.frame ?? 0x475569;
@@ -170,24 +173,6 @@ function addCashRegister(parts, x, y, z, scale = 1) {
   parts.push(box(0x94a3b8, [x + 0.31 * scale, y + 0.20 * scale, z + 0.03 * scale], [0.13 * scale, 0.07 * scale, 0.22 * scale]));
 }
 
-function addSink(parts, x, y, z, scale = 1) {
-  parts.push(box(0x475569, [x, y + 0.43 * scale, z], [0.78 * scale, 0.82 * scale, 0.62 * scale], { cast: true }));
-  parts.push(box(0xf8fafc, [x, y + 0.87 * scale, z], [0.92 * scale, 0.12 * scale, 0.72 * scale]));
-  parts.push(box(0xdbeafe, [x, y + 0.94 * scale, z], [0.55 * scale, 0.025 * scale, 0.40 * scale]));
-  parts.push({ g: 'cyl', m: 0xcbd5e1, p: [x, y + 1.05 * scale, z - 0.2 * scale], s: [0.055 * scale, 0.24 * scale, 0.055 * scale] });
-  parts.push(box(0xcbd5e1, [x, y + 1.15 * scale, z - 0.12 * scale], [0.20 * scale, 0.045 * scale, 0.055 * scale]));
-  parts.push(box(0x334155, [x, y + 0.32 * scale, z + 0.32 * scale], [0.16 * scale, 0.10 * scale, 0.035 * scale]));
-}
-
-function addToilet(parts, x, y, z, scale = 1) {
-  parts.push(box(0xf8fafc, [x, y + 0.40 * scale, z - 0.15 * scale], [0.52 * scale, 0.64 * scale, 0.52 * scale], { cast: true }));
-  parts.push({ g: 'cyl', m: 0xf8fafc, p: [x, y + 0.38 * scale, z + 0.16 * scale], s: [0.36 * scale, 0.22 * scale, 0.48 * scale] });
-  parts.push({ g: 'cyl', m: 0xe2e8f0, p: [x, y + 0.51 * scale, z + 0.16 * scale], s: [0.40 * scale, 0.07 * scale, 0.50 * scale] });
-  parts.push(box(0xf8fafc, [x, y + 0.84 * scale, z - 0.38 * scale], [0.48 * scale, 0.72 * scale, 0.16 * scale], { cast: true }));
-  parts.push(box(0xcbd5e1, [x, y + 0.86 * scale, z - 0.285 * scale], [0.28 * scale, 0.32 * scale, 0.035 * scale]));
-  parts.push(box(0x94a3b8, [x + 0.26 * scale, y + 0.92 * scale, z - 0.35 * scale], [0.035 * scale, 0.08 * scale, 0.035 * scale]));
-}
-
 function addProduceBin(parts, x, y, z, colors, count = 12) {
   parts.push(box(0x6b422d, [x, y + 0.28, z], [2.4, 0.56, 1.7], { cast: true }));
   parts.push(box(0x9a6b45, [x, y + 0.58, z], [2.35, 0.08, 1.65]));
@@ -240,11 +225,11 @@ const bld_house = {
     if (w >= 7 && d >= 6) {
       furnishHouse(parts, solids, w, d, hash01(w * 1.37 + d * 2.11 + fl));
     } else {
-      parts.push(box(0x334155, [-w * 0.14, 0.42, 0.35], [2.6, 0.72, 1.0], { cast: true }));
-      parts.push(box(0x64748b, [-w * 0.14, 0.82, 0.35], [2.6, 0.12, 1.0]));
-      addChair(parts, -w * 0.14, 0.04, -d * 0.18, 0x475569);
-      addSink(parts, w * 0.31, 0.06, -d * 0.28, 0.74);
-      addToilet(parts, w * 0.31, 0.06, -d * 0.03, 0.72);
+      sofa(parts, solids, -w*.14, .07, .35, 0, 0, 2.6);
+      diningChair(parts, -w*.14, .04, -d*.18);
+      bathSink(parts, solids, w*.31, .06, -d*.28);
+      toilet(parts, solids, w*.31, .06, -d*.03);
+
     }
     if (ctx.garage) parts.push(box(0xcfcac0, [-w * 0.25, 1.2, d / 2 + 0.06], [w * 0.4, 2.4, 0.1]));
     if (v === 'gable' && w > 8) parts.push(box(0x6d3b2b, [-w * 0.28, H + 2.2, 0], [0.8, 1.8, 0.8]));

@@ -1,18 +1,22 @@
+import { startAmbulance, removeAmbulance, ambulancePatientView, ambulanceArrive, ambulanceDoors, poseDoctors, departAmbulance, dropX, dropZ } from './ambulanceRespawn.js';
+import { mirrorNeedsPlayerPose } from './bathroomMirrors.js';
 // BAT_CHARGE_SWING_V1
+import { meleeSamples, traceMelee } from './meleeCollision.js';
 import { loadPlayerModel } from './localPlayerModel.js';
 import * as THREE from 'three';
+import { hitWindow } from './glass.js';
 import { doorPromptText } from './doors.js';
 import PLAN, { STARTER_HOME } from './worldPlan.js';
 import { levelData } from './levelData.js';
-import { MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, driveableRamps, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
+import { AO, MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, driveableRamps, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
 import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
-import { nearbyStock, nearbyFridge, strikeWindow, LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, tryCollectStoreStock, updateProjectileWieners } from './items.js';
-import { GEAR_CAPS_MPH, collidesWithVehicle, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame } from './vehicles.js';
+import { nearbyStock, nearbyFridge, LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, detonateBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, tryCollectStoreStock, updateProjectileWieners } from './items.js';
+import { GEAR_CAPS_MPH, collidesWithVehicle, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame, meleeVehicleBoxes, damageVehicle } from './vehicles.js';
 import { forceChunkUpdateAt } from './physics.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateSkyscraperInteriors } from './world.js';
-import { clearWantedLevel, copFrame, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
+import { clearWantedLevel, copFrame, hurtCop, damageNpc, damageWildlife, bears, deer, rats, killRat, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
 import { jetPrompt, getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
 import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
 
@@ -67,7 +71,7 @@ function makeSfxPool(src, size = 3, volume = 0.8) {
   }
   let cursor = 0;
   return () => {
-    if (gameState.settings && gameState.settings.muted) return;
+    if (!sfx.enabled || (gameState.settings && gameState.settings.muted)) return;
     const a = pool[cursor++ % pool.length];
     try {
       a.currentTime = 0;
@@ -84,6 +88,9 @@ const punchSfx = [
 ];
 let punchSfxCursor = 0;
 function playPunchSfx() { punchSfx[punchSfxCursor++ % punchSfx.length](); }
+const playSwingFast = makeSfxPool('assets/audio/swingFast.mp3', 3, 0.85);
+const playSwingSlow = makeSfxPool('assets/audio/swingSlow.mp3', 3, 0.85);
+let pendingPunchSound = false;
 const playHurtSfx = makeSfxPool('assets/audio/hurt.mp3', 2, 0.9);
 
 const flameTexture = loadTexture('assets/textures/flame.png');
@@ -253,7 +260,7 @@ export function triggerDoorKick(d) {
     const col = d.style === 'metal' ? 0x94a3b8 : d.style === 'glass' ? 0xe0f2fe : 0xb45309;
     spawnParticles(d.x, d.y + 0.95, d.z, col, 10, 5.2);
   }
-  if (typeof sfx.swing === 'function') sfx.swing();
+  playSwingFast();
 }
 
 function updateDoorKick(dt) {
@@ -303,6 +310,11 @@ function refreshFlashlightBeam() {
 
 function syncFpVisibility(nextScreen = gameState.screen) {
   if (nextScreen === 'start') {
+    removeAmbulance();
+    if (cinematicRespawnActive) {
+      cinematicRespawnActive = false;
+      wakeupFov = respawnFov;
+    }
     if (gameState.introActive) {
       gameState.introActive = false;
       document.body.classList.remove('intro-active');
@@ -330,7 +342,11 @@ worldRoot.add(tpRig);
 if (initialPlayerParams.customPlayerModel) loadPlayerModel(playerRig).catch(error => console.warn('Using procedural player fallback', error));
 
 let heldThird=null;
+let heldLeftThird=null;
+const bindArmR = tpArmR.position.clone(), bindArmL = tpArmL.position.clone();
 export function syncEquippedMeshes() {
+  previousMelee.clear();
+  meleeImpact = null;
   if(player.actionWeapon!==gameState.activeRightWeapon){
     player.actionWeapon=gameState.activeRightWeapon;
     player.combo=player.pulseCharge=player.attackTimer=0;
@@ -345,9 +361,10 @@ export function syncEquippedMeshes() {
     player._punchChargePower = 0;
   }
   if(heldThird){heldThird.removeFromParent();freeGeo(heldThird);heldThird=null;}
-  if(['relay','switchback'].includes(gameState.activeRightWeapon)){
+  if(gameState.activeRightWeapon !== 'fists'){
     heldThird=buildRightWeaponMesh(gameState.activeRightWeapon);
-    heldThird.position.set(0,-.26,.05);heldThird.rotation.x=Math.PI/2;tpElbowR.add(heldThird);
+    heldThird.position.set(0,-.26,.05);heldThird.rotation.x=-Math.PI/2;tpElbowR.add(heldThird);
+    applyModelPreset(gameState.activeRightWeapon, heldThird);
   }
   while (fpRight.itemMount.children.length > 0) {
     const child = fpRight.itemMount.children[0];
@@ -366,8 +383,16 @@ export function syncEquippedMeshes() {
     freeGeo(child);
   }
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
+  if (heldLeftThird) {
+    heldLeftThird.removeFromParent();
+    freeGeo(heldLeftThird);
+    heldLeftThird = null;
+  }
   if (lSlot && LEFT_ITEMS[lSlot.id]) {
     fpLeft.itemMount.add(buildLeftItemMesh(lSlot.id));
+    heldLeftThird = buildLeftItemMesh(lSlot.id);
+    heldLeftThird.position.set(0, -.26, .05);
+    tpElbowL.add(heldLeftThird);
   }
   refreshFlashlightBeam();
 }
@@ -1125,9 +1150,10 @@ function releaseBatSwing() {
   player.attackDuration = dur;
   player.attackTimer = dur;
   player.hitApplied = false;
-  player._copHit = false;
+  meleeImpact = null;
   player._batChargePower = power;
-  sfx.swing();
+  if (power > 0.45) playSwingSlow();
+  else playSwingFast();
 }
 
 function bindBatListeners() {
@@ -1573,7 +1599,7 @@ function releasePunchSwing() {
   player.attackDuration = dur;
   player.attackTimer = dur;
   player.hitApplied = false;
-  player._copHit = false;
+  meleeImpact = null;
   player._punchChargePower = power;
   if (player.grounded && !player.crouching && !legBreak.active) {
     const fwdX = -Math.sin(player.yaw);
@@ -1582,8 +1608,7 @@ function releasePunchSwing() {
     player.pvx = (player.pvx || 0) + fwdX * lunge;
     player.pvz = (player.pvz || 0) + fwdZ * lunge;
   }
-  playPunchSfx();
-  if (power > 0.45) sfx.swing();
+  pendingPunchSound = true;
 }
 
 function bindPunchListeners() {
@@ -1707,9 +1732,8 @@ export function triggerRightHandAttack() {
     sfx.tone(follow?480:330,112,.11,'triangle',.065);
   }
   player.attackDuration=player.attackTimer=follow?.49:w.cooldown;
-  player._npcHit=false;player._propStrike=false;
   player.hitApplied = false;
-  player._copHit = false;
+  meleeImpact = null;
   if (w.isRanged) {
     if (w.id === 'hotdog_shooter') fireBallisticWiener();
     player.hitApplied = true;
@@ -1718,68 +1742,263 @@ export function triggerRightHandAttack() {
   }
 }
 
-export function evaluateMeleeHit() {
+// Collision is evaluated from the animated hand and weapon, once per frame.
+let meleeImpact = null;
+const previousMelee = new Map();
+let lastMeleeView = null;
+const lastMeleeOrigin = new THREE.Vector3();
+const meleeSampleCache = new WeakMap();
+
+function meleeTargetBoxes() {
+  const targets = meleeVehicleBoxes(player.x, player.z);
+  for (const target of [...npcs.filter(n => n.spawned && !n.asleep), ...AO.cops]) {
+    if (Math.hypot(target.x-player.x, target.z-player.z) > 4) continue;
+    const y = target.y ?? target.mesh?.position.y ?? player.y;
+    targets.push({
+      minX: target.x-.29, maxX: target.x+.29, minY: y, maxY: y+1.75,
+      minZ: target.z-.29, maxZ: target.z+.29, target
+    });
+  }
+  for (const animal of [...bears, ...deer]) {
+    if (!animal.spawned || animal.state === 'dead' || Math.hypot(animal.x-player.x, animal.z-player.z)>4) continue;
+    const bear = animal.kind === 'bear';
+    const width = bear ? .48 : .28, length = bear ? 1.18 : .86;
+    targets.push({ animal, frame: animal, minX: -width, maxX: width,
+      minY: animal.y, maxY: animal.y+(bear ? 1.48 : 1.6), minZ: -length, maxZ: length });
+  }
+  for (const rat of rats) {
+    if (rat.dead || Math.hypot(rat.x-player.x, rat.z-player.z)>4) continue;
+    const y = rat.mesh.position.y;
+    targets.push({ rat, minX:rat.x-.16, maxX:rat.x+.16, minY:y-.1, maxY:y+.21,
+      minZ:rat.z-.22, maxZ:rat.z+.22 });
+  }
+  for (const remote of hooks.mpMeleeTargets()) {
+    if (Math.hypot(remote.x-player.x, remote.z-player.z)>4) continue;
+    targets.push({ remote, minX:remote.x-.29, maxX:remote.x+.29, minY:remote.y,
+      maxY:remote.y+1.75, minZ:remote.z-.29, maxZ:remote.z+.29 });
+  }
+  for (const remote of hooks.mpTargets()) {
+    if (remote.inCar || Math.hypot(remote.x-player.x, remote.z-player.z)>4) continue;
+    const radius = remote.radius || .3;
+    targets.push({ remotePlayer:remote, minX:remote.x-radius,maxX:remote.x+radius,minY:remote.y,
+      maxY:remote.y+remote.height,minZ:remote.z-radius,maxZ:remote.z+radius });
+  }
+  return targets;
+}
+
+export function evaluateMeleeHit(hit) {
+  if (!hit || player.hitApplied) return;
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
   if (w.isRanged) return;
-  const fwdX = -Math.sin(player.yaw);
-  const fwdZ = -Math.cos(player.yaw);
-  const batPow = isBatWeapon(w) ? (player._batChargePower || 0) : 0;
-  const punchPow = w.id === 'fists' ? (player._punchChargePower || 0) : 0;
-  const chargePow = Math.max(batPow, punchPow);
-  const reach = w.reach + batPow * 0.45 + punchPow * 0.35;
-  const hitDamage = Math.round(w.damage * (1 + batPow * 1.35 + punchPow * 1.25));
-  if (strikeWindow(reach,isBatWeapon(w))) return;
-  const minDot = chargePow > 0.25 ? 0.30 : 0.45;
+  if (w.id === 'fists' && pendingPunchSound) {
+    pendingPunchSound = false;
+    playPunchSfx();
+  }
+  player.hitApplied = true;
+  const charge = w.id === 'bat' ? player._batChargePower || 0 : w.id === 'fists' ? player._punchChargePower || 0 : 0;
+  const damage = w.id === 'switchback' && player.follow ? 44 :
+    Math.round(w.damage * (1 + charge * (w.id === 'fists' ? 1.25 : 1.35)));
+  const box = hit.box;
   const guest = hooks.mpIsGuest();
+  if (box.animal) {
+    damageWildlife(box.animal, damage, player.yaw + Math.PI);
+    return;
+  }
+  if (box.rat) {
+    const i = rats.indexOf(box.rat);
+    if (guest) hooks.mpWorldEvent({ t: 'rat_hit', i });
+    else {
+      killRat(box.rat);
+      hooks.mpWorldEvent({ t: 'rat_dead', i });
+    }
+    return;
+  }
+  if (box.remote) {
+    hooks.mpWorldEvent({ t:'cop_hit', netId:box.remote.netId, a:damage });
+    sfx.hit();
+    return;
+  }
+  if (box.remotePlayer) {
+    hooks.mpHitPlayer(box.remotePlayer.id, damage, w.name.toUpperCase());
+    sfx.hit();
+    return;
+  }
+  if (box.vehicle) {
+    damageVehicle(box.vehicle, damage, hit.point);
+    sfx.hit();
+    return;
+  }
+  if (box.target) {
+    if (AO.cops.includes(box.target)) hurtCop(box.target, damage);
+    else damageNpc(box.target, damage, player.yaw + Math.PI);
+    sfx.hit();
+    return;
+  }
+  const crate = smashableCrates.find(c => c.box === box);
+  if (crate) {
+    sfx.hit();
+    spawnParticles(crate.x, crate.y+.55, crate.z, 0xd97706, 10, 5);
+    if (guest) hooks.mpWorldEvent({ t: 'crate_hit', netId: crate.netId, a: damage });
+    else {
+      crate.hp -= damage;
+      if (crate.hp <= 0) {
+        sfx.smash();
+        const loot = destroyCrate(crate, true);
+        hooks.mpWorldEvent({ t: 'crate_dead', netId: crate.netId, x: crate.x, y: crate.y, z: crate.z,
+          loot: loot ? {netId: loot.netId, type: loot.type, id: loot.id, x: loot.x, y: loot.y, z: loot.z} : null });
+        pushFeed('CRATE SMASHED!', 'border-l-amber-400');
+      }
+    }
+    return;
+  }
+  const barrel = hazardBarrels.find(b => b.box === box);
+  if (barrel) {
+    if (guest) hooks.mpWorldEvent({ t: 'barrel_hit', netId: barrel.netId, a: 999 });
+    else detonateBarrel(barrel);
+    return;
+  }
+  const lamp = lampPosts.find(l => l.boxRef === box && l.state === 'standing');
+  if (lamp && w.id !== 'fists') {
+    if (guest) hooks.mpWorldEvent({t:'lamp_hit', i:lampPosts.indexOf(lamp), yaw:player.yaw, speed:8});
+    else knockOverLamppost(lamp, player.yaw, 8);
+    return;
+  }
+  if (box.tag === 'window_glass') {
+    const origin = hit.from;
+    const delta = hit.point.clone().sub(origin);
+    if (delta.lengthSq() > 1e-6) hitWindow(origin, delta.clone().normalize(), delta.length()+hit.radius+.1, w.id === 'bat');
+  }
+  sfx.hit();
+  spawnParticles(hit.point.x, hit.point.y, hit.point.z, 0xbdb8b0, 4, 2);
+}
 
-  for (let i = smashableCrates.length - 1; i >= 0; i--) {
-    const c = smashableCrates[i];
-    const dx = c.x - player.x;
-    const dz = c.z - player.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist <= reach && Math.abs(c.y - player.y) < 1.6) {
-      const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
-      if (dot > minDot) {
-        sfx.hit();
-        spawnParticles(c.x, c.y + 0.55, c.z, 0xd97706, chargePow > 0.5 ? 14 : 8, chargePow > 0.5 ? 7.5 : 4.5);
-        if (chargePow > 0.5) flashEdge('rgba(250, 204, 21, 0.26)');
-        if (guest) {
-          hooks.mpWorldEvent({ t: 'crate_hit', netId: c.netId, a: hitDamage });
-        } else {
-          c.hp -= hitDamage;
-          if (c.hp <= 0) {
-            sfx.smash();
-            spawnParticles(c.x, c.y + 0.55, c.z, 0x92400e, chargePow > 0.5 ? 20 : 14, chargePow > 0.5 ? 9.0 : 6.5);
-            const lootRec = destroyCrate(c, true);
-            hooks.mpWorldEvent({
-              t: 'crate_dead', netId: c.netId, x: c.x, y: c.y, z: c.z,
-              loot: lootRec ? { netId: lootRec.netId, type: lootRec.type, id: lootRec.id, x: lootRec.x, y: lootRec.y, z: lootRec.z } : null
-            });
-            const msg = batPow > 0.75 ? 'POWER SWING — CRATE OBLITERATED!' : punchPow > 0.75 ? 'POWER PUNCH — CRATE SMASHED!' : 'CRATE SMASHED!';
-            pushFeed(msg, 'border-l-amber-400');
-          }
+function constrainMeleePose(pivot, object, fist, active, dt, targets) {
+  if (!object) return;
+  let samples = meleeSampleCache.get(object);
+  if (!samples) {
+    samples = meleeSamples(object, fist && !gameState.thirdPerson);
+    meleeSampleCache.set(object, samples);
+  }
+  const previous = previousMelee.get(pivot);
+  const same = previous?.object === object;
+  const pose = { object, position: pivot.position.clone(), rotation: pivot.quaternion.clone() };
+  if (active && meleeImpact?.pivot === pivot) {
+    meleeImpact.time += dt;
+    const recovery = THREE.MathUtils.smoothstep(meleeImpact.time, .075, .24);
+    pivot.position.copy(meleeImpact.position).lerp(pose.position, recovery);
+    pivot.quaternion.copy(meleeImpact.rotation).slerp(pose.rotation, recovery);
+  }
+  object.updateWorldMatrix(true, false);
+  let points = samples.map(sample => object.localToWorld(sample.point.clone()));
+  let hit = null;
+  if (same) {
+    const position = object.getWorldPosition(new THREE.Vector3());
+    const rotation = object.getWorldQuaternion(new THREE.Quaternion());
+    const scale = object.getWorldScale(new THREE.Vector3());
+    // Subdivide large angular changes, so a rotating blade cannot skip a
+    // thin obstacle between the arcs traced by its base and tip.
+    const steps = Math.max(1, Math.ceil(previous.worldRotation.angleTo(rotation) / .12));
+    let last = previous.points;
+    for (let step = 1; step <= steps; step++) {
+      const t = step / steps;
+      const p = previous.worldPosition.clone().lerp(position, t);
+      const q = previous.worldRotation.clone().slerp(rotation, t);
+      const next = step === steps ? points : samples.map(sample =>
+        sample.point.clone().multiply(scale).applyQuaternion(q).add(p));
+      for (let i = 0; i < next.length; i++) {
+        const result = traceMelee(last[i], next[i], samples[i].radius, targets, true);
+        if (result) {
+          result.fraction = (step-1+result.fraction)/steps;
+          if (!hit || result.fraction < hit.fraction) hit = result;
         }
-        return;
       }
+      if (hit) break;
+      last = next;
+    }
+    if (hit) {
+      const t = Math.max(0, hit.fraction - .025);
+      pivot.position.lerp(previous.position, 1-t);
+      pivot.quaternion.slerp(previous.rotation, 1-t);
     }
   }
+  // The player may have moved or turned while the arm was held against a
+  // surface. Check the complete current weapon from the body as well.
+  object.updateWorldMatrix(true, false);
+  const anchor = new THREE.Vector3(player.x, player.y + (player.crouching ? .98 : 1.42), player.z);
+  for (let pass = 0; pass < 3; pass++) {
+    let correction = new THREE.Vector3();
+    for (const sample of samples) {
+      const end = object.localToWorld(sample.point.clone());
+      const result = traceMelee(anchor, end, sample.radius, targets);
+      if (!result) continue;
+      if (!hit) hit = result;
+      const offset = anchor.clone().lerp(end, Math.max(0, result.fraction-.035)).sub(end);
+      if (offset.lengthSq() > correction.lengthSq()) correction = offset;
+    }
+    if (correction.lengthSq() < 1e-8) break;
+    const world = pivot.getWorldPosition(new THREE.Vector3()).add(correction);
+    pivot.position.copy(pivot.parent.worldToLocal(world));
+    object.updateWorldMatrix(true, false);
+  }
+  if (active && hit && !player.hitApplied) {
+    evaluateMeleeHit(hit);
+    meleeImpact = { pivot, position: pivot.position.clone(), rotation: pivot.quaternion.clone(), time: 0 };
+    // A small retreat away from the contact gives a visible rebound even
+    // if the hand was already resting against a wall at the start of the swing.
+    const recoil = anchor.clone().sub(hit.point);
+    if (recoil.lengthSq() > 1e-6) {
+      recoil.normalize().multiplyScalar(fist ? .035 : .06);
+      const rebound = pivot.getWorldPosition(new THREE.Vector3()).add(recoil);
+      meleeImpact.position.copy(pivot.parent.worldToLocal(rebound));
+    }
+    if (same) meleeImpact.rotation.slerp(previous.rotation, .12);
+  }
+  object.updateWorldMatrix(true, false);
+  points = samples.map(sample => object.localToWorld(sample.point.clone()));
+  previousMelee.set(pivot, {
+    object, position: pivot.position.clone(), rotation: pivot.quaternion.clone(), points,
+    worldPosition: object.getWorldPosition(new THREE.Vector3()),
+    worldRotation: object.getWorldQuaternion(new THREE.Quaternion())
+  });
+}
 
-  for (let i = hazardBarrels.length - 1; i >= 0; i--) {
-    const b = hazardBarrels[i];
-    const dx = b.x - player.x;
-    const dz = b.z - player.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist <= reach && Math.abs(b.y - player.y) < 1.6) {
-      const dot = dist > 0.01 ? (dx * fwdX + dz * fwdZ) / dist : 1;
-      if (dot > minDot) {
-        sfx.hit();
-        if (chargePow > 0.5) flashEdge('rgba(250, 204, 21, 0.26)');
-        destroyBarrel(b);
-        return;
-      }
+function updateMeleeContact(dt) {
+  if (pendingPunchSound && player.attackTimer <= 0) {
+    pendingPunchSound = false;
+    playSwingFast();
+  }
+  const weapon = RIGHT_WEAPONS[gameState.activeRightWeapon];
+  if (gameState.screen !== 'playing' || !weapon || weapon.isRanged || gameState.inCar || player.ragdoll || swimState.active || player.mantle.active || climb.on || meteorDrop.active || legBreak.active || cinematicRespawnActive) {
+    previousMelee.clear();
+    return;
+  }
+  const view = gameState.thirdPerson;
+  const origin = new THREE.Vector3(player.x, player.y, player.z);
+  if (lastMeleeView !== view || lastMeleeOrigin.distanceToSquared(origin) > 9) {
+    previousMelee.clear();
+    meleeImpact = null;
+  }
+  lastMeleeView = view;
+  lastMeleeOrigin.copy(origin);
+  const active = player.attackTimer > 0;
+  const targets = meleeTargetBoxes();
+  const left = weapon.id === 'fists' && player.punchCombo === 1;
+  if (gameState.thirdPerson) {
+    const hand = left ? playerRig.tpHandL : playerRig.tpHandR;
+    const arm = left ? tpArmL : tpArmR;
+    const object = weapon.id === 'fists' ? (hand || (left ? tpElbowL : tpElbowR)) : heldThird;
+    constrainMeleePose(arm, object, weapon.id === 'fists', active, dt, targets);
+    if (weapon.id === 'fists') constrainMeleePose(left ? tpArmR : tpArmL, left ? playerRig.tpHandR : playerRig.tpHandL, true, false, dt, targets);
+  } else {
+    const arm = left ? fpLeft : fpRight;
+    constrainMeleePose(arm.pivot, weapon.id === 'fists' ? arm.fist : arm.itemMount.children[0],
+      weapon.id === 'fists', active, dt, targets);
+    if (weapon.id === 'fists') {
+      const other = left ? fpRight : fpLeft;
+      constrainMeleePose(other.pivot, other.fist, true, false, dt, targets);
     }
   }
-
+  if (!active) meleeImpact = null;
 }
 
 export function applyPlayerDamage(amount, sourceLabel) {
@@ -1791,33 +2010,12 @@ export function applyPlayerDamage(amount, sourceLabel) {
   flashEdge('rgba(239, 68, 68, 0.48)');
   pushFeed(`-${Math.round(amount)} HP (${sourceLabel})`, 'border-l-rose-500');
   if (gameState.hp <= 0) {
-    if (gameState.inCar) exitCurrentCar(true);
-    if (hooks.mpIsGuest()) {
-      hooks.mpWorldEvent({ t: 'died' });
-      gameState.hp = gameState.maxHp;
-      gameState.stamina = 100;
-      gameState.cash = Math.max(0, gameState.cash - 50);
-      climb.on = false;
-      clearSwimPosture();
-      clearLegBreak();
-      resetRagdollRoll();
-      cancelPunchCharge();
-      player.ragdoll = false;
-      player.x = aura.hospitalSpawn ? aura.hospitalSpawn.x : -11.5;
-      player.y = 0.18;
-      player.z = aura.hospitalSpawn ? aura.hospitalSpawn.z : 18.5;
-      player.vy = 0;
-      player.pvx = 0;
-      player.pvz = 0;
-      player.grounded = true;
-      player.peakAirY = 0.18;
-      player.slideTimer = 0;
-      player.airSlideReady = false;
-    } else {
+    if (hooks.mpIsGuest()) hooks.mpWorldEvent({ t: 'died' });
+    else {
       clearWantedLevel();
       hooks.mpWorldEvent({ t: 'player_died' });
-      triggerCinematicRespawn();
     }
+    triggerCinematicRespawn();
     const wasted = getEl('wasted-screen');
     if (wasted) {
       const cause = getEl('wasted-cause');
@@ -1826,7 +2024,6 @@ export function applyPlayerDamage(amount, sourceLabel) {
       clearTimeout(wasted._t);
       wasted._t = setTimeout(() => { wasted.style.display = 'none'; }, 2600);
     }
-    pushFeed(aura.hospitalSpawn ? 'REVIVED AT AURA GENERAL HOSPITAL (-$50 MEDICAL FEE)' : 'REVIVED AT CENTRAL PLAZA (-$50 MEDICAL FEE)', 'border-l-rose-500');
   }
   hooks.updateHUD();
 }
@@ -2053,25 +2250,25 @@ function updateWakeup(dt) {
 }
 
 let cinematicRespawnActive = false;
-let cinematicRespawnPhase = 0;
 let cinematicRespawnTimer = 0;
 let savedThirdPerson = 0;
-let savedFogColor = null;
-let savedFogDensity = 0.0015;
+let respawnFov = 72;
+let ambulanceRoot;
+let respawnGround = 0;
 
 export function triggerCinematicRespawn() {
   if (cinematicRespawnActive) return;
   cinematicRespawnActive = true;
-  cinematicRespawnPhase = 0;
   cinematicRespawnTimer = 0;
   savedThirdPerson = gameState.thirdPerson || 0;
-  if (scene.fog) {
-    savedFogColor = scene.fog.color ? scene.fog.color.clone() : null;
-    savedFogDensity = scene.fog.density ?? 0.0015;
-  }
-
+  hooks.releaseAircraftForRespawn?.();
+  respawnFov = camera.fov;
+  camera.fov = 75;
+  camera.updateProjectionMatrix();
   if (gameState.inCar) exitCurrentCar(true);
-
+  meteorDrop.active = false;
+  meteorGroup.visible = meteorCore.visible = meteorReticle.visible = false;
+  resetSkydiveFlameTrail();
   climb.on = false;
   player.attackTimer = 0;
   player.mantle.active = false;
@@ -2084,145 +2281,122 @@ export function triggerCinematicRespawn() {
   cancelPunchCharge();
   clearLegBreak();
   clearSwimPosture();
-
+  if (gameState.inventoryOpen) hooks.closeInventoryModal();
+  if (gameState.mapOpen) hooks.closeMapModal();
+  if (gameState.settingsOpen) hooks.closeSettingsModal();
+  hooks.hideWeaponWheel?.();
+  hooks.releaseControls?.();
+  const radial = getEl('radial-menu');
+  if (radial) radial.style.display = 'none';
   inputState.isPrimaryFireHeld = false;
   gameState.isAiming = false;
-
-  const hudEl = getEl('hud');
-  if (hudEl) hudEl.style.display = 'none';
-  const pauseEl = getEl('pause-menu');
-  if (pauseEl) pauseEl.style.display = 'none';
-  const radialEl = getEl('radial-menu');
-  if (radialEl) radialEl.style.display = 'none';
-
-  sfx.hit();
-  flashEdge('rgba(239, 68, 68, 0.8)');
-  pushFeed('CARDIAC EVENT DETECTED — INITIATING ORBITAL RESPAWN', 'border-l-rose-500');
-
+  gameState.introActive = true;
   gameState.thirdPerson = 1;
-  fpRoot.visible = false;
-  tpRig.visible = true;
+  document.body.classList.add('intro-active');
+  const eyes = getEl('wake-eyes');
+  if (eyes) {
+    eyes.style.display = 'block';
+    eyes.style.opacity = '1';
+    eyes.style.background = '#000';
+  }
+  const banner = getEl('meteor-aim-banner');
+  if (banner) banner.style.display = 'none';
+  fpRoot.visible = fpKickLeg.visible = tpRig.visible = false;
+  refreshFlashlightBeam();
+  // Stream the starter home before revealing the ambulance interior.
+  player.x = dropX;
+  player.z = dropZ;
+  player.y = STARTER_HOME.y;
+  player.vy = player.pvx = player.pvz = 0;
+  player.grounded = true;
+  forceChunkUpdateAt(player.x, player.z);
+  respawnGround = computeSupportFloor(dropX, dropZ, STARTER_HOME.y + .08, player.radius);
+  ambulanceRoot = startAmbulance();
+  pushFeed('MEDICAL RESPONSE IN PROGRESS', 'border-l-rose-500');
+}
+
+function finishCinematicRespawn() {
+  cinematicRespawnActive = false;
+  gameState.introActive = false;
+  document.body.classList.remove('intro-active');
+  const eyes = getEl('wake-eyes');
+  if (eyes) eyes.style.display = 'none';
+  player.x = dropX; player.y = respawnGround; player.z = dropZ;
+  player.yaw = -Math.PI / 2; player.pitch = 0;
+  player.bodyYaw = player.yaw; player.headYaw = 0;
+  player.eyeHeight = 1.62;
+  player.vy = player.pvx = player.pvz = 0;
+  player.grounded = true; player.peakAirY = player.y;
+  player.lastSafe = { x: player.x, y: player.y, z: player.z };
+  tpRig.position.set(player.x, player.y, player.z);
+  tpRig.rotation.set(0, player.yaw, 0, 'XYZ');
+  tpHip.position.y = .88;
+  for (const joint of [tpHip, tpTorso, tpHead, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR]) joint.rotation.set(0, 0, 0);
+  gameState.hp = gameState.maxHp;
+  gameState.stamina = 100;
+  gameState.cash = Math.max(0, gameState.cash - 50);
+  gameState.damageCooldown = 2;
+  gameState.thirdPerson = savedThirdPerson;
+  camera.fov = respawnFov;
+  camera.updateProjectionMatrix();
+  const thirdPerson = Boolean(gameState.thirdPerson);
+  camera.position.set(player.x - (thirdPerson ? 2.7 : 0), player.y + player.eyeHeight + (thirdPerson ? .3 : 0), player.z);
+  if (thirdPerson) camera.lookAt(player.x, player.y + 1.35, player.z);
+  else camera.rotation.set(0, player.yaw, 0, 'YXZ');
+  tpRig.visible = thirdPerson;
+  hasPlayerLanded = true;
+  hooks.releaseControls?.();
+  syncFpVisibility();
+  departAmbulance();
+  pushFeed('REVIVED AT HOME (-$50 MEDICAL FEE)', 'border-l-emerald-400');
+  hooks.updateHUD?.(true);
 }
 
 function updateCinematicRespawn(dt) {
-  if (!cinematicRespawnActive) return;
-
   cinematicRespawnTimer += dt;
-
-  tpRig.position.set(player.x, player.y, player.z);
-  tpRig.rotation.y = player.yaw;
-
-  if (cinematicRespawnPhase === 0) {
-    const t = Math.min(1, cinematicRespawnTimer / 2.6);
-    const clutch = Math.min(1, t / 0.32);
-    const clutchEase = clutch * clutch * (3 - 2 * clutch);
-    const fallT = t < 0.42 ? 0 : (t - 0.42) / 0.58;
-    const fall = fallT * fallT * (3 - 2 * fallT);
-
-    tpArmL.rotation.set(1.25 * clutchEase - 0.4 * fall, 0, -0.55 * clutchEase);
-    tpArmR.rotation.set(1.25 * clutchEase - 0.4 * fall, 0, 0.55 * clutchEase);
-    tpElbowL.rotation.x = 1.6 * clutchEase;
-    tpElbowR.rotation.x = 1.6 * clutchEase;
-    tpTorso.rotation.x = -0.25 * clutchEase - 0.55 * fall;
-    tpHead.rotation.x = -0.15 * clutchEase + 0.55 * fall;
-    tpHip.rotation.x = -1.5 * fall;
-    tpHip.position.y = 0.90 - 0.62 * fall;
-    tpLegL.rotation.x = 0.7 * fall;
-    tpLegR.rotation.x = 0.7 * fall;
-    tpKneeL.rotation.x = -0.9 * fall;
-    tpKneeR.rotation.x = -0.9 * fall;
-
-    const camDist = 3.65 - 2.55 * clutchEase + 1.1 * fall;
-    const faceY = player.y + 1.42 - 0.9 * fall;
-    const anchorY = Math.max(player.y + 0.45, faceY);
-    const cosP = Math.cos(player.pitch);
-    const camX = player.x + Math.sin(player.yaw) * cosP * camDist;
-    const camY = player.y + 1.56 + 0.25 * clutchEase - 0.5 * fall;
-    const camZ = player.z + Math.cos(player.yaw) * cosP * camDist;
-    const safeRespawn0 = resolveCameraPosition(player.x, anchorY, player.z, camX, camY, camZ);
-    _camLastAnchor.x = player.x; _camLastAnchor.y = anchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
-    camera.position.set(safeRespawn0.x, safeRespawn0.y, safeRespawn0.z);
-    camera.lookAt(player.x, faceY, player.z);
-    enforceCameraClearance();
-
-    if (clutchEase > 0.25 && scene.fog) {
-      const bwFactor = (clutchEase - 0.25) / 0.75;
-      if (scene.fog.color) scene.fog.color.setRGB(0.5, 0.5, 0.5);
-      if ('density' in scene.fog) scene.fog.density = 0.008 + bwFactor * 0.018;
+  const t = cinematicRespawnTimer;
+  const ease = (a, b) => THREE.MathUtils.smoothstep(t, a, b);
+  const eyes = getEl('wake-eyes');
+  fpRoot.visible = fpKickLeg.visible = false;
+  if (t < 5.1) {
+    tpRig.visible = false;
+    poseDoctors(true);
+    ambulancePatientView(camera);
+    const aperture = ease(2.6, 3.7) * 1.25;
+    if (eyes) {
+      eyes.style.display = 'block';
+      eyes.style.opacity = String(1 - ease(3.65, 4.05));
+      eyes.style.background = aperture < .005 ? '#000' : `radial-gradient(ellipse ${85 + aperture * 35}% ${aperture * 54}% at 50% 50%, transparent 54%, #000 100%)`;
     }
-
-    if (t >= 1) {
-      cinematicRespawnPhase = 1;
-      cinematicRespawnTimer = 0;
-      flashEdge('rgba(0, 0, 0, 0.85)');
-      if (typeof sfx.meteorDive === 'function') sfx.meteorDive();
-    }
+    return;
   }
-  else if (cinematicRespawnPhase === 1) {
-    const t = Math.min(1, cinematicRespawnTimer / 1.2);
-    flashEdge(`rgba(0, 0, 0, ${t})`);
-
-    const zoomFactor = 1 + t * 6;
-    const camDist = 3.65 * zoomFactor;
-    const cosP = Math.cos(player.pitch);
-    const anchorY = player.y + 1.0;
-    const camX = player.x + Math.sin(player.yaw) * cosP * camDist;
-    const camY = player.y + 1.0 + camDist * 0.6;
-    const camZ = player.z + Math.cos(player.yaw) * cosP * camDist;
-    const safeRespawn1 = resolveCameraPosition(player.x, anchorY, player.z, camX, camY, camZ);
-    _camLastAnchor.x = player.x; _camLastAnchor.y = anchorY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
-    camera.position.set(safeRespawn1.x, safeRespawn1.y, safeRespawn1.z);
-    camera.lookAt(player.x, player.y + 0.5, player.z);
-    enforceCameraClearance();
-    if (scene.fog) {
-      if (scene.fog.color) scene.fog.color.setRGB(0.5, 0.5, 0.5);
-      if ('density' in scene.fog) scene.fog.density = 0.03;
-    }
-
-    if (t >= 1) {
-      cinematicRespawnPhase = 2;
-      cinematicRespawnTimer = 0;
-      if (scene.fog) {
-        if (scene.fog.color) {
-          if (savedFogColor) scene.fog.color.copy(savedFogColor);
-          else scene.fog.color.set(0x87ceeb);
-        }
-        if ('density' in scene.fog) scene.fog.density = savedFogDensity;
-      }
-      triggerMeteorLanding();
-    }
+  if (eyes) eyes.style.display = 'none';
+  ambulanceArrive(ease(5.1, 8.8));
+  ambulanceDoors(ease(8.9, 10.0) * (1 - ease(13.1, 14.0)));
+  const kick = ease(10.3, 10.8) * (1 - ease(10.8, 11.3));
+  poseDoctors(false, kick);
+  const x = ambulanceRoot.position.x;
+  const y = ambulanceRoot.position.y;
+  camera.position.set(STARTER_HOME.x - 3.6 + (1 - ease(5.1, 8.8)) * 12, respawnGround + 1.85, dropZ - 3.2);
+  camera.lookAt(x - 2.0, y + 1.25, dropZ);
+  if (t >= 10.0) {
+    tpRig.visible = true;
+    const ejection = ease(10.75, 11.6);
+    const recover = ease(12.0, 13.4);
+    const fall = Math.sin(ejection * Math.PI);
+    tpRig.position.set(THREE.MathUtils.lerp(x - 2.55, dropX, ejection), THREE.MathUtils.lerp(y + .72, respawnGround, ejection) + fall * .24, dropZ);
+    tpRig.rotation.set(0, Math.PI / 2 - Math.PI * ease(12.7, 13.7), 0, 'XYZ');
+    tpHip.position.y = .88 - .58 * ejection * (1 - recover);
+    tpHip.rotation.x = -1.35 * ejection * (1 - recover);
+    tpTorso.rotation.x = .25 * fall;
+    tpHead.rotation.x = .12 * fall;
+    tpArmL.rotation.set(.8 * fall, 0, -.5 * fall);
+    tpArmR.rotation.set(.8 * fall, 0, .5 * fall);
+    tpLegL.rotation.x = tpLegR.rotation.x = .7 * ejection * (1 - recover);
+    tpKneeL.rotation.x = tpKneeR.rotation.x = -.8 * ejection * (1 - recover);
+    camera.lookAt((x - 2.6 + tpRig.position.x) / 2, y + 1.15, dropZ);
   }
-  else if (cinematicRespawnPhase === 2) {
-    if (!meteorDrop.active) {
-      cinematicRespawnPhase = 3;
-      cinematicRespawnTimer = 0;
-      gameState.hp = gameState.maxHp;
-      gameState.stamina = 100;
-      gameState.cash = Math.max(0, gameState.cash - 50);
-    }
-  }
-  else if (cinematicRespawnPhase === 3) {
-    const t = Math.min(1, cinematicRespawnTimer / 2.0);
-
-    const targetFov = 72;
-    if (Math.abs(camera.fov - targetFov) > 0.1) {
-      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5);
-      camera.updateProjectionMatrix();
-    }
-
-    if (t >= 1) {
-      cinematicRespawnActive = false;
-      cinematicRespawnPhase = 0;
-      cinematicRespawnTimer = 0;
-      gameState.thirdPerson = savedThirdPerson;
-      fpRoot.visible = !gameState.thirdPerson;
-      tpRig.visible = Boolean(gameState.thirdPerson);
-      const hudEl = getEl('hud');
-      if (hudEl) hudEl.style.display = 'block';
-      pushFeed('REVIVED VIA SKYDIVE DROP (-$50 MEDICAL FEE)', 'border-l-emerald-400');
-      hooks.updateHUD();
-    }
-  }
+  if (t >= 14.1) finishCinematicRespawn();
 }
 
 let _promptT = 0;
@@ -2766,6 +2940,11 @@ function enforceCameraClearance() {
 }
 
 export function stepSimulation(dt, elapsed) {
+  if (cinematicRespawnActive) {
+    updateCinematicRespawn(dt);
+    hooks.updateHUD();
+    return;
+  }
   if (gameState.introActive) {
     updateWakeup(dt);
     hooks.updateHUD();
@@ -3054,13 +3233,6 @@ export function stepSimulation(dt, elapsed) {
       pushFeed('BACK ON YOUR FEET — WALK IT OFF', 'border-l-emerald-400');
     }
   }
-  if (cinematicRespawnActive) {
-    updateCinematicRespawn(dt);
-    stepParticles(dt);
-    updateZoneAndPrompts();
-    hooks.updateHUD();
-    return;
-  }
   if (
     inputState.isPrimaryFireHeld &&
     !gameState.inCar &&
@@ -3093,10 +3265,7 @@ export function stepSimulation(dt, elapsed) {
       _punch.kickApplied = true;
       _punch.camPitch = 0.022 + _punch.swingPower * 0.032;
     }
-    if (!player.hitApplied && progress >= hitAt) {
-      player.hitApplied = true;
-      evaluateMeleeHit();
-    }
+
     if (player.attackTimer <= 0 && _bat.swingActive) {
       _bat.swingActive = false;
       _bat.swingStartWindup = 0;
@@ -3816,6 +3985,14 @@ export function stepSimulation(dt, elapsed) {
           rSwingRoll + rCarryRoll + (isRightHook ? punchRoll : 0)
         );
       }
+      if (rWeaponId === 'machete' && player.attackTimer > 0) {
+        const t = 1-player.attackTimer/player.attackDuration;
+        const wind = THREE.MathUtils.smoothstep(t, 0, .22);
+        const slash = THREE.MathUtils.smoothstep(t, .22, .49);
+        const recover = 1-THREE.MathUtils.smoothstep(t, .53, 1);
+        fpRight.pivot.position.set(.32+(.19*wind-.64*slash)*recover, -.26+(.21*wind-.20*slash)*recover, -.34-(.12*wind+.32*slash)*recover);
+        fpRight.pivot.rotation.set((.50*wind-.65*slash)*recover, (-.83*wind+1.67*slash)*recover, (-.85*wind+1.35*slash)*recover);
+      }
       if(player.pulseCharge>0)fpRight.pivot.rotation.x+=player.pulseCharge*1.1;
       else if(player.follow && player.attackTimer>0)fpRight.pivot.rotation.z-=Math.sin(Math.PI*player.attackTimer/player.attackDuration)*1.22;
       if (!usedPunchFp) {
@@ -3864,9 +4041,9 @@ export function stepSimulation(dt, elapsed) {
       hasPlayerLanded = true;
     }
 
-    if (gameState.thirdPerson) {
-      fpRoot.visible = false;
-      tpRig.visible = true;
+    if (gameState.thirdPerson || mirrorNeedsPlayerPose()) {
+      if (gameState.thirdPerson) fpRoot.visible = false;
+      tpRig.visible = Boolean(gameState.thirdPerson);
       tpRig.position.set(player.x, player.y + bobY - player.landingDip, player.z);
 
       if (typeof player.bodyYaw !== 'number') player.bodyYaw = player.yaw;
@@ -3880,6 +4057,8 @@ export function stepSimulation(dt, elapsed) {
       }
       tpRig.rotation.y = player.bodyYaw;
 
+      tpArmR.position.copy(bindArmR);
+      tpArmL.position.copy(bindArmL);
       tpHip.rotation.x = 0;
       tpHip.rotation.z = 0;
       tpTorso.rotation.set(0, 0, 0);
@@ -4170,6 +4349,14 @@ export function stepSimulation(dt, elapsed) {
             tpKneeL.rotation.x -= 0.28 * st;
             tpKneeR.rotation.x -= 0.24 * st;
           }
+        } else if (curW?.id === 'machete' && player.attackTimer > 0) {
+          const t = 1-player.attackTimer/player.attackDuration;
+          const wind = THREE.MathUtils.smoothstep(t, 0, .22);
+          const slash = THREE.MathUtils.smoothstep(t, .22, .49);
+          const recover = 1-THREE.MathUtils.smoothstep(t, .53, 1);
+          tpTorso.rotation.y = (-.45*wind+.92*slash)*recover;
+          tpArmR.rotation.set((1.55*wind-.46*slash)*recover,(-.7*wind+1.25*slash)*recover,(.75*wind-1.30*slash)*recover);
+          tpElbowR.rotation.x = (.95*wind-.72*slash)*recover;
         } else if (player.attackTimer > 0) {
           tpArmR.rotation.x = -swingPitch * 1.4;
           tpElbowR.rotation.x = 0.35;
@@ -4235,6 +4422,10 @@ export function stepSimulation(dt, elapsed) {
         }
       }
 
+      if (!gameState.thirdPerson) tpHead.rotation.x += player.pitch;
+    }
+
+    if (gameState.thirdPerson) {
       resetFpWallTuck();
       const isFrontCam = gameState.thirdPerson === 2 || gameState.thirdPersonFront === true;
       const camSign = isFrontCam ? -1 : 1;
@@ -4301,6 +4492,8 @@ export function stepSimulation(dt, elapsed) {
       updateFirstPersonWallTuck(dt);
     }
   }
+  enforceCameraClearance();
+  updateMeleeContact(dt);
   for (let i = worldPickups.length - 1; i >= 0; i--) {
     const p = worldPickups[i];
     p.phase += dt * 2.8;
@@ -4343,7 +4536,6 @@ export function stepSimulation(dt, elapsed) {
   updateBuildingLods();
   updateSkyscraperInteriors();
   updateNPCs(dt, elapsed);
-  enforceCameraClearance();
   updateZoneAndPrompts();
   hooks.updateHUD();
 }

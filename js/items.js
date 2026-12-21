@@ -1,3 +1,4 @@
+import { itemModel, displayItemModel } from './itemModels.js';
 import { createBurstPool } from './particles.js';
 import { propMesh } from './propModels.js';
 import { hitWindow } from './glass.js';
@@ -59,8 +60,7 @@ export const RIGHT_WEAPONS = {
     cooldown: 0.42,
     reach: 2.75,
     isRanged: false,
-    cleave: 4,
-    desc: '18" high-carbon cane blade. Sweeping 150° cleave hits up to four targets at once, severs crates, pops barrels and shears lampposts.',
+    desc: '18" high-carbon cane blade. Sweeping diagonal strike with recoil on impact.',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M20.7 2.3c.6.6.6 1.6 0 2.2L10.2 15.1l-2.3-2.3L18.5 2.3c.6-.6 1.6-.6 2.2 0zM7.2 13.6l3.2 3.2-1.3 1.3-1.1-.4-1.7 1.7-2-2 1.7-1.7-.4-1.1 1.6-1z"/></svg>`
   },
   ak47: {
@@ -437,8 +437,16 @@ function buildFirearmModel(id) {
 export function buildPickupMesh(type, id) {
   const g = new THREE.Group();
   let color = 0xf59e0b;
-  let mesh;
-  if (type === 'right') {
+  let mesh = displayItemModel(id, type === 'right' ? 1.05 : 0.48);
+  if (mesh) {
+    if (type === 'right') {
+      color = { bat: 0xd97706, crowbar: 0xef4444, pipe: 0x94a3b8, machete: 0xcbd5e1,
+        switchback: 0xffb84a, relay: 0x55e6dc, shotgun: 0x94a3b8, hotdog_shooter: 0xfacc15 }[id] ?? color;
+      mesh.rotation.z = .45;
+    } else {
+      color = new THREE.Color(LEFT_ITEMS[id]?.color ?? LEFT_ITEMS.cash.color).getHex();
+    }
+  } else if (type === 'right') {
     if (id==='switchback'||id==='relay') {
       mesh=buildRightWeaponMesh(id);mesh.rotation.z=.42; color=id==='relay'?0x55e6dc:0xffb84a;
     } else if (id === 'pistol' || id === 'smg' || id === 'shotgun') {
@@ -541,6 +549,12 @@ function fridgeDoorMaterials() {
 }
 
 function buildStoreProduct(id) {
+  const display = displayItemModel(id, { apple: .35, cereal: .46, soda: .40, burger: .36 }[id] || .35);
+  if (display) {
+    const bounds = new THREE.Box3().setFromObject(display);
+    display.position.y = -bounds.min.y;
+    return display;
+  }
   if (id === 'apple' || id === 'cereal') {
     const pickup = buildPickupMesh('left', id);
     const ring = pickup.children.find((child) => child.geometry?.type === 'RingGeometry');
@@ -873,6 +887,13 @@ export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener', fuse, w
 }
 
 export function buildRightWeaponMesh(id) {
+  const model = itemModel(id);
+  if (model) {
+    const gripPitch = { bat: -.32, crowbar: -.32, pipe: -.32, machete: -.30, switchback: -.36, ak47: .015, pistol: -.04, smg: -.04, shotgun: .02 };
+    model.rotation.x = gripPitch[id] || 0;
+    if (id === 'machete') model.rotation.z = .06;
+    return model;
+  }
   const g = new THREE.Group();
   if(id==='switchback'||id==='relay'){
     const graphite=weaponMat('grip21',0x222a36,{roughness:.61});
@@ -946,6 +967,8 @@ export function buildRightWeaponMesh(id) {
 }
 
 export function buildSurfboard() {
+  const model = itemModel('surfboard');
+  if (model) return model;
   const board = new THREE.Group();
   const shape = new THREE.SphereGeometry(1, 24, 12);
   for (const [width, height, color] of [[0.365, 0.066, 0x07a7ae], [0.295, 0.07, 0xffefd1], [0.048, 0.073, 0xff6542]]) {
@@ -980,6 +1003,8 @@ export function buildLeftItemMesh(id) {
     board.rotation.z = Math.PI / 2;
     return board;
   }
+  const model = itemModel(id);
+  if (model) return model;
   const g = new THREE.Group();
   if (id === 'medkit') {
     part(g, boxGeo(0.18, 0.14, 0.09), weaponMat('liWhite', 0xf8fafc), 0, 0, 0);
@@ -1390,85 +1415,7 @@ export function strikeWindow(reach, bat=false) {
   return Number.isFinite(hitWindow(origin,dir,Math.min(reach,reach*nearestT+.3),bat));
 }
 
-function macheteCleave(w) {
-  if (strikeWindow(w.reach)) return;
-  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
-  const reach = w.reach, reach2 = reach * reach;
-  const guest = hooks.mpIsGuest();
-  let hits = 0;
-
-  sfx.tone(2500, 780, 0.10, 'sawtooth', 0.030);
-
-  const maxTargets = w.cleave || 3;
-  for (let i = 0; i < npcs.length && hits < maxTargets; i++) {
-    const npc = npcs[i];
-    if (!npc.spawned || npc.asleep) continue;
-    const dx = npc.x - player.x, dz = npc.z - player.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > reach2) continue;
-    const npcY = Number.isFinite(npc.y) ? npc.y : (npc.mesh ? npc.mesh.position.y : 0.18);
-    if (Math.abs(player.y - npcY) > 2.2) continue;
-    const d = Math.sqrt(d2) || 0.001;
-    if ((dx * fx + dz * fz) / d < 0.25) continue;
-    const wasAwake = !npc.asleep;
-    if (hooks.damageNpc) hooks.damageNpc(npc, w.damage, player.yaw);
-    spawnParticles(npc.x, npcY + 1.05, npc.z, 0xb91c1c, 9, 6.0);
-    spawnParticles(npc.x, npcY + 0.95, npc.z, 0xf8fafc, 3, 4.0);
-    if (wasAwake && npc.asleep) pushFeed(`${npc.name} CLEAVED DOWN`, 'border-l-rose-500');
-    hits++;
-  }
-  if (hits > 0) {
-    sfx.hit();
-    ak.kick = Math.min(2.0, ak.kick + 0.35);
-  }
-
-  for (let i = smashableCrates.length - 1; i >= 0; i--) {
-    const c = smashableCrates[i];
-    const dx = c.x - player.x, dz = c.z - player.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > reach2 || Math.abs(c.y - player.y) > 1.9) continue;
-    const d = Math.sqrt(d2) || 0.001;
-    if ((dx * fx + dz * fz) / d < 0.20) continue;
-    spawnParticles(c.x, c.y + 0.55, c.z, 0xd97706, 12, 6.0);
-    if (guest) { hooks.mpWorldEvent({ t: 'crate_hit', netId: c.netId, a: 999 }); continue; }
-    sfx.smash();
-    const lootRec = destroyCrate(c, true);
-    hooks.mpWorldEvent({
-      t: 'crate_dead', netId: c.netId, x: c.x, y: c.y, z: c.z,
-      loot: lootRec ? { netId: lootRec.netId, type: lootRec.type, id: lootRec.id, x: lootRec.x, y: lootRec.y, z: lootRec.z } : null
-    });
-    hits++;
-  }
-
-  for (let i = hazardBarrels.length - 1; i >= 0; i--) {
-    const b = hazardBarrels[i];
-    const dx = b.x - player.x, dz = b.z - player.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > reach2 || Math.abs(b.y - player.y) > 1.9) continue;
-    const d = Math.sqrt(d2) || 0.001;
-    if ((dx * fx + dz * fz) / d < 0.20) continue;
-    if (guest) { hooks.mpWorldEvent({ t: 'barrel_hit', netId: b.netId, a: 999 }); continue; }
-    detonateBarrel(b);
-    hits++;
-  }
-
-  for (const lp of lampPosts) {
-    if (lp.state !== 'standing') continue;
-    const dx = lp.x - player.x, dz = lp.z - player.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > reach2) continue;
-    const d = Math.sqrt(d2) || 0.001;
-    if ((dx * fx + dz * fz) / d < 0.30) continue;
-    if (guest) hooks.mpWorldEvent({ t: 'lamp_hit', i: lampPosts.indexOf(lp), yaw: player.yaw, speed: 9 });
-    else if (hooks.knockOverLamppost) hooks.knockOverLamppost(lp, player.yaw, 9);
-    spawnParticles(lp.x, 1.3, lp.z, 0xe2e8f0, 8, 5.5);
-    hits++;
-  }
-
-  if (hits > 1) pushFeed(`MACHETE CLEAVE ×${hits}`, 'border-l-emerald-400');
-}
-
-function detonateBarrel(b) {
+export function detonateBarrel(b) {
   sfx.smash();
   spawnParticles(b.x, b.y + 0.6, b.z, 0xf97316, 18, 9.0);
   spawnParticles(b.x, b.y + 0.6, b.z, 0xfacc15, 10, 7.0);
@@ -1477,34 +1424,6 @@ function detonateBarrel(b) {
   const dx = player.x - b.x, dz = player.z - b.z;
   if (dx * dx + dz * dz < 17.64 && hooks.applyPlayerDamage) hooks.applyPlayerDamage(24, 'EXPLOSIVE BARREL');
   pushFeed('HAZARD BARREL DETONATED!', 'border-l-orange-500');
-}
-
-function meleePropStrike(w) {
-  const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
-  const reach = w.reach, reach2 = reach * reach;
-  const guest = hooks.mpIsGuest();
-  for (const lp of lampPosts) {
-    if (lp.state !== 'standing') continue;
-    const dx = lp.x - player.x, dz = lp.z - player.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > reach2) continue;
-    const d = Math.sqrt(d2) || 0.001;
-    if ((dx * fx + dz * fz) / d < 0.45) continue;
-    if (guest) hooks.mpWorldEvent({ t: 'lamp_hit', i: lampPosts.indexOf(lp), yaw: player.yaw, speed: 8 });
-    else if (hooks.knockOverLamppost) hooks.knockOverLamppost(lp, player.yaw, 8);
-    return;
-  }
-  for (let i = hazardBarrels.length - 1; i >= 0; i--) {
-    const b = hazardBarrels[i];
-    const dx = b.x - player.x, dz = b.z - player.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > reach2 || Math.abs(b.y - player.y) > 1.8) continue;
-    const d = Math.sqrt(d2) || 0.001;
-    if ((dx * fx + dz * fz) / d < 0.45) continue;
-    if (guest) { hooks.mpWorldEvent({ t: 'barrel_hit', netId: b.netId, a: 999 }); return; }
-    detonateBarrel(b);
-    return;
-  }
 }
 
 let arsenalAnnounced = false;
@@ -1529,24 +1448,6 @@ function stepWeaponSystems(dt) {
   const blocked = gameState.screen !== 'playing' || gameState.inCar
     || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen
     || meteorDrop.active || player.mantle.active || climb.on;
-
-  if (player.attackTimer <= 0) {
-    player._cleaveApplied = false;
-    player._propStrike = false;
-  } else if (!blocked) {
-    const progress = 1 - player.attackTimer / Math.max(0.001, player.attackDuration);
-    if (w.id === 'machete') {
-      if (!player._cleaveApplied && progress >= 0.30) {
-        player._cleaveApplied = true;
-        player._npcHit = true;
-        player.hitApplied = true;
-        macheteCleave(w);
-      }
-    } else if (!w.isRanged && !player._propStrike && progress >= 0.42) {
-      player._propStrike = true;
-      meleePropStrike(w);
-    }
-  }
 
   const wasEquipped = ak.equipped;
   ak.equipped = w.id === 'ak47';

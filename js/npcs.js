@@ -853,28 +853,6 @@ export function updateNPCs(dt, elapsed) {
   }
   const playerUnderground = under();
 
-  if (player.attackTimer <= 0) {
-    player._npcHit = false;
-  } else if (!player._npcHit && (1 - player.attackTimer / player.attackDuration) >= 0.35) {
-    player._npcHit = true;
-    const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
-    const wDef = RIGHT_WEAPONS[gameState.activeRightWeapon] || { damage: 18 };
-    if(!wDef.isRanged && wDef.id!=='machete') for (let i = 0; i < npcs.length; i++) {
-      const npc = npcs[i];
-      if (!npc.spawned || npc.asleep) continue;
-      const dx = npc.x - player.x, dz = npc.z - player.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < (wDef.reach+(player._batChargePower||0)*.45)**2 && Math.abs(player.y - (npc.y || 0.18)) < 2.2
-        && (dx * fx + dz * fz) / Math.max(0.1, Math.sqrt(d2)) > 0.2) {
-        if(!clearReach(player,npc))continue;
-        const damage=wDef.id==='switchback' && player.follow?44:Math.round(wDef.damage*(1+1.35*(player._batChargePower||0)));
-        damageNpc(npc,damage,player.yaw+Math.PI);
-        if(wDef.id==='switchback')sfx.tone(490,105,.08,'square',.034);
-        break;
-      }
-    }
-  }
-
   if (hooks.mpIsGuest()) { hooks.mpGuestNpcFrame(dt, elapsed); return; }
   let currentClanAlert = '';
   for (const clan of CLAN_LIST) {
@@ -2766,21 +2744,6 @@ export function copFrame(dt, t) {
   if (pu) AO.heat = Math.max(0, AO.heat - dt * 0.25);
   if (alarm && AO.heat===0) { clearWantedLevel(); return; }
 
-  if (player.attackTimer <= 0) player._copHit = false;
-  if (!RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && player.attackTimer > 0 && !player._copHit && (1 - player.attackTimer / player.attackDuration) >= 0.42) {
-    player._copHit = true;
-    const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
-    const dmg = (RIGHT_WEAPONS[gameState.activeRightWeapon] || { damage: 18 }).damage;
-    for (let i = AO.cops.length - 1; i >= 0; i--) {
-      const c = AO.cops[i];
-      const dx = c.x - player.x, dz = c.z - player.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < 8.41 && Math.abs(player.y - c.mesh.position.y) < 2.5
-        && (dx * fx + dz * fz) / Math.max(0.1, Math.sqrt(d2)) > 0.2) {
-        hurtCop(c, dmg);
-      }
-    }
-  }
   AO.lastAtk -= dt;
   for (let wi = 0; wi < projectileWieners.length; wi++) {
     const w = projectileWieners[wi];
@@ -2954,7 +2917,6 @@ export function copFrame(dt, t) {
 }
 
 export const rats = [];
-export let ratHit = 0;
 
 export function buildSewerRats() {
   [[-110, -30], [-70, -30], [-20, -30], [34, -30], [100, -30], [20, -50], [20, -10], [20, 50], [20, 85], [0, 24]]
@@ -2988,10 +2950,6 @@ export function ratFrame(dt, t) {
   if (hooks.mpIsGuest()) { hooks.mpGuestRatFrame(dt, t); return; }
   if (!under() || climb.on) return;
   if (Math.random() < dt * 0.5) sfx.tone(1500 + Math.random() * 500, 800, 0.06, 'sine', 0.025);
-  const swing = !RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && player.attackTimer > 0 && ratHit <= 0;
-  if (swing) ratHit = 0.4;
-  ratHit -= dt;
-  const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
   const targets = fillTargets('sewer');
 
   for (let ri = 0; ri < rats.length; ri++) {
@@ -3020,7 +2978,6 @@ export function ratFrame(dt, t) {
       else hooks.mpHitPlayer(tgt.id, 3, 'SEWER RAT');
       sfx.tone(1800, 1200, 0.05, 'square', 0.03);
     }
-    const localHit = tgt.local && swing && d < 2.6 && (dx * fx + dz * fz) / d > 0.2;
     let hitW = null;
     for (let wi = 0; wi < projectileWieners.length; wi++) {
       const w = projectileWieners[wi];
@@ -3028,9 +2985,9 @@ export function ratFrame(dt, t) {
       const wdx = w.x - r.x, wdz = w.z - r.z;
       if (wdx * wdx + wdz * wdz < 0.64 && Math.abs(w.y - (SFY + 0.2)) < 1.2) { hitW = w; break; }
     }
-    if (localHit || hitW) {
-      if (hitW) hitW.ratHit = 1;
-      killRat(r, hitW ? hitW.by : undefined);
+    if (hitW) {
+      hitW.ratHit = 1;
+      killRat(r, hitW.by);
       hooks.mpWorldEvent({ t: 'rat_dead', i: ri });
     }
   }
@@ -3453,7 +3410,7 @@ function steerAnimalStep(animal, targetYaw, speed, dt, minH, maxH, maxSlope = 0.
   return false;
 }
 
-function damageWildlife(animal, amount, knockYaw) {
+export function damageWildlife(animal, amount, knockYaw) {
   if (!animal || animal.state === 'dead') return;
   sfx.hit();
   spawnParticles(animal.x, animal.y + 0.85, animal.z, 0xdc2626, 7, 4.5);
@@ -3523,13 +3480,6 @@ export function updateWildlife(dt, elapsed) {
 
   updatePigeons(dt, elapsed);
 
-  const meleeActive = !RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged && player.attackTimer > 0 && !player._wildlifeHit
-    && (1 - player.attackTimer / player.attackDuration) >= 0.35;
-  const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
-  const wDef = RIGHT_WEAPONS[gameState.activeRightWeapon] || { damage: 18 };
-
-  if (player.attackTimer <= 0) player._wildlifeHit = false;
-
   for (let hi = 0; hi < deerHerds.length; hi++) {
     const herd = deerHerds[hi];
     if (herd.spookTimer > 0) herd.spookTimer -= dt;
@@ -3592,13 +3542,6 @@ export function updateWildlife(dt, elapsed) {
     }
 
     if (d.spawned) {
-      if (meleeActive && distToPlayer < 2.6 && Math.abs(player.y - d.y) < 2.2) {
-        const dx = d.x - player.x, dz = d.z - player.z;
-        if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
-          player._wildlifeHit = true;
-          damageWildlife(d, wDef.damage, player.yaw + Math.PI);
-        }
-      }
       for (let wi = 0; wi < projectileWieners.length; wi++) {
         const w = projectileWieners[wi];
         if (w.deerHit) continue;
@@ -3776,13 +3719,6 @@ export function updateWildlife(dt, elapsed) {
     }
 
     if (b.spawned) {
-      if (meleeActive && distToPlayer < 2.8 && Math.abs(player.y - b.y) < 2.4) {
-        const dx = b.x - player.x, dz = b.z - player.z;
-        if ((dx * fx + dz * fz) / Math.max(0.1, distToPlayer) > 0.2) {
-          player._wildlifeHit = true;
-          damageWildlife(b, wDef.damage, player.yaw + Math.PI);
-        }
-      }
       for (let wi = 0; wi < projectileWieners.length; wi++) {
         const w = projectileWieners[wi];
         if (w.bearHit) continue;

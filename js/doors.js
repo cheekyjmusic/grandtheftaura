@@ -1,3 +1,4 @@
+import { interiorMesh } from './interiorModels.js';
 // =============================================================================
 // doors.js — openable doors (press F)
 //
@@ -210,9 +211,18 @@ function buildMesh(d) {
   const mat = doorMat();
   const leaves = [];
   const mk = (style, w, hingeSign, xPos) => {
-    const geo = leafGeometry(style, w, d.h - 0.03, d.color);
+    const model = style === "wood" ? interiorMesh("door", d.color) : null;
     const pivot = new THREE.Group();
     pivot.position.set(xPos, 0, 0);
+    if (model) {
+      model.scale.set(w * hingeSign, d.h-.03, 1);
+      model.traverse(child => { if (child.isMesh) child.castShadow = true; });
+      pivot.add(model);
+      g.add(pivot);
+      leaves.push({ pivot, sign: hingeSign });
+      return;
+    }
+    const geo = leafGeometry(style, w, d.h - 0.03, d.color);
     const leaf = new THREE.Mesh(geo.frame, mat);
     leaf.castShadow = true;
     leaf.receiveShadow = true;

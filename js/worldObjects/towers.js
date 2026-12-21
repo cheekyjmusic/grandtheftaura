@@ -1481,6 +1481,8 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
     });
     const chrome = plainMat(0xe2e8f0, { metalness: 0.95, roughness: 0.12, flatShading: false });
     const mirror = plainMat(0xbae6fd, { metalness: 0.96, roughness: 0.05, clearcoat: 1.0, flatShading: false });
+    mirror.userData.mirrorSurface = "box";
+    mirror.userData.authoredPBR = true;
     const signGlow = plainMat(0x38bdf8, { emissive: 0x0284c7, emissiveIntensity: 0.7 });
 
     const rw = rx1 - rx0;

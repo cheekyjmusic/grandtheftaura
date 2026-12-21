@@ -25,11 +25,6 @@ export function applyLookDelta(dx, dy) {
 }
 export function initInput() {
 
-document.addEventListener('pointerlockchange', () => {
-  const locked = document.pointerLockElement === canvas;
-  document.getElementById('lock-hint').style.display = locked ? 'none' : 'block';
-});
-
 window.addEventListener('contextmenu', (e) => {
   if (gameState.screen === 'playing') {
     e.preventDefault();

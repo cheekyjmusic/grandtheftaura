@@ -60,8 +60,7 @@ export const hooks = {
   mpGuestNpcFrame: noop,
   mpGuestCopFrame: noop,
   mpGuestRatFrame: noop,
-  mpMeleeCop: noop,
-  mpMeleeRat: noop,
+  mpMeleeTargets: () => [],
   mpJetLocked: () => false,
   mpJetDigest: () => null,
   mpJetRemoteState: () => null,
@@ -768,7 +767,7 @@ export const sRects = [];
 
 export const aura = {
   ahCull: null, ahF: null, ahHint: null,
-  hospitalSpawn: null, culls: [], estates: null
+  hospitalSpawn: null, hospitalAmbulance: null, culls: [], estates: null
 };
 
 export function sewerOK(x, z, r) {
@@ -853,6 +852,7 @@ export function resetWorldState() {
   aura.ahF = null;
   aura.ahHint = null;
   aura.hospitalSpawn = null;
+  aura.hospitalAmbulance = null;
   aura.culls = [];
   aura.estates = null;
 

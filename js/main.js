@@ -1,3 +1,4 @@
+import { updateAmbulance } from './ambulanceRespawn.js';
 import './renderDistance.js';
 import { terrainReady } from './worldTerrain.js';
 import { timing, sample, skipFrame } from './sessionStats.js';
@@ -23,7 +24,8 @@ import { installStreet, updateStreet } from './afterHours.js';
 import { initInput } from './input.js';
 import { initUI, updateHUD, renderMapCanvas } from './ui.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
-import { warmMuzzleRig } from './items.js';
+import { warmMuzzleRig, traceSolid } from './items.js';
+import { updateBathroomMirror, showBathroomMirror, hideBathroomMirror } from './bathroomMirrors.js';
 import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
@@ -785,6 +787,7 @@ function animate(now) {
     updateAircraft(dt, elapsed);
     updateStreet(dt);
     updateCityTraffic(dt);
+    updateAmbulance(dt);
     updateRemoteWorld(dt, elapsed);
     minimapTimer += dt;
     if (minimapTimer >= 0.05 && !meteorDrop.active) {
@@ -864,10 +867,26 @@ function animate(now) {
   renderer.info.autoReset=false;
   renderer.info.reset();
   const shadows = renderer.shadowMap.enabled && (renderer.shadowMap.needsUpdate || renderer.shadowMap.autoUpdate);
-  cullRooms(camera, shadows);
   const submitStart=measure?performance.now():0;
-  try {
   updateIndoorLights(timeUniforms.uNightFactor.value);
+  let mirrorReady = false;
+  if (gameState.screen === 'playing') {
+    try {
+      updateBathroomMirror(renderer, scene, camera, {
+        tier: gameState.settings.graphics, now, trace: traceSolid, worldRoot,
+        beginWorldView, endWorldView, cullRooms, restoreRooms, fpRoot, tpRig, player,
+        firstPerson: fpRoot.visible && !gameState.thirdPerson
+      });
+      mirrorReady = true;
+    } catch (error) {
+      if (!animate._mirrorErrLogged) {
+        animate._mirrorErrLogged = true;
+        console.warn('[mirror] Reflection render failed:', error);
+      }
+    }
+  }
+  cullRooms(camera, shadows);
+  try {
   beginWorldView(worldRoot, camera, shadows ? sunLight : null);
   try {
     renderWaterPrePasses(renderer, scene, camera, {
@@ -883,6 +902,7 @@ function animate(now) {
       console.error('[water] Pre-pass failed; continuing without water pre-pass:', waterErr);
     }
   }
+  if (mirrorReady) showBathroomMirror();
   if (!composer && !animate._postTried && gameState.settings.graphics !== 'low') {
     animate._postTried = true;
     initComposer();
@@ -926,6 +946,7 @@ function animate(now) {
     }
   }
   } finally {
+    hideBathroomMirror();
     endWorldView(worldRoot);
     restoreRooms();
   }

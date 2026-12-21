@@ -311,10 +311,18 @@ const LIFE = {
   industrial(c) {
     const { o, x, z, w, d, top, life } = c;
     const lt = top + 0.02;
-    o.prop('prop_camp', x + w / 2 - 3.0, z + (life() < 0.5 ? 0.2 : -0.2), lt, PI / 2 + life() * 0.6);
+    // Keep the driveway from the street to the starter shelter wide enough for emergency vehicles.
+    const campOffset = life() < 0.5 ? 0.2 : -0.2;
+    const campZ = c.starterHome ? z + 8 : z + campOffset;
+    const campX = c.starterHome ? x + w / 2 + 1.1 : x + w / 2 - 3.0;
+    o.prop('prop_camp', campX, campZ, lt, PI / 2 + life() * 0.6);
     o.prop('prop_graffiti_wall', x - w / 2 + 3.2, z - 1.2, lt, 0);
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) if (life() < 0.7) o.prop('prop_crate_stack', x + sx * w * 0.3, z + sz * 1.9, lt, life() * PI);
-    o.prop('prop_barrier', x + w * 0.1, z + 0.4, lt, 0);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) if (life() < 0.7) {
+      const yaw = life() * PI;
+      if (c.starterHome && sx > 0) continue;
+      o.prop('prop_crate_stack', x + sx * w * 0.3, z + sz * 1.9, lt, yaw);
+    }
+    if (!c.starterHome) o.prop('prop_barrier', x + w * 0.1, z + 0.4, lt, 0);
     o.prop('prop_trashcan', x - w * 0.12, z + 1.1, lt, 0);
   },
   plaza(c) {

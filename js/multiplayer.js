@@ -1951,29 +1951,15 @@ export function getRemotePlayerTargets() {
 function mpTargets() {
   return getRemotePlayerTargets();
 }
-function mpMeleeCop() {
-  const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
-  for (const [netId, rc] of remoteCops) {
-    const dx = rc.mesh.position.x - player.x, dz = rc.mesh.position.z - player.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 2.9 && Math.abs(player.y - rc.mesh.position.y) < 2.5 && (dx * fx + dz * fz) / Math.max(.1, d) > .2) {
-      sendHost({ type: 'wevt', ev: { t: 'cop_hit', netId, a: 45, by: multiplayer.localId } });
-      return;
-    }
+function mpMeleeTargets() {
+  if (!isGuest()) return [];
+  const targets = [];
+  for (const [netId, cop] of remoteCops) {
+    if (cop.hp <= 0) continue;
+    const { x, y, z } = cop.mesh.position;
+    targets.push({ netId, x, y, z });
   }
-}
-function mpMeleeRat() {
-  const fx = Math.sin(player.yaw + Math.PI), fz = Math.cos(player.yaw + Math.PI);
-  for (let i = 0; i < rats.length; i++) {
-    const r = rats[i];
-    if (r.dead) continue;
-    const dx = r.x - player.x, dz = r.z - player.z;
-    const d = Math.hypot(dx, dz);
-    if (d < 2.6 && (dx * fx + dz * fz) / Math.max(.1, d) > .2) {
-      sendHost({ type: 'wevt', ev: { t: 'rat_hit', i, by: multiplayer.localId } });
-      return;
-    }
-  }
+  return targets;
 }
 function broadcastLocks() { broadcast({ type: 'locks', owners: Array.from(multiplayer.carOwners.entries()) }); }
 function mpCarEnter(idx) {
@@ -2782,6 +2768,11 @@ export function initMultiplayer() {
   const playBtn = document.getElementById('btn-mp-lobby-play');
   const leaveBtn = document.getElementById('btn-mp-leave-lobby');
 
+  const usernameStorageKey = 'grand-theft-aura-username';
+  try {
+    const savedUsername = localStorage.getItem(usernameStorageKey);
+    if (usernameInput && savedUsername !== null) usernameInput.value = savedUsername;
+  } catch {}
   if (usernameInput && usernameInput.value.trim()) {
     multiplayer.username = sanitizeUsername(usernameInput.value, 'PLAYER');
   }
@@ -2804,6 +2795,7 @@ export function initMultiplayer() {
       return;
     }
     multiplayer.username = sanitizeUsername(usernameInput?.value, 'PLAYER');
+    try { localStorage.setItem(usernameStorageKey, usernameInput?.value.trim() || ''); } catch {}
     updateLobbyPlayersUI();
     if (isActive()) {
       multiplayer.lastPlayerSend = performance.now();
@@ -2879,8 +2871,7 @@ Object.assign(hooks, {
   mpGuestNpcFrame: guestNpcFrame,
   mpGuestCopFrame: guestCopFrame,
   mpGuestRatFrame: guestRatFrame,
-  mpMeleeCop,
-  mpMeleeRat,
+  mpMeleeTargets,
   mpJetLocked,
   mpJetRemoteState: () => multiplayer.remoteJet,
   mpJetRenderRemote,

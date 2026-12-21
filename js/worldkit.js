@@ -33,6 +33,7 @@ import { makeMat, worldRoot } from './engine.js';
 import { loadTexture, onTextureUpgrade, syncBrightnessBump } from './assets.js';
 import { applyWetnessShader } from './weather.js';
 import { registerDoors, resetDoors } from './doors.js';
+import { registerMirrorSurface, unregisterMirrorSurface, resetBathroomMirrors } from './bathroomMirrors.js';
 
 
 // =============================================================================
@@ -405,7 +406,7 @@ export function batchStaticGroup(group) {
     if (obj === group || !obj.isMesh) return;
     // The normalized merge only retains position, normal and UV.
     if (obj.isInstancedMesh || obj.isSkinnedMesh || obj.material?.vertexColors) return;
-    if (!obj.geometry || !obj.material || Array.isArray(obj.material)) return;
+    if (!obj.geometry || !obj.material || Array.isArray(obj.material) || obj.material.userData.mirrorSurface) return;
     if (obj.morphTargetInfluences || (Array.isArray(obj.animations) && obj.animations.length > 0)) return;
     if (isExcludedFromBatch(obj, group)) return;
 
@@ -667,6 +668,7 @@ export function makeBox(parent, w, h, d, x, y, z, material, o = {}) {
   if (o.order !== undefined) m.renderOrder = o.order;
   if (o.name) m.userData.studioName = o.name;
   parent.add(m);
+  registerMirrorSurface(m);
   if (o.box) {
     const b = o.box;
     if (b.length === 2) {
@@ -701,6 +703,7 @@ export function makeMesh(parent, geoSpec, material, a, b, c, d) {
   if (o.order !== undefined) m.renderOrder = o.order;
   if (o.name) m.userData.studioName = o.name;
   parent.add(m);
+  registerMirrorSurface(m);
   if (o.box) {
     const b = o.box;
     if (b.length === 2) {
@@ -758,6 +761,7 @@ export function flushInstances(parent, geometry, material, transforms, opts = {}
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
   if (!opts.batchBounds && im.computeBoundingSphere) im.computeBoundingSphere();
   parent.add(im);
+  registerMirrorSurface(im);
   return im;
 }
 
@@ -921,7 +925,7 @@ export function bakeStatic(root, { stripLights = true } = {}) {
     out.meshes++;
     doomed.push(o);
   });
-  for (const o of doomed) if (o.parent) o.parent.remove(o);
+  for (const o of doomed) if (o.parent) { unregisterMirrorSurface(o); o.parent.remove(o); }
   return out;
 }
 
@@ -1835,6 +1839,7 @@ export function place(row, parent = worldRoot, opts = {}) {
         m.receiveShadow = p.recv;
         if (p.name) m.userData.studioName = p.name;
         g.add(m);
+        registerMirrorSurface(m);
       }
       if (opts.batch !== false && row.batch !== false && def.batch !== false && !def.animated) {
         batchStaticGroup(g);
@@ -1946,6 +1951,7 @@ export function disposeTree(root) {
   if (!root) return;
   const seenGeo = new Set(), seenMat = new Set();
   root.traverse((o) => {
+    unregisterMirrorSurface(o);
     if (o.geometry && !o.geometry.userData.shared && !seenGeo.has(o.geometry)) {
       seenGeo.add(o.geometry);
       o.geometry.dispose();
@@ -2001,6 +2007,7 @@ export function disposeKit() {
 
 /** Per-rebuild reset that keeps cached materials (reused every build). */
 export function resetKitSession() {
+  resetBathroomMirrors();
   resetDoors();
   batches.clear();
   chunkGroups.clear();

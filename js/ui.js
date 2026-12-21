@@ -1359,24 +1359,12 @@ export function updateHUD(force) {
   const stamBar = getEl('hud-stam-bar');
   if (hpBar) {
     setWidth(hpBar, `${hpPct.toFixed(1)}%`);
-    const col = hpPct > 50 ? '#10b981' : hpPct > 25 ? '#38bdf8' : '#ef4444';
-    if (hpBar.__col !== col) { hpBar.__col = col; hpBar.style.backgroundColor = col; }
   }
   if (stamBar) {
     setWidth(stamBar, `${stPct.toFixed(1)}%`);
   }
   setText(getEl('hud-hp-val'), String(Math.ceil(gameState.hp)));
   setText(getEl('hud-stam-val'), `${Math.round(stPct)}%`);
-
-  const rw = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
-  setSvgIcon(getEl('hud-rhand-icon'), rw.svg);
-  const detail=player.combo>0&&player.combo<.48?'RETURN':weaponReadout(rw.id);
-  setText(getEl('hud-rhand-name'),detail?rw.name+' · '+detail:rw.name);
-
-  const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
-  const lItem = lSlot ? LEFT_ITEMS[lSlot.id] : null;
-  setSvgIcon(getEl('hud-lhand-icon'), lItem ? lItem.svg : '<span class="text-[10px] text-slate-500">&mdash;</span>');
-  setText(getEl('hud-lhand-name'), lItem ? `${lItem.name}${lSlot.count > 1 ? ' x' + lSlot.count : ''}` : 'EMPTY');
 
   const ammoCard = getEl('ammo-hud-card');
   if (gameState.activeRightWeapon === 'hotdog_shooter' && !gameState.inCar) {
@@ -2527,6 +2515,12 @@ function addWorld(name, data) {
   writeWorlds([...readWorlds(), world]);
   return world;
 }
+function nextWorldName() {
+  const names = new Set(readWorlds().map(world => String(world.name).toLowerCase()));
+  let number = 1;
+  while (names.has(`world${number}`)) number++;
+  return `world${number}`;
+}
 function persistWorld() {
   if (!activeWorld || hooks.mpActive() || gameState.introActive || meteorDrop.active || gameState.screen === 'start') return;
   try {
@@ -2571,9 +2565,23 @@ function renderWorlds() {
     remove.title = remove.ariaLabel = 'Delete save';
     remove.innerHTML = '&#128465;';
     remove.onclick = () => {
-      if (!confirm(`Delete "${world.name}"?`)) return;
-      writeWorlds(readWorlds().filter(entry => entry.id !== world.id));
-      renderWorlds();
+      const prompt = document.createElement('span');
+      prompt.className = 'flex-1 font-display text-white';
+      prompt.style.overflowWrap = 'anywhere';
+      prompt.textContent = `Delete ${world.name}?`;
+      const cancel = document.createElement('button');
+      cancel.className = 'menu-btn px-3 py-2 font-display';
+      cancel.textContent = 'CANCEL';
+      cancel.onclick = () => { row.replaceChildren(open, download, remove); remove.focus(); };
+      const confirmDelete = document.createElement('button');
+      confirmDelete.className = 'menu-btn px-3 py-2 font-display text-rose-400';
+      confirmDelete.textContent = 'CONFIRM';
+      confirmDelete.onclick = () => {
+        writeWorlds(readWorlds().filter(entry => entry.id !== world.id));
+        renderWorlds();
+      };
+      row.replaceChildren(prompt, cancel, confirmDelete);
+      cancel.focus();
     };
     row.append(open, download, remove);
     list.append(row);
@@ -2672,12 +2680,12 @@ function loadWorld(data) {
 }
 
 export function buildAuraUI() {
-  if (getEl('ao-compass')) return;
+  if (getEl('ao-stars')) return;
   const st = document.createElement('style');
   st.textContent = `
     /* .glass-panel / HUD chips are styled by styles/glass.css (frosted glass); the opaque override that used to live here is gone. */
     #minimap-box,#minimap-box canvas{border-radius:0!important}
-    #minimap-box{border:1px solid rgba(255,255,255,.22)!important;border-top:2px solid rgba(245,158,11,.75)!important;box-shadow:var(--glass-shadow)!important;overflow:hidden!important}
+    #minimap-box{border:0!important;box-shadow:none!important;overflow:hidden!important}
     #radial-menu {
       position: fixed !important;
       top: 50% !important;
@@ -2767,7 +2775,7 @@ export function buildAuraUI() {
       color: #fde68a !important;
     }
     #ao-stars{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:none;gap:4px;font-size:30px;padding:4px 16px;border-radius:0;text-shadow:0 0 12px currentColor;z-index:25}
-    #ao-compass{position:fixed;top:14px;right:208px;padding:6px 14px;font:700 12px 'Chakra Petch',sans-serif;letter-spacing:.15em;color:#e2e8f0;border-radius:0;z-index:25}
+    #ao-compass{padding:6px 14px;font:700 12px 'Chakra Petch',sans-serif;letter-spacing:.15em;color:#e2e8f0;border-radius:0}
     #ao-vig{position:fixed;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,transparent 58%,rgba(0,0,0,.42) 100%)}
     @keyframes cashFloat {
       0% { opacity: 1; transform: translateY(0) scale(1); }
@@ -2791,7 +2799,6 @@ export function buildAuraUI() {
   const hud = getEl('hud');
   if (!hud) return;
   const s = document.createElement('div'); s.id = 'ao-stars'; s.className = 'glass-panel-glossy'; hud.appendChild(s);
-  const c = document.createElement('div'); c.id = 'ao-compass'; c.className = 'glass-panel-glossy'; hud.appendChild(c);
   const v = document.createElement('div'); v.id = 'ao-vig'; document.body.appendChild(v);
   const tip = document.createElement('div');
   tip.id = 'ao-tip';
@@ -2882,8 +2889,7 @@ export function initUI() {
   getEl('btn-new-back').onclick = () => showStartPanel(null);
   getEl('new-world-form').onsubmit = event => {
     event.preventDefault();
-    const name = getEl('world-name').value.trim();
-    if (!name) { getEl('new-world-error').textContent = 'Enter a world name.'; return; }
+    const name = getEl('world-name').value.trim() || nextWorldName();
     const data = JSON.parse(JSON.stringify(initialSave));
     data.player = starterSpawn();
     data.state.settings = { ...gameState.settings };

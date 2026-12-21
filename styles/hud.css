@@ -84,12 +84,28 @@ button, input, select, textarea {
 }
 
 /* ---- Top-Left Health & Stamina Bars ---- */
-#hud-hp-card {
-    border-left: 3px solid #65a30d !important;
+.hud-vital-track {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 9px;
+    background: rgba(15, 23, 42, 0.8);
+    overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
 }
-
-#hud-stam-card {
-    border-left: 3px solid #96c8ff !important;
+#hud-hp-bar, #hud-stam-bar { height: 100%; }
+#hud-hp-bar { background: #ef4444; }
+#hud-stam-bar { background: #22c55e; }
+#hud-hp-card, #hud-stam-card { width: 100%; }
+#top-status-row > * {
+    border: 0;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+#minimap-box, #minimap-box > div:first-child {
+    border: 0 !important;
+    box-shadow: none !important;
 }
 
 /* ---- Start Menu Atmosphere (Gritty 2008 PS3 Vignette + Scanlines) ---- */

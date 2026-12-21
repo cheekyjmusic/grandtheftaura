@@ -11,6 +11,9 @@ Play.bat
 play.py
 scriptstojoin.txt
 .qwen/
+node_modules/
+out/
+
 
 
 .env

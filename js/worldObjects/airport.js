@@ -259,6 +259,8 @@ export function buildAirportTerminal(row) {
   const darkMarble  = own(makeMat(0x1e293b, { texType: 'marble', repeatX: 12, repeatY: 48, roughness: 0.18, clearcoat: 0.85 }));
   const tileMat     = own(makeMat(0x334155, { texType: 'marble', repeatX: 8, repeatY: 8, roughness: 0.2, clearcoat: 0.9 }));
   const mirrorMat   = own(makeMat(0xe2e8f0, { metalness: 0.95, roughness: 0.05 }));
+  mirrorMat.userData.mirrorSurface = "box";
+  mirrorMat.userData.authoredPBR = true;
   const glassDispMat= own(makeMat(0xbfdbfe, { transparent: true, opacity: 0.45, roughness: 0.1, metalness: 0.4 }));
   const chromeMat   = own(makeMat(0xf1f5f9, { metalness: 0.95, roughness: 0.1 }));
   const white       = own(makeMat(0xf8fafc, { roughness: 0.55 }));

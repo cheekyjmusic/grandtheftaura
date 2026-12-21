@@ -1,3 +1,4 @@
+import { interiorPart } from '../interiorModels.js';
 import { propPart, propMesh } from '../propModels.js';
 import { coverRect } from '../groundCover.js';
 import { addKeepout, addKeepoutPath, clearKeepouts, allKeepouts, keepoutClear } from './keepouts.js';
@@ -403,12 +404,14 @@ const FLOOR_RESIDENTIAL = {
     solids.push({ b: [-w / 2 + 0.7, w / 2 - 0.7, 0, 3.2, 1.10, 1.30], tag: 'corridor_wall', climb: false });
     for (const sx of [-1, 1]) {
       const cx = sx * (w / 4 + 0.4);
-      parts.push(
-        { g: 'box', m: 'sofa',      p: [cx, 0.45, 3.6],            s: [2.20, 0.80, 1.00], cast: true },
-        { g: 'box', m: 'woodLight', p: [cx, 0.32, 5.2],            s: [1.30, 0.54, 0.80] },
-        { g: 'box', m: 'white',     p: [cx, 0.40, -2.6],           s: [1.90, 0.70, 1.40] },
-        { g: 'box', m: 'granite',   p: [cx + sx * 2.2, 0.55, -3.4], s: [1.80, 1.00, 0.70] }
-      );
+      if (!interiorPart(parts, 'sofa', [cx,.05,3.6], 0,[2.2/2.1,.8/.92,1/.92],0x334155))
+        parts.push({ g:'box',m:'sofa',p:[cx,.45,3.6],s:[2.2,.8,1],cast:true });
+      if (!interiorPart(parts, 'coffee_table', [cx,.05,5.2],0,[1.3,.54/.42,.8/.55]))
+        parts.push({ g:'box',m:'woodLight',p:[cx,.32,5.2],s:[1.3,.54,.8] });
+      if (!interiorPart(parts, 'bed',[cx,.05,-2.6],Math.PI/2,[1.4/1.62,.7/.95,1.9/2.1]))
+        parts.push({ g:'box',m:'white',p:[cx,.40,-2.6],s:[1.9,.7,1.4] });
+      if (!interiorPart(parts, 'counter',[cx+sx*2.2,.05,-3.4],0,[3,1,.7/.62]))
+        parts.push({ g:'box',m:'granite',p:[cx+sx*2.2,.55,-3.4],s:[1.8,1,.7] });
       solids.push({ b: [cx - 1.1, cx + 1.1, 0, 0.85, 3.1, 4.1], tag: 'apt_sofa', climb: true });
     }
     return { parts, solids, anchors: { lift: [0, 0.1, -d / 2 + 3.8] } };

@@ -356,6 +356,18 @@ function bodyHalfLength(v) {
   return (v.isBus ? 4.40 : v.isTank ? 2.90 : v.isSemiTruck ? 4.20 : v.isTrailer ? 6.30 : 2.30) * s;
 }
 
+// Vehicle body volumes use the same dimensions as player collision.
+export function meleeVehicleBoxes(x, z) {
+  const boxes = [];
+  for (const v of vehicles) {
+    if (!v || Math.hypot(v.x-x, v.z-z) > bodyHalfLength(v)+4) continue;
+    const width = bodyHalfWidth(v), length = bodyHalfLength(v);
+    boxes.push({ vehicle: v, minX: -width, maxX: width, minY: v.y + .12*(v.carScale || DEFAULT_SCALE),
+      maxY: v.y+roofHeight(v), minZ: -length, maxZ: length });
+  }
+  return boxes;
+}
+
 export function collidesWithVehicle(x, z, footY, bodyH, radius) {
   for (let i = 0; i < vehicles.length; i++) {
     const v = vehicles[i];
@@ -513,7 +525,6 @@ function detachVehiclePart(v, part, label, worldInwardNormal) {
     v.hoodPart = null;
   }
   spawnParticles(v.x, v.y + 0.8, v.z, 0x94a3b8, 8, 4.0);
-  pushFeed(`${v.name} ${label} TORN OFF`, 'border-l-amber-400');
   return true;
 }
 

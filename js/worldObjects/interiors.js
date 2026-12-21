@@ -1,3 +1,5 @@
+import { bathroomMirrorMaterial } from '../bathroomMirrors.js';
+import { interiorPart, interiorParts } from '../interiorModels.js';
 // =============================================================================
 // worldObjects/interiors.js — furnished interiors for the data-driven city buildings.
 //
@@ -60,40 +62,48 @@ export function furn(parts, solids, x, y, z, ry = 0) {
 export function bed(parts, solids, x, y, z, ry = 0, n = 0) {
   const f = furn(parts, solids, x, y, z, ry);
   const blanket = pickH(BLANKETS, n + 1.3);
-  f.b(0x5a3d28, 0, 0.22, 0, 1.55, 0.3, 2.05, { cast: true });              // frame
-  f.b(0xf1ece2, 0, 0.45, 0.04, 1.45, 0.2, 1.95);                           // mattress
-  f.b(blanket, 0, 0.58, 0.32, 1.47, 0.08, 1.35);                           // blanket
-  f.b(0xfaf7f0, -0.36, 0.6, -0.78, 0.55, 0.12, 0.34);                      // pillows
-  f.b(0xfaf7f0, 0.36, 0.6, -0.78, 0.55, 0.12, 0.34);
-  f.b(0x4a2f1e, 0, 0.72, -1.04, 1.62, 0.95, 0.08, { cast: true });         // headboard
+  if (!interiorPart(parts, "bed", [x,y,z], ry, [1,1,1], blanket)) {
+    f.b(0x5a3d28, 0, 0.22, 0, 1.55, 0.3, 2.05, { cast: true });              // frame
+    f.b(0xf1ece2, 0, 0.45, 0.04, 1.45, 0.2, 1.95);                           // mattress
+    f.b(blanket, 0, 0.58, 0.32, 1.47, 0.08, 1.35);                           // blanket
+    f.b(0xfaf7f0, -0.36, 0.6, -0.78, 0.55, 0.12, 0.34);                      // pillows
+    f.b(0xfaf7f0, 0.36, 0.6, -0.78, 0.55, 0.12, 0.34);
+    f.b(0x4a2f1e, 0, 0.72, -1.04, 1.62, 0.95, 0.08, { cast: true });         // headboard
+  }
   f.solid(-0.8, 0.8, 0, 0.7, -1.05, 1.05, 'bed');
 }
 export function nightstand(parts, solids, x, y, z, ry = 0) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0x6b4a2f, 0, 0.27, 0, 0.45, 0.54, 0.4, { cast: true });
-  f.b(0x4a2f1e, 0, 0.3, 0.205, 0.38, 0.14, 0.01);
-  f.b(0x222222, 0, 0.56, 0, 0.1, 0.04, 0.1);                                // lamp base
-  f.b(LAMP_SHADE, 0, 0.7, 0, 0.26, 0.22, 0.26);
+  if (!(interiorParts("table_lamp") && interiorPart(parts, "nightstand", [x,y,z], ry) && interiorPart(parts, "table_lamp", [x,y+.54,z], ry))) {
+    f.b(0x6b4a2f, 0, 0.27, 0, 0.45, 0.54, 0.4, { cast: true });
+    f.b(0x4a2f1e, 0, 0.3, 0.205, 0.38, 0.14, 0.01);
+    f.b(0x222222, 0, 0.56, 0, 0.1, 0.04, 0.1);                                // lamp base
+    f.b(LAMP_SHADE, 0, 0.7, 0, 0.26, 0.22, 0.26);
+  }
   f.solid(-0.23, 0.23, 0, 0.56, -0.21, 0.21, 'furniture');
 }
 export function wardrobe(parts, solids, x, y, z, ry = 0, color = 0x7a5a3a) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(color, 0, 1.05, 0, 1.3, 2.1, 0.55, { cast: true });
-  f.b(0x5a4026, -0.32, 1.05, 0.285, 0.6, 1.95, 0.02);
-  f.b(0x5a4026, 0.32, 1.05, 0.285, 0.6, 1.95, 0.02);
-  f.b(0xcaa24a, -0.05, 1.05, 0.3, 0.03, 0.2, 0.03);
-  f.b(0xcaa24a, 0.05, 1.05, 0.3, 0.03, 0.2, 0.03);
+  if (!interiorPart(parts, "wardrobe", [x,y,z], ry, [1,1,1], color)) {
+    f.b(color, 0, 1.05, 0, 1.3, 2.1, 0.55, { cast: true });
+    f.b(0x5a4026, -0.32, 1.05, 0.285, 0.6, 1.95, 0.02);
+    f.b(0x5a4026, 0.32, 1.05, 0.285, 0.6, 1.95, 0.02);
+    f.b(0xcaa24a, -0.05, 1.05, 0.3, 0.03, 0.2, 0.03);
+    f.b(0xcaa24a, 0.05, 1.05, 0.3, 0.03, 0.2, 0.03);
+  }
   f.solid(-0.65, 0.65, 0, 2.1, -0.28, 0.28, 'furniture', false);
 }
 export function sofa(parts, solids, x, y, z, ry = 0, n = 0, len = 2.1) {
   const f = furn(parts, solids, x, y, z, ry);
   const col = pickH(FABRICS, n + 2.1), dark = 0x2a2a2e;
-  f.b(dark, 0, 0.12, 0, len, 0.12, 0.92);
-  f.b(col, 0, 0.32, 0.06, len - 0.2, 0.28, 0.78, { cast: true });          // seat
-  f.b(col, 0, 0.66, -0.34, len, 0.62, 0.24, { cast: true });               // back
-  for (const sx of [-1, 1]) f.b(col, sx * (len / 2 - 0.1), 0.46, 0.02, 0.2, 0.52, 0.9, { cast: true });
-  const cushions = Math.max(2, Math.round(len / 0.75));
-  for (let i = 0; i < cushions; i++) f.b(0x000000 + shadeHex(col, 1.12), -((cushions - 1) / 2) * 0.72 + i * 0.72, 0.5, 0.12, 0.68, 0.14, 0.6);
+  if (!interiorPart(parts, len <= 1.1 ? "armchair" : "sofa", [x,y,z], ry, [len/(len <= 1.1 ? 1 : 2.1),1,1], col)) {
+    f.b(dark, 0, 0.12, 0, len, 0.12, 0.92);
+    f.b(col, 0, 0.32, 0.06, len - 0.2, 0.28, 0.78, { cast: true });          // seat
+    f.b(col, 0, 0.66, -0.34, len, 0.62, 0.24, { cast: true });               // back
+    for (const sx of [-1, 1]) f.b(col, sx * (len / 2 - 0.1), 0.46, 0.02, 0.2, 0.52, 0.9, { cast: true });
+    const cushions = Math.max(2, Math.round(len / 0.75));
+    for (let i = 0; i < cushions; i++) f.b(0x000000 + shadeHex(col, 1.12), -((cushions - 1) / 2) * 0.72 + i * 0.72, 0.5, 0.12, 0.68, 0.14, 0.6);
+  }
   f.solid(-len / 2, len / 2, 0, 0.9, -0.46, 0.46, 'furniture');
 }
 function shadeHex(hex, k) {
@@ -103,29 +113,37 @@ function shadeHex(hex, k) {
 export function armchair(parts, solids, x, y, z, ry = 0, n = 0) { sofa(parts, solids, x, y, z, ry, n, 1.0); }
 export function tvUnit(parts, solids, x, y, z, ry = 0, wide = 1.7) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0x3a2a20, 0, 0.26, 0, wide, 0.52, 0.45, { cast: true });
-  f.b(0x15171c, 0, 0.98, -0.02, wide * 0.72, 0.84, 0.06, { cast: true });  // TV frame
-  f.b(TV, 0, 0.98, 0.015, wide * 0.68, 0.78, 0.02);                          // screen
-  f.b(0x15171c, 0, 0.58, -0.02, 0.4, 0.06, 0.22);                            // stand
+  if (!(interiorParts("television") && interiorPart(parts, "tv_stand", [x,y,z], ry, [wide/1.7,1,1]) && interiorPart(parts, "television", [x,y+.56,z], ry, [wide/1.7,1,1]))) {
+    f.b(0x3a2a20, 0, 0.26, 0, wide, 0.52, 0.45, { cast: true });
+    f.b(0x15171c, 0, 0.98, -0.02, wide * 0.72, 0.84, 0.06, { cast: true });  // TV frame
+    f.b(TV, 0, 0.98, 0.015, wide * 0.68, 0.78, 0.02);                          // screen
+    f.b(0x15171c, 0, 0.58, -0.02, 0.4, 0.06, 0.22);                            // stand
+  }
   f.solid(-wide / 2, wide / 2, 0, 0.55, -0.23, 0.23, 'furniture');
 }
 export function coffeeTable(parts, solids, x, y, z, ry = 0) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0x5b3a26, 0, 0.4, 0, 1.0, 0.05, 0.55, { cast: true });
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) f.b(0x2f2118, sx * 0.44, 0.19, sz * 0.22, 0.05, 0.38, 0.05);
-  f.b(0xd8d2c4, 0.1, 0.45, 0.02, 0.3, 0.04, 0.22);                           // magazines
+  if (!interiorPart(parts, "coffee_table", [x,y,z], ry)) {
+    f.b(0x5b3a26, 0, 0.4, 0, 1.0, 0.05, 0.55, { cast: true });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) f.b(0x2f2118, sx * 0.44, 0.19, sz * 0.22, 0.05, 0.38, 0.05);
+    f.b(0xd8d2c4, 0.1, 0.45, 0.02, 0.3, 0.04, 0.22);                           // magazines
+  }
   f.solid(-0.5, 0.5, 0, 0.42, -0.28, 0.28, 'furniture');
 }
 export function rug(parts, x, y, z, w, d, color, trim = 0xe8dcc0, ry = 0) {
-  parts.push(box(trim, [x, y + 0.012, z], [w + 0.12, 0.012, d + 0.12], { r: [0, ry, 0], recv: true }));
-  parts.push(box(color, [x, y + 0.019, z], [w, 0.012, d], { r: [0, ry, 0], recv: true }));
+  if (!interiorPart(parts, "rug", [x,y,z], ry, [w,1,d], color)) {
+    parts.push(box(trim, [x, y + 0.012, z], [w + 0.12, 0.012, d + 0.12], { r: [0, ry, 0], recv: true }));
+    parts.push(box(color, [x, y + 0.019, z], [w, 0.012, d], { r: [0, ry, 0], recv: true }));
+  }
 }
 export function diningTable(parts, solids, x, y, z, ry = 0, seats = 4) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0x7b5230, 0, 0.74, 0, 1.3, 0.07, 0.85, { cast: true });
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) f.b(0x4a2f1e, sx * 0.58, 0.36, sz * 0.36, 0.07, 0.72, 0.07);
-  f.b(0xe9e4d6, 0, 0.785, 0, 0.5, 0.012, 0.5);                               // runner
-  f.b(0xcc4a3a, 0.1, 0.84, 0.05, 0.16, 0.1, 0.16);                           // bowl
+  if (!interiorPart(parts, "dining_table", [x,y,z], ry)) {
+    f.b(0x7b5230, 0, 0.74, 0, 1.3, 0.07, 0.85, { cast: true });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) f.b(0x4a2f1e, sx * 0.58, 0.36, sz * 0.36, 0.07, 0.72, 0.07);
+    f.b(0xe9e4d6, 0, 0.785, 0, 0.5, 0.012, 0.5);                               // runner
+    f.b(0xcc4a3a, 0.1, 0.84, 0.05, 0.16, 0.1, 0.16);                           // bowl
+  }
   f.solid(-0.65, 0.65, 0, 0.78, -0.43, 0.43, 'furniture');
   const spots = [[-0.4, 0.66, Math.PI], [0.4, 0.66, Math.PI], [-0.4, -0.66, 0], [0.4, -0.66, 0]].slice(0, seats);
   for (const [lx, lz, r] of spots) {
@@ -135,113 +153,157 @@ export function diningTable(parts, solids, x, y, z, ry = 0, seats = 4) {
 }
 export function diningChair(parts, x, y, z, ry = 0) {
   const f = furn(parts, [], x, y, z, ry);
-  f.b(0x8a5a37, 0, 0.45, 0, 0.42, 0.05, 0.42);
-  f.b(0x8a5a37, 0, 0.75, -0.2, 0.42, 0.55, 0.04);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) f.b(0x4a2f1e, sx * 0.18, 0.22, sz * 0.18, 0.04, 0.44, 0.04);
+  if (!interiorPart(parts, "chair", [x,y,z], ry)) {
+    f.b(0x8a5a37, 0, 0.45, 0, 0.42, 0.05, 0.42);
+    f.b(0x8a5a37, 0, 0.75, -0.2, 0.42, 0.55, 0.04);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) f.b(0x4a2f1e, sx * 0.18, 0.22, sz * 0.18, 0.04, 0.44, 0.04);
+  }
 }
 export function counterRun(parts, solids, x, y, z, ry, len, opts = {}) {
   // base cabinets + worktop (+ optional upper cabinets). Local +z faces the room.
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(opts.cab ?? 0xe8e2d4, 0, 0.45, 0, len, 0.9, 0.62, { cast: true });
-  f.b(opts.top ?? 0x3b3f46, 0, 0.92, 0.02, len + 0.04, 0.05, 0.68);
-  for (let i = 0; i < Math.max(1, Math.floor(len / 0.6)); i++) {
-    const cx = -len / 2 + 0.3 + i * 0.6;
-    if (cx > len / 2) break;
-    f.b(0xc9c1ae, cx, 0.46, 0.315, 0.54, 0.78, 0.015);
-    f.b(0x777777, cx + 0.2, 0.7, 0.33, 0.05, 0.02, 0.02);
+  const loaded = interiorParts("counter") && (!opts.upper || interiorParts("upper_cabinet")) &&
+    (opts.sinkOffset === undefined || interiorParts("sink_counter"));
+  if (loaded) {
+    const c = Math.cos(ry), sn = Math.sin(ry);
+    const runs = opts.sinkOffset === undefined
+      ? [[-len/2,len/2,"counter"]]
+      : [[-len/2,opts.sinkOffset-.3,"counter"],
+         [opts.sinkOffset-.3,opts.sinkOffset+.3,"sink_counter"],
+         [opts.sinkOffset+.3,len/2,"counter"]];
+    for (const [start,end,name] of runs) {
+      if (end <= start) continue;
+      const modules = Math.max(1, Math.round((end-start)/.6));
+      const width = (end-start)/modules;
+      for (let i=0; i<modules; i++) {
+        const offset = start + width*(i+.5);
+        interiorPart(parts, name, [x+offset*c,y,z-offset*sn], ry, [width/.6,1,1], opts.cab);
+        if (opts.upper) interiorPart(parts, "upper_cabinet", [x+offset*c-.12*sn,y+1.5,z-offset*sn-.12*c], ry, [width/.6,1,1], opts.cab);
+      }
+    }
   }
-  if (opts.upper) {
-    f.b(opts.cab ?? 0xe8e2d4, 0, 1.85, -0.12, len, 0.7, 0.34, { cast: true });
+  if (!loaded) {
+    f.b(opts.cab ?? 0xe8e2d4, 0, 0.45, 0, len, 0.9, 0.62, { cast: true });
+    f.b(opts.top ?? 0x3b3f46, 0, 0.92, 0.02, len + 0.04, 0.05, 0.68);
     for (let i = 0; i < Math.max(1, Math.floor(len / 0.6)); i++) {
       const cx = -len / 2 + 0.3 + i * 0.6;
       if (cx > len / 2) break;
-      f.b(0xc9c1ae, cx, 1.85, 0.055, 0.54, 0.62, 0.015);
+      f.b(0xc9c1ae, cx, 0.46, 0.315, 0.54, 0.78, 0.015);
+      f.b(0x777777, cx + 0.2, 0.7, 0.33, 0.05, 0.02, 0.02);
+    }
+    if (opts.upper) {
+      f.b(opts.cab ?? 0xe8e2d4, 0, 1.85, -0.12, len, 0.7, 0.34, { cast: true });
+      for (let i = 0; i < Math.max(1, Math.floor(len / 0.6)); i++) {
+        const cx = -len / 2 + 0.3 + i * 0.6;
+        if (cx > len / 2) break;
+        f.b(0xc9c1ae, cx, 1.85, 0.055, 0.54, 0.62, 0.015);
+      }
     }
   }
   f.solid(-len / 2, len / 2, 0, 0.95, -0.31, 0.31, 'kitchen_counter');
 }
 export function fridge(parts, solids, x, y, z, ry = 0) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0xdadde0, 0, 0.92, 0, 0.78, 1.84, 0.72, { cast: true });
-  f.b(0xb7bcc2, 0, 1.25, 0.365, 0.76, 0.015, 0.01);
-  f.b(0x8a8f96, -0.3, 1.4, 0.38, 0.03, 0.4, 0.03);
-  f.b(0x8a8f96, -0.3, 0.8, 0.38, 0.03, 0.55, 0.03);
+  if (!interiorPart(parts, "fridge", [x,y,z], ry, [1,1,1])) {
+    f.b(0xdadde0, 0, 0.92, 0, 0.78, 1.84, 0.72, { cast: true });
+    f.b(0xb7bcc2, 0, 1.25, 0.365, 0.76, 0.015, 0.01);
+    f.b(0x8a8f96, -0.3, 1.4, 0.38, 0.03, 0.4, 0.03);
+    f.b(0x8a8f96, -0.3, 0.8, 0.38, 0.03, 0.55, 0.03);
+  }
   f.solid(-0.39, 0.39, 0, 1.85, -0.36, 0.36, 'furniture', false);
 }
 export function stove(parts, solids, x, y, z, ry = 0) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0xc8ccd2, 0, 0.45, 0, 0.62, 0.9, 0.62, { cast: true });
-  f.b(0x15171c, 0, 0.925, 0, 0.6, 0.02, 0.6);
-  for (const [bx_, bz_] of [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]]) f.b(0x333333, bx_, 0.94, bz_, 0.18, 0.012, 0.18);
-  f.b(0x15171c, 0, 0.5, 0.315, 0.5, 0.35, 0.012);                            // oven window
+  if (!interiorPart(parts, "stove", [x,y,z], ry, [1,1,1])) {
+    f.b(0xc8ccd2, 0, 0.45, 0, 0.62, 0.9, 0.62, { cast: true });
+    f.b(0x15171c, 0, 0.925, 0, 0.6, 0.02, 0.6);
+    for (const [bx_, bz_] of [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]]) f.b(0x333333, bx_, 0.94, bz_, 0.18, 0.012, 0.18);
+    f.b(0x15171c, 0, 0.5, 0.315, 0.5, 0.35, 0.012);                            // oven window
+  }
   f.solid(-0.31, 0.31, 0, 0.95, -0.31, 0.31, 'kitchen_counter');
 }
 export function sinkBasin(parts, x, y, z, ry = 0) {
   const f = furn(parts, [], x, y, z, ry);
-  f.b(0x9aa3ab, 0, 0.935, 0.02, 0.5, 0.02, 0.38);
-  f.b(0xc0c7cd, 0, 1.08, -0.2, 0.05, 0.28, 0.05);                            // tap
-  f.b(0xc0c7cd, 0, 1.22, -0.12, 0.05, 0.04, 0.2);
+  if (!interiorPart(parts, "kitchen_sink", [x,y,z], ry)) {
+    f.b(0x9aa3ab, 0, 0.935, 0.02, 0.5, 0.02, 0.38);
+    f.b(0xc0c7cd, 0, 1.08, -0.2, 0.05, 0.28, 0.05);                            // tap
+    f.b(0xc0c7cd, 0, 1.22, -0.12, 0.05, 0.04, 0.2);
+  }
 }
 export function toilet(parts, solids, x, y, z, ry = 0) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0xf4f4f2, 0, 0.2, 0.08, 0.38, 0.4, 0.5, { cast: true });
-  f.b(0xfbfbfa, 0, 0.42, 0.1, 0.4, 0.05, 0.46);
-  f.b(0xf4f4f2, 0, 0.65, -0.2, 0.4, 0.4, 0.18);
+  if (!interiorPart(parts, "toilet", [x,y,z], ry, [1,1,1])) {
+    f.b(0xf4f4f2, 0, 0.2, 0.08, 0.38, 0.4, 0.5, { cast: true });
+    f.b(0xfbfbfa, 0, 0.42, 0.1, 0.4, 0.05, 0.46);
+    f.b(0xf4f4f2, 0, 0.65, -0.2, 0.4, 0.4, 0.18);
+  }
   f.solid(-0.2, 0.2, 0, 0.7, -0.3, 0.33, 'furniture');
 }
 export function bathSink(parts, solids, x, y, z, ry = 0) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0xf0f0ee, 0, 0.8, 0, 0.55, 0.12, 0.42, { cast: true });
-  f.b(0xdcdcd8, 0, 0.4, -0.08, 0.14, 0.78, 0.14);
-  f.b(0xc0c7cd, 0, 0.94, -0.14, 0.04, 0.12, 0.04);
-  f.b(0x9fd0e8, 0, 1.45, -0.19, 0.5, 0.7, 0.02, { cast: false });           // mirror
+  if (!interiorPart(parts, "bath_sink", [x,y,z], ry)) {
+    f.b(0xf0f0ee, 0, 0.8, 0, 0.55, 0.12, 0.42, { cast: true });
+    f.b(0xdcdcd8, 0, 0.4, -0.08, 0.14, 0.78, 0.14);
+    f.b(0xc0c7cd, 0, 0.94, -0.14, 0.04, 0.12, 0.04);
+  }
+  if (!interiorPart(parts, "mirror", [x-.19*Math.sin(ry),y+1.45,z-.19*Math.cos(ry)], ry)) f.b(bathroomMirrorMaterial(), 0, 1.45, -0.19, 0.5, 0.7, 0.02, { cast: false });           // mirror
   f.solid(-0.28, 0.28, 0, 0.9, -0.22, 0.22, 'furniture');
 }
 export function bathtub(parts, solids, x, y, z, ry = 0, len = 1.6) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0xf2f2f0, 0, 0.3, 0, len, 0.6, 0.78, { cast: true });
-  f.b(0xcfe6f2, 0, 0.58, 0, len - 0.14, 0.02, 0.64);
-  f.b(0xc0c7cd, -len / 2 + 0.1, 0.8, -0.3, 0.04, 0.22, 0.04);
+  if (!interiorPart(parts, "bathtub", [x,y,z], ry, [len/1.6,1,1])) {
+    f.b(0xf2f2f0, 0, 0.3, 0, len, 0.6, 0.78, { cast: true });
+    f.b(0xcfe6f2, 0, 0.58, 0, len - 0.14, 0.02, 0.64);
+    f.b(0xc0c7cd, -len / 2 + 0.1, 0.8, -0.3, 0.04, 0.22, 0.04);
+  }
   f.solid(-len / 2, len / 2, 0, 0.62, -0.39, 0.39, 'furniture');
 }
 export function bookshelf(parts, solids, x, y, z, ry = 0, w = 1.2, h = 2.0, n = 0) {
   const f = furn(parts, solids, x, y, z, ry);
-  f.b(0x5b3a26, 0, h / 2, 0, w, h, 0.32, { cast: true });
-  const shelves = Math.floor(h / 0.38);
-  for (let i = 0; i < shelves; i++) {
-    const sy = 0.2 + i * 0.37;
-    f.b(0x3a2418, 0, sy - 0.02, 0.01, w - 0.06, 0.03, 0.3);
-    for (let k = 0; k < 5; k++) {
-      const hh = 0.16 + hash01(n + i * 7 + k) * 0.12;
-      f.b(pickH(FABRICS, n + i * 3 + k), -w / 2 + 0.14 + k * (w - 0.28) / 5, sy + hh / 2, 0.05, (w - 0.3) / 6, hh, 0.2);
+  if (!interiorPart(parts, "bookshelf", [x,y,z], ry, [w/1.2,h/2,1])) {
+    f.b(0x5b3a26, 0, h / 2, 0, w, h, 0.32, { cast: true });
+    const shelves = Math.floor(h / 0.38);
+    for (let i = 0; i < shelves; i++) {
+      const sy = 0.2 + i * 0.37;
+      f.b(0x3a2418, 0, sy - 0.02, 0.01, w - 0.06, 0.03, 0.3);
+      for (let k = 0; k < 5; k++) {
+        const hh = 0.16 + hash01(n + i * 7 + k) * 0.12;
+        f.b(pickH(FABRICS, n + i * 3 + k), -w / 2 + 0.14 + k * (w - 0.28) / 5, sy + hh / 2, 0.05, (w - 0.3) / 6, hh, 0.2);
+      }
     }
   }
   f.solid(-w / 2, w / 2, 0, h, -0.16, 0.16, 'furniture', false);
 }
 import { plantSpray } from './foliage.js';
 export function plant(parts, solids, x, y, z, n = 0, tall = 1.0) {
-  parts.push(box(0x8a5a3a, [x, y + 0.2, z], [0.4, 0.4, 0.4], { cast: true }));
-  parts.push(box(0x3a2a1c, [x, y + 0.41, z], [0.34, 0.03, 0.34]));
-  plantSpray(parts,x,y+.42,z,tall,n);
+  if (!interiorPart(parts, "plant", [x,y,z], 0, [1,tall,1])) {
+    parts.push(box(0x8a5a3a, [x, y + 0.2, z], [0.4, 0.4, 0.4], { cast: true }));
+    parts.push(box(0x3a2a1c, [x, y + 0.41, z], [0.34, 0.03, 0.34]));
+    plantSpray(parts,x,y+.42,z,tall,n);
+  }
   if (solids) solids.push({ b: [x - 0.22, x + 0.22, y, y + 0.45, z - 0.22, z + 0.22], tag: 'furniture', climb: true });
 }
 export function floorLamp(parts, x, y, z) {
-  parts.push(box(0x222222, [x, y + 0.02, z], [0.28, 0.04, 0.28]));
-  parts.push(box(0x333333, [x, y + 0.8, z], [0.04, 1.56, 0.04]));
-  parts.push(box(LAMP_SHADE, [x, y + 1.62, z], [0.36, 0.3, 0.36]));
+  if (!interiorPart(parts, "floor_lamp", [x,y,z])) {
+    parts.push(box(0x222222, [x, y + 0.02, z], [0.28, 0.04, 0.28]));
+    parts.push(box(0x333333, [x, y + 0.8, z], [0.04, 1.56, 0.04]));
+    parts.push(box(LAMP_SHADE, [x, y + 1.62, z], [0.36, 0.3, 0.36]));
+  }
 }
 export function wallArt(parts, x, y, z, ry, w = 0.8, h = 0.6, n = 0) {
   const f = furn(parts, [], x, y, z, ry);
-  f.b(0x2a1f18, 0, 0, 0, w + 0.08, h + 0.08, 0.04);
-  f.b(pickH([0x6a8fb0, 0xb08a6a, 0x7aa07a, 0xc9b27a, 0x9a7ab0], n), 0, 0, 0.02, w, h, 0.012);
-  f.b(pickH([0xe8d8b0, 0x3a4a5a, 0xd06a4a], n + 3), 0.1, -0.05, 0.028, w * 0.5, h * 0.4, 0.006);
+  if (!interiorPart(parts, "wall_art", [x,y,z], ry, [w,h,1], pickH(FABRICS,n))) {
+    f.b(0x2a1f18, 0, 0, 0, w + 0.08, h + 0.08, 0.04);
+    f.b(pickH([0x6a8fb0, 0xb08a6a, 0x7aa07a, 0xc9b27a, 0x9a7ab0], n), 0, 0, 0.02, w, h, 0.012);
+    f.b(pickH([0xe8d8b0, 0x3a4a5a, 0xd06a4a], n + 3), 0.1, -0.05, 0.028, w * 0.5, h * 0.4, 0.006);
+  }
 }
 export function ceilingLights(parts, y, w, d, nx, nz, size = 0.8, inset = 0.9, ox = 0) {
   // flush emissive panels: the rooms read as lit without spending real lights
   for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
     const x = ox + (nx === 1 ? 0 : -((w - inset * 2) / 2) + (i * (w - inset * 2)) / (nx - 1));
     const z = nz === 1 ? 0 : -((d - inset * 2) / 2) + (k * (d - inset * 2)) / (nz - 1);
-    parts.push(box(LIGHT, [x, y - 0.045, z], [size, 0.04, size * 0.7]));
+    if (!interiorPart(parts, "ceiling_light", [x,y-.045,z], 0, [size,1,size])) parts.push(box(LIGHT, [x, y - 0.045, z], [size, 0.04, size * 0.7]));
   }
 }
 export function ceilingSlab(parts, y, w, d, color = 0xeeeae0) {
@@ -341,13 +403,14 @@ export function furnishHouse(parts, solids, w, d, seed = 0) {
 
   // kitchen
   const kx = (xv2 + hw) / 2;
-  counterRun(parts, solids, kx, 0.07, -hd + 0.34, 0, hw - xv2 - 0.85, { upper: true });
+  counterRun(parts, solids, kx, 0.07, -hd + 0.34, 0, hw - xv2 - 0.85, { upper: true, sinkOffset: -.2 });
   sinkBasin(parts, kx - 0.2, 0.07, -hd + 0.34, 0);
   stove(parts, solids, hw - 0.35, 0.07, -hd + 0.34, 0);
   fridge(parts, solids, xv2 + 0.5, 0.07, -hd + 0.45, 0);
   // peninsula with two stools separates kitchen from living room
   counterRun(parts, solids, kx + 0.1, 0.07, pz + 0.42, Math.PI, hw - xv2 - 0.9, { cab: 0xcfc6b2, top: 0x6b4a2f });
   for (const sx of [-0.55, 0.55]) {
+    if (interiorPart(parts, "stool", [kx+sx,.07,pz+.95])) continue;
     parts.push(box(0x2f343b, [kx + sx, 0.07 + 0.34, pz + 0.95], [0.34, 0.06, 0.34]));
     parts.push(box(0x444a52, [kx + sx, 0.07 + 0.17, pz + 0.95], [0.06, 0.34, 0.06]));
   }
@@ -489,7 +552,7 @@ export function furnishStrip(parts, solids, w, d, n, h, seed = 0) {
         for (let g = 0; g < 7; g++) parts.push(box(pickH([0xdc2626, 0x2563eb, 0x111827, 0xf8fafc, 0x16a34a, 0xf59e0b, 0x9333ea], seed * 10 + r * 7 + g + i), [rx - 0.5 + g * 0.17, 0.07 + 1.05, rz], [0.1, 0.8, 0.5]));
         solids.push({ b: [rx - 0.6, rx + 0.6, 0.07, 1.5, rz - 0.3, rz + 0.3], tag: 'retail_shelf', climb: true });
       }
-      parts.push(box(0xd9e5ee, [cx + unit * 0.3, 0.07 + 1.0, -d / 2 + 0.3], [0.9, 2.0, 0.04]));     // mirror
+      parts.push(box(bathroomMirrorMaterial(), [cx + unit * 0.3, 0.07 + 1.0, -d / 2 + 0.3], [0.9, 2.0, 0.04]));     // mirror
     } else {                                // general store
       for (let s = 0; s < 2; s++) {
         const sx = cx - unit * 0.18 + s * unit * 0.34;
@@ -559,11 +622,14 @@ export function furnishAdobe(parts, solids, w, d, seed = 0) {
   rug(parts, 0, 0.07, 0, Math.min(2.6, w * 0.4), Math.min(2.0, d * 0.3), 0xb5532f, 0xe8d9b0);
   bed(parts, solids, -hw + 1.0, 0.07, -hd + 1.15, 0, n);
   const t = furn(parts, solids, hw - 0.9, 0.07, hd - 1.2, 0);
+  if (!interiorPart(parts, "dining_table", [hw-.9,.07,hd-1.2], 0, [1/1.3,.74/.78,.8/.85])) {
   t.b(0x7a5a3a, 0, 0.7, 0, 1.0, 0.07, 0.8, { cast: true });
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) t.b(0x4a2f1e, sx * 0.44, 0.35, sz * 0.34, 0.07, 0.7, 0.07);
+  }
   t.solid(-0.5, 0.5, 0, 0.74, -0.4, 0.4, 'furniture');
   for (let k = 0; k < 3; k++) {                       // clay pots
     const px = hw - 0.5 - k * 0.5, pz = -hd + 0.4;
+    if (interiorPart(parts, "clay_pot", [px,.07,pz])) continue;
     parts.push(box(0xb5532f, [px, 0.07 + 0.25, pz], [0.4, 0.5, 0.4], { cast: true }));
     parts.push(box(0x8a3f22, [px, 0.07 + 0.52, pz], [0.28, 0.06, 0.28]));
   }
