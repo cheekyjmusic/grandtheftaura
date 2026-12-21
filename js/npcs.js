@@ -1,3 +1,4 @@
+import { jogHeading, poseNpcGuard } from './npcMotion.js';
 import { hamlets, villages } from './worldPlan.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
@@ -414,6 +415,7 @@ function makeNpcRecord(def, idx) {
   const x = def.x, z = def.z, hp = npcHpFor(def, clan);
   return {
     id: idx, name: def.name, role: def.role, aggro: clan ? 'clan' : (def.aggro || 'passive'),
+    jogRoute: def.jogRoute || null, jogWaypoint: def.jogWaypoint || 0, combatReadyTimer: 0, wasInCombat: false,
     clanId: def.clanId || null, homeX: x, homeZ: z, x, z,
     y: def.y ?? (def.sewer ? SFY + 0.02 : 0.18), yaw: def.yaw || 0,
     shirt: clan ? clan.shirt : def.shirt, pants: clan ? clan.pants : def.pants,
@@ -1193,6 +1195,11 @@ export function updateNPCs(dt, elapsed) {
       const d = Math.hypot(dx, dz) || 0.001;
       const foeY = fightingPlayer ? tgt.y : (foe.y || 0.18);
       npc.yaw = Math.atan2(dx, dz);
+      if (!npc.wasInCombat) {
+        npc.combatReadyTimer = 0.45;
+        npc.waveTimer = 0;
+      }
+      npc.combatReadyTimer = Math.max(0, npc.combatReadyTimer - dt);
 
       npc.combatStrafeTimer -= dt;
       if (npc.combatStrafeTimer <= 0) {
@@ -1206,7 +1213,9 @@ export function updateNPCs(dt, elapsed) {
         isInCombat = false;
       } else {
         const optDist = fightingPlayer ? 1.55 : 1.38;
-        if (npc.punchTimer > 0) {
+        if (npc.combatReadyTimer > 0) {
+          moveSpeed = 0;
+        } else if (npc.punchTimer > 0) {
           const pProg = 1 - npc.punchTimer / Math.max(0.1, npc.punchDuration);
           if (pProg > 0.18 && pProg < 0.48 && d > 0.95) {
             moveYaw = npc.yaw;
@@ -1226,7 +1235,7 @@ export function updateNPCs(dt, elapsed) {
           combatSway = npc.combatStrafeDir;
         }
 
-        if (d <= optDist + 0.42 && npc.attackCooldown <= 0 && (!fightingPlayer || (!tgt.inCar && committed<2 && clearReach(npc,tgt)))) {
+        if (npc.combatReadyTimer <= 0 && d <= optDist + 0.42 && npc.attackCooldown <= 0 && (!fightingPlayer || (!tgt.inCar && committed<2 && clearReach(npc,tgt)))) {
           const canKick = npc.age !== 'elder' && npc.age !== 'child';
           const roll = Math.random();
           if (roll < 0.32) {
@@ -1310,7 +1319,7 @@ export function updateNPCs(dt, elapsed) {
       const cdx = o.x - npc.x, cdz = o.z - npc.z;
       const cd = Math.hypot(cdx, cdz);
       npc.chatTimer -= dt;
-      if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || cd > 8.5 || npc.chatTimer <= 0) {
+      if (o.role === 'jogger' || !o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || cd > 8.5 || npc.chatTimer <= 0) {
         npc.chatTarget = null;
         npc.chatCooldown = 8 + Math.random() * 8;
         if (o.chatTarget === npc) {
@@ -1324,6 +1333,11 @@ export function updateNPCs(dt, elapsed) {
           moveSpeed = 1.45;
         }
       }
+    } else if (npc.role === 'jogger' && npc.jogRoute?.length > 1) {
+      npc.jogAvoidTimer = Math.max(0, (npc.jogAvoidTimer || 0) - dt);
+      npc.yaw = npc.jogAvoidTimer > 0 ? npc.jogAvoidYaw : jogHeading(npc);
+      moveYaw = npc.yaw;
+      moveSpeed = 3.8;
     } else if (npc.pauseTimer > 0) {
       npc.pauseTimer -= dt;
       moveSpeed = 0;
@@ -1392,6 +1406,7 @@ export function updateNPCs(dt, elapsed) {
       }
     }
 
+    npc.wasInCombat = isInCombat;
     if (npc.age === 'elder') moveSpeed *= 0.6;
     else if (npc.age === 'child') moveSpeed *= 1.1;
     npc.moving = moveSpeed > 0.05;
@@ -1403,6 +1418,10 @@ export function updateNPCs(dt, elapsed) {
         if (isInCombat) {
           npc.combatStrafeDir *= -1;
         } else {
+          if (npc.role === 'jogger') {
+            npc.jogAvoidYaw = npc.yaw + Math.PI * 0.5;
+            npc.jogAvoidTimer = 0.65;
+          }
           npc.yaw += Math.PI * 0.65;
           npc.postGoalX = npc.homeX;
           npc.postGoalZ = npc.homeZ;
@@ -1413,7 +1432,7 @@ export function updateNPCs(dt, elapsed) {
       }
 
       // Passing pedestrians wave/nod to each other without stopping
-      if (!isInCombat && !npc.chatTarget && npc.waveTimer <= 0 && npc.chatCooldown <= 0 && Math.random() < dt * 0.45) {
+      if (!isInCombat && npc.role !== 'jogger' && !npc.chatTarget && npc.waveTimer <= 0 && npc.chatCooldown <= 0 && Math.random() < dt * 0.45) {
         for (const j of activeRoster) {
           if (j === i) continue;
           const o = npcs[j];
@@ -1432,11 +1451,11 @@ export function updateNPCs(dt, elapsed) {
       }
 
       // Walking NPCs can also stop to strike up a conversation with nearby pedestrians
-      if (!isInCombat && !npc.chatTarget && npc.chatCooldown <= 0 && npc.fleeTimer <= 0 && Math.random() < dt * 0.35) {
+      if (!isInCombat && npc.role !== 'jogger' && !npc.chatTarget && npc.chatCooldown <= 0 && npc.fleeTimer <= 0 && Math.random() < dt * 0.35) {
         for (const j of activeRoster) {
           if (j === i) continue;
           const o = npcs[j];
-          if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || o.chatTarget || o.chatCooldown > 0) continue;
+          if (o.role === 'jogger' || !o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || o.chatTarget || o.chatCooldown > 0) continue;
           if (o.age === 'child' && npc.age !== 'child') continue;
           const cdx = o.x - npc.x, cdz = o.z - npc.z;
           if (cdx * cdx + cdz * cdz < 5.2 * 5.2 && Math.abs((o.y || 0.18) - groundY) < 1.8) {
@@ -1493,21 +1512,7 @@ export function updateNPCs(dt, elapsed) {
       if (npc.punchTimer <= 0) {
         if (isInCombat) {
           const sgn = npc.stanceSide || 1;
-          const leadArm = sgn > 0 ? u.armL : u.armR;
-          const rearArm = sgn > 0 ? u.armR : u.armL;
-          const leadElbow = sgn > 0 ? u.elbowL : u.elbowR;
-          const rearElbow = sgn > 0 ? u.elbowR : u.elbowL;
-          const bounce = Math.sin(elapsed * 7.2 + npc.id);
-          leadArm.rotation.order = 'YXZ';
-          rearArm.rotation.order = 'YXZ';
-          leadArm.rotation.x = -1.32 + bounce * 0.08;
-          leadArm.rotation.y = 0.18 * sgn;
-          leadArm.rotation.z = 0.26 * sgn;
-          if (leadElbow) leadElbow.rotation.x = -1.62;
-          rearArm.rotation.x = -1.62 - bounce * 0.08;
-          rearArm.rotation.y = -0.22 * sgn;
-          rearArm.rotation.z = -0.32 * sgn;
-          if (rearElbow) rearElbow.rotation.x = -2.05;
+          poseNpcGuard(u, sgn, elapsed * 6.8 + npc.id);
           u.torso.rotation.x = 0.14;
           u.torso.rotation.y = -0.34 * sgn + Math.sin(elapsed * 4.5 + npc.id) * 0.08;
           u.torso.rotation.z = Math.sin(elapsed * 5.0 + npc.id) * 0.06;
@@ -1525,8 +1530,8 @@ export function updateNPCs(dt, elapsed) {
           u.armR.rotation.y = 0;
           u.armL.rotation.z = 0.06;
           u.armR.rotation.z = -0.06;
-          if (u.elbowL) u.elbowL.rotation.x = -(-0.20 - Math.max(0, sw) * 0.28);
-          if (u.elbowR) u.elbowR.rotation.x = -(-0.20 - Math.max(0, -sw) * 0.28);
+          if (u.elbowL) u.elbowL.rotation.x = isSprint ? 1.25 : 0.20 + Math.max(0, sw) * 0.28;
+          if (u.elbowR) u.elbowR.rotation.x = isSprint ? 1.25 : 0.20 + Math.max(0, -sw) * 0.28;
           u.torso.rotation.x = isSprint ? 0.12 : 0.03;
           u.torso.rotation.y = sw * 0.16;
           u.torso.rotation.z = -sw * 0.04;
@@ -1565,22 +1570,7 @@ export function updateNPCs(dt, elapsed) {
           if (u.kneeL) u.kneeL.rotation.x = -(0.26 + (1 - bounce) * 0.08);
           if (u.kneeR) u.kneeR.rotation.x = -(0.28 + (1 - bounce) * 0.08);
 
-          const leadArm = sgn > 0 ? u.armL : u.armR;
-          const rearArm = sgn > 0 ? u.armR : u.armL;
-          const leadElbow = sgn > 0 ? u.elbowL : u.elbowR;
-          const rearElbow = sgn > 0 ? u.elbowR : u.elbowL;
-          leadArm.rotation.order = 'YXZ';
-          rearArm.rotation.order = 'YXZ';
-          leadArm.rotation.x = -1.36 + Math.sin(elapsed * 5.5 + npc.id) * 0.09;
-          leadArm.rotation.y = 0.20 * sgn;
-          leadArm.rotation.z = 0.28 * sgn;
-          if (leadElbow) leadElbow.rotation.x = -1.68;
-
-          rearArm.rotation.x = -1.68 - Math.sin(elapsed * 5.5 + npc.id) * 0.07;
-          rearArm.rotation.y = -0.24 * sgn;
-          rearArm.rotation.z = -0.34 * sgn;
-          if (rearElbow) rearElbow.rotation.x = -2.08;
-
+          poseNpcGuard(u, sgn, elapsed * 6.8 + npc.id);
           u.torso.rotation.x = 0.15;
           u.torso.rotation.y = -0.38 * sgn + weave * 0.12;
           u.torso.rotation.z = weave * 0.09;
@@ -1724,7 +1714,7 @@ export function updateNPCs(dt, elapsed) {
           npc.chatTimer -= dt;
           if (npc.chatTarget) {
             const o = npc.chatTarget;
-            if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0) {
+            if (o.role === 'jogger' || !o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0) {
               npc.chatTarget = null;
               npc.chatCooldown = 10 + Math.random() * 8;
             } else if (npc.chatTimer <= 0) {
@@ -1799,7 +1789,7 @@ export function updateNPCs(dt, elapsed) {
             for (const j of activeRoster) {
               if (j === i) continue;
               const o = npcs[j];
-              if (!o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || o.chatTarget || o.chatCooldown > 0) continue;
+              if (o.role === 'jogger' || !o.spawned || o.asleep || o.hostile || o.npcTarget || o.phoneTimer > 0 || o.fleeTimer > 0 || o.chatTarget || o.chatCooldown > 0) continue;
               if (o.age === 'child' && npc.age !== 'child') continue;
               const ddx = o.x - npc.x, ddz = o.z - npc.z;
               const dd2 = ddx * ddx + ddz * ddz;
@@ -1850,6 +1840,7 @@ export function updateNPCs(dt, elapsed) {
       const offElbow = isRight ? u.elbowL : u.elbowR;
       const sideSgn = isRight ? -1 : 1;
 
+      poseNpcGuard(u, npc.stanceSide, elapsed * 6.8 + npc.id);
       atkArm.rotation.order = 'YXZ';
       offArm.rotation.order = 'YXZ';
 
@@ -1858,50 +1849,50 @@ export function updateNPCs(dt, elapsed) {
         const plantLeg = isRight ? u.legL : u.legR;
         const atkKnee = isRight ? u.kneeR : u.kneeL;
         const plantKnee = isRight ? u.kneeL : u.kneeR;
-        atkLeg.rotation.x = -1.35 * Math.max(0, strike);
+        atkLeg.rotation.x = 1.35 * Math.max(0, strike);
         if (atkKnee) atkKnee.rotation.x = pProg < 0.32 ? 1.15 * Math.abs(strike) : 0.18 * Math.max(0, strike);
         plantLeg.rotation.x = 0.18 * Math.max(0, strike);
         if (plantKnee) plantKnee.rotation.x = 0.24 * Math.max(0, strike);
         u.torso.rotation.x = -0.26 * Math.max(0, strike);
         u.torso.rotation.y += 0.35 * sideSgn * strike;
-        atkArm.rotation.x = -0.45 * Math.max(0, strike);
+        atkArm.rotation.x = 0.45 * Math.max(0, strike);
         atkArm.rotation.z = -0.45 * sideSgn * Math.max(0, strike);
-        offArm.rotation.x = -1.45;
+        offArm.rotation.x = 1.45;
         offArm.rotation.z = 0.32 * sideSgn;
       } else if (npc.punchType === 'hook') {
-        atkArm.rotation.x = -1.38 - 0.18 * strike;
-        atkArm.rotation.y = -0.85 * sideSgn * strike;
+        atkArm.rotation.x = 0.95 + 0.18 * strike;
+        atkArm.rotation.y = -0.45 * sideSgn * strike;
         atkArm.rotation.z = 0.45 * sideSgn * strike;
-        if (atkElbow) atkElbow.rotation.x = -1.45;
-        offArm.rotation.x = -1.65;
+        if (atkElbow) atkElbow.rotation.x = 1.45;
+        offArm.rotation.x = 0.65;
         offArm.rotation.z = 0.34 * sideSgn;
-        if (offElbow) offElbow.rotation.x = -2.05;
+        if (offElbow) offElbow.rotation.x = 1.9;
         u.torso.rotation.x = 0.18;
-        u.torso.rotation.y = -0.58 * sideSgn * strike;
+        u.torso.rotation.y = -0.30 * sideSgn * strike;
         if (u.head) u.head.rotation.y = 0.32 * sideSgn * strike;
       } else if (npc.punchType === 'uppercut') {
         const dip = pProg < 0.28 ? (pProg / 0.28) : Math.max(0, 1 - (pProg - 0.28) / 0.4);
         if (u.kneeL) u.kneeL.rotation.x = -(0.35 + dip * 0.32);
         if (u.kneeR) u.kneeR.rotation.x = -(0.35 + dip * 0.32);
-        atkArm.rotation.x = -0.55 - 1.55 * Math.max(0, strike);
+        atkArm.rotation.x = 0.55 + 1.55 * Math.max(0, strike);
         atkArm.rotation.y = -0.22 * sideSgn * strike;
         atkArm.rotation.z = 0.18 * sideSgn * strike;
-        if (atkElbow) atkElbow.rotation.x = -1.55 + 0.35 * Math.max(0, strike);
-        offArm.rotation.x = -1.65;
+        if (atkElbow) atkElbow.rotation.x = 1.55 - 0.35 * Math.max(0, strike);
+        offArm.rotation.x = 0.65;
         offArm.rotation.z = 0.34 * sideSgn;
-        if (offElbow) offElbow.rotation.x = -2.05;
+        if (offElbow) offElbow.rotation.x = 1.9;
         u.torso.rotation.x = 0.22 - 0.28 * Math.max(0, strike);
         u.torso.rotation.y = -0.44 * sideSgn * strike;
       } else {
         // Crisp jab or straight cross with full shoulder extension & guard tuck
         const reach = npc.punchType === 'cross' ? 1.62 : 1.48;
-        atkArm.rotation.x = -0.35 - reach * strike;
+        atkArm.rotation.x = 0.8 + (reach - 0.8) * strike;
         atkArm.rotation.y = -0.18 * sideSgn * strike;
         atkArm.rotation.z = 0.14 * sideSgn * strike;
-        if (atkElbow) atkElbow.rotation.x = -1.55 + 1.38 * Math.max(0, strike);
-        offArm.rotation.x = -1.68;
+        if (atkElbow) atkElbow.rotation.x = 1.55 - 1.38 * Math.max(0, strike);
+        offArm.rotation.x = 0.65;
         offArm.rotation.z = 0.34 * sideSgn;
-        if (offElbow) offElbow.rotation.x = -2.08;
+        if (offElbow) offElbow.rotation.x = 1.9;
         u.torso.rotation.x = 0.18 * Math.max(0, strike);
         u.torso.rotation.y = (npc.punchType === 'cross' ? -0.52 : -0.32) * sideSgn * strike;
         if (u.head) {
@@ -1995,6 +1986,8 @@ function despawnNpc(npc) {
   npc.asleep = false;
   npc.isKnockedElder = false;
   npc.hostile = false;
+  npc.wasInCombat = false;
+  npc.combatReadyTimer = 0;
   npc.alertState = 'patrol';
   npc.hp = npc.maxHp;
   npc.chatTarget = null;
@@ -2115,13 +2108,34 @@ export function makeRegionResidents() {
   for (const R of regions) {
     for (let i = 0; i < R.xs.length; i++) {
       for (let j = 0; j < R.zs.length; j++) {
-        if ((i + j) % 2) continue;
+        if (R.n !== 'EASTGATE' && (i + j) % 3 === 1) continue;
         L.push({
           name: `${R.n} LOCAL ${++idx}`, age: idx % 6 === 0 ? 'senior' : 'adult', aggro: 'passive', role: 'patrol',
           x: R.xs[i] + 8.3, z: R.zs[j], yaw: hash01(idx * 2.7 + 0.4) * 6.283,
           shirt: shirts[idx % shirts.length], pants: pants[idx % pants.length], line: R.say[idx % R.say.length]
         });
       }
+    }
+  }
+  const joggingLoops = [
+    ...[212, 296, 380].flatMap(x => [-206, -374, -542].map(z =>
+      [[x + 8.3, z + 8.3], [x + 75.7, z + 8.3], [x + 75.7, z + 75.7], [x + 8.3, z + 75.7]])),
+    [[-111.7, -159.7], [-80.3, -159.7], [-80.3, -128.3], [-111.7, -128.3]],
+    [[-63.7, -351.7], [-32.3, -351.7], [-32.3, -320.3], [-63.7, -320.3]],
+    [[-329.7, 432.3], [-294.3, 432.3], [-294.3, 487.7], [-329.7, 487.7]]
+  ];
+  for (const loop of joggingLoops) {
+    for (let runner = 0; runner < 2; runner++) {
+      const route = loop;
+      const start = runner * 2;
+      L.push({
+        name: `JOGGER ${++idx}`, age: 'adult', aggro: 'passive', role: 'jogger',
+        x: route[start][0], z: route[start][1], jogRoute: route, jogWaypoint: (start + 1) % route.length,
+        yaw: Math.atan2(route[(start + 1) % route.length][0] - route[start][0], route[(start + 1) % route.length][1] - route[start][1]),
+        shirt: shirts[idx % shirts.length], pants: pants[idx % pants.length],
+        topStyle: 'tshirt', bottomStyle: 'shorts', build: 'athletic',
+        line: '"Getting my miles in. Beautiful day for a run!"'
+      });
     }
   }
   for (const [sites, name, lines] of [

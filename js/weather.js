@@ -44,9 +44,9 @@ export const weatherUniforms = {
 //   puddleScale: 0 = no pooling (grass/steep), 1 = full flat-surface puddles
 export const WETNESS_PROFILES = {
   // Porous mineral & paved surfaces (heavy pore darkening + standing puddles)
-  asphalt:       { darken: 0.46, wetRough: 0.16, puddleScale: 1.0 },
-  concrete:      { darken: 0.48, wetRough: 0.18, puddleScale: 1.0 },
-  sidewalk:      { darken: 0.48, wetRough: 0.18, puddleScale: 1.0 },
+  asphalt:       { darken: 0.46, wetRough: 0.39, puddleScale: 1.0 },
+  concrete:      { darken: 0.48, wetRough: 0.46, puddleScale: 1.0 },
+  sidewalk:      { darken: 0.48, wetRough: 0.48, puddleScale: 1.0 },
   crosswalk:     { darken: 0.52, wetRough: 0.18, puddleScale: 0.9 },
   tactile:       { darken: 0.50, wetRough: 0.22, puddleScale: 0.7 },
   cobblestone:   { darken: 0.48, wetRough: 0.20, puddleScale: 0.85 },
@@ -1479,11 +1479,11 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
       scene.fog.color.lerp(_tmpColor, 1 - Math.exp(-1.5 * safeDt));
     }
     if (bio && Number.isFinite(bio.groundDensity)) {
-      const targetDensity = THREE.MathUtils.lerp(0.0028, 0.0074, rain);
+      const targetDensity = THREE.MathUtils.lerp(0.00084, 0.0032, rain);
       bio.groundDensity = Math.min(0.02, Math.max(0, bio.groundDensity + (targetDensity - bio.groundDensity) * (1 - Math.exp(-0.5 * safeDt))));
     }
     if (scene.fog && scene.fog.isFogExp2 && (!Number.isFinite(scene.fog.density) || scene.fog.density < 0 || scene.fog.density > 0.02)) {
-      scene.fog.density = Number.isFinite(scene.fog.density) ? THREE.MathUtils.clamp(scene.fog.density, 0, 0.02) : 0.0028;
+      scene.fog.density = Number.isFinite(scene.fog.density) ? THREE.MathUtils.clamp(scene.fog.density, 0, 0.02) : 0.00084;
     }
     const isHigh = gfxTier === 'high';
     if (sunLight) {

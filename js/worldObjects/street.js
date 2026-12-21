@@ -103,10 +103,10 @@ let lampGlow = 0.12;
 let lampNight = 0;
 let lampLightRefresh = 0;
 let streetExposure = 1;
-let poolMesh = null, poolMat = null;
+let poolMesh = null, poolMat = null, halos = null;
 const POOL_MAX = 1024;
 const LAMP_LIGHT_COUNT = 4;
-const LAMP_LIGHT_RANGE = 17;
+const LAMP_LIGHT_RANGE = 24;
 const nearestLamps = new Array(LAMP_LIGHT_COUNT);
 const lampDistances = new Float64Array(LAMP_LIGHT_COUNT);
 const lampLights = [];
@@ -129,8 +129,9 @@ function ensureLampPools() {
   const g = c.getContext('2d');
   const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   grd.addColorStop(0.00, 'rgba(255,222,160,0.95)');
-  grd.addColorStop(0.25, 'rgba(255,205,130,0.55)');
-  grd.addColorStop(0.55, 'rgba(255,190,110,0.18)');
+  grd.addColorStop(0.25, 'rgba(255,215,156,0.73)');
+  grd.addColorStop(0.55, 'rgba(255,202,130,0.32)');
+  grd.addColorStop(0.82, 'rgba(255,191,116,0.055)');
   grd.addColorStop(1.00, 'rgba(255,180,100,0)');
   g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
   const tex = new THREE.CanvasTexture(c);
@@ -150,6 +151,36 @@ function ensureLampPools() {
   poolMesh.name = 'LampPools';
   poolMesh.userData.noDetailCull = true;
   worldRoot.add(poolMesh);
+  // One camera-facing quad per lens. Share the outage and collapse mask
+  // with the ground pools and let scene depth hide obstructed bulbs.
+  halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { brightness: { value: 0 } },
+    vertexShader: `
+      varying vec2 spot;
+      varying float fade;
+      void main() {
+        vec4 p = modelViewMatrix * vec4(instanceMatrix[3].xyz + vec3(0.,4.16,.07),1.);
+        fade = 1.0 - smoothstep(45.0,145.0,-p.z);
+        spot = position.xy * 2.0;
+        p.xy += position.xy * vec2(3.8,3.2) * step(0.1,instanceMatrix[0].x);
+        gl_Position = projectionMatrix * p;
+      }`,
+    fragmentShader: `
+      uniform float brightness;
+      varying vec2 spot;
+      varying float fade;
+      void main() {
+        float r2 = dot(spot,spot);
+        float glow = max(exp(-5.0*r2)-0.007,0.0) * 0.12 + exp(-52.0*r2)*0.48;
+        gl_FragColor = vec4(1.0,0.69,0.36,glow * brightness * fade);
+      }`
+  }), POOL_MAX);
+  halos.instanceMatrix = poolMesh.instanceMatrix;
+  halos.count = 0;
+  halos.frustumCulled = halos.visible = false;
+  halos.name = 'Streetlamp halos';
+  worldRoot.add(halos);
 }
 
 function setLampPool(lp, on) {
@@ -179,8 +210,9 @@ export function setLampNightGlow(night) {
     }
   }
   if (poolMat) {
-    poolMat.opacity = lampNight * 0.23;
-    poolMesh.visible = lampNight > 0.02 && poolMesh.count > 0;
+    poolMat.opacity = lampNight * 0.16;
+    halos.material.uniforms.brightness.value = lampNight;
+    halos.visible = poolMesh.visible = lampNight > 0.02 && poolMesh.count > 0;
   }
 }
 
@@ -191,6 +223,18 @@ export function setStreetExposure(value) {
 function updateLampLights(dt) {
   if (!lampLights.length) return;
   lampLightRefresh += dt;
+  // Keep each light anchored while it fades out, even when the nearest
+  // lamps exchange rank. Never interpolate a light through the street.
+  for (const light of lampLights) {
+    const lp = light._lampPost;
+    let target = 0;
+    if (lp && lp.state === 'standing' && !lp.outage && nearestLamps.includes(lp)) {
+      const d2 = (player.x - lp.x) ** 2 + (player.z - lp.z - 0.62) ** 2;
+      target = 78 * lampNight * streetExposure * (1 - THREE.MathUtils.smoothstep(d2, 16 ** 2, 30 ** 2));
+    }
+    light.intensity = THREE.MathUtils.damp(light.intensity, target, 15, dt);
+    if (!target && light.intensity < 0.2) light.intensity = 0;
+  }
   if (lampLightRefresh < 0.10) return;
   lampLightRefresh %= 0.10;
   const strength = lampNight * streetExposure;
@@ -200,7 +244,7 @@ function updateLampLights(dt) {
   }
 
   // Keep the closest four in a single scan without sorting or allocating.
-  lampDistances.fill(24 * 24);
+  lampDistances.fill(30 * 30);
   nearestLamps.fill(null);
   for (const lp of lampPosts) {
     const dx = player.x - lp.x, dz = player.z - lp.z - 0.62;
@@ -215,11 +259,12 @@ function updateLampLights(dt) {
     lampDistances[j] = d2;
     nearestLamps[j] = lp;
   }
-  for (let i = 0; i < lampLights.length; i++) {
-    const light = lampLights[i], lp = nearestLamps[i];
-    if (!lp) { light.intensity = 0; continue; }
+  for (const lp of nearestLamps) {
+    if (!lp || lampLights.some(l => l._lampPost === lp)) continue;
+    const light = lampLights.find(l => !l.intensity && !nearestLamps.includes(l._lampPost));
+    if (!light) continue;
+    light._lampPost = lp;
     light.position.set(lp.x, lp.baseY + 4, lp.z + 0.62);
-    light.intensity = 32 * strength * (1 - THREE.MathUtils.smoothstep(lampDistances[i], 14 * 14, 24 * 24));
   }
 }
 
@@ -258,9 +303,10 @@ export function buildKnockableLamppost(x, z, baseY = terrainH(x,z) + .18) {
   if (poolMesh.count < POOL_MAX) {
     // Pool is centred slightly toward the lamp head (the arm points +z) and sits just above the ground.
     _poolPos.set(x, baseY + .06, z + 0.55);
-    _poolScale.set(14, 1, 15);
+    _poolScale.set(22, 1, 24);
     lp.poolMatrix = new THREE.Matrix4().compose(_poolPos, _poolQuat.identity(), _poolScale);
     lp.poolIndex = poolMesh.count++;
+    halos.count = poolMesh.count;
     poolMesh.setMatrixAt(lp.poolIndex, lp.poolMatrix);
     poolMesh.instanceMatrix.needsUpdate = true;
   }
@@ -855,6 +901,11 @@ export function resetStreet() {
   streetExposure = 1;
   nearestLamps.fill(null);
   if (poolMesh) {
+    halos.removeFromParent();
+    halos.dispose();
+    halos.geometry.dispose();
+    halos.material.dispose();
+    halos = null;
     poolMesh.removeFromParent();
     poolMesh.dispose();
     poolMesh.geometry.dispose();

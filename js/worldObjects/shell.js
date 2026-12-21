@@ -410,7 +410,8 @@ function getPBRNoiseTex() {
       const n = Math.sin(x * 0.31) * Math.sin(y * 0.27) * 0.5
         + Math.sin((x + y) * 0.11) * 0.3
         + (Math.random() - 0.5) * 0.55;
-      const v = Math.max(120, Math.min(255, Math.round(205 + n * 52)));
+      // Roughness maps multiply the base value. Keep dry masonry near matte.
+      const v = Math.max(227, Math.min(255, Math.round(248 + n * 16)));
       img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
       img.data[i + 3] = 255;
     }
@@ -538,7 +539,7 @@ export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onPr
  * shim so any system still writing fog.far keeps working (mapped to density).
  * Enhanced with height-based fog for more atmospheric depth.
  */
-export function upgradeSceneFog(scene, { density = 0.0042 } = {}) {
+export function upgradeSceneFog(scene, { density = 0.00096 } = {}) {
   const old = scene.fog;
   if (old && old.isFogExp2) return old;
   const color = old && old.color ? old.color.clone() : new THREE.Color(0xb8d4ea);
@@ -566,7 +567,7 @@ export function upgradeSceneFog(scene, { density = 0.0042 } = {}) {
  * Height-based fog modifier - call each frame for atmospheric depth.
  * Creates the illusion of volumetric fog without the performance cost.
  */
-export function updateHeightFog(camera, fog, { baseDensity = 0.0042, heightFalloff = 0.0009, minFactor = 0.45 } = {}) {
+export function updateHeightFog(camera, fog, { baseDensity = 0.00096, heightFalloff = 0.003, minFactor = 0.18 } = {}) {
   if (!fog || !fog.isFogExp2) return 1;
   // Guard against a NaN/negative camera height (bad transform / spawn glitch):
   // treat it as ground level so the multiplier can never blow up or go negative.
@@ -583,7 +584,7 @@ export function updateHeightFog(camera, fog, { baseDensity = 0.0042, heightFallo
   factor = THREE.MathUtils.clamp(factor, minFactor, 1);
   // A NaN/negative base density would poison the fog; fall back to the default.
   let base = Number(baseDensity);
-  if (!Number.isFinite(base) || base < 0) base = 0.0042;
+  if (!Number.isFinite(base) || base < 0) base = 0.00096;
   let density = base * factor;
   if (!Number.isFinite(density) || density < 0) density = base;
   // Hard cap so extreme values can never wash the frame into flat black.

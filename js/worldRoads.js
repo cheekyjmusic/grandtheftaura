@@ -25,11 +25,12 @@ function pavement(kind, hex) {
   return cached(kind + hex, () => {
     const stripe = kind === 'stripe';
     const mat = new THREE.MeshStandardMaterial({
-      color: hex, roughness: stripe ? 0.64 : 0.9, metalness: 0,
+      color: hex, roughness: stripe ? 0.79 : 0.96, metalness: 0,
       map: loadTexture('assets/textures/' + (kind === 'deck' ? 'concrete' : 'road') + '.png'),
       polygonOffset: stripe, polygonOffsetFactor: stripe ? -1 : 0,
       polygonOffsetUnits: stripe ? -1 : 0
     });
+    mat.userData.authoredPBR = true;
     if (kind === 'road') mat.color.lerp(new THREE.Color(0xffffff), 0.34);
     syncBrightnessBump(mat);
     applyWetnessShader(mat, kind === 'deck' ? 'concrete' : 'asphalt');

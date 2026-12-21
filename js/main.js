@@ -1,6 +1,9 @@
 import { prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
+import { STARTER_HOME } from './worldPlan.js';
+import { prepareHideout } from './worldSystems/kingpin.js';
 import './renderDistance.js';
 import { terrainReady } from './worldTerrain.js';
+import { getStreamCells } from './worldkit.js';
 import { timing, sample, skipFrame } from './sessionStats.js';
 import { worldBoxes, npcs } from './state.js';
 import { vehicles, updateMenuVehicles, spawnStarterBicycle } from './vehicles.js';
@@ -412,6 +415,40 @@ function buildGradedOutputPass() {
   const b = '#ifdef SRGB_TRANSFER';
   if (!fs.includes(a) || !fs.includes(b) || !fs.includes('uniform sampler2D tDiffuse;')) return null;
   fs = fs.replace('uniform sampler2D tDiffuse;', `uniform sampler2D tDiffuse;
+    uniform highp sampler2D uSceneDepth;
+    uniform vec4 uDepthParams;
+    uniform vec2 uPixel;
+    // Opposite horizon samples cancel the slope of a flat surface. Limit
+    // occlusion to nearby geometry so silhouettes don't darken distant sky.
+    float viewDepth(vec2 uv) {
+      float z = texture2D(uSceneDepth, uv).x;
+      return uDepthParams.x / (1.0 - z * uDepthParams.y);
+    }
+    float horizon(float dz, float width) {
+      return dz * inversesqrt(width * width + dz * dz) *
+        (1.0 - smoothstep(0.35, 1.1, abs(dz)));
+    }
+    float pairAO(vec2 uv, vec2 offset, float z, float width) {
+      float a = z - viewDepth(uv + offset);
+      float b = z - viewDepth(uv - offset);
+      return max(0.0, horizon(a, width) + horizon(b, width) - 0.09);
+    }
+    float contactAO(vec2 uv) {
+      float z = viewDepth(uv);
+      if (z > 42.0) return 1.0;
+      float metres = z * uDepthParams.z;
+      float r = clamp(0.18 / metres, 1.5, 9.0);
+      vec2 stepUV = r * uPixel;
+      float w = r * metres;
+      float occ = pairAO(uv, vec2(stepUV.x,0.0), z, w)
+                + pairAO(uv, vec2(0.0,stepUV.y), z, w);
+      if (uDepthParams.w > 0.5) {
+        occ += pairAO(uv, stepUV * 0.42, z, w * 0.594)
+             + pairAO(uv, stepUV * vec2(-0.42,0.42), z, w * 0.594);
+        occ *= 0.5;
+      }
+      return 1.0 - min(0.3, occ * 0.17) * (1.0 - smoothstep(20.0,42.0,z));
+    }
     uniform float uAltitude;
     uniform float uVigInt;
     uniform float uVigSm;
@@ -422,6 +459,7 @@ function buildGradedOutputPass() {
     float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }`);
   fs = fs.replace(a, `vec4 src = texture2D( tDiffuse, vUv );
       vec3 hdr = vec3(sanChan(src.r), sanChan(src.g), sanChan(src.b));
+      hdr *= mix(contactAO(vUv), 1.0, smoothstep(0.9, 2.0, max(hdr.r, max(hdr.g, hdr.b))));
       {
         vec2 cc = vUv - 0.5;
         float dd = length(cc * 2.0);
@@ -448,6 +486,8 @@ function buildGradedOutputPass() {
   fs = fs.slice(0, endIdx) + '  gl_FragColor.rgb += (hash12(gl_FragCoord.xy) - 0.5) * (uGrain / 255.0);\n  }' + fs.slice(endIdx + 1);
   m.fragmentShader = fs;
   Object.assign(pass.uniforms, {
+    uSceneDepth: { value: null }, uDepthParams: { value: new THREE.Vector4() },
+    uPixel: { value: new THREE.Vector2() },
     uAltitude: { value: 0 }, uVigInt: { value: 0.18 }, uVigSm: { value: 0.45 },
     uSat: { value: 1.0 }, uContrast: { value: 1.0 }, uGrain: { value: 1.2 }
   });
@@ -481,6 +521,14 @@ function alignSceneTarget() {
 
 function renderComposerAligned() {
   alignSceneTarget();
+  if (outputPassRef) {
+    const target = composer.renderTarget2;
+    const u = outputPassRef.uniforms;
+    u.uSceneDepth.value = target.depthTexture;
+    u.uPixel.value.set(1 / target.width, 1 / target.height);
+    u.uDepthParams.value.set(camera.near, 1 - camera.near / camera.far,
+      2 / (target.height * camera.projectionMatrix.elements[5]), composer._tier === 'high' ? 1 : 0);
+  }
   composer.render();
 }
 
@@ -494,6 +542,7 @@ function initComposer() {
       composer.renderTarget2.texture.type = THREE.HalfFloatType;
     }
     composer.renderTarget1.depthBuffer = false;
+    composer.renderTarget2.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
     composer.addPass(new RenderPass(scene, camera));
     bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(2, Math.round((window.innerWidth || 2) * 0.5)), Math.max(2, Math.round((window.innerHeight || 2) * 0.5))),
@@ -589,9 +638,11 @@ function syncComposerSize() {
     composer._h = _sizeV.y;
     composer._pr = pr;
     // EffectComposer.setPixelRatio already resizes every post pass.
-    if (composer.getPixelRatio?.() !== pr && composer._pixelRatio !== pr) composer.setPixelRatio(pr);
-    if (composer._width !== _sizeV.x || composer._height !== _sizeV.y) composer.setSize(_sizeV.x, _sizeV.y);
-    if (fxaaPass) fxaaPass.material.uniforms['resolution'].value.set(1 / (_sizeV.x * pr), 1 / (_sizeV.y * pr));
+    // Depth and color attachments must use identical integer pixel sizes.
+    renderer.getDrawingBufferSize(_sizeV);
+    if (composer._pixelRatio !== 1) composer.setPixelRatio(1);
+    composer.setSize(_sizeV.x, _sizeV.y);
+    if (fxaaPass) fxaaPass.material.uniforms['resolution'].value.set(1 / _sizeV.x, 1 / _sizeV.y);
     const gl = renderer.getContext();
     renderer.setRenderTarget(composer.renderTarget1);
     const ok1 = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
@@ -695,6 +746,34 @@ async function prepareFirstView() {
     });
   } finally { endWorldView(worldRoot); }
 
+  // Both cinematics cut to the house outside the opening camera's frustum.
+  // Gather one representative per material/mesh variant across those shots.
+  const shot = camera.clone(false);
+  const { x, y, z } = STARTER_HOME;
+  shot.fov = 90;
+  shot.far = FAR_GROUND_MIN;
+  shot.updateProjectionMatrix();
+  const views = [[38, 1.3, -.74, 38.04, 2.4, -.74],
+    [2, 1.8, 1.4, -1, 1, 0], [7, 2, -3, 11, 1, 0],
+    [9, 2, -3, 8, 1.15, 0], [4, 2, -3, 6, 1, 0], [6, 1.6, 0, 16, 1.6, 0]];
+  for (const [cx, cy, cz, tx, ty, tz] of views) {
+    shot.position.set(x + cx, y + cy, z + cz);
+    shot.lookAt(x + tx, y + ty, z + tz);
+    updateDetailCull(shot);
+    beginWorldView(worldRoot, shot, null);
+    try {
+      worldRoot.updateMatrixWorld();
+      frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(shot.projectionMatrix, shot.matrixWorldInverse));
+      worldRoot.traverseVisible(o => {
+        if (o.isMesh && (!o.frustumCulled || frustum.intersectsObject(o))) collect(o);
+      });
+    } finally {
+      endWorldView(worldRoot);
+      updateDetailCull(camera);
+    }
+    await yieldToMain();
+  }
+
   // compileAsync starts linking immediately. Match RenderPass's output
   // color space and light set so opening the menu reuses the programs.
   const pending = [];
@@ -702,6 +781,21 @@ async function prepareFirstView() {
   // Both player cameras start hidden on the menu.
   tpRig.traverse(collect);
   fpRoot.traverse(collect);
+  const ambulance = prewarmAmbulance();
+  refreshMaterials(ambulance);
+  ambulance.traverse(collect);
+  prepareHideout()?.traverse(collect);
+  // These are hidden on the menu, but can enter the view in a single frame.
+  for (const cell of getStreamCells()) {
+    if (cell.group && cell.mode === 'lod' &&
+        (cell.x - x) ** 2 + (cell.z - z) ** 2 < (cell.r + 45) ** 2) {
+      cell.group.traverse(collect);
+      await slice();
+    }
+  }
+  for (const v of vehicles) if (v.isBicycle) v.root.traverse(collect);
+  worldRoot.getObjectByName('LampPools')?.traverse(collect);
+  worldRoot.getObjectByName('Streetlamp halos')?.traverse(collect);
   await prepareNearbyRigs(collect, slice);
   for (const tex of textures) {
     renderer.initTexture(tex);
@@ -833,10 +927,10 @@ function animate(now) {
   updateDetailCull(camera);
 
   if (scene.fog && scene.fog.isFogExp2) {
-    const safeBaseDensity = Number.isFinite(bio?.groundDensity) ? bio.groundDensity : 0.0028;
+    const safeBaseDensity = Number.isFinite(bio?.groundDensity) ? bio.groundDensity : 0.00084;
     updateHeightFog(camera, scene.fog, { baseDensity: safeBaseDensity });
     if (!Number.isFinite(scene.fog.density) || scene.fog.density < 0) {
-      scene.fog.density = 0.0028;
+      scene.fog.density = 0.00084;
     }
     if (!Number.isFinite(scene.fog.color.r) || !Number.isFinite(scene.fog.color.g) || !Number.isFinite(scene.fog.color.b)) {
       scene.fog.color.setHex(0xd6a374);
@@ -1027,6 +1121,7 @@ async function boot() {
   buildSewerRats();
   prewarmWildlife();
   prewarmAmbulance();
+  prepareHideout();
   await updateLoadingProgress(83, 'Warming up game systems');
   await updateLoadingProgress(84, 'Preparing game systems');
   await texturesReady;

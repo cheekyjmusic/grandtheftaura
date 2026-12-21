@@ -829,8 +829,8 @@ const L_SYSTEMS = {
   airport: { boardRefresh: 2.4, boardRange: 120, carouselSpeed: 0.35 },
 
   atmosphere: {
-    fog: { alpine: [0xdbe9f4, 0.007], woods: [0x9ccaa6, 0.0048],
-           cove: [0xaee2f4, 0.0024], jungle: [0x2d5a27, 0.006], defaultDensity: 0.0032 },
+    fog: { alpine: [0xdbe9f4, 0.0021], woods: [0x9ccaa6, 0.00144],
+           cove: [0xaee2f4, 0.00072], jungle: [0x2d5a27, 0.0018], defaultDensity: 0.00096 },
     snowCount: 420,
     feeds: {
       alpine: 'FROSTPINE ALPINE — ICY & SLIPPERY • LOOP ROAD OPEN',

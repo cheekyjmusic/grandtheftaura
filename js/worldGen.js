@@ -170,7 +170,7 @@ export function compose(L) {
   SYSTEMS.groundIntegrity = { panels: [], patches: [], lips: [], backstops: [] };
   SYSTEMS.atmosphere = {
     ...L.SYSTEMS.atmosphere,
-    fog: { ...L.SYSTEMS.atmosphere.fog, desert: [0xf0d9a8, 0.0036], japan: [0xcfe3ee, 0.0034], mountains: [0xc9d8e4, 0.0050], highland: [0xd9d2b8, 0.0034] },
+    fog: { ...L.SYSTEMS.atmosphere.fog, desert: [0xf0d9a8, 0.00108], japan: [0xcfe3ee, 0.00102], mountains: [0xc9d8e4, 0.0015], highland: [0xd9d2b8, 0.00102] },
     feeds: {
       ...L.SYSTEMS.atmosphere.feeds,
       desert: 'REDROCK DESERT — HEAT, DUNES & DUST',

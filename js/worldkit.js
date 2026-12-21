@@ -583,6 +583,7 @@ export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, ro
   // Relief for EVERY ground kind now comes from the texture's own brightness (previously only sand
   // had a bump, via a second decode of sand.png as a separate NoColorSpace texture).
   const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness, metalness, bumpScale });
+  m.userData.authoredPBR = true;
   syncBrightnessBump(m);
   applyWetnessShader(m, kind);
   m.userData.shared = true;

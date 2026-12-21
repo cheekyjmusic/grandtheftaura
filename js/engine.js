@@ -29,7 +29,7 @@ export let renderer = null;
 export const scene = new THREE.Scene();
 
 scene.background = new THREE.Color(0xd6a374);
-scene.fog = new THREE.FogExp2(0xd6a374, 0.0028);
+scene.fog = new THREE.FogExp2(0xd6a374, 0.00084);
 
 const sunScreenPosition = new THREE.Vector3();
 
@@ -1739,6 +1739,22 @@ export function onViewportResize(cb) {
 
 let contextHandlersBound = false;
 
+// r170 replaces material.envMapIntensity with the scene value for implicit
+// environment maps. Scale just the reflected radiance, leaving sky fill intact.
+function tuneEnvironmentReflections() {
+  const chunk = THREE.ShaderChunk.lights_fragment_maps;
+  if (chunk.includes('surfaceReflection')) return;
+  THREE.ShaderChunk.lights_fragment_maps = chunk + `
+    #if defined(STANDARD) && defined(USE_ENVMAP) && defined(RE_IndirectSpecular)
+      float surfaceReflection = mix(1.45, 0.22, smoothstep(0.24, 0.89, material.roughness));
+      radiance *= mix(surfaceReflection, 1.4, metalnessFactor);
+      #ifdef USE_CLEARCOAT
+        clearcoatRadiance *= 1.35;
+      #endif
+    #endif
+  `;
+}
+
 // Three expands the full PBR lighting function once per point light. Our
 // fixed light pools are mostly idle or out of range. Keep a compact loop
 // for unshadowed points, retaining Three's sampler-indexed shadow path.
@@ -1785,6 +1801,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
 
   canvas = el;
   optimizePointLighting();
+  tuneEnvironmentReflections();
   renderer = new THREE.WebGLRenderer({
     canvas: el,
     // EffectComposer post-processing renders to offscreen targets, so default framebuffer MSAA is unused overhead

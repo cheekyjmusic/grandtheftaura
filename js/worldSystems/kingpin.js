@@ -118,8 +118,16 @@ function buildHideout(){
   stack=new THREE.Group();stack.position.copy(stackPosition);for(let i=0;i<5;i++){const stick=buildLeftItemMesh('dynamite');stick.position.set(i<3?(i-1)*.095:(i-3.5)*.095,i<3?0:.095,0);stack.add(stick);}hideout.add(stack);
   for(const [x,z,ry] of [[.29,-.23,.2],[-.26,-.23,-.12]]){const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(stackPosition).add(vec(x,-.04,z));pack.rotation.y=ry;hideout.add(pack);}}
   decorate();
-  for(const z of [1,6,11,16,21]){if(bossPosition.z+z>at[1]+d/2-1)continue;const light=new THREE.PointLight(0xffc78d,12,8,2);light.position.set(at[0],y+2.95,bossPosition.z+z);hideout.add(light);}
+  // The indoor lighting pool covers the corridor without changing shader variants.
   worldRoot.add(hideout);
+}
+export function prepareHideout() {
+  if (!kingpinFactory) return null;
+  if (!hideout) {
+    buildHideout();
+    hideout.visible = false;
+  }
+  return hideout;
 }
 function nearby(){return bossPosition&&!gameState.inCar&&!meteorDrop.active&&Math.hypot(player.x-bossPosition.x,player.z-bossPosition.z)<2.65&&Math.abs(player.y-bossPosition.y)<1.6;}
 function outsideLair(){const [x,z]=kingpinFactory.at;return player.z>=z+kingpinFactory.d/2||player.z<=z-kingpinFactory.d/2||Math.abs(player.x-x)>kingpinFactory.w/2;}

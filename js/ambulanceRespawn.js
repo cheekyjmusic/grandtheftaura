@@ -86,9 +86,10 @@ function buildAmbulance() {
     buildCharacterRig({ outfit: 'doctor', height: 1.66, skinColor: 0xe0ae87, hairstyle: 'short', hairColor: 0x563824, lod: 'high' })
   ];
   doctors.forEach(doctor => root.add(doctor.rig));
-  const cabinLight = new THREE.PointLight(0xe2f4ff, 7, 4);
-  cabinLight.position.set(0, 2.5, -.6);
-  root.add(cabinLight);
+  // Keep the light count constant across camera cuts. Three compiles a
+  // different lighting program for every material when that count changes.
+  const cabinLight = new THREE.PointLight(0xe2f4ff, 0, 4);
+  worldRoot.add(cabinLight);
   return { root, doors, wheels, doctors, light, blue, cabinLight, route: null, flashTime: 0, responding: false };
 }
 
@@ -99,23 +100,26 @@ function floor(x, z) {
 function place(x, z, yaw) {
   ambulance.root.position.set(x, floor(x, z), z);
   ambulance.root.rotation.y = yaw;
-  ambulance.root.updateMatrixWorld(true);
+  ambulance.root.updateMatrix();
+  ambulance.cabinLight.position.set(0, 2.5, -.6).applyMatrix4(ambulance.root.matrix);
 }
 
 export function removeAmbulance() {
   if (!ambulance) return;
   ambulance.root.removeFromParent();
+  ambulance.cabinLight.intensity = 0;
   ambulance.route = null;
 }
 
 export function prewarmAmbulance() {
   if (!ambulance) ambulance = buildAmbulance();
+  return ambulance.root;
 }
 
 export function startAmbulance() {
   prewarmAmbulance();
   ambulance.route = null;
-  ambulance.cabinLight.visible = true;
+  ambulance.cabinLight.intensity = 7;
   ambulance.flashTime = 0;
   ambulance.responding = true;
   worldRoot.add(ambulance.root);
@@ -150,10 +154,10 @@ export function poseDoctors(waking, kick = 0) {
   });
 }
 
+const patientTarget = new THREE.Vector3();
 export function ambulancePatientView(camera) {
-  ambulance.root.updateMatrixWorld(true);
-  camera.position.copy(ambulance.root.localToWorld(new THREE.Vector3(0, 1.23, -.74)));
-  camera.lookAt(ambulance.root.localToWorld(new THREE.Vector3(0, 2.43, -.7)));
+  ambulance.root.localToWorld(camera.position.set(0, 1.23, -.74));
+  camera.lookAt(ambulance.root.localToWorld(patientTarget.set(0, 2.43, -.7)));
 }
 
 export function ambulanceArrive(progress) {
@@ -167,7 +171,7 @@ export function ambulanceDoors(open) { setDoors(open); }
 export function departAmbulance() {
   setDoors(0);
   ambulance.doctors.forEach(doctor => { doctor.rig.visible = false; });
-  ambulance.cabinLight.visible = false;
+  ambulance.cabinLight.intensity = 0;
   const hospital = aura.hospitalAmbulance;
   const hx = hospital?.x ?? -150;
   const hz = hospital?.z ?? 24;

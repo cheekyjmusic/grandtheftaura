@@ -469,9 +469,10 @@ function seatTrafficDriver(vehicle, driverMesh, colorIndex) {
 
   const HEAD_H = 1.62;
   driverMesh.scale.setScalar(driverScale);
+  driverMesh.rotation.y = Math.PI;
   driverMesh.position.set(seat.x, headTop - HEAD_H * driverScale, seat.z);
-  driverMesh.userData.armL.rotation.x = -0.95;
-  driverMesh.userData.armR.rotation.x = -0.95;
+  driverMesh.userData.armL.rotation.x = 0.95;
+  driverMesh.userData.armR.rotation.x = 0.95;
 
   driverMesh.updateMatrixWorld(true);
   _driverBox.setFromObject(driverMesh);
@@ -521,15 +522,19 @@ function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorInd
 }
 
 const EXTRA_ROUTES = [
-  { name: 'EASTGATE',      n: 6, speed: 13.0, twoWay: true,  pts: [[212, -122], [464, -122], [464, -542], [212, -542]] },
-  { name: 'WEST LOS AURA', n: 4, speed: 12.5, twoWay: true,  pts: [[-338, 424], [-234, 424], [-234, 744], [-338, 744]] },
-  { name: 'PORT',          n: 5, speed: 13.2, twoWay: true,  pts: [[506, 438], [758, 438], [758, 858], [506, 858]] },
-  { name: 'NORTH LA W',    n: 4, speed: 12.2, twoWay: true,  pts: [[-312, 838], [-60, 838], [-60, 1006], [-312, 1006]] },
-  { name: 'NORTH LA E',    n: 4, speed: 12.2, twoWay: true,  pts: [[188, 838], [440, 838], [440, 1006], [188, 1006]] },
+  { name: 'EASTGATE',      n: 14, speed: 13.0, twoWay: true,  pts: [[212, -122], [464, -122], [464, -542], [212, -542]] },
+  { name: 'EASTGATE CENTRAL', n: 10, speed: 11.5, twoWay: true, pts: [[296, -206], [380, -206], [380, -458], [296, -458]] },
+  { name: 'EASTGATE CROSS TOWN', n: 8, speed: 12.0, twoWay: true, pts: [[212, -290], [464, -290], [464, -374], [212, -374]] },
+  { name: 'SUNNYVALE LOCAL', n: 10, speed: 10.8, twoWay: true, pts: [[-72, -216], [72, -216], [72, -504], [-72, -504]] },
+  { name: 'CITY LOCAL', n: 8, speed: 11.0, twoWay: true, pts: [[-72, -120], [72, -120], [72, 24], [-72, 24]] },
+  { name: 'WEST LOS AURA', n: 6, speed: 12.5, twoWay: true,  pts: [[-338, 424], [-234, 424], [-234, 744], [-338, 744]] },
+  { name: 'PORT',          n: 8, speed: 13.2, twoWay: true,  pts: [[506, 438], [758, 438], [758, 858], [506, 858]] },
+  { name: 'NORTH LA W',    n: 6, speed: 12.2, twoWay: true,  pts: [[-312, 838], [-60, 838], [-60, 1006], [-312, 1006]] },
+  { name: 'NORTH LA E',    n: 6, speed: 12.2, twoWay: true,  pts: [[188, 838], [440, 838], [440, 1006], [188, 1006]] },
   { name: 'ROUTE 40',      n: 6, speed: 22.0, twoWay: false, pts: [[360, 43], [430, 45], [520, 53], [610, 61], [700, 81], [760, 93], [830, 79], [900, 53], [900, 47], [830, 73], [760, 87], [700, 75], [610, 55], [520, 47], [430, 39], [360, 37]] },
   { name: 'DUSTBOWL',      n: 3, speed: 18.5, twoWay: false, pts: [[444, -100], [520, -112], [590, -164], [630, -224], [645, -290], [690, -350], [720, -430], [706, -520], [712, -520], [726, -430], [696, -350], [651, -290], [636, -230], [596, -170], [526, -122], [444, -92]] },
-  { name: 'TOKYO S',       n: 8, speed: 13.2, twoWay: true,  pts: [[2190, 806], [2490, 806], [2490, 986], [2190, 986]] },
-  { name: 'TOKYO N',       n: 10, speed: 13.2, twoWay: true,  pts: [[2190, 294], [2490, 294], [2490, 474], [2190, 474]] },
+  { name: 'TOKYO S',       n: 12, speed: 13.2, twoWay: true,  pts: [[2190, 806], [2490, 806], [2490, 986], [2190, 986]] },
+  { name: 'TOKYO N',       n: 14, speed: 13.2, twoWay: true,  pts: [[2190, 294], [2490, 294], [2490, 474], [2190, 474]] },
   { name: 'GINZA', n: 6, speed: 10.2, twoWay:true, pts:[[2250,354],[2430,354],[2430,414],[2250,414]] },
   { name: 'AKARI LOCAL', n: 6, speed: 10.8, twoWay:true, pts:[[2250,866],[2430,866],[2430,926],[2250,926]] },
   { name: 'TOKYO CORE',    n: 6, speed: 12.4, twoWay: true,  pts: [[2190, 490], [2490, 490], [2490, 790], [2190, 790]] }

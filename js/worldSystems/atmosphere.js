@@ -11,14 +11,15 @@ import { camera, scene, worldRoot } from '../engine.js';
 import { getWaterHeightAt } from '../water.js';
 import { getNearestDoor } from '../doors.js';
 import { streetFX, setStreetExposure } from '../worldObjects/street.js';
+import { kingpinFactory } from '../worldGenCities.js';
 
-export const bio = { base: null, snow: null, last: 'city', groundDensity: 0.0032 };
+export const bio = { base: null, snow: null, last: 'city', groundDensity: 0.00096 };
 export const bioC = {};
 
 let cfg = {
   fog: {
-    alpine: [0xdbe9f4, 0.007], woods: [0x9ccaa6, 0.0048],
-    cove: [0xaee2f4, 0.0024], jungle: [0x2d5a27, 0.006], defaultDensity: 0.0032
+    alpine: [0xdbe9f4, 0.0021], woods: [0x9ccaa6, 0.00144],
+    cove: [0xaee2f4, 0.00072], jungle: [0x2d5a27, 0.0018], defaultDensity: 0.00096
   },
   snowCount: 420,
   feeds: {}
@@ -138,6 +139,24 @@ export function updateIndoorLights(night) {
   const p = camera.position;
   for (const light of indoorLights) light.intensity = 0;
   setStreetExposure(1);
+  if (kingpinFactory) {
+    const {at, w, d, y} = kingpinFactory;
+    const inset = Math.min(w / 2 - Math.abs(p.x - at[0]), d / 2 - Math.abs(p.z - at[1]));
+    if (inset > -1 && p.y >= y - 0.5 && p.y < y + 5) {
+      setStreetExposure(1 - smooth01(0, 2.5, inset));
+      if (hooks.gridDown?.(at[0], at[1])) return;
+      const firstZ = at[1] - d / 2 + 4;
+      const last = Math.min(4, Math.floor((d - 5) / 5));
+      const t = THREE.MathUtils.clamp((p.z - firstZ) / 5, 0, last);
+      const base = Math.max(0, Math.min(Math.floor(t), last - 1));
+      for (let i = 0; i < 2 && base + i <= last; i++) {
+        const fade = 1 - smooth01(.55, 1, Math.abs(t - base - i));
+        illuminate(i, at[0], y + 2.95, firstZ + 5 * (base + i), 0xffc78d,
+          12 * fade * smooth01(-1, .5, inset), 8);
+      }
+      return;
+    }
+  }
   if (p.y >= AIRFIELD.y - 1 && p.y < AIRFIELD.y + 11 &&
       p.x >= AIRFIELD.hangerX0 && p.x < AIRFIELD.hangerX1 + 45 &&
       p.z >= AIRFIELD.hangerZ0 && p.z <= AIRFIELD.hangerZ1) {
@@ -216,7 +235,7 @@ export function install({ spec = {} } = {}) {
   cfg = { ...cfg, ...spec, fog: { ...cfg.fog, ...(spec.fog || {}) } };
   bio.base = null;
   bio.last = 'city';
-  bio.groundDensity = cfg.fog.defaultDensity ?? 0.0032;
+  bio.groundDensity = cfg.fog.defaultDensity ?? 0.00096;
   indoorZone = null;
   if (indoorDust) indoorDust.visible = false;
   for (const light of indoorLights) light.intensity = 0;
@@ -254,8 +273,8 @@ export function update(dt, elapsed) {
     const forestWeight = 1 - smooth01(0.55, 1.35, distance);
     fogTargetColor.copy(col).lerp(coldForestFog, forestWeight);
     scene.fog.color.lerp(fogTargetColor, k);
-    const baseDensity = Array.isArray(tgt) ? tgt[1] : (cfg.fog.defaultDensity ?? 0.0032);
-    const density = baseDensity + (0.014 - baseDensity) * forestWeight;
+    const baseDensity = Array.isArray(tgt) ? tgt[1] : (cfg.fog.defaultDensity ?? 0.00096);
+    const density = baseDensity + (0.0042 - baseDensity) * forestWeight;
     // Track the biome's ground-level density here; the altitude pass in
     // shell.js scales this by a height factor so biome fog survives at altitude.
     bio.groundDensity += (density - bio.groundDensity) * k;
@@ -309,7 +328,7 @@ export function reset() {
   bio.base = null;
   bio.snow = null;
   bio.last = 'city';
-  bio.groundDensity = 0.0032;
+  bio.groundDensity = 0.00096;
   indoorZone = null;
   if (indoorDust) indoorDust.visible = false;
   for (const light of indoorLights) light.intensity = 0;

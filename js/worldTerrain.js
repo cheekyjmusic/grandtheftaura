@@ -1363,6 +1363,7 @@ function applyTextureMicrodepth(mat, depthScale = 0.045) {
 
   const m = mat.clone();
   m.roughness = Math.max(m.roughness ?? 0.95, 0.95);
+  m.userData.authoredPBR = true;
   m.metalness = 0.0;
   m.envMapIntensity = 0.16;
   m.userData.shared = false;
