@@ -307,7 +307,7 @@ function japan() {
 
 function range() {
   const avoid = [{bounds:[570,-1690,1390,-718]}, {bounds:[-1200,-660,-480,-390]},
-    { path: 'roadC', r: 12 }, { path: 'riverX', r: 8 },
+    { path: 'roadC', r: 32 }, { path: 'riverX', r: 8 },
     ...PLAN.hamlets.map(([x,z]) => ({bounds:[x-54,z-29,x+54,z+29],r:2}))];
   return [
     { id: 'sc/mt2_pines_w', prefab: 'prop_pine', tall: true, bounds: [-1480, -1830, -165, -485], count: 3800, tries: 19000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
@@ -333,7 +333,25 @@ export function genBiomes() {
     cabins.lot(x,z,102,5,0x90795f,h+.04);
     for(const dx of [-48,0,48]) cabins.lamp(x+dx,z+3,h);
   }
+  const mountainLinks = [];
+  for (const { x, z, h, gas } of PLAN.mountainSites) {
+    const frontage = x + (gas ? 19 : -5);
+    mountainLinks.push(ribbon('rd/mtn_access_' + z, [[frontage, z], [PLAN.roadC(z), z]],
+      { halfW: gas ? 8 : 3, dy: .10, samples: 20, name: gas ? 'Summit Fuel access' : 'Cabin driveway' }));
+    if (gas) {
+      cabins.add({ id: 'mt/fuel', prefab: 'gas_station', at: [x,z], baseY: h,
+        name: 'SUMMIT FUEL', pumps: 2, canopyColor: 0x166534, roofColor: 0x374151, validate: false });
+    } else {
+      cabins.add({ id: cabins.id('cabin'), prefab: 'house_walkin', at: [x,z], cabin: true,
+        name: 'Mountain cabin', baseY: h + .12, w: 10, d: 8, h: 3.8, foundation: { h: 1 },
+        wall: pick(mountainRng, [0x986344, 0xb38155, 0x79533a]), roof: 0x354044, validate: false });
+      cabins.lot(x, z+6, 11, 4, 0x90795f, h+.08);
+    }
+  }
   const cityLinks = [
+    ...mountainLinks,
+    ribbon('rd/mtn_pass', [[120,-560],[120,-574],[125,-587],[136,-596],[145,-596]],
+      {halfW: 6, dy: .09, samples: 32, name: 'Sunnyvale Pass'}),
     ribbon('rd/hills_villas',[[-209,-100],[-260,-100],[-360,-100],[-409,-100]],{halfW:6,name:'Laurel Drive',samples:170}),
     ribbon('rd/westside_row',[[-231,-12],[-265,-12],[-325,-12],[-370,-12],[-373,-44],[-373,-100]],{halfW:6,name:'Westside Avenue',samples:120}),
     ribbon('rd/frost_access',[[-409,-100],[-447,-166],[-504,-290],[-502,-424],[-506,-547]],{halfW:6,name:'Frostpine Parkway',samples:270}),

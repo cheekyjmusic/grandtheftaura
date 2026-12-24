@@ -29,7 +29,7 @@ import { vehicles } from '../vehicles.js';
 import { geo, addSolidBox, dist2, makeBox, signBoxMaterials } from '../worldkit.js';
 import { buildGantry } from '../worldRoads.js';
 import { groundYForProp } from '../worldTerrain.js';
-import { barkMaterial, leafMaterial } from './foliage.js';
+import { treeParts } from './trees.js';
 
 // -----------------------------------------------------------------------------
 // Module-owned materials (shared; disposed only by disposeStreet)
@@ -62,8 +62,7 @@ function smBasic(hex, opts = {}) {
   return m;
 }
 
-let barkTex = null, leafTex = null, barkM = null, leafM = null;
-function treeMats() { return { barkM: barkMaterial(), leafM: leafMaterial() }; }
+
 
 const P = (row, k) => row.parent || k?.parent || worldRoot;
 const neon = (parent, text, x, y, z, bg, fg, w = 4.4, h = 1.1) =>
@@ -384,20 +383,15 @@ export function updateLampposts(dt, elapsed) {
 // LEGACY (x,z) BUILDERS — trees, hydrants, shelters, cart, fountain
 // =============================================================================
 export function createTree(x, z, scale = 1, baseY = 0.18) {
-  const { barkM, leafM } = treeMats();
   const g = new THREE.Group();
   g.position.set(x, baseY, z);
   g.scale.setScalar(scale);
-  const trunk=new THREE.Mesh(geo('cyl'),barkM);
-  trunk.scale.set(.54,2.9,.54);trunk.position.y=1.45;trunk.castShadow=true;g.add(trunk);
-  const seed=Math.sin(x*37+z*11)*3;
-  for(let i=0;i<5;i++){
-    const crown=new THREE.Mesh(geo('dodeca'),leafM),a=seed+i*1.61;
-    const r=i===4?.09:1.05,d=i===4?3.2:2.35;
-    crown.position.set(Math.cos(a)*r,i===4?4:2.91+Math.sin(a*3)*.3,Math.sin(a)*r);
-    crown.scale.set(d,d*.81,d*.86);
-    crown.rotation.set(.23,a,.18);crown.castShadow=true;
-    g.add(crown);
+  g.updateMatrix();
+  for (const part of treeParts(Number(Math.sin(x*37+z*11)>0),1,1,groundYForProp)) {
+    const geometry = part.geometry.fitSingle?.(g.matrix) ?? part.geometry;
+    const mesh = new THREE.Mesh(geometry,part.m);
+    mesh.castShadow = part.cast;
+    g.add(mesh);
   }
   worldRoot.add(g);
   addSolidBox(x - 0.38 * scale, x + 0.38 * scale, baseY, baseY + 2.2 * scale,
@@ -522,11 +516,13 @@ export function buildPier(row, k) {
   const pl = row.piles;
   if (pl) {
     const pileMat = sm(0x57534e);
-    const pr = big ? 0.24 : 0.18, ph = big ? 1.8 : 1.4, py = big ? -0.3 : 0.0;
+    const pr = big ? 0.24 : 0.18;
     for (let pz = pl.from; pz <= pl.to + 0.001; pz += pl.step) {
       for (const s of [-1, 1]) {
+        const bottom = Math.min(y - 1.4, terrainH(x + s * pl.dx, pz));
+        const ph = y - bottom;
         const pile = new THREE.Mesh(new THREE.CylinderGeometry(pr, pr + 0.04, ph, big ? 8 : 6), pileMat);
-        pile.position.set(s * pl.dx, py, pz - z);
+        pile.position.set(s * pl.dx, (y + bottom) / 2, pz - z);
         g.add(pile);
       }
     }
@@ -931,10 +927,7 @@ export function disposeStreet() {
   ownedMats.length = 0;
   matCache.clear();
   basicCache.clear();
-  if (barkTex) { barkTex.dispose(); barkTex = null; }
-  if (leafTex) { leafTex.dispose(); leafTex = null; }
-  barkM = null;
-  leafM = null;
+
 }
 
 // =============================================================================

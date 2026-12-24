@@ -7,7 +7,7 @@
 // runtime (worldRuntime.js) keeps reading TERRAIN / WATER / ROADS / DISTRICTS /
 // SCATTERS / PLACEMENTS exactly as before.
 // =============================================================================
-import PLAN, { EXTENT, SEA, JP_DX, JUNGLE_DX } from './worldPlan.js';
+import PLAN, { EXTENT, SEA, JP_DX, JUNGLE_DX, LOS_AURA_DZ } from './worldPlan.js';
 import { genCities } from './worldGenCities.js';
 import { genBiomes } from './worldGenBiomes.js';
 
@@ -40,7 +40,7 @@ function terrainTiles() {
     const intersects = (l, r, t, b) => x0 < r && x0 + tw > l && z0 < b && z0 + td > t;
     const channel = intersects(-30, 110, -1010, -580) || intersects(-950, -850, -620, -420)
       || intersects(860, 1035, -710, 300) || intersects(235, 325, 140, 160);
-    const streets = intersects(-130,475,-550,-210) || intersects(-350,-210,450,950) || intersects(-330,435,825,950);
+    const streets = intersects(-130,475,-550,-210) || intersects(-350,-210,450+LOS_AURA_DZ,950+LOS_AURA_DZ) || intersects(-330,435,825+LOS_AURA_DZ,950+LOS_AURA_DZ);
     const cells = channel ? 128 : land ? 64 : 8;
     out.push({
       id: `gnd/w_${i}_${j}`, prefab: 'terrain_heightfield', at: [cx, 0, cz], w: tw, d: td,
@@ -72,7 +72,7 @@ function seaRows() {
       if (PLAN.landSDF(x0 + (tw * a) / 8, z0 + (td * b) / 8) < 12) { sea = true; break; }
     }
     if (!sea) continue;
-    const nearStrait = x1 > -300 && x0 < 900 && z1 > 100 && z0 < 500;
+    const nearStrait = x1 > -300 && x0 < 900 && z1 > 100 && z0 < 500 + LOS_AURA_DZ;
     rows.push({
       id: `wat/sea_${i}_${j}`, prefab: 'water_surface', bounds: [r1(x0), r1(x1), r1(z0), r1(z1)],
       y: SEA, bed: 'ocean', wave: 0.5, current: [0.3, 0.15], ocean: true, landAware: true,
@@ -112,6 +112,23 @@ function relocate(row) {
   return row;
 }
 
+function moveLosAura(row) {
+  const dz = LOS_AURA_DZ;
+  if (row.id === 'rd/i88') return {...row, towerZ: row.towerZ.map((z,i)=>z+dz*(i+1)/3), gantries: row.gantries.map(g=>({...g,z:g.z+(g.z>=300?dz:0)}))};
+  const isNorth = /^(la|lax|wb|bw|nf)\/|^rd\/(la_|wb_|lax_|nuclear_|boardwalk|i88_exit)|^sc\/lx_/.test(row.id);
+  if (!isNorth) return row;
+  const moved = moveDistrict(row,{dx:0,dz});
+  if (row.prefab === 'road_grid') { moved.ns = {...row.ns,c:row.ns.c+dz}; moved.ew = {...row.ew,at:row.ew.at.map(z=>z+dz)}; }
+  if (row.dash && row.dash.axis !== 'x' && row.id !== 'rd/nuclear_access') moved.dash={...row.dash,from:row.dash.from+dz,to:row.dash.to+dz};
+  if (row.zebra) moved.zebra=row.zebra.map(z=>z+dz);
+  if (row.id === 'lax/terminal') {
+    for (const key of ['doors','checkin','security']) moved[key]=row[key].map(z=>z+dz);
+    moved.gates=row.gates.map(g=>({...g,z:g.z+dz}));
+  }
+  if (row.id === 'bw/pier') { moved.piles={...row.piles,from:row.piles.from+dz,to:row.piles.to+dz}; moved.sign={...row.sign,z:row.sign.z+dz}; }
+  return moved;
+}
+
 function widen(row) {
   if(row.prefab==='road_grid'){
     const lane=a=>a && {...a,w:Math.max(14,a.w)};
@@ -141,14 +158,14 @@ export function compose(L) {
   const dropRoad = new Set(['rd/jungle_ramp', 'br/jungle','rd/westside']);
   // Cove Boulevard used to run out over the cove; the cove is open water now, so it ends at the beach.
   const trimRoad = (r) => (r.id === 'rd/cove' ? { ...r, at: [72, 93], d: 38, dash: { ...r.dash, from: 80, to: 108 } } : r);
-  const ROADS = [...L.ROADS.filter((r) => !dropRoad.has(r.id)).map(trimRoad), ...gen.cities.ROADS, ...gen.biomes.ROADS].map(relocate).map(widen);
+  const ROADS = [...L.ROADS.filter((r) => !dropRoad.has(r.id)).map(trimRoad), ...gen.cities.ROADS, ...gen.biomes.ROADS].map(relocate).map(moveLosAura).map(widen);
 
   // -- placements: translate jungle & Japan anchors to their new homes
   const drop = gen.cities.dropIf || (() => false);
   const PLACEMENTS = [
     ...L.PLACEMENTS.filter((r) => !drop(r)).map((r) => (isJp(r.id) ? shiftAt(r, JP_DX) : isJg(r.id) ? groundJg(shiftAt(r, JUNGLE_DX)) : r)),
     ...gen.cities.PLACEMENTS, ...gen.biomes.PLACEMENTS
-  ].map(relocate);
+  ].map(relocate).map(moveLosAura);
 
   // -- districts: Tokyo block moves with its island
   const DISTRICTS = L.DISTRICTS.map((d) => {
@@ -157,6 +174,8 @@ export function compose(L) {
       dd.blocks.zs = dd.blocks.zs.filter(gen.cities.districtZs.sunnyvale);
       return dd;
     }
+    if (d.id === 'losaura_downtown') return {...d,blocks:{...d.blocks,zs:d.blocks.zs.map(z=>z+LOS_AURA_DZ)}};
+    if (d.id === 'boardwalk') return {...d,detail:{...d.detail,trees:{...d.detail.trees,z:d.detail.trees.z+LOS_AURA_DZ}}};
     if (d.id !== 'tokyo_metro') return d;
     const dd = JSON.parse(JSON.stringify(d));
     dd.blocks.xs = dd.blocks.xs.map((x) => x + JP_DX);
@@ -164,9 +183,19 @@ export function compose(L) {
     return dd;
   }).concat(gen.cities.DISTRICTS);
 
-  const SCATTERS = [...L.SCATTERS.filter((s) => !s.id.startsWith('sc/jungle_')), ...gen.biomes.SCATTERS].map(relocate);
+  const SCATTERS = [...L.SCATTERS.filter((s) => !s.id.startsWith('sc/jungle_')), ...gen.biomes.SCATTERS].map(relocate).map(moveLosAura);
+
+  const clearSites = PLAN.mountainSites.map(({x,z,rx,rz}) => ({bounds:[x-rx,z-rz,x+rx,z+rz],r:4}));
+  for (const row of SCATTERS) {
+    if (row.id.startsWith('sc/mtn_') || row.id.startsWith('sc/mt2_')) {
+      row.filter = { ...row.filter, avoid: [...row.filter.avoid, ...clearSites] };
+    }
+  }
 
   const SYSTEMS = { ...L.SYSTEMS };
+  const arm = L.SYSTEMS.armory;
+  const shift = r=>shiftAt(r,0,LOS_AURA_DZ);
+  SYSTEMS.armory={...shift(arm),dumpster:shift(arm.dumpster),ammo:shift(arm.ammo),stock:arm.stock.map(shift)};
   SYSTEMS.groundIntegrity = { panels: [], patches: [], lips: [], backstops: [] };
   SYSTEMS.atmosphere = {
     ...L.SYSTEMS.atmosphere,

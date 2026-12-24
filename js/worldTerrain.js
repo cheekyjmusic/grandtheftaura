@@ -1,3 +1,4 @@
+import { airFogUniforms, waterAir } from './renderDistance.js';
 import { clearCover, coverRect } from './groundCover.js';
 import * as THREE from 'three';
 import { levelData, terrainHeightOffset } from './levelData.js';
@@ -48,9 +49,9 @@ function tileCellsAt(tx, tz) {
   const cx = tx * TILE_SIZE + TILE_SIZE * 0.5;
   const cz = tz * TILE_SIZE + TILE_SIZE * 0.5;
   if (PLAN.landSDF(cx, cz) < -70) return TILE_FLAT_CELLS;      // open sea
-  if (cx > -400 && cx < 520 && ((cz < -180 && cz > -600) || cz > 410 && cz < 1080)) return TILE_STEEP_CELLS;
+  if (cx > -400 && cx < 520 && ((cz < -180 && cz > -600) || cz > 1310 && cz < 1980)) return TILE_STEEP_CELLS;
   if (cx > -460 && cx < 150 && cz > -560 && cz < 150) return TILE_FLAT_CELLS; // Sunnyvale plain
-  if (cx > -330 && cx < 880 && cz > 390 && cz < 960) return TILE_FLAT_CELLS;  // Los Aura plain
+  if (cx > -330 && cx < 880 && cz > 1290 && cz < 1860) return TILE_FLAT_CELLS;  // Los Aura plain
   if (cx > 100 && cx < 300 && cz > -585 && cz < 108) return TILE_STEEP_CELLS;
   if (cx > -196 && cx < 248 && cz > -172 && cz < 108) return TILE_FLAT_CELLS;
   const steep = (cx < -196 && cx > -600 && cz > -502 && cz < 172) ||
@@ -539,7 +540,6 @@ export function refreshTerrainSculpt(centerX = null, centerZ = null, radius = In
 // ============================================================================
 // Auto-PBR Relief Maps, Strata LUT, Macro Normals & Instanced Cliff Rock Kits
 // ============================================================================
-const blendUniformsList = [];
 const terrainClutterMeshes = [];
 // Sample original full-res textures directly in GLSL (zero CPU readbacks/stalls)
 let _strataLutTex = null;
@@ -664,6 +664,23 @@ function getStrataLutTexture() {
   return _strataLutTex;
 }
 
+// Periodic warped cell boundaries, baked once into the unused blue channel.
+function soilFissure(u, v) {
+  const x = u * 8 + .35 * smoothProc(u,v,32,51);
+  const y = v * 8 + .35 * smoothProc(u,v,32,77);
+  let first = Infinity, second = Infinity;
+  for (let j = Math.floor(y)-1; j <= Math.floor(y)+1; j++) {
+    for (let i = Math.floor(x)-1; i <= Math.floor(x)+1; i++) {
+      const dx = i + .12 + .76 * hash2Proc(i,j,7,13) - x;
+      const dy = j + .12 + .76 * hash2Proc(i,j,7,19) - y;
+      const d = dx*dx + dy*dy;
+      if (d < first) { second = first; first = d; }
+      else if (d < second) second = d;
+    }
+  }
+  return 1 - sstep(0, .12, Math.sqrt(second) - Math.sqrt(first));
+}
+
 function getMacroDetailTexture() {
   if (_macroNormalTex) return _macroNormalTex;
   const w = 128, h = 128;
@@ -680,6 +697,9 @@ function getMacroDetailTexture() {
   }
   const data = new Uint8Array(w * h * 4);
   writeFastMacroNHO(data, lum, w, h, 3.2);
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+    data[4*(y*w+x)+2] = Math.round(255 * soilFissure(x/w,y/h));
+  }
   _macroNormalTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
   setLinearDataTexParams(_macroNormalTex, true);
   return _macroNormalTex;
@@ -832,8 +852,8 @@ function buildCliffRockKit(mesh, row, parent, suffix = '') {
   const dummy = new THREE.Object3D();
   const tmpCol = new THREE.Color();
 
-  for (let gz = stepZ; gz < sz - stepZ && mats.length < maxSlabs; gz += stepZ) {
-    for (let gx = stepX; gx < sx - stepX && mats.length < maxSlabs; gx += stepX) {
+  for (let gz = stepZ; gz < sz - stepZ && usedCells.size < maxSlabs; gz += stepZ) {
+    for (let gx = stepX; gx < sx - stepX && usedCells.size < maxSlabs; gx += stepX) {
       const i = gz * stride + gx;
       const ny = norm ? norm.getY(i) : 1;
       const steep = 1 - ny;
@@ -844,7 +864,7 @@ function buildCliffRockKit(mesh, row, parent, suffix = '') {
       if (wy < 1.8) continue;
       const cellKey = ((Math.floor(wx / cellSize) + 4096) * 8192) + (Math.floor(wz / cellSize) + 4096);
       if (usedCells.has(cellKey)) continue;
-      if (wz >= -999 && wz <= -583 && Math.abs(wx - roadC(wz)) < 12) continue;
+      if (wz >= PLAN.mountainRoad.to && wz <= PLAN.mountainRoad.from && Math.abs(wx - roadC(wz)) < 32) continue;
       if (wz >= I88.southEnd && wz <= I88.northEnd && Math.abs(wx - I88.x) < 16) continue;
       if (Math.abs(wx - riverX(wz)) < 11) continue;
       if (rng() > 0.36) continue;
@@ -874,6 +894,25 @@ function buildCliffRockKit(mesh, row, parent, suffix = '') {
       }
       tmpCol.multiplyScalar(0.84 + rng() * 0.30);
       tints.push(tmpCol.clone());
+
+      // Share the slab draw call. Scatter fragments downslope on actual triangles.
+      if (row.mode !== 'world') continue;
+      const count = 2 + Math.floor(rng()*4);
+      for (let n=0; n<count; n++) {
+        const run = scaleBase + rng()*4, side = (rng()-.5)*6;
+        const x = wx + nx*run - nz*side, z = wz + nz*run + nx*side;
+        const y = sampleWorldTile(x,z);
+        if (y == null || y < 1 || y >= wy || Math.abs(x-riverX(z)) < 11) continue;
+        if (z >= PLAN.mountainRoad.to && z <= PLAN.mountainRoad.from && Math.abs(x-roadC(z)) < 32) continue;
+        if (z >= I88.southEnd && z <= I88.northEnd && Math.abs(x-I88.x) < 16) continue;
+        const size = .13 + .65*rng()**2;
+        dummy.position.set(x,y-size*.14,z);
+        dummy.rotation.set(rng()-.5,rng()*6.28,rng()-.5);
+        dummy.scale.set(size,size*(.65+rng()),size*(.55+rng()));
+        dummy.updateMatrix();
+        mats.push(dummy.matrix.clone());
+        tints.push(tmpCol.clone().multiplyScalar(.82+.36*rng()));
+      }
     }
   }
 
@@ -930,11 +969,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
     shader.uniforms.uPuddleLevel = weatherUniforms.uPuddleLevel;
     shader.uniforms.uRainIntensity = weatherUniforms.uRainIntensity;
     shader.uniforms.uWeatherTime = weatherUniforms.uTime;
-    shader.uniforms.uSunDir = { value: new THREE.Vector3(0.44, 0.66, -0.61) };
-    shader.uniforms.uSunColor = { value: new THREE.Color(1.0, 0.97, 0.90) };
-    shader.uniforms.uSkyColor = { value: new THREE.Color(0x64a0de) };
-    shader.uniforms.uHorizonColor = { value: new THREE.Color(0xb8d9ee) };
-    if (!blendUniformsList.includes(shader.uniforms)) blendUniformsList.push(shader.uniforms);
+    shader.uniforms.uSunDir = weatherUniforms.uSunDir;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -980,10 +1015,6 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         uniform float uRainIntensity;
         uniform float uWeatherTime;
         uniform vec3 uSunDir;
-        uniform vec3 uSunColor;
-        uniform vec3 uSkyColor;
-        uniform vec3 uHorizonColor;
-
         const vec3 LUMA_W = vec3(0.299, 0.587, 0.114);
 
         float hash21(vec2 p) {
@@ -1084,11 +1115,11 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         float steepSlope = 1.0 - clamp(wNormBase.y, 0.0, 1.0);
         float camDist = length(vGroundToCam);
         vec3 V_w = vGroundToCam / max(camDist, 0.001);
-        float microFade = smoothstep(85.0, 12.0, camDist);
-        float parallaxFade = smoothstep(38.0, 6.0, camDist);
-        float antiTileAmt = smoothstep(180.0, 24.0, camDist);
-        float macroFade = smoothstep(950.0, 80.0, camDist);
-        float macroDetailFade = smoothstep(18.0, 90.0, camDist) * smoothstep(980.0, 260.0, camDist);
+        float microFade = (1.0 - smoothstep(12.0, 85.0, camDist));
+        float parallaxFade = (1.0 - smoothstep(6.0, 38.0, camDist));
+        float antiTileAmt = (1.0 - smoothstep(24.0, 180.0, camDist));
+        float macroFade = (1.0 - smoothstep(80.0, 950.0, camDist));
+        float macroDetailFade = smoothstep(18.0, 90.0, camDist) * (1.0 - smoothstep(260.0, 980.0, camDist));
 
         // Multi-scale world noise (breaks up vertex transitions & distant tiling)
         float macroN = fbm2(vGroundPosW.xz * 0.011);
@@ -1184,18 +1215,22 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
 
         // Sedimentary rock strata (1D LUT + triplanar warp) + shaded moss/lichen + sunlit crests
         float strataNoise = macroN * 0.55 + fbm2(vGroundPosW.xy * 0.020) * 0.30 + detailN * 0.15;
-        float strataU = fract(vGroundPosW.y * 0.095 + strataNoise * 0.42);
+        float beds = vGroundPosW.y * 0.095 + strataNoise * 0.42 + dot(vGroundPosW.xz, vec2(.004,-.002));
+        float strataU = fract(beds);
+        float bedding = 6.283185 * (beds * 9.0 + detailN * .38);
+        float ledge = (1.0 - smoothstep(.6, 2.8, fwidth(bedding))) * cliffMask;
         vec4 strataSample = texture2D(uStrataLUT, vec2(strataU, 0.5));
         vec3 strataTint = strataSample.rgb * 1.40;
         float streak = fbm2(vec2((vGroundPosW.x + vGroundPosW.z) * 0.075, vGroundPosW.y * 0.022));
+        strataTint *= 1.0 - ledge * 0.32 * pow(0.5 + 0.5*cos(bedding), 6.0);
         strataTint *= mix(0.76, 1.08, smoothstep(0.28, 0.76, streak));
         float rockMask = clamp(cliffMask + wNormSplat.z * 0.55, 0.0, 1.0);
         rockCol *= mix(vec3(1.0), strataTint, rockMask * 0.92);
         float shadeFace = smoothstep(-0.05, 0.45, -sunDotXZ) * smoothstep(0.30, 0.78, macroN);
         vec3 mossCol = vec3(0.34, 0.42, 0.25);
         rockCol = mix(rockCol, mossCol * (0.7 + 0.5 * dot(rockCol, LUMA_W)), shadeFace * rockMask * 0.24 * (1.0 - smoothstep(0.42, 0.70, steepSlope)));
-        rockCol *= mix(vec3(1.0), vec3(1.08, 1.02, 0.92), sunFacing * rockMask * 0.38);
-        float dStrataY = (strataSample.a * 2.0 - 1.0) * 0.72;
+        rockCol *= mix(vec3(1.0), vec3(1.08, 1.02, 0.92), sunFacing * rockMask * 0.24 * smoothstep(.02,.3,uSunDir.y));
+        float dStrataY = (strataSample.a * 2.0 - 1.0) * 0.72 + ledge * .34 * sin(bedding);
 
         // Crisp height-based blending using true full-res luminance + crevice contact AO
         float hG = dot(grassCol, LUMA_W) * 0.92;
@@ -1220,6 +1255,9 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         bG /= bSum; bD /= bSum; bR /= bSum; bS /= bSum; bC /= bSum;
 
         vec3 blendedGround = grassCol * bG + dirtCol * bD + rockCol * bR + sandCol * bS + concCol * bC;
+        // Let the distant grass texture converge with the meadow card albedo.
+        float meadowFade = bG * smoothstep(40.0, 145.0, camDist);
+        blendedGround = mix(blendedGround, vec3(0.065, 0.105, 0.032), meadowFade * 0.48);
         // Multi-scale broad patch tonal break-up across hillsides
         blendedGround *= mix(0.84, 1.13, macroN) * mix(0.93, 1.07, detailN);
 
@@ -1246,12 +1284,25 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         blendedGround *= mix(1.0, wetDarken, rainSoak);
 
         // Standing puddles pool strictly on flat, low, non-grass surfaces during rain/puddle state
-        float rainPuddle = smoothstep(0.92, 0.98, wNormBase.y) * smoothstep(0.58, 0.24, hCenter)
+        float rainPuddle = smoothstep(0.92, 0.98, wNormBase.y) * (1.0 - smoothstep(0.24, 0.58, hCenter))
                          * uPuddleLevel * clamp(bC + bR * 0.8 + bD * 0.6 + bS * 0.35, 0.0, 1.0);
         blendedGround *= mix(1.0, 0.80, rainPuddle);
 
         // Strong crisp 3D tangent-projected micro-gradient (restores full pebble/grass/rock relief)
         vec3 microGradW = vec3(0.0);
+        float soil = bD * (1.0 - smoothstep(4.0, 19.0, camDist));
+        vec2 soilUV = groundUV * 0.56 + vec2(fineN, detailN) * 0.24;
+        vec2 soilDx = dFdx(soilUV), soilDy = dFdy(soilUV);
+        vec3 fissureGrad = vec3(0.0);
+        if (soil > 0.015) {
+          float crack = textureGrad(uMacroDetail, soilUV, soilDx, soilDy).b;
+          float cx = textureGradOffset(uMacroDetail, soilUV, soilDx, soilDy, ivec2(1,0)).b;
+          float cz = textureGradOffset(uMacroDetail, soilUV, soilDx, soilDy, ivec2(0,1)).b;
+          float strength = soil * smoothstep(0.15, 0.66, fineN);
+          blendedGround *= 1.0 - 0.62 * crack * strength;
+          fissureGrad = vec3(crack-cx, 0.0, crack-cz) * strength * 0.55;
+          fissureGrad -= wNormBase * dot(fissureGrad, wNormBase);
+        }
         if (microFade > 0.01) {
           float eps = 0.045;
           float hc = evalMicroHeightFast(shiftedPos, wNormBase, wNormSplat, wConc);
@@ -1302,7 +1353,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         #include <normal_fragment_maps>
         vec3 strataGradW = vec3(0.0, dStrataY * cliffMask * 0.78 * macroFade, 0.0);
         strataGradW -= wNormBase * dot(strataGradW, wNormBase);
-        vec3 totalGradW = microGradW + macroGradW + strataGradW;
+        vec3 totalGradW = microGradW + macroGradW + strataGradW + fissureGrad;
         if (dot(totalGradW, totalGradW) > 1e-6) {
           vec3 viewPerturb = (viewMatrix * vec4(-totalGradW, 0.0)).xyz;
           normal = normalize(normal + viewPerturb);
@@ -1311,7 +1362,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           vec3 worldUpView = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
           normal = normalize(mix(normal, worldUpView, rainPuddle * 0.85));
           if (uRainIntensity > 0.02 && camDist < 42.0) {
-            float puddleFade = smoothstep(42.0, 8.0, camDist) * uRainIntensity;
+            float puddleFade = (1.0 - smoothstep(8.0, 42.0, camDist)) * uRainIntensity;
             vec2 rGrad = wetTerrainRipples(vGroundPosW.xz, uWeatherTime) * (0.14 * puddleFade);
             vec3 viewRipple = normalize((viewMatrix * vec4(rGrad.x, 1.0, rGrad.y, 0.0)).xyz);
             normal = normalize(mix(normal, viewRipple, rainPuddle * 0.88));
@@ -1329,25 +1380,12 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
             dot(viewMatrix[1].xyz, reflV),
             dot(viewMatrix[2].xyz, reflV)
           ));
-          float skyUp = clamp(reflW.y, 0.0, 1.0);
-          float dayIbl = smoothstep(-0.08, 0.16, normalize(uSunDir).y);
-          vec3 skyEnv = mix(uHorizonColor, uSkyColor, pow(max(skyUp, 0.0001), 0.65)) * (0.20 + 0.55 * dayIbl);
+          vec3 skyEnv = skyRadiance(reflW) * (0.20 + 0.55 * uAirDay);
           float wetF = pow(max(1.0 - max(dot(normalize(vViewPosition), normal), 0.0), 0.0001), 4.5);
           reflectedLight.indirectSpecular += skyEnv * (rainPuddle * (0.04 + 0.20 * wetF));
-        }`)
-      .replace('#include <opaque_fragment>', `
-        if (camDist > 120.0) {
-          float aerialAmt = smoothstep(120.0, 980.0, camDist) * 0.22;
-          vec3 sDir = normalize(uSunDir);
-          float sunAlign = pow(max(dot(-V_w, sDir), 0.0), 3.0);
-          vec3 coolHaze = mix(uHorizonColor, vec3(0.46, 0.58, 0.76), 0.35);
-          vec3 warmHaze = mix(uHorizonColor, uSunColor * 1.05, 0.42);
-          float dayFade = smoothstep(-0.08, 0.18, sDir.y);
-          outgoingLight = mix(outgoingLight, mix(coolHaze, warmHaze, sunAlign), aerialAmt * (0.25 + 0.75 * dayFade));
-        }
-        #include <opaque_fragment>`);
+        }`);
   };
-  mat.customProgramCacheKey = () => 'aura-terrain-blend-v7';
+  mat.customProgramCacheKey = () => 'aura-terrain-blend-v8';
   mat.userData.noBump = true;   // terrain splat computes full-res parallax & micro-relief
   mat.userData.shared = true;
   blendCache.set(key, mat);
@@ -1540,9 +1578,9 @@ export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0, dirt
 
     // Road & highway gravel/concrete verge blending (uses 5th splat channel)
     if (slope < 0.38 && h > 0.15 && h < 42) {
-      const roadDist = z >= -999 && z <= -583 ? Math.abs(x - roadC(z)) : Infinity;
+      const roadDist = z >= PLAN.mountainRoad.to && z <= PLAN.mountainRoad.from ? Math.abs(x - roadC(z)) : Infinity;
       const hwyDist = z >= I88.southEnd && z <= I88.northEnd ? Math.abs(x - I88.x) : Infinity;
-      const roadVerge = (1 - sstep(3.8, 6.2, roadDist)) * 0.65;
+      const roadVerge = (1 - sstep(9, 12, roadDist)) * 0.65;
       const hwyVerge = (1 - sstep(7.5, 11.0, hwyDist)) * 0.75;
       conc = Math.max(roadVerge, hwyVerge);
       if (conc > 0.05) {
@@ -1814,11 +1852,6 @@ const OUTER_OCEAN_DEFAULT_Y = 0.20;
 const OUTER_OCEAN_BED_Y = -18;
 
 // [PATCHED: terrain-water-helpers-v2]
-const _twDefaultSky = new THREE.Color(0x64a0de);
-const _twDefaultHorizon = new THREE.Color(0xb8d9ee);
-const _twSkyColor = new THREE.Color(0x64a0de);
-const _twHorizonColor = new THREE.Color(0xb8d9ee);
-const _twFogColor = new THREE.Color(0xb8d9ee);
 const _twSunDir = new THREE.Vector3(0.44, 0.66, -0.61);
 const _twSunColor = new THREE.Color(1.0, 0.97, 0.90);
 let _twFogMode = 0.0;
@@ -1943,19 +1976,11 @@ function getTerrainWaterDetailTexture() {
 }
 
 function syncTerrainWaterAtmosphere() {
-  if (scene && scene.background && scene.background.isColor) {
-    _twSkyColor.copy(scene.background);
-  } else {
-    _twSkyColor.copy(_twDefaultSky);
-  }
-
   _twFogMode = 0.0;
   _twFogDensity = 0.0;
   _twFogNear = 100.0;
   _twFogFar = 1000.0;
   if (scene && scene.fog) {
-    _twHorizonColor.copy(scene.fog.color);
-    _twFogColor.copy(scene.fog.color);
     if (scene.fog.isFogExp2 || ('density' in scene.fog && !('near' in scene.fog))) {
       _twFogMode = 2.0;
       _twFogDensity = scene.fog.density ?? 0.0;
@@ -1964,9 +1989,6 @@ function syncTerrainWaterAtmosphere() {
       _twFogNear = scene.fog.near ?? 100.0;
       _twFogFar = scene.fog.far ?? 1000.0;
     }
-  } else {
-    _twHorizonColor.copy(_twDefaultHorizon);
-    _twFogColor.copy(_twDefaultHorizon);
   }
 
   if (sunLight && sunLight.target) {
@@ -1980,12 +2002,9 @@ function syncTerrainWaterAtmosphere() {
 
 function applyTerrainWaterAtmosphere(uniforms) {
   if (!uniforms) return;
-  uniforms.uSkyColor.value.copy(_twSkyColor);
-  uniforms.uHorizonColor.value.copy(_twHorizonColor);
   uniforms.uSunDir.value.copy(_twSunDir);
   uniforms.uSunColor.value.copy(_twSunColor);
   uniforms.uFogMode.value = _twFogMode;
-  uniforms.uFogColor.value.copy(_twFogColor);
   uniforms.uFogDensity.value = _twFogDensity;
   uniforms.uFogNear.value = _twFogNear;
   uniforms.uFogFar.value = _twFogFar;
@@ -2030,12 +2049,10 @@ function createOuterOceanShaderMaterial({
     uShallowColor: { value: new THREE.Color(shallowColor) },
     uDeepColor: { value: new THREE.Color(deepColor) },
     uFoamColor: { value: new THREE.Color(foamColor) },
-    uSkyColor: { value: _twSkyColor.clone() },
-    uHorizonColor: { value: _twHorizonColor.clone() },
+    ...airFogUniforms,
     uSunDir: { value: _twSunDir.clone() },
     uSunColor: { value: _twSunColor.clone() },
     uFogMode: { value: _twFogMode },
-    uFogColor: { value: _twFogColor.clone() },
     uFogDensity: { value: _twFogDensity },
     uFogNear: { value: _twFogNear },
     uFogFar: { value: _twFogFar }
@@ -2076,15 +2093,9 @@ uniform sampler2D uDetailMap;
 uniform vec3 uShallowColor;
 uniform vec3 uDeepColor;
 uniform vec3 uFoamColor;
-uniform vec3 uSkyColor;
-uniform vec3 uHorizonColor;
+${waterAir}
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
-uniform float uFogMode;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
-uniform float uFogNear;
-uniform float uFogFar;
 
 varying vec3 vWorldPosO;
 varying vec3 vToCamO;
@@ -2111,13 +2122,9 @@ void main() {
   float viewDistO = length(vToCamO);
   vec3 V_o = vToCamO / max(viewDistO, 1e-4);
 
-  vec3 rawSun = normalize(uSunDir);
-  float dayAmt = smoothstep(-0.08, 0.16, rawSun.y);
-  float sunsetBand = (1.0 - smoothstep(0.08, 0.34, abs(rawSun.y - 0.11))) * smoothstep(-0.06, 0.05, rawSun.y);
-  vec3 activeLightDir = dayAmt > 0.01
-    ? normalize(vec3(rawSun.x, max(rawSun.y, 0.05), rawSun.z))
-    : normalize(vec3(-rawSun.x, 0.38, -rawSun.z));
-  vec3 activeLightCol = mix(vec3(0.22, 0.34, 0.58), uSunColor, dayAmt);
+  float dayAmt = uAirDay;
+  vec3 activeLightDir = normalize(uSunDir);
+  vec3 activeLightCol = uSunColor;
 
   // Per-pixel Gerstner-synced swells (zero coarse-mesh aliasing across 16 km strips)
   float fragH = 0.0;
@@ -2215,23 +2222,10 @@ void main() {
     vec3 R_o = reflect(-V_o, N_o);
     float reflUp = clamp(R_o.y, 0.0, 1.0);
 
-    float lumSky = dot(uSkyColor, vec3(0.2126, 0.7152, 0.0722));
-    float lumHor = dot(uHorizonColor, vec3(0.2126, 0.7152, 0.0722));
-    vec3 coolZenith = vec3(0.09, 0.24, 0.46) * max(lumSky * 1.35, 0.35);
-    vec3 coolHorizon = vec3(0.26, 0.39, 0.52) * max(lumHor * 1.15, 0.40);
-    vec3 refZenith = mix(vec3(0.015, 0.035, 0.09), mix(uSkyColor, coolZenith, 0.48), dayAmt);
-    vec3 refHorizon = mix(vec3(0.04, 0.07, 0.14), mix(uHorizonColor, coolHorizon, 0.52), max(dayAmt, 0.28));
-
-    vec2 rXZ = normalize(vec2(R_o.x, R_o.z) + vec2(1e-5));
-    vec2 lXZ = normalize(vec2(activeLightDir.x, activeLightDir.z) + vec2(1e-5));
-    float sunAz = pow(max(dot(rXZ, lXZ), 0.0), 4.5);
-    refHorizon += activeLightCol * sunsetBand * sunAz * 0.22;
-
-    vec3 skyReflO = mix(refHorizon, refZenith, pow(max(reflUp, 1e-5), 0.52));
-
-    vec2 cloudUV = (R_o.xz / (reflUp + 0.24)) * 0.19 + vec2(uTime * 0.0025, -uTime * 0.0018);
+    vec3 skyReflO = skyRadiance(R_o);
+    vec2 cloudUV = (R_o.xz / (reflUp + 1.0)) * 0.48 + vec2(uTime * 0.0025, -uTime * 0.0018);
     float cloudMask = smoothstep(0.50, 0.84, texture2D(uDetailMap, cloudUV).r) * smoothstep(0.03, 0.28, reflUp);
-    vec3 cloudCol = mix(vec3(0.16, 0.20, 0.30), mix(vec3(0.76, 0.82, 0.88), vec3(0.92, 0.82, 0.72), sunsetBand * 0.5), dayAmt);
+    vec3 cloudCol = uAirHaze * 0.65 + uAirGlow * 0.28;
     skyReflO = mix(skyReflO, cloudCol, cloudMask * 0.45);
 
     finalCol = mix(waterCol, skyReflO, reflStrength);
@@ -2245,18 +2239,12 @@ void main() {
     float NdotV = max(dot(N_o, V_o), 0.0);
     float snellWindow = smoothstep(0.32, 0.78, NdotV);
     vec3 underwaterTint = vec3(0.015, 0.14, 0.22);
-    vec3 snellSky = mix(shallowRich, uSkyColor, 0.50) * (0.35 + 0.65 * dayAmt);
+    vec3 snellSky = mix(shallowRich, uAirTop, 0.50) * (0.35 + 0.65 * dayAmt);
     finalCol = mix(underwaterTint, snellSky, snellWindow * 0.75);
     alpha = 0.96;
   }
 
-  if (uFogMode > 1.5) {
-    float f = 1.0 - exp(-uFogDensity * uFogDensity * viewDistO * viewDistO);
-    finalCol = mix(finalCol, uFogColor, clamp(f, 0.0, 1.0));
-  } else if (uFogMode > 0.5) {
-    float f = smoothstep(uFogNear, uFogFar, viewDistO);
-    finalCol = mix(finalCol, uFogColor, clamp(f, 0.0, 1.0));
-  }
+  finalCol = waterAtmosphere(finalCol, -vToCamO);
 
   if (any(isnan(finalCol)) || any(isinf(finalCol))) finalCol = vec3(0.01, 0.08, 0.16);
   finalCol = clamp(finalCol, vec3(0.0), vec3(1.85));
@@ -2559,7 +2547,7 @@ export function buildTerrainPlane(row) {
 // Optional baked Float32 heights. Studio edits, material weights, colliders
 // and runtime sampling still run through the original live pipeline.
 let tileData=null, tileIndex=null;
-export const terrainReady=fetch(new URL('../assets/terrain.bin?v=redrock-2',import.meta.url))
+export const terrainReady=fetch(new URL('../assets/terrain.bin?v=mountain-pass',import.meta.url))
   .then(r=>{if(!r.ok) throw Error(r.status);return r.arrayBuffer();})
   .then(buf=>{
     const size=new DataView(buf).getUint32(0,true);
@@ -2863,13 +2851,6 @@ export function updateRiverFlow(dt) {
     outerOceanState.uniforms.uTime.value = riverElapsed;
     applyTerrainWaterAtmosphere(outerOceanState.uniforms);
   }
-  for (let i = 0; i < blendUniformsList.length; i++) {
-    const bu = blendUniformsList[i];
-    bu.uSunDir.value.copy(_twSunDir);
-    bu.uSunColor.value.copy(_twSunColor);
-    bu.uSkyColor.value.copy(_twSkyColor);
-    bu.uHorizonColor.value.copy(_twHorizonColor);
-  }
   for (const r of riverFlowMats) {
     if (r.map) r.map.offset.y = (r.map.offset.y - dt * r.speed) % 1;
     if (r.uniforms) {
@@ -2904,12 +2885,10 @@ function createRiverShaderMaterial({ flowSpeed = 0.4, foamColor = 0xeaf4f8 } = {
     uFlowSpeed: { value: flowSpeed },
     uDetailMap: { value: getTerrainWaterDetailTexture() },
     uFoamColor: { value: new THREE.Color(foamColor) },
-    uSkyColor: { value: _twSkyColor.clone() },
-    uHorizonColor: { value: _twHorizonColor.clone() },
+    ...airFogUniforms,
     uSunDir: { value: _twSunDir.clone() },
     uSunColor: { value: _twSunColor.clone() },
     uFogMode: { value: _twFogMode },
-    uFogColor: { value: _twFogColor.clone() },
     uFogDensity: { value: _twFogDensity },
     uFogNear: { value: _twFogNear },
     uFogFar: { value: _twFogFar }
@@ -2951,15 +2930,9 @@ uniform float uTime;
 uniform float uFlowSpeed;
 uniform sampler2D uDetailMap;
 uniform vec3 uFoamColor;
-uniform vec3 uSkyColor;
-uniform vec3 uHorizonColor;
+${waterAir}
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
-uniform float uFogMode;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
-uniform float uFogNear;
-uniform float uFogFar;
 
 varying float vBank;
 varying float vRapid;
@@ -2973,13 +2946,9 @@ void main() {
   float viewDistR = length(vToCamR);
   vec3 V_r = vToCamR / max(viewDistR, 1e-4);
 
-  vec3 rawSun = normalize(uSunDir);
-  float dayAmt = smoothstep(-0.08, 0.16, rawSun.y);
-  float sunsetBand = (1.0 - smoothstep(0.08, 0.34, abs(rawSun.y - 0.11))) * smoothstep(-0.06, 0.05, rawSun.y);
-  vec3 activeLightDir = dayAmt > 0.01
-    ? normalize(vec3(rawSun.x, max(rawSun.y, 0.05), rawSun.z))
-    : normalize(vec3(-rawSun.x, 0.38, -rawSun.z));
-  vec3 activeLightCol = mix(vec3(0.22, 0.34, 0.58), uSunColor, dayAmt);
+  float dayAmt = uAirDay;
+  vec3 activeLightDir = normalize(uSunDir);
+  vec3 activeLightCol = uSunColor;
 
   // 3-layer downstream flowing ripples following ribbon UVs around bends
   float fSpd = max(0.28, uFlowSpeed) * (1.0 + vRapid * 0.95);
@@ -3060,22 +3029,10 @@ void main() {
     vec3 R_r = reflect(-V_r, N_r);
     float reflUp = clamp(R_r.y, 0.0, 1.0);
 
-    float lumSky = dot(uSkyColor, vec3(0.2126, 0.7152, 0.0722));
-    float lumHor = dot(uHorizonColor, vec3(0.2126, 0.7152, 0.0722));
-    vec3 coolZenith = vec3(0.09, 0.24, 0.46) * max(lumSky * 1.35, 0.35);
-    vec3 coolHorizon = vec3(0.26, 0.39, 0.52) * max(lumHor * 1.15, 0.40);
-    vec3 refZenith = mix(vec3(0.015, 0.035, 0.09), mix(uSkyColor, coolZenith, 0.48), dayAmt);
-    vec3 refHorizon = mix(vec3(0.04, 0.07, 0.14), mix(uHorizonColor, coolHorizon, 0.52), max(dayAmt, 0.28));
-
-    vec2 rXZ = normalize(vec2(R_r.x, R_r.z) + vec2(1e-5));
-    vec2 lXZ = normalize(vec2(activeLightDir.x, activeLightDir.z) + vec2(1e-5));
-    refHorizon += activeLightCol * sunsetBand * pow(max(dot(rXZ, lXZ), 0.0), 4.5) * 0.20;
-
-    vec3 skyReflR = mix(refHorizon, refZenith, pow(max(reflUp, 1e-5), 0.52));
-
-    vec2 cloudUV = (R_r.xz / (reflUp + 0.24)) * 0.19 + vec2(uTime * 0.0025, -uTime * 0.0018);
+    vec3 skyReflR = skyRadiance(R_r);
+    vec2 cloudUV = (R_r.xz / (reflUp + 1.0)) * 0.48 + vec2(uTime * 0.0025, -uTime * 0.0018);
     float cloudMask = smoothstep(0.50, 0.84, texture2D(uDetailMap, cloudUV).r) * smoothstep(0.03, 0.28, reflUp);
-    vec3 cloudCol = mix(vec3(0.16, 0.20, 0.30), mix(vec3(0.76, 0.82, 0.88), vec3(0.92, 0.82, 0.72), sunsetBand * 0.5), dayAmt);
+    vec3 cloudCol = uAirHaze * 0.65 + uAirGlow * 0.28;
     skyReflR = mix(skyReflR, cloudCol, cloudMask * 0.42);
 
     finalCol = mix(waterCol, skyReflR, reflStrength);
@@ -3093,18 +3050,12 @@ void main() {
     alpha = clamp(max(0.82, totalFoam * 0.94) * edgeFade, 0.0, 1.0);
   } else {
     float NdotV = max(dot(N_r, V_r), 0.0);
-    vec3 snellSky = mix(naturalRiver, uSkyColor, 0.50) * (0.35 + 0.65 * dayAmt);
+    vec3 snellSky = mix(naturalRiver, uAirTop, 0.50) * (0.35 + 0.65 * dayAmt);
     finalCol = mix(vec3(0.015, 0.14, 0.22), snellSky, smoothstep(0.32, 0.78, NdotV) * 0.75);
     alpha = 0.94;
   }
 
-  if (uFogMode > 1.5) {
-    float f = 1.0 - exp(-uFogDensity * uFogDensity * viewDistR * viewDistR);
-    finalCol = mix(finalCol, uFogColor, clamp(f, 0.0, 1.0));
-  } else if (uFogMode > 0.5) {
-    float f = smoothstep(uFogNear, uFogFar, viewDistR);
-    finalCol = mix(finalCol, uFogColor, clamp(f, 0.0, 1.0));
-  }
+  finalCol = waterAtmosphere(finalCol, -vToCamR);
 
   if (any(isnan(finalCol)) || any(isinf(finalCol))) finalCol = vec3(0.02, 0.14, 0.22);
   finalCol = clamp(finalCol, vec3(0.0), vec3(1.85));
@@ -3769,7 +3720,6 @@ export function resetTerrain() {
 
 export function disposeTerrain() {
   resetTerrain();
-  blendUniformsList.length = 0;
   for (const m of blendCache.values()) m.dispose();
   blendCache.clear();
   for (const m of singleTexMicroClones) m.dispose();

@@ -1151,7 +1151,9 @@
         #wasted-screen {
             display: none;
         }
-        body.intro-active #wasted-screen { z-index: 101; background: #000; }
+        body.wasted-active #wasted-screen { z-index: 10000; background: transparent; text-shadow: 0 3px 14px #000; }
+        body.wasted-active #game-canvas { filter: grayscale(1); }
+        body.wasted-active > :not(#game-canvas):not(#wasted-screen) { visibility: hidden !important; }
 
         #hud, #ammo-hud-card, #sniper-scope, #npc-dialogue, #pause-menu, #settings-menu, #inventory-menu, #radial-menu, #map-modal, #error-banner {
             display: none;
@@ -1177,7 +1179,7 @@
     <input type="file" id="save-file-input" accept=".json,application/json" class="hidden" />
 
     <div id="screen-flash" class="fixed inset-0 opacity-0 z-10 pointer-events-none"></div>
-    <div id="wasted-screen" class="fixed inset-0 z-30 items-center justify-center text-center glass-panel-glossy-amber" role="alert" aria-live="assertive"><div class="px-6"><div class="font-display text-7xl sm:text-9xl uppercase italic tracking-widest text-rose-600">WASTED</div><div id="wasted-cause" class="mt-3 font-tactical text-sm sm:text-lg uppercase tracking-[.28em] text-slate-200"></div><div class="mt-8 font-tactical text-xs uppercase tracking-[.22em] text-slate-400">MEDICAL RESPONSE IN PROGRESS</div></div></div>
+    <div id="wasted-screen" class="fixed inset-0 items-center justify-center text-center" role="alert" aria-live="assertive"><div class="font-display text-7xl sm:text-9xl uppercase italic tracking-widest text-white">WASTED</div></div>
 
     <div id="error-banner" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 glass-panel-glossy-amber px-5 py-3 text-xs text-rose-300 max-w-md text-center"></div>
 
@@ -1201,7 +1203,6 @@
         </div>
         <div class="fixed top-4 left-4 flex flex-col items-start gap-2">
             <div id="top-status-row" class="flex flex-col items-start gap-2">
-                <div id="ao-compass"></div>
                 <div class="flex flex-col p-2">
                     <span class="text-[9px] font-tactical uppercase text-slate-400 leading-none">SECTOR</span>
                     <span id="hud-zone" class="text-xs font-bold uppercase tracking-wider text-white mt-0.5">CENTRAL PLAZA</span>

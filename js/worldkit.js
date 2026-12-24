@@ -756,6 +756,8 @@ export function flushInstances(parent, geometry, material, transforms, opts = {}
     for (let i = 0; i < count; i++) im.setMatrixAt(i, transforms[i]);
   }
   im.instanceMatrix.needsUpdate = true;
+  geometry.prepareBatch?.(im);
+  if (geometry.distant) im.nearGeometry = geometry;
   im.castShadow = opts.castShadow !== undefined ? !!opts.castShadow : !!opts.cast;
   im.receiveShadow = opts.receiveShadow !== undefined ? !!opts.receiveShadow : !!opts.recv;
   if (opts.name) im.userData.studioName = opts.name;
@@ -1832,7 +1834,13 @@ export function place(row, parent = worldRoot, opts = {}) {
       g.userData.studioKey = `static:${id}`;
       for (const p of out.parts) {
         const lp = xfInversePoint(xf, [p.x, p.y, p.z]);
-        const m = new THREE.Mesh(p.geometry, p.material);
+        let geometry = p.geometry;
+        if (geometry.fitSingle) {
+          const matrix = new THREE.Matrix4().makeRotationY(p.ry)
+            .scale(new THREE.Vector3(p.sx,p.sy,p.sz)).setPosition(p.x,p.y,p.z);
+          geometry = geometry.fitSingle(matrix);
+        }
+        const m = new THREE.Mesh(geometry, p.material);
         m.position.set(lp[0], lp[1], lp[2]);
         m.scale.set(p.sx / xf.s, p.sy / xf.s, p.sz / xf.s);
         m.rotation.set(p.rx, p.ry - xf.ry, p.rz);

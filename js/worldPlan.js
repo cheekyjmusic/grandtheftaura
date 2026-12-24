@@ -1,3 +1,4 @@
+export const LOS_AURA_DZ = 900;
 export const SEA = -0.15;                 
 export const EXTENT = Object.freeze({ minX: -2650, maxX: 4150, minZ: -2750, maxZ: 3150 });
 
@@ -61,9 +62,11 @@ const smoothPts = (pts, x) => {
 };
 
 const ZS_PTS = [[-420, 345], [-60, 345], [-18, 224], [4, 151], [46, 137], [100, 145], [126, 151], [145, 214], [330, 222], [640, 222], [900, 300], [1100, 330], [1600, 330]];
-const ZN_PTS = [[-420, 345], [-330, 346], [-190, 382], [820, 382], [900, 382]];
+const ZN_PTS = [[-420, 345], [-330, 346], [-250, 340], [-190, 310], [125, 310], [190, 365], [820, 382], [900, 382]];
 export const zSouthShore = (x) => smoothPts(ZS_PTS, x) + (fbm(x * 0.012 + 3, 5) - 0.5) * 14 * sstep(-100, 40, x) * (1 - sstep(100, 170, x) * 0.0);
-export const zNorthShore = (x) => smoothPts(ZN_PTS, x) + (fbm(x * 0.011, 11) - 0.5) * 12 * sstep(-300, -120, x) * (1 - sstep(-20, 60, x) * sstep(260, 120, x));
+const localNorthShore = (x) => smoothPts(ZN_PTS, x) + (fbm(x * 0.011, 11) - 0.5) * 12 * sstep(-300, -120, x) * (1 - sstep(-20, 60, x) * sstep(260, 120, x));
+
+export const zNorthShore = x => localNorthShore(x) + LOS_AURA_DZ;
 
 const S_WEST = -1450, S_EAST = 1620, S_SOUTH = -1780;
 function sdSouth(x, z) {
@@ -82,7 +85,7 @@ const N_WEST = -1450, N_EAST = 1000, N_NORTH = 1940;
 function sdNorth(x, z) {
   const west = x - (N_WEST + (fbm(z * 0.007, 21) - 0.5) * 60);
   const east = (N_EAST + (fbm(z * 0.009 + 4, 5) - 0.5) * 50) - x;
-  const south = z - zNorthShore(x);
+  const south = z - localNorthShore(x);
   const north = N_NORTH - z + 165 * Math.sin(x * .005 + 1)
     + (fbm(x * .004, 31, 3) - .45) * 260;
   let d = Math.min(west, east, south, north);
@@ -124,10 +127,10 @@ const BAYS = [
   [1620, -380, 170, 120], [1620, 90, 120, 150], [-965, -130, 150, 120], [-965, 650, 130, 190],
   [1000, 1000, 130, 170], [1000, 1350, 110, 120], [-320, 1770, 155, 420], [460, 1990, 125, 385], [-1530, -710, 265, 132], [-185, -1830, 130, 475]
 ];
-export function landSDF(x, z) {
+function originalLandSDF(x, z, north = false) {
   const [wx, wz] = coastWarp(x, z);
   const X = x + wx, Z = z + wz;
-  let d = Math.max(sdSouth(X, Z), sdNorth(X, Z), sdJapan(x, z), sdIslets(x, z));
+  let d = north ? sdNorth(X, Z) : Math.max(sdSouth(X, Z), sdJapan(x, z), sdIslets(x, z));
   for (let i = 0; i < BAYS.length; i++) {
     const b = BAYS[i];
     d = Math.min(d, -sdEllipse(X, Z, b[0], b[1], b[2], b[3]) );
@@ -135,9 +138,13 @@ export function landSDF(x, z) {
   return d + (fbm(x * 0.05, z * 0.05, 3) - 0.5) * 5;
 }
 
+export function landSDF(x, z) {
+  return Math.max(originalLandSDF(x,z), originalLandSDF(x,z-LOS_AURA_DZ,true));
+}
+
 export const ANCHORS = {
   sunnyvale: { x0: -470, x1: 150, z0: -580, z1: 150 },           
-  losAura:   { x0: -340, x1: 880, z0: 390, z1: 1000 },           
+  losAura:   { x0: -340, x1: 880, z0: 390 + LOS_AURA_DZ, z1: 1000 + LOS_AURA_DZ },
   frost:     { x0: -1180, x1: -530, z0: -637, z1: -410 },
   hills:     { x0: -600, x1: 248, z0: -502, z1: 320 },
   woods:     { x0: -92, x1: 330, z0: 108, z1: 208 }
@@ -237,7 +244,7 @@ function northH(x, z) {
   h += heights * (0.35 + 0.65 * sstep(-100, -520, x)) * 0.8;
   h += (fbm(x * 0.008 + 50, z * 0.008, 3) - 0.5) * 3 * sstep(1018, 1140, z);
   const upland = Math.max(sstep(1040,1400,z),sstep(-450,-960,x),sstep(840,1250,x));
-  h += upland * (6 + 22 * fbm(x*.004,z*.004,4)) * sstep(400,600,z);
+  h += upland * (14 + 34 * fbm(x*.004,z*.004,4)) * sstep(400,600,z);
   return Math.max(0.18, h);
 }
 
@@ -247,17 +254,62 @@ export const villages = [[2450,1410,28], [2380,1710,48], [2410,2060,61], [2540,2
 for (const [x,z,h] of villages) PADS.push({x,z,h,rx:68,rz:45,bl:105});
 
 // Surveyed benches on both sides of the mainland pass.
+export const I88 = Object.freeze({
+  x: 152,
+  halfW: 11,
+  deckHalfW: 10,
+  groundY: 3.45,
+  deckY: 11.5,
+  bridgeY: 14.0,
+  northY: 0.26,
+  southEnd: -605,
+  rampUpStart: -585,
+  rampUpEnd: -490,
+  deckStart: -490,
+  deckEnd: 164,
+  bridgeRampStart: 164,
+  bridgeRampEnd: 216,
+  bridgeStart: 216,
+  bridgeEnd: 364 + LOS_AURA_DZ,
+  rampDownStart: 364 + LOS_AURA_DZ,
+  rampDownEnd: 416 + LOS_AURA_DZ,
+  northEnd: 910 + LOS_AURA_DZ,
+  westOpenings: [-596, ...[428, 448, 468, 738].map(z => z + LOS_AURA_DZ)],
+  eastOpenings: [534 + LOS_AURA_DZ, 640 + LOS_AURA_DZ],
+  openingHalf: 8
+});
+
+export const mountainRoad = { from: I88.southEnd, to: -999, halfW: 10.4, dy: .085 };
+export function roadC(z) {
+  const t = -585 - z;
+  const bend = 116 + 64 * Math.sin(t * .019) + 24 * Math.sin(t * .052 + 1);
+  return lerp(I88.x, bend, sstep(-615, -650, z));
+}
+export function roadH(z) {
+  // Ease into a level forecourt at the pass, then resume the climb.
+  const start = I88.groundY - mountainRoad.dy;
+  if (z >= -642) return start + 5 * sstep(-605, -642, z);
+  if (z >= -678) return start + 5;
+  const climb = -678 - z;
+  return start + 5 + .18 * (climb < 20 ? climb * climb / 40 : climb - 10);
+}
+export const mountainSites = [
+  { x: 121, z: -659, gas: true, rx: 21, rz: 18 },
+  ...[-704, -790, -840, -879, -968].map(z => ({ x: Math.round(roadC(z)) + 28, z, rx: 8, rz: 7 }))
+].map(site => ({ ...site, h: roadH(site.z) }));
+export const sunnyvaleCrossings = [[-120,-122],[-216,-206],[-312,-290],[-360,-374],[-456,-458]];
+
 export const hamlets = [[-460,-1250,42], [389,-900,52], [-1100,-1510,96], [370,-1580,61]];
 for (const [x,z,h] of hamlets) PADS.push({x,z,h,rx:54,rz:29,bl:65});
 
 // Level frontages with the change in grade centered on cross streets.
 const districts = [
-  [-128,128,-240,-48,[0,1.3,2.8,4.4,3.3,1.7,0]],
-  [204,472,-164,-84,[0,1.7,3.6,2,0]],
-  [-346,-226,456,64,[0,1.5,3.1,4.6,3.2,3.2]],
-  [-322,-50,880,84,[3.2,5.2]],
-  [178,450,880,84,[1.8,3.7]],
-  [2180,2500,324,60,[2.8,1.4,0]]
+  [-128,128,-240,-48,[2,4,6,8,7,5,3]],
+  [204,472,-164,-84,[1,3,5,3,0]],
+  [-346,-226,456,64,[0,2,4,6,8,8]],
+  [-322,-50,880,84,[8,10]],
+  [178,450,880,84,[5,7]],
+  [2180,2500,324,60,[5,3,1]]
 ];
 export function cityRise(x,z) {
   let height = 0;
@@ -314,7 +366,7 @@ function japanBase(x,z) {
   const rolling = (fbm(x * 0.006 + 7, z * 0.006, 5) - 0.4) * 34 * sstep(2360, 2620, x);
   h += Math.max(0, rolling) + spine * (0.6 + 0.4 * fbm(x * 0.01, z * 0.01, 3));
   const dF = Math.hypot(x - FUJI.x, z - FUJI.z);
-  h += FUJI.h * Math.pow(1 - sstep(0, FUJI.r, dF), 1.6) * (1 - 0.18 * ridge(x * 0.03, z * 0.03, 2));
+  h += FUJI.h * Math.pow(1 - sstep(24, FUJI.r, dF), 1.6) * (1 - 0.18 * sstep(24,75,dF) * ridge(x * 0.03, z * 0.03, 2));
   const tokyo = 1 - sstep(0, 150, Math.hypot(Math.max(Math.abs(x - 2340) - 190, 0), Math.max(Math.abs(z - 650) - 210, 0)));
   return lerp(h, 0.2, tokyo);
 }
@@ -354,7 +406,7 @@ function localChannel(x, z) {
 
 function channelHeight(h, x, z, river) {
   const dx = Math.abs(x - river.x(z));
-  const reach = river === channels.riverX ? Math.min(56, (LEG.roadC?.(z) ?? 160) - river.x(z) - 10) : river.width + 49;
+  const reach = river === channels.riverX ? Math.min(56, roadC(z) - river.x(z) - 17) : river.width + 49;
   if (dx >= reach) return h;
   const end = Math.max(river.start - z, z - river.end);
   const level = river.level(clamp(z, river.start, river.end));
@@ -367,11 +419,15 @@ function channelHeight(h, x, z, river) {
 }
 
 export function planHeight(x, z) {
+  const north = x < 1150 && z > 750;
+  return localPlanHeight(x, north ? z - LOS_AURA_DZ : z, north);
+}
+function localPlanHeight(x, z, north) {
   // Beyond these conservative island bounds even maximum shoreline warp
   // leaves more than 48 m of open sea. The depth blend is saturated there.
   const offshore = x < -1970 || x > 3400 || z < -2270 || z > 2800
     || (x > 1850 && (z < -60 || z > 2800));
-  const d = offshore ? -48 : landSDF(x, z);
+  const d = offshore ? -48 : originalLandSDF(x, z, north);
   if (d <= 0) {
     const t = sstep(0, 48, -d);
     const undulate = (Math.sin(x * 0.08) * Math.cos(z * 0.08) * 0.18 + Math.sin(x * 0.19 + z * 0.15) * 0.05) * t;
@@ -382,7 +438,7 @@ export function planHeight(x, z) {
   const climateX = x + biomeDrift(x, z);
   const wJungle = sstep(705, 1100, climateX);
   const wJapan = sstep(1700, 1760, x);
-  const wNorth = sstep(380, 400, z) * (1 - wJapan);
+  const wNorth = (north ? 1 : 0) * (1 - wJapan);
 
   if (wJapan > 0.5) {
     h = japanH(x,z);
@@ -391,7 +447,7 @@ export function planHeight(x, z) {
   } else {
     let base;
     const urb = 1 - sstep(0, 60, Math.max(ANCHORS.sunnyvale.x0 - x, x - ANCHORS.sunnyvale.x1, ANCHORS.sunnyvale.z0 - z, z - ANCHORS.sunnyvale.z1));
-    const dH = .02 + sstep(470,720,x) * (5 + 12*fbm(x*.006,z*.006,3)) * sstep(36,130,Math.abs(z-40));
+    const dH = .02 + sstep(470,720,x) * (12 + 24*fbm(x*.006,z*.006,3)) * sstep(36,130,Math.abs(z-40));
     const jH = wJungle === 0 ? 0 : jungleH(x, z);
     base = lerp(dH, jH, wJungle);
     base = lerp(base, 0.0, urb);
@@ -469,7 +525,7 @@ export function planHeight(x, z) {
     h = lerp(.2, h, sstep(0, 52, edge));
   }
 
-  if ((x > -380 && x < 500 && z > -580 && z < 1070) || (x>2150 && x<2530 && z>250 && z<515)) h += cityRise(x,z);
+  if ((x > -380 && x < 500 && z > -610 && z < 1070) || (x>2150 && x<2530 && z>250 && z<520)) h += cityRise(x,z);
   const beach = lerp(SEA + 0.02, 0.2, sstep(0, 10, d));
   const interior = sstep(6, 40 + Math.min(162, h * 1.6), d);
   let out = lerp(beach, h, interior);
@@ -478,6 +534,40 @@ export function planHeight(x, z) {
   if (x > 230 && x < 330 && z > 138 && z < 162) {
     const r = Math.hypot(Math.max(244 - x, x - 316, 0), z - 150);
     out = lerp(lerp(-1.18, .17, sstep(.9, 3.1, r)), out, sstep(4, 10, r));
+  }
+  // Grade the cross streets through the gap between the two city grids.
+  if (x >= 120 && x <= 212 && z >= -475 && z <= -100) {
+    for (const [west, east] of sunnyvaleCrossings) {
+      const t = (x - 120) / 92;
+      const offset = Math.abs(z - lerp(west, east, t));
+      if (offset > 18) continue;
+      const grade = lerp(cityRise(120, west), cityRise(212, east), t);
+      const weight = sstep(0, 12, Math.min(x - 120, 212 - x)) * (1 - sstep(8, 18, offset));
+      out = lerp(out, grade, weight);
+    }
+  }
+  if (x > 0 && x < 270 && z < -555 && z > -1060) {
+    const center = roadC(z);
+    const bankX = auraRiverX(z);
+    const distance = Math.hypot(x - (z < mountainRoad.to ? roadC(mountainRoad.to) : center), Math.max(0, mountainRoad.to - z));
+    // The winding road needs a wider horizontal cut on its diagonal sections.
+    const width = x < center ? Math.min(52, center - bankX - 15) : 54;
+    const pass = sstep(-570, -585, z) * (1 - sstep(width, width + 30, distance));
+    const bank = sstep(14, 21, x - bankX);
+    out = lerp(out, roadH(z), pass * bank);
+    // Keep the west entrance level with the last Sunnyvale block and the on-ramp.
+    if (z > -610 && x < I88.x) {
+      const accessX = lerp(120, 141, sstep(-570, -596, z));
+      const accessY = lerp(3, roadH(I88.southEnd), sstep(-560, -596, z));
+      const access = (1 - sstep(8, 18, Math.abs(x - accessX))) * sstep(-555, -565, z) * sstep(-610, -601, z);
+      out = lerp(out, accessY, access);
+    }
+    for (const site of mountainSites) {
+      const edge = Math.max(Math.abs(x - site.x) - site.rx, Math.abs(z - site.z) - site.rz);
+      const blend = site.gas ? bank * (1 - sstep(5, 14, edge))
+        : (1 - sstep(4, 14, edge)) * sstep(13, 18, x - center);
+      if (blend > 0) out = lerp(out, site.h, blend);
+    }
   }
   return out;
 }
@@ -512,9 +602,11 @@ function frostWeight(x,z) {
 }
 
 export function regionWeights(x, z, h = Infinity) {
+  const worldZ = z;
+  if (x < 1150 && z > 750) z -= LOS_AURA_DZ;
   const climateX = x + biomeDrift(x, z);
   const jp = sstep(1640, 1810, x);
-  const north = (1 - jp) * sstep(350, 450, z);
+  const north = (worldZ > 750 && x < 1150 ? 1 : 0) * (1 - jp);
   const south = 1 - jp - north;
   const desert = basinWeight(x,z), alpine = frostWeight(x,z);
   const mountains = (1-desert)*(1-alpine)*south * mountainWeight(x, z, climateX - x);
@@ -528,7 +620,7 @@ export function regionWeights(x, z, h = Infinity) {
       * (1 - sstep(.28, .92, h - river.level(z)));
   }
   let shore = h < -.15 ? 1 : h >= 1.6 ? 0
-    : (1 - sstep(.18, 1.6, h)) * (1 - sstep(8, 37, landSDF(x, z)));
+    : (1 - sstep(.18, 1.6, h)) * (1 - sstep(8, 37, landSDF(x, worldZ)));
   // A broad dry berm below the last city street, feathered into the dunes.
   if (x > -20 && x < 150 && z > 76 && z < 200) {
     const edge = 80 + 4 * Math.sin(x * 0.085) + 2 * Math.sin(x * 0.24);
@@ -536,11 +628,15 @@ export function regionWeights(x, z, h = Infinity) {
       * sstep(edge, edge + 17, z) * (1 - sstep(180, 200, z));
     shore = Math.max(shore, beach);
   }
+  if (worldZ > 750 && x > -250 && x < 150) {
+    const sand = sstep(-250,-200,x)*(1-sstep(110,150,x))*(1-sstep(390,425,z));
+    shore = Math.max(shore,sand);
+  }
   return { jp, north, south, jungle, mountains, hills, desert, alpine, shore, bank, drift: climateX - x };
 }
 
 export const ZONES = [];
-export function addZone(name, x0, x1, z0, z1, pri = 1) { ZONES.push({ name, x0, x1, z0, z1, pri }); }
+export function addZone(name, x0, x1, z0, z1, pri = 1) { ZONES.push({ name, x0, x1, z0: z0 + (x1 < 1650 && z0 >= 380 ? LOS_AURA_DZ : 0), z1: z1 + (x1 < 1650 && z0 >= 380 ? LOS_AURA_DZ : 0), pri }); }
 export function planZone(x, z) {
   let best = null;
   for (let i = 0; i < ZONES.length; i++) {
@@ -551,11 +647,13 @@ export function planZone(x, z) {
 }
 
 export function planBiome(x, z) {
+  if (x < 1150 && z > 350 && landSDF(x,z) <= 0) return 'sea';
   if (x >= 1700) {
     if (landSDF(x, z) <= 0) return 'sea';
     const dF = Math.hypot(x - FUJI.x, z - FUJI.z);
     return dF < FUJI.r * 0.5 ? 'alpine' : 'japan';
   }
+  if (x < 1150 && z > 750) z -= LOS_AURA_DZ;
   if (z >= 380) {
     if (z > 1000 || x < -350) return 'highland';
     return 'city';
@@ -572,4 +670,4 @@ export function planBiome(x, z) {
   return 'city';
 }
 
-export default { AIRFIELD, REDROCK, FROST, VOLCANO, villages, hamlets, pass, farmRoad, channels, frostCreekX, auraRiverX, fullMapTransform, regionWeights, addZone, planZone, ZONES, SEA, EXTENT, planHeight, landSDF, planBiome, setLegacy, PADS, DESERT, JUNGLE, DESERT_TOWNS, FUJI, JP_DX, JUNGLE_DX, jungleRiverX, riverBedY };
+export default { I88, roadC, roadH, mountainRoad, mountainSites, sunnyvaleCrossings, AIRFIELD, REDROCK, FROST, VOLCANO, villages, hamlets, pass, farmRoad, channels, frostCreekX, auraRiverX, fullMapTransform, regionWeights, addZone, planZone, ZONES, SEA, EXTENT, planHeight, landSDF, planBiome, setLegacy, PADS, DESERT, JUNGLE, DESERT_TOWNS, FUJI, JP_DX, JUNGLE_DX, jungleRiverX, riverBedY };

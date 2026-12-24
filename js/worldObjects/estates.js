@@ -671,6 +671,7 @@ export function buildHospital(row) {
   const sx = W / 42, sz = D / 30;
   const g = new THREE.Group();
   g.position.set(hx, HY, hz);
+  g.rotation.y = row.yaw ?? 0;
   g.userData.studioName = 'AURA GENERAL HOSPITAL';
   worldRoot.add(g);
 
@@ -695,10 +696,12 @@ export function buildHospital(row) {
   BS(g, K.white, 0, HH / 2, -D / 2, W, HH, T, true);
   for (const sd of [-1, 1]) {
     BS(g, K.white, sd * W / 2, HH / 2, 0, T, HH, D, true);
-    B(g, K.glass, sd * (W / 2 + 0.24), 2.3, 0, 0.06, 1.8, D * 0.72);
-    B(g, K.glass, sd * (W / 2 + 0.24), 5.8, 0, 0.06, 1.8, D * 0.72);
-    for (const pz of [-D * 0.3, 0, D * 0.3]) {
-      B(g, K.trim, sd * (W / 2 + 0.15), HH / 2, pz, 0.35, HH, 0.9);
+    for (const wy of [2.3, 5.8]) for (const pz of [-D * 0.32, -D * 0.08, D * 0.16, D * 0.38]) {
+      B(g, K.windowLit, sd * (W / 2 + 0.24), wy, pz, 0.06, 1.8, 2.6);
+      B(g, K.trim, sd * (W / 2 + 0.29), wy, pz - 1.34, 0.12, 1.95, 0.12);
+      B(g, K.trim, sd * (W / 2 + 0.29), wy, pz + 1.34, 0.12, 1.95, 0.12);
+      B(g, K.trim, sd * (W / 2 + 0.29), wy - 0.96, pz, 0.12, 0.12, 2.8);
+      B(g, K.trim, sd * (W / 2 + 0.29), wy + 0.96, pz, 0.12, 0.12, 2.8);
     }
   }
 
@@ -707,12 +710,19 @@ export function buildHospital(row) {
   for (const sd of [-1, 1]) {
     const fx = sd * (doorW / 2 + sideFrontW / 2);
     BS(g, K.white, fx, HH / 2, D / 2, sideFrontW, HH, T, true);
-    B(g, K.glass, fx, 2.3, D / 2 + 0.24, sideFrontW * 0.65, 1.8, 0.06);
-    B(g, K.glass, fx, 5.8, D / 2 + 0.24, sideFrontW * 0.65, 1.8, 0.06);
+    for (const wy of [2.3, 5.8]) {
+      B(g, K.windowLit, fx, wy, D / 2 + 0.24, sideFrontW * 0.65, 1.8, 0.06);
+      B(g, K.trim, fx, wy, D / 2 + 0.29, sideFrontW * 0.68, 0.12, 0.12);
+    }
   }
   BS(g, K.white, 0, (HH + 3.5) / 2, D / 2, doorW, HH - 3.5, T, true);
   B(g, K.glass, 0, 4.4, D / 2 + 0.26, doorW - 0.4, 1.2, 0.06);
   B(g, K.trim, 0, 3.55, D / 2 + 0.28, doorW + 0.5, 0.2, 0.2);
+
+  // Marked staff and visitor bays alongside the Sunnyvale approach.
+  for (let pz = -10; pz <= 10; pz += 5) {
+    B(g, K.white, W / 2 + 6, 0.29, pz, 0.12, 0.035, 4.2);
+  }
 
   B(g, K.roof, 0, HH + 0.25, 0, W + 1.2, 0.5, D + 1.2);
   B(g, K.trim, 0, HH + 0.65, 0, W + 1.4, 0.4, D + 1.4);
@@ -845,10 +855,15 @@ export function buildHospital(row) {
   B(inn, K.cyanGlow, 10.9 * sx, 1.42, -7.8 * sz, 0.85, 0.5, 0.08);
   neon(inn, 'MRI & RADIOLOGY', 14.5 * sx, 3.3, -14.4 * sz, '#0f172a', '#38bdf8', 5.2, 0.6);
 
-  const spawnX = hx - 13.5 * sx;
-  const spawnZ = hz - 0.4 * sz;
+  const spawnLocalX = -13.5 * sx, spawnLocalZ = -0.4 * sz;
+  const spawnX = hx + spawnLocalX * Math.cos(g.rotation.y) + spawnLocalZ * Math.sin(g.rotation.y);
+  const spawnZ = hz - spawnLocalX * Math.sin(g.rotation.y) + spawnLocalZ * Math.cos(g.rotation.y);
   aura.hospitalSpawn = { x: spawnX, z: spawnZ };
-  aura.hospitalAmbulance = { x: hx, z: hz + D / 2 + 8 };
+  const ambulanceLocalZ = D / 2 + 8;
+  aura.hospitalAmbulance = {
+    x: hx + ambulanceLocalZ * Math.sin(g.rotation.y),
+    z: hz + ambulanceLocalZ * Math.cos(g.rotation.y)
+  };
   (aura.culls || []).push({ g: inn, x: hx, z: hz, r: row.cullR ?? 90 });
 
   enterableZones.push({

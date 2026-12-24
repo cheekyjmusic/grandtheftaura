@@ -57,6 +57,10 @@ export function installDetailCull(renderer) {
         const dx = Math.max(bounds.min.x - state.cx, 0, state.cx - bounds.max.x);
         const dz = Math.max(bounds.min.z - state.cz, 0, state.cz - bounds.max.z);
         const d2 = dx * dx + dz * dz;
+        if (object.nearGeometry) {
+          const near = object.nearGeometry;
+          object.geometry = d2 < 52 * 52 ? near : near.distant;
+        }
         const mat = object.material;
         if (!state.inShadow && d2 > state.maxDistSq && mat.fog && !mat.isShaderMaterial && !mat.userData?.noRenderFade) return false;
         // Apply the low-tier small-detail test only if every member fails it.

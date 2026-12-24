@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { carPaint } from './carPaint.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 export const DEFAULT_SCALE = 1.35;
@@ -70,7 +71,7 @@ async function loadTemplate(id) {
 }
 
 const fleet = new Map(await Promise.all([
-  'coupe', 'sedan', 'supercar', 'bus', 'tractor', 'daycab', 'trailer', 'motorcycle', 'jetski'
+  'coupe', 'mustang', 'sedan', 'supercar', 'bus', 'tractor', 'daycab', 'trailer', 'motorcycle', 'jetski'
 ].map(loadTemplate)));
 
 const finishes = new Map();
@@ -78,8 +79,8 @@ function finish(slot, color) {
   const key = slot + '/' + color;
   if (!finishes.has(key)) {
     const paint = slot === 'paint';
-    const mat = new THREE.MeshPhysicalMaterial({
-      color, metalness: paint ? 0.52 : 0.34, roughness: paint ? 0.28 : 0.38,
+    const mat = paint ? carPaint(color) : new THREE.MeshPhysicalMaterial({
+      color, metalness: 0.34, roughness: 0.38,
       clearcoat: paint ? 0.96 : 0.5, clearcoatRoughness: 0.13, side: THREE.DoubleSide
     });
     mat.userData.shared = mat.userData.authoredPBR = true;
@@ -133,6 +134,7 @@ function spawn(id, cfg, defaultScale, body = 0xdc2626, accent = 0xf8fafc) {
 }
 
 export function buildSportsCarMesh(cfg = {}) {
+  if (cfg.model === 'mustang') return spawn('mustang', cfg, DEFAULT_SCALE);
   return spawn(cfg.isSupercar ? 'supercar' : cfg.isCoupe === false ? 'sedan' : 'coupe', cfg, DEFAULT_SCALE);
 }
 export function buildBusMesh(cfg = {}) {

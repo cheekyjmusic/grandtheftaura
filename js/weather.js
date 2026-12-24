@@ -1,4 +1,4 @@
-import { rainMist } from './renderDistance.js';
+import { airUniforms, rainMist, skyRadiance } from './renderDistance.js';
 // =============================================================================
 // weather.js — Volumetric-Style Flying Clouds & Physically-Based Rain / Soaking
 //
@@ -16,8 +16,8 @@ import { rainMist } from './renderDistance.js';
 // =============================================================================
 import * as THREE from 'three';
 import {
-  scene, camera, skyGroup, skyShaderMaterial,
-  sunLight, hemiLight, rimLight, AT
+  scene, camera, skyGroup,
+  sunLight, hemiLight, rimLight, sunDisc, AT
 } from './engine.js';
 import { biomeAt, enterableZones, gameState, player, terrainH } from './state.js';
 import { dayNightBase, timeUniforms } from './timeCycle.js';
@@ -438,7 +438,7 @@ export function initWeather() {
     hadLegacyClouds = true;
   }
 
-  // 2. High-altitude wind-driven FBM cloud canopy inside skyDome (22% fewer noise calls)
+  // 2. Wind-driven cloud canopy inside skyDome
   const canopyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     transparent: true,
@@ -450,10 +450,11 @@ export function initWeather() {
       uCloudCover: weatherUniforms.uCloudCover,
       uRainIntensity: weatherUniforms.uRainIntensity,
       uLightning: weatherUniforms.uLightning,
-      uCloudSunDir: { value: new THREE.Vector3(0.42, 0.68, 0.59).normalize() },
-      uDayFactor: timeUniforms.uDayFactor,
-      uSunsetFactor: timeUniforms.uSunsetFactor,
-      uSunHorizonCol: { value: new THREE.Color(0xf57c1a) }
+      ...airUniforms,
+      uCloudLightDir: weatherUniforms.uSunDir,
+      uCloudFill: { value: hemiLight.color },
+      uCloudKey: { value: sunLight.color },
+      uCloudStrength: { value: 1 }
     },
     vertexShader: `
       varying vec3 vDir;
@@ -467,10 +468,9 @@ export function initWeather() {
       uniform float uCloudCover;
       uniform float uRainIntensity;
       uniform float uLightning;
-      uniform vec3 uCloudSunDir;
-      uniform float uDayFactor;
-      uniform float uSunsetFactor;
-      uniform vec3 uSunHorizonCol;
+      ${skyRadiance}
+      uniform vec3 uCloudLightDir, uCloudFill, uCloudKey;
+      uniform float uCloudStrength;
       varying vec3 vDir;
 
       float hash21(vec2 p) {
@@ -505,63 +505,38 @@ export function initWeather() {
 
       void main() {
         vec3 dir = normalize(vDir);
-        if (dir.y <= 0.01) discard;
+        if (dir.y <= 0.015) discard;
 
-        vec2 skyUV = dir.xz / (dir.y + 0.18);
-        vec2 warp = vec2(
-          noise2D(skyUV * 1.15 + uCloudWindOffset * 0.6),
-          noise2D(skyUV * 1.15 - uCloudWindOffset * 0.4 + vec2(5.2, 1.3))
-        );
-        vec2 baseUV = skyUV * 1.85 + uCloudWindOffset + warp * 0.55;
-        vec2 nPair = fbm4(baseUV);
-        float n = nPair.x;
+        // Stereographic projection preserves local aspect ratios down to the horizon.
+        vec2 skyUV = 5.4 * dir.xz / (1.0 + dir.y) + uCloudWindOffset;
+        vec2 warp = vec2(noise2D(skyUV * 0.65), noise2D(skyUV * 0.65 + vec2(5.2, 1.3)));
+        vec2 baseUV = skyUV + (warp - 0.5) * 0.82;
+        vec2 field = fbm4(baseUV);
+        float threshold = mix(0.69, 0.22, uCloudCover);
+        float thickness = max(0.0, field.x - threshold);
+        float density = smoothstep(0.0, 0.15, thickness);
+        float horizonFade = smoothstep(0.015, 0.32, dir.y);
+        float alpha = density * horizonFade * mix(0.91, 0.99, uRainIntensity);
+        if (alpha < 0.005) discard;
 
-        float threshold = mix(0.68, 0.22, clamp(uCloudCover, 0.0, 1.0));
-        float density = smoothstep(threshold, threshold + 0.25, n);
-        float horizonFade = smoothstep(0.01, 0.22, dir.y);
-        float alpha = density * horizonFade * mix(0.78, 0.96, uRainIntensity);
-        if (alpha < 0.01) discard;
-
-        vec3 sunD = normalize(uCloudSunDir);
-        float nSun = 0.52 * noise2D(baseUV + sunD.xz * 0.24);
-        float shadow = clamp((nPair.y - nSun) * 4.0 + 0.56, 0.0, 1.0);
-
-        float sunAbove = smoothstep(-0.18, 0.02, sunD.y);
-        float sunFacing = max(dot(dir, sunD), 0.0001);
-        float sunF2 = sunFacing * sunFacing;
-        float sunHalo = sunF2 * sunF2 * sunF2 * sunAbove * (1.0 - uRainIntensity * 0.80);
-        float wideGlow = sunF2 * sunAbove * (1.0 - uRainIntensity * 0.72);
-        float silverEdge = (1.0 - smoothstep(0.05, 0.45, density)) * sunHalo;
-
-        vec3 dayBright = vec3(1.0, 0.96, 0.90);
-        vec3 dayDark   = vec3(0.56, 0.62, 0.72);
-        vec3 nightBright = vec3(0.24, 0.30, 0.44);
-        vec3 nightDark   = vec3(0.08, 0.11, 0.20);
-        vec3 clearBright = mix(nightBright, dayBright, uDayFactor);
-        vec3 clearDark   = mix(nightDark, dayDark, uDayFactor);
-
-        float sunsetAmt = clamp(uSunsetFactor, 0.0, 1.0) * (1.0 - uRainIntensity * 0.68);
-        float lowAltMask = 1.0 - smoothstep(0.18, 0.82, dir.y);
-        float sunsetLit = clamp(sunsetAmt * (0.42 + 0.38 * lowAltMask + 0.35 * wideGlow), 0.0, 1.0);
-        vec3 sunsetBright = mix(vec3(1.0, 0.50, 0.16), max(uSunHorizonCol, vec3(0.85, 0.32, 0.08)), 0.32);
-        vec3 sunsetDark   = vec3(0.38, 0.16, 0.18);
-        clearBright = mix(clearBright, sunsetBright, sunsetLit * 0.88);
-        clearDark   = mix(clearDark, sunsetDark, sunsetAmt * (0.58 + 0.22 * lowAltMask));
-
-        // Darker heavy raincloud bellies near low horizon during storms
-        float rainBase = (1.0 - smoothstep(0.08, 0.55, dir.y)) * uRainIntensity * 0.25;
-        vec3 stormBright = vec3(0.62, 0.68, 0.76) * mix(0.28, 1.0, uDayFactor);
-        vec3 stormDark   = vec3(0.16, 0.20, 0.27) * mix(0.24, 1.0, uDayFactor);
-        vec3 brightCloud = mix(clearBright, stormBright, uRainIntensity * 0.80);
-        vec3 darkCloud   = mix(clearDark, stormDark, uRainIntensity * 0.86);
-        vec3 col = mix(darkCloud, brightCloud, shadow) * (1.0 - rainBase);
-
-        vec3 glowCol = mix(vec3(1.0, 0.86, 0.62), vec3(1.0, 0.42, 0.10), sunsetAmt);
-        float haloGain = mix(0.45, 0.62, sunsetAmt);
-        col += glowCol * (sunHalo * (1.0 - density * 0.50) * haloGain + silverEdge * 0.42);
-        col += vec3(0.72, 0.84, 1.0) * uLightning * (0.35 + (1.0 - density) * 0.65);
-
+        // Project the light onto the same tangent plane as the cloud field.
+        vec3 lightDir = uCloudLightDir;
+        vec2 offset = lightDir.xz - dir.xz * (lightDir.y + dot(dir, lightDir)) / (1.0 + dir.y);
+        float upstream = noise2D(baseUV + offset * 0.32);
+        float shade = clamp(0.52 + (field.y - 0.52 * upstream) * 3.8 - thickness * 1.65, 0.0, 1.0);
+        float cloudEdge = 1.0 - smoothstep(0.02, 0.18, thickness);
+        float facing = max(dot(dir, lightDir), 0.0);
+        float rim = pow(facing, 6.0) * (0.18 + 0.82 * cloudEdge);
+        vec3 fill = uCloudFill * mix(0.72, 0.39, uRainIntensity);
+        vec3 col = fill * (0.85 - 0.38 * density)
+          + uCloudKey * uCloudStrength * (0.12 + 0.72 * shade + 0.24 * cloudEdge + 0.48 * rim);
+        col += vec3(0.72, 0.84, 1.0) * uLightning * (1.0 - 0.65 * density);
+        // The air between the viewer and the cloud base veils low cloud shadows.
+        vec3 sky = skyRadiance(dir);
+        col = mix(sky, col, smoothstep(0.04, 0.37, dir.y));
         gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `
   });
@@ -1285,15 +1260,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
       .subVectors(sunLight.position, sunLight.target.position)
       .normalize();
   }
-  const skySun = skyShaderMaterial?.uniforms?.sunPosition?.value;
-  if (skySun && skySun.lengthSq() > 1e-4) {
-    weather.sunDir.copy(skySun).normalize();
-  } else {
-    weather.sunDir.copy(weatherUniforms.uSunDir.value);
-  }
-  if (weather.canopyMat?.uniforms?.uCloudSunDir) {
-    weather.canopyMat.uniforms.uCloudSunDir.value.copy(weather.sunDir);
-  }
+  weather.sunDir.copy(airUniforms.uAirSun.value);
   if (weather.canopyMat?.uniforms?.uCloudWindOffset) {
     weather.canopyMat.uniforms.uCloudWindOffset.value
       .set(weatherUniforms.uWindDir.value.x, weatherUniforms.uWindDir.value.y)
@@ -1453,19 +1420,17 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
 
   // Overcast sky, fog, and sun modulation composed on top of the day/night cycle
   if (!AT.on) {
-    const overcast = THREE.MathUtils.clamp((weatherUniforms.uCloudCover.value - 0.38) / 0.52, 0, 1);
+    const overcast = THREE.MathUtils.smoothstep(weatherUniforms.uCloudCover.value, 0.38, 0.94);
     const dayF = timeUniforms.uDayFactor.value;
     _tmpStormTop.copy(_skyTopStorm).multiplyScalar(THREE.MathUtils.lerp(0.34, 1.0, dayF));
     _tmpStormHor.copy(_skyHorStorm).multiplyScalar(THREE.MathUtils.lerp(0.34, 1.0, dayF));
     _tmpStormHaze.copy(_skyHazeStorm).multiplyScalar(THREE.MathUtils.lerp(0.34, 1.0, dayF));
     _tmpStormBg.copy(_bgStorm).multiplyScalar(THREE.MathUtils.lerp(0.34, 1.0, dayF));
 
-    if (skyShaderMaterial?.uniforms) {
-      skyShaderMaterial.uniforms.topColor.value.copy(dayNightBase.skyTop).lerp(_tmpStormTop, overcast);
-      skyShaderMaterial.uniforms.horizonColor.value.copy(dayNightBase.skyHorizon).lerp(_tmpStormHor, overcast);
-      skyShaderMaterial.uniforms.hazeColor.value.copy(dayNightBase.skyHaze).lerp(_tmpStormHaze, overcast);
-    }
-    weatherUniforms.uPuddleSkyCol.value.copy(dayNightBase.skyHorizon).lerp(_tmpStormHor, overcast);
+    airUniforms.uAirTop.value.copy(dayNightBase.skyTop).lerp(_tmpStormTop, overcast);
+    airUniforms.uAirHorizon.value.copy(dayNightBase.skyHorizon).lerp(_tmpStormHor, overcast);
+    airUniforms.uAirHaze.value.copy(dayNightBase.skyHaze).lerp(_tmpStormHaze, overcast);
+    weatherUniforms.uPuddleSkyCol.value.copy(airUniforms.uAirHorizon.value);
     if (lightningFlash > 0.01) {
       weatherUniforms.uPuddleSkyCol.value.r = Math.min(1.4, weatherUniforms.uPuddleSkyCol.value.r + lightningFlash * 0.55);
       weatherUniforms.uPuddleSkyCol.value.g = Math.min(1.4, weatherUniforms.uPuddleSkyCol.value.g + lightningFlash * 0.64);
@@ -1475,16 +1440,16 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
       scene.background.copy(dayNightBase.bgColor).lerp(_tmpStormBg, overcast);
     }
     if (scene.fog) {
-      _tmpColor.copy(dayNightBase.bgColor).lerp(_tmpStormBg, overcast);
-      scene.fog.color.lerp(_tmpColor, 1 - Math.exp(-1.5 * safeDt));
+      scene.fog.color.copy(dayNightBase.bgColor).lerp(_tmpStormBg, overcast);
+      if (bio?.base) scene.fog.color.multiply(bio.base);
     }
-    if (bio && Number.isFinite(bio.groundDensity)) {
-      const targetDensity = THREE.MathUtils.lerp(0.00084, 0.0032, rain);
-      bio.groundDensity = Math.min(0.02, Math.max(0, bio.groundDensity + (targetDensity - bio.groundDensity) * (1 - Math.exp(-0.5 * safeDt))));
-    }
-    if (scene.fog && scene.fog.isFogExp2 && (!Number.isFinite(scene.fog.density) || scene.fog.density < 0 || scene.fog.density > 0.02)) {
-      scene.fog.density = Number.isFinite(scene.fog.density) ? THREE.MathUtils.clamp(scene.fog.density, 0, 0.02) : 0.00084;
-    }
+    const direct = 1 - overcast * 0.88;
+    airUniforms.uAirGlow.value.copy(sunLight.color).multiplyScalar(dayF * direct);
+    const discStrength = 1 - THREE.MathUtils.smoothstep(overcast, 0.5, 0.96);
+    sunDisc.material.color.copy(sunLight.color).multiplyScalar(2.5 * discStrength);
+    sunDisc.visible = timeUniforms.uSunElev.value > -0.12 && discStrength > 0;
+    hemiLight.color.copy(timeUniforms.uSkyAmbient.value).lerp(_tmpStormHaze, overcast * 0.56);
+    rimLight.color.copy(hemiLight.color);
     const isHigh = gfxTier === 'high';
     if (sunLight) {
       const baseSun = dayNightBase.sunIntensity * (isHigh ? 1.08 : 0.95);
@@ -1498,9 +1463,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
       rimLight.intensity = THREE.MathUtils.lerp(baseRim, 0.08, overcast);
     }
 
-    if (weather.canopyMat?.uniforms?.uSunHorizonCol) {
-      weather.canopyMat.uniforms.uSunHorizonCol.value.copy(dayNightBase.skyHorizon);
-    }
+    if (weather.canopyMat) weather.canopyMat.uniforms.uCloudStrength.value = sunLight.intensity * 0.43;
   }
 
   // Scene-matched rain, mist & backlit sun scatter colors (works even when AT.on is true)
@@ -1518,12 +1481,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
     weather.mistColor.g = Math.min(1.0, weather.mistColor.g + fl * 0.52);
     weather.mistColor.b = Math.min(1.0, weather.mistColor.b + fl * 0.64);
   }
-  const sunLift = Math.max(0, Math.min(1, (weather.sunDir.y + 0.05) * 4.0)) * (1 - rain * 0.65);
-  if (sunLight?.color) {
-    weather.sunGlowCol.copy(sunLight.color).multiplyScalar(sunLift * 0.52);
-  } else {
-    weather.sunGlowCol.setRGB(sunLift * 0.45, sunLift * 0.42, sunLift * 0.34);
-  }
+  weather.sunGlowCol.copy(airUniforms.uAirGlow.value).multiplyScalar(0.52);
 }
 
 export function disposeWeather() {

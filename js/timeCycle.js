@@ -11,8 +11,9 @@
 //   • Nighttime warm interior glow on building window glass (realWindowGlassMat).
 // =============================================================================
 import * as THREE from 'three';
+import { airUniforms } from './renderDistance.js';
 import {
-  scene, skyGroup, skyShaderMaterial, sunDisc,
+  scene, skyGroup, sunDisc,
   SUN_OFFSET, sunLight, hemiLight, rimLight,
   realWindowGlassMat, invalidateShadows, AT, renderer
 } from './engine.js';
@@ -23,7 +24,7 @@ import { glassUniforms } from './wallDetail.js';
 export const timeUniforms = {
   uTimeOfDay:   { value: 15.5 }, // 0..24 hours (starts mid-afternoon)
   uSunElev:     { value: 0.45 }, // -1..1 normalized sun height
-  uDayFactor:   { value: 1.0 },  // 0 = full night, 1 = full day
+  uDayFactor:   airUniforms.uAirDay,  // 0 = full night, 1 = full day
   uNightFactor: { value: 0.0 },  // 0 = day, 1 = full night
   uSunsetFactor:{ value: 0.0 },  // peaks near horizon crossings
   uSunLightCol: { value: new THREE.Color(0xffdfb3) },
@@ -63,8 +64,8 @@ const SKY_KEYS = [
   {
     // Deep night keeps a cool, readable ambient fill while preserving strong contrast with daylight.
     elev: -0.35,
-    top: 0x080f24, hor: 0x273449, haze: 0x354057, bg: 0x1d293d,
-    sunCol: 0xb8ceff, sunInt: 0.68, hemiSky: 0x7186aa, hemiGnd: 0x413938, hemiInt: 1.02, rim: 0.24
+    top: 0x080f24, hor: 0x283550, haze: 0x394962, bg: 0x33425a,
+    sunCol: 0xb8ceff, sunInt: 0.54, hemiSky: 0x7086ad, hemiGnd: 0x34354b, hemiInt: 0.84, rim: 0.14
   },
   {
     elev: -0.06,
@@ -73,18 +74,18 @@ const SKY_KEYS = [
   },
   {
     elev: 0.04,
-    top: 0x172b63, hor: 0xea580c, haze: 0xfbbf24, bg: 0xb86b43,
-    sunCol: 0xfdba74, sunInt: 1.45, hemiSky: 0xfed7aa, hemiGnd: 0x2d3a3a, hemiInt: 0.42, rim: 0.55
+    top: 0x243b74, hor: 0xb17879, haze: 0xffb56b, bg: 0xe59868,
+    sunCol: 0xfdba74, sunInt: 1.45, hemiSky: 0x8c9dc4, hemiGnd: 0x554037, hemiInt: 0.66, rim: 0.24
   },
   {
     elev: 0.26,
-    top: 0x1a3680, hor: 0xf57c1a, haze: 0xfde68a, bg: 0xd6a374,
-    sunCol: 0xffdfb3, sunInt: 2.20, hemiSky: 0xffe8cc, hemiGnd: 0x3a5a4a, hemiInt: 0.48, rim: 0.65
+    top: 0x345a9e, hor: 0x9facc3, haze: 0xf4c5a0, bg: 0xe0b594,
+    sunCol: 0xffdfb3, sunInt: 2.20, hemiSky: 0xb5c9ea, hemiGnd: 0x79604d, hemiInt: 0.62, rim: 0.25
   },
   {
     elev: 0.72,
-    top: 0x1d4ed8, hor: 0x60a5fa, haze: 0xdbeafe, bg: 0x93c5fd,
-    sunCol: 0xfff8eb, sunInt: 2.55, hemiSky: 0xe0f2fe, hemiGnd: 0x476b56, hemiInt: 0.56, rim: 0.45
+    top: 0x2856b4, hor: 0x89b2e5, haze: 0xdceaff, bg: 0xb9d5ee,
+    sunCol: 0xfff8eb, sunInt: 2.55, hemiSky: 0xbdd9ff, hemiGnd: 0x806c53, hemiInt: 0.66, rim: 0.18
   }
 ];
 
@@ -92,7 +93,6 @@ const _cA = new THREE.Color();
 const _cB = new THREE.Color();
 const _sunDir = new THREE.Vector3();
 const _moonDir = new THREE.Vector3();
-const _sunsetDiscCol = new THREE.Color(0xf97316); // hoisted: was allocated every frame
 
 function lerpKeyColor(out, hexA, hexB, t) {
   _cA.setHex(hexA);
@@ -123,8 +123,11 @@ function sampleAtmosphere(elev) {
   }
   if (sunLight) {
     sunLight.color.copy(timeUniforms.uSunLightCol.value);
+    sunDisc.material.color.copy(sunLight.color).multiplyScalar(2.5);
+    airUniforms.uAirGlow.value.copy(sunLight.color).multiplyScalar(timeUniforms.uDayFactor.value);
   }
 
+  rimLight.color.copy(timeUniforms.uSkyAmbient.value);
   dayNightBase.sunIntensity = THREE.MathUtils.lerp(k0.sunInt, k1.sunInt, t);
   dayNightBase.hemiIntensity = THREE.MathUtils.lerp(k0.hemiInt, k1.hemiInt, t);
   dayNightBase.rimIntensity = THREE.MathUtils.lerp(k0.rim, k1.rim, t);
@@ -436,9 +439,7 @@ export function updateTimeCycle(dt, elapsed = 0) {
   }
 
   // Update sky dome sun scattering vector & visible sun/moon discs
-  if (skyShaderMaterial?.uniforms?.sunPosition) {
-    skyShaderMaterial.uniforms.sunPosition.value.copy(_sunDir).multiplyScalar(320);
-  }
+  airUniforms.uAirSun.value.copy(_sunDir);
 
   if (sunDisc) {
     const sunVisible = sunElev > -0.12;
@@ -446,9 +447,6 @@ export function updateTimeCycle(dt, elapsed = 0) {
     if (sunVisible) {
       sunDisc.position.copy(_sunDir).multiplyScalar(355);
       sunDisc.lookAt(0, 0, 0);
-      if (sunDisc.material?.color) {
-        sunDisc.material.color.setHex(0xfffae6).lerp(_sunsetDiscCol, sunsetFactor * 0.75);
-      }
     }
   }
 
@@ -510,19 +508,16 @@ export function updateTimeCycle(dt, elapsed = 0) {
   // (uniform emissive removed: the glass shader lights a random ~half of the panes instead)
   if (realWindowGlassMat && realWindowGlassMat.emissiveIntensity !== 0) realWindowGlassMat.emissiveIntensity = 0;
 
-  // If weather.js isn't running or AT.on is false, apply baseline directly
+  // Weather modulates this clear-sky baseline after the clock advances.
   if (!AT.on) {
-    if (skyShaderMaterial?.uniforms) {
-      skyShaderMaterial.uniforms.topColor.value.copy(dayNightBase.skyTop);
-      skyShaderMaterial.uniforms.horizonColor.value.copy(dayNightBase.skyHorizon);
-      skyShaderMaterial.uniforms.hazeColor.value.copy(dayNightBase.skyHaze);
-    }
+    airUniforms.uAirTop.value.copy(dayNightBase.skyTop);
+    airUniforms.uAirHorizon.value.copy(dayNightBase.skyHorizon);
+    airUniforms.uAirHaze.value.copy(dayNightBase.skyHaze);
     if (scene.background?.isColor) {
       scene.background.copy(dayNightBase.bgColor);
     }
-    if (scene.fog) {
-      scene.fog.color.copy(dayNightBase.bgColor);
-    }
+    if (scene.fog) scene.fog.color.copy(dayNightBase.bgColor);
+    airUniforms.uAirColor.value.copy(dayNightBase.bgColor);
     const isHigh = gameState.settings?.graphics === 'high';
     if (sunLight) sunLight.intensity = dayNightBase.sunIntensity * (isHigh ? 1.08 : 0.95);
     if (hemiLight) hemiLight.intensity = dayNightBase.hemiIntensity;

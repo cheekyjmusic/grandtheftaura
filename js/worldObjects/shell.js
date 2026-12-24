@@ -334,7 +334,7 @@ export function makeSkyEnvironment(renderer, scene) {
   let _lastRefresh = -Infinity;
   let _hasRefreshed = false;
 
-  function refresh({ horizon, sunDir, sunTint, sunStrength = 1 } = {}) {
+  function refresh({ horizon, zenith, sunDir, sunTint, sunStrength = 1 } = {}) {
     const now = performance.now();
 
     // Night skip: sun below the horizon => no meaningful sky to capture.
@@ -358,7 +358,7 @@ export function makeSkyEnvironment(renderer, scene) {
       uniforms.horizon.value.copy(horizon);
       // Keep the ground darker than the sky so curved paint reads clearly.
       const daylight = THREE.MathUtils.smoothstep(horizon.r + horizon.g + horizon.b, 0.06, 0.8);
-      uniforms.zenith.value.copy(horizon).lerp(blueSky, 0.55 * daylight).multiplyScalar(0.78);
+      uniforms.zenith.value.copy(zenith || blueSky);
       uniforms.ground.value.copy(groundTint).multiplyScalar(0.12 + 0.88 * daylight);
       _lastHorizon.copy(horizon);
     }

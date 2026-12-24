@@ -76,11 +76,11 @@ const base=PLAN.AIRFIELD;
 rect((base.rx0+base.rx1)/2,base.rz,base.rx1-base.rx0,2*base.rh,street);
 rect(base.spawnX,base.rz,48,45,[132,138,140]);
 rect(PLAN.VOLCANO.x,PLAN.VOLCANO.z,38,32,[222,91,31]);
-for(let z=-999;z<=-583;z++)rect(state.roadC(z),z,8,6,road);
+for(let z=PLAN.mountainRoad.to;z<=PLAN.mountainRoad.from;z++)rect(state.roadC(z),z,2*PLAN.mountainRoad.halfW,6,road);
 for(let x=-470;x<=-196;x++)rect(x,state.ahRz(x),6,6,road);
 const {x,southEnd,northEnd}=state.I88;
 rect(x,(southEnd+northEnd)/2,18,northEnd-southEnd,street);
-rect(x,(southEnd+northEnd)/2,6,northEnd-southEnd,road);
+rect(x,(southEnd+northEnd)/2,2*state.I88.halfW,northEnd-southEnd,road);
 
 // Unfiltered RGBA scanlines.
 const uint=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b;};

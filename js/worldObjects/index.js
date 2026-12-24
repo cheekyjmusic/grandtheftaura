@@ -4,7 +4,7 @@ import { coverRect } from '../groundCover.js';
 import { addKeepout, addKeepoutPath, clearKeepouts, allKeepouts, keepoutClear } from './keepouts.js';
 import { plankMaterial } from './planks.js';
 import {
-  definePalette, definePrefab, definePrefabs, registerBuilder, getPrefab,
+  definePalette, definePrefab, definePrefabs, registerBuilder,
   makeBox, resolveMat, groundMat, signBoxMaterials,
   addSolidBox, reserveFootprint, rngFor, pickFrom, rangeFrom
 } from '../worldkit.js';
@@ -14,6 +14,7 @@ import {
 import { towerMetrics, towerFloorY } from './towers.js';
 import './cityKit.js';
 import './streetLife.js';
+import { treeParts } from './trees.js';
 import { registerFoliage } from './foliage.js';
 import { gameState } from '../state.js';
 const HI_FOLIAGE = () => gameState?.settings?.graphics === 'high';
@@ -28,34 +29,6 @@ function treeLimb(from, to, width, material = 'bark') {
     r: [Math.atan2(dz, dy), 0, Math.atan2(-dx, Math.hypot(dy, dz))],
     cast: true
   };
-}
-
-// [PATCHED: tree-helpers-v8]
-function treeRoots(rng, widthScale = 1, material = 'bark') {
-  const count = 3;
-  return Array.from({ length: count }, (_, i) => {
-    const angle = (i / count) * Math.PI * 2 + (rng() - 0.5) * 0.55;
-    const length = 0.44 + rng() * 0.22;
-    return {
-      ...treeLimb([0, 0.34, 0], [Math.cos(angle) * length, -0.24, Math.sin(angle) * length],
-        (0.16 + rng() * 0.06) * widthScale, material),
-      cast: false,
-      tier: 'near'
-    };
-  });
-}
-
-function foliagePad(pos, scale, rot = [0, 0, 0], material = 'leaf', cast = true, tier) {
-  const part = {
-    g: HI_FOLIAGE() ? 'hcanopy' : 'ico',
-    m: material,
-    p: pos,
-    s: scale,
-    r: rot,
-    cast
-  };
-  if (tier) part.tier = tier;
-  return part;
 }
 
 import { groundYForProp } from '../worldTerrain.js';
@@ -453,7 +426,7 @@ const FLOOR_PENTHOUSE = {
   doc: 'Top-floor suite: bar, lounge, terrace glazing.',
   build(ctx) {
     const w = ctx.w || 16, d = ctx.d || 16;
-    const shell = floorShell(w, d, 'marbleFloor'), core = floorCore(w, d);
+    const shell = floorShell(w, d, 'woodDeck'), core = floorCore(w, d);
     return {
       parts: [...shell.parts, ...core.parts,
         { g: 'box', m: 'wood',    p: [-w / 2 + 3.0, 0.60, 2.0], s: [3.20, 1.20, 1.10], cast: true },
@@ -542,165 +515,28 @@ definePrefabs({
     solids: [{ b: [-1.10, 1.10, 0, 0.70, -0.38, 0.38], tag: 'bench', climb: true }]
   },
 
-  // [PATCHED: prop-tree-v8]
 prop_tree: {
   kind: 'prop', validate: false, params: ['at', 's', 'y', 'variant'], footprint: [0.8, 0.8],
-  doc: 'variant: omit = spruce/conifer | oak | birch | pine. Shingled notched conifer skirts or branching broadleaf crowns.',
+  doc: 'Use oak or birch for broadleaf trees. Defaults to spruce.',
   build(ctx) {
-    const v = ctx.variant;
-    if (v === 'pine') return getPrefab('prop_pine').build({ ...ctx, snow: false, tall: false });
-    const rng = ctx.rng;
-    const height = 0.88 + rng() * 0.34;
-    const crown = 0.86 + rng() * 0.32;
-    const hi = HI_FOLIAGE();
-    const gCone = hi ? 'hcone' : 'cone';
-
-    if (v === 'oak' || v === 'birch') {
-      const birch = v === 'birch', k = birch ? 0.76 : 1.0;
-      const barkM = birch ? 'barkBirch' : 'bark';
-      const lean = (rng() - 0.5) * 0.08;
-      const topY = 3.25 * height;
-      const parts = [
-        ...treeRoots(rng, k * 0.90, barkM),
-        { g: hi ? 'htrunk' : 'cyl', m: barkM, p: [0, topY * 0.5 - 0.15, 0], s: [birch ? 0.40 : 0.68, topY + 0.3, birch ? 0.40 : 0.68], r: [0, 0, lean], cast: true }
-      ];
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + (rng() - 0.5) * 0.55;
-        const y = (1.75 + rng() * 0.85) * height;
-        const reach = (1.25 + rng() * 0.55) * k * crown;
-        const end = [Math.cos(a) * reach, y + (0.75 + rng() * 0.6) * height, Math.sin(a) * reach];
-        parts.push({ ...treeLimb([0, y, 0], end, (birch ? 0.13 : 0.19) + rng() * 0.05, barkM), cast: false });
-        parts.push(foliagePad(end, [(2.35 + rng() * 0.55) * k * crown, (1.7 + rng() * 0.4) * k, (2.15 + rng() * 0.55) * k * crown],
-          [(rng() - 0.5) * 0.2, rng() * 6.28, (rng() - 0.5) * 0.2], 'leaf', i < 2));
-      }
-      parts.push(foliagePad([0, (3.85 + rng() * 0.25) * height, 0], [2.8 * k * crown, 1.95 * k, 2.6 * k * crown], [0, rng() * 6.28, 0], 'leaf', true));
-      parts.push(foliagePad([0, 3.05 * height, 0], [2.3 * k * crown, 1.3 * k, 2.2 * k * crown], [0, rng() * 6.28, 0], 'foliageDark', false));
-      return {
-        parts,
-        solids: [{ b: [-0.4, 0.4, 0, 3.0, -0.4, 0.4], tag: 'tree', climb: false }]
-      };
-    }
-
-    const trunkH = 5.95 * height;
-    const parts = [
-      ...treeRoots(rng, 0.80),
-      { g: 'cone', m: 'bark', p: [0, trunkH * 0.5 - 0.25, 0], s: [0.48, trunkH, 0.48], cast: true }
-    ];
-    const baseYaw = rng() * Math.PI * 2;
-    for (let s = 0; s < 2; s++) {
-      const sa = baseYaw + s * 2.9 + (rng() - 0.5) * 0.6;
-      const stubY = (1.15 + s * 0.30) * height;
-      const sr = (0.50 + rng() * 0.22) * crown;
-      parts.push({
-        ...treeLimb([0, stubY, 0], [Math.cos(sa) * sr, stubY - 0.20 * height, Math.sin(sa) * sr], 0.065),
-        tier: 'near', cast: false
-      });
-    }
-    const tiers = [
-      { y: 1.95, w: 3.30, h: 1.75, m: 'pineBoughDark', cast: true },
-      { y: 2.75, w: 2.92, h: 1.70, m: 'pineBoughDark', cast: false },
-      { y: 3.55, w: 2.46, h: 1.65, m: 'pineBough',     cast: true },
-      { y: 4.30, w: 1.94, h: 1.55, m: 'pineBough',     cast: false },
-      { y: 5.00, w: 1.40, h: 1.45, m: 'pineBough',     cast: false },
-      { y: 5.65, w: 0.84, h: 1.38, m: 'pineBough',     cast: false }
-    ];
-    for (const [idx, t] of tiers.entries()) {
-      const wJit = t.w * crown * (0.90 + rng() * 0.22);
-      const offX = (rng() - 0.5) * 0.12;
-      const offZ = (rng() - 0.5) * 0.12;
-      parts.push({
-        g: gCone, m: t.m,
-        p: [offX, t.y * height, offZ],
-        s: [wJit, t.h * height, wJit * (0.92 + rng() * 0.16)],
-        r: [(rng() - 0.5) * 0.06, baseYaw + idx * 2.39996 + (rng() - 0.5) * 0.35, (rng() - 0.5) * 0.06],
-        cast: t.cast
-      });
-    }
+    const birch = ctx.variant === 'birch';
+    const pine = !birch && ctx.variant !== 'oak';
+    const id = (pine ? 2 : 0) + Number(ctx.rng() > .5);
     return {
-      parts,
-      solids: [{ b: [-0.38, 0.38, 0, 2.20, -0.38, 0.38], tag: 'tree', climb: false }]
+      parts: treeParts(id, (.86 + ctx.rng()*.32)*(birch ? .74 : 1), .88 + ctx.rng()*.34, groundYForProp, birch),
+      solids: [{ b: [-.4,.4,0,pine ? 4.8 : 3,-.4,.4], tag: 'tree', climb: false }]
     };
   }
 },
-// [PATCHED: prop-pine-v8]
 prop_pine: {
   kind: 'prop', validate: false, params: ['at', 's', 'sy', 'snow', 'tall'], footprint: [1.2, 1.2],
-  doc: 'snow: true | false | "random". tall: true = northern-range spruce (10 distant / 15 near parts, opaque cutout skirts).',
   build(ctx) {
-    const snow = ctx.snow === true || (ctx.snow === 'random' && ctx.rng() > 0.5);
-    const sy = (Number.isFinite(ctx.sy) ? ctx.sy : 1) * (ctx.tall ? 0.85 + ctx.rng() * 0.40 : 0.82 + ctx.rng() * 0.42);
-    const crownScale = 0.86 + ctx.rng() * 0.32;
-    const baseYaw = ctx.rng() * Math.PI * 2;
-    const gCone = HI_FOLIAGE() ? 'hcone' : 'cone';
-    const solids = [{ b: [-0.6, 0.6, 0, 4.8, -0.6, 0.6], tag: 'pine_tree', climb: false }];
-
-    const trunkH = (ctx.tall ? 9.15 : 5.95) * sy;
-    const trunkW = ctx.tall ? 0.58 : 0.46;
-    const parts = [
-      ...treeRoots(ctx.rng, ctx.tall ? 0.82 : 0.72),
-      { g: 'cone', m: 'bark', p: [0, trunkH * 0.5 - 0.25, 0], s: [trunkW, trunkH, trunkW], cast: true }
-    ];
-
-    const stubCount = ctx.tall ? 2 : 1;
-    for (let s = 0; s < stubCount; s++) {
-      const sa = baseYaw + s * 2.7 + (ctx.rng() - 0.5) * 0.7;
-      const stubY = (ctx.tall ? 1.45 + s * 0.42 : 1.15) * sy;
-      const sr = (0.52 + ctx.rng() * 0.22) * crownScale;
-      parts.push({
-        ...treeLimb([0, stubY, 0], [Math.cos(sa) * sr, stubY - 0.24 * sy, Math.sin(sa) * sr], 0.068),
-        tier: 'near', cast: false
-      });
-    }
-
-    const tiers = ctx.tall
-      ? [
-          { y: 2.65, w: 4.15, h: 2.05, m: 'pineBoughDark', cast: true },
-          { y: 3.55, w: 3.80, h: 2.00, m: 'pineBoughDark', cast: false },
-          { y: 4.45, w: 3.40, h: 1.95, m: 'pineBough',     cast: true },
-          { y: 5.30, w: 2.95, h: 1.90, m: 'pineBoughDark', cast: false },
-          { y: 6.10, w: 2.52, h: 1.85, m: 'pineBough',     cast: true },
-          { y: 6.85, w: 2.05, h: 1.75, m: 'pineBough',     cast: false },
-          { y: 7.55, w: 1.60, h: 1.65, m: 'pineBough',     cast: false },
-          { y: 8.20, w: 1.18, h: 1.50, m: 'pineBough',     cast: false },
-          { y: 8.80, w: 0.72, h: 1.45, m: 'pineBough',     cast: false }
-        ]
-      : [
-          { y: 1.95, w: 3.25, h: 1.75, m: 'pineBoughDark', cast: true },
-          { y: 2.75, w: 2.86, h: 1.70, m: 'pineBoughDark', cast: false },
-          { y: 3.55, w: 2.40, h: 1.65, m: 'pineBough',     cast: true },
-          { y: 4.30, w: 1.88, h: 1.55, m: 'pineBough',     cast: false },
-          { y: 5.00, w: 1.36, h: 1.45, m: 'pineBough',     cast: false },
-          { y: 5.65, w: 0.80, h: 1.38, m: 'pineBough',     cast: false }
-        ];
-
-    for (const [idx, t] of tiers.entries()) {
-      const wJit = t.w * crownScale * (0.90 + ctx.rng() * 0.22);
-      const dJit = wJit * (0.92 + ctx.rng() * 0.16);
-      const offX = (ctx.rng() - 0.5) * 0.14;
-      const offZ = (ctx.rng() - 0.5) * 0.14;
-      const rot = [
-        (ctx.rng() - 0.5) * 0.06,
-        baseYaw + idx * 2.39996 + (ctx.rng() - 0.5) * 0.35,
-        (ctx.rng() - 0.5) * 0.06
-      ];
-      parts.push({
-        g: gCone, m: t.m,
-        p: [offX, t.y * sy, offZ],
-        s: [wJit, t.h * sy, dJit],
-        r: rot,
-        cast: t.cast
-      });
-      if (snow && idx >= 1 && (idx === tiers.length - 1 || idx % 2 === 0)) {
-        parts.push({
-          g: gCone, m: 'pineSnow',
-          p: [offX, (t.y + 0.08) * sy, offZ],
-          s: [wJit * 0.94, t.h * 0.92 * sy, dJit * 0.94],
-          r: rot,
-          cast: false
-        });
-      }
-    }
-    return { parts, solids };
+    const snow = ctx.snow === true || (ctx.snow === 'random' && ctx.rng() > .5);
+    const height = (ctx.sy ?? 1) * (.84 + ctx.rng()*.4) * (ctx.tall ? 1.56 : 1);
+    return {
+      parts: treeParts(2 + Number(ctx.rng() > .5), (.86 + ctx.rng()*.32)*(ctx.tall ? 1.32 : 1), height, groundYForProp, false, snow),
+      solids: [{ b: [-.6,.6,0,4.8,-.6,.6], tag: 'pine_tree', climb: false }]
+    };
   }
 },
 prop_palm: {
@@ -757,32 +593,8 @@ prop_palm: {
 prop_kapok: {
   kind: 'prop', validate: false, params: ['at', 's', 'baseY'], footprint: [3.0, 3.0],
   build(ctx) {
-    const rng = ctx.rng;
-    const gCap = HI_FOLIAGE() ? 'hcanopy' : 'dodeca';
-    const parts = [
-      { g: HI_FOLIAGE() ? 'htrunk' : 'cyl', m: 'bark', p: [0, 6.2, 0], s: [1.24, 12.6, 1.24], cast: true },
-      ...[0, 1, 2, 3].map((i) => ({
-        g: 'box', m: 'bark',
-        p: [Math.cos(i * 1.571 + 0.4) * 0.8, 1.5, Math.sin(i * 1.571 + 0.4) * 0.8],
-        s: [0.40, 3.0, 2.0], r: [0, -(i * 1.571 + 0.4), 0]
-      }))
-    ];
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + (rng() - 0.5) * 0.4;
-      const end = [Math.cos(a) * (3.8 + rng() * 1.2), 13.0 + rng() * 1.4, Math.sin(a) * (3.8 + rng() * 1.2)];
-      parts.push({ ...treeLimb([0, 9.2 + rng() * 1.2, 0], end, 0.42), cast: false });
-      parts.push({ g: gCap, m: i === 0 ? 'foliageDark' : 'leaf', p: end, s: [6.4, 2.9, 6.0], r: [0, rng() * 6.28, 0], cast: i < 2 });
-    }
-    parts.push({ g: gCap, m: 'leaf', p: [0, 14.6, 0], s: [8.8, 3.4, 8.4], r: [0, rng() * 6.28, 0], cast: true });
-    for (let v = 0; v < 3; v++) {
-      parts.push({
-        g: 'cyl', m: 'foliageDark',
-        p: [Math.cos(v * 2.1) * 3.0, 11.4 - (v % 2) * 0.9, Math.sin(v * 2.1) * 3.0],
-        s: [0.10, 3.4 + (v % 2) * 1.4, 0.10]
-      });
-    }
     return {
-      parts,
+      parts: treeParts(Number(ctx.rng() > .5), 2.78, 3.2, groundYForProp),
       solids: [{ b: [-1.5, 1.5, 0, 9.8, -1.5, 1.5], tag: 'jungle_tree', climb: false }]
     };
   }
@@ -1122,9 +934,9 @@ export function registerLegacyBuilders(B = {}) {
 
   reg('house_walkin', (r) => B.house_walkin({
     ...at(r), w: r.w, d: r.d, h: r.h, wallColor: r.wall, roofColor: r.roof,
-    label: r.name, baseY: r.baseY, foundation: r.foundation
+    label: r.name, baseY: r.baseY, foundation: r.foundation, cabin: r.cabin
   }), { footprint: [9.8, 8.6],
-        params: ['at', 'w', 'd', 'h', 'wall', 'roof', 'name', 'baseY', 'foundation'] });
+        params: ['at', 'w', 'd', 'h', 'wall', 'roof', 'name', 'baseY', 'foundation', 'cabin'] });
 
   reg('house_suburban', (r) => B.house_suburban({
     ...at(r), w: r.w, d: r.d, h: r.h, wallColor: r.wall, roofColor: r.roof, rotY: r.ry || 0
@@ -1163,14 +975,14 @@ export function registerLegacyBuilders(B = {}) {
 
   reg('vehicle', (r) => {
     const cfg = {
-      name: r.name, bodyHex: r.body, accentHex: r.accent,
+      name: r.name, model: r.model, bodyHex: r.body, accentHex: r.accent,
       x: r.at[0], z: r.at[1], y: r.y, yaw: r.ry || 0,
       isCoupe: r.coupe !== false, isSupercar: !!r.super, isBus: !!r.bus
     };
     const v = (r.bus && B.bus) ? B.bus(cfg) : B.vehicle(cfg);
     if (v && r.tank) v.isTank = true;
     return { object: v?.root || null };
-  }, { params: ['at', 'y', 'ry', 'name', 'body', 'accent', 'coupe', 'super', 'tank', 'bus'] });
+  }, { params: ['at', 'y', 'ry', 'name', 'model', 'body', 'accent', 'coupe', 'super', 'tank', 'bus'] });
 
   for (const [id, fn] of Object.entries(JP_HARBOR_BUILDERS)) {
     if (fn) registerBuilder(id, fn, { params: ['at', 'y', 'baseY'], scoped: true, bake: true });

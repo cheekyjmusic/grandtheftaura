@@ -1,5 +1,5 @@
 import { jogHeading, poseNpcGuard } from './npcMotion.js';
-import { hamlets, villages } from './worldPlan.js';
+import { hamlets, villages, LOS_AURA_DZ } from './worldPlan.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
 import {
@@ -374,8 +374,8 @@ export const CLAN_DEFS = {
     pants: 0x0b1220,
     bandana: 0xfacc15,
     inTurf: (x, z) =>
-      (x >= -120 && x <= 132 && z >= 460 && z <= 668) ||
-      (x >= -228 && x <= -138 && z >= 452 && z <= 676)
+      (x >= -120 && x <= 132 && z >= 460 + LOS_AURA_DZ && z <= 668 + LOS_AURA_DZ) ||
+      (x >= -228 && x <= -138 && z >= 452 + LOS_AURA_DZ && z <= 676 + LOS_AURA_DZ)
   }
 };
 
@@ -545,7 +545,7 @@ export function registerBuildingNPCs(placements) {
 
     for (const def of occupants) {
       const floorOffset = row.prefab === 'gas_station' ? 0.42 : row.prefab === 'bld_stilt_hut' ? 1.92 : 0.12;
-      def.y = xf.y + floorOffset * scale;
+      def.y = (row.cabin || row.prefab === 'gas_station' ? row.baseY ?? xf.y : xf.y) + floorOffset * scale;
       def.yaw = Math.atan2(xf.x - def.x, xf.z - def.z);
       def.buildingId = placement.id;
       const npc = makeNpcRecord(def, 100000 + buildingNPCs.length);
@@ -2124,7 +2124,7 @@ export function makeRegionResidents() {
         if (R.n !== 'EASTGATE' && (i + j) % 3 === 1) continue;
         L.push({
           name: `${R.n} LOCAL ${++idx}`, age: idx % 6 === 0 ? 'senior' : 'adult', aggro: 'passive', role: 'patrol',
-          x: R.xs[i] + 8.3, z: R.zs[j], yaw: hash01(idx * 2.7 + 0.4) * 6.283,
+          x: R.xs[i] + 8.3, z: R.zs[j] + (R.n.includes('LOS AURA') || R.n === 'PORT WORKER' ? LOS_AURA_DZ : 0), yaw: hash01(idx * 2.7 + 0.4) * 6.283,
           shirt: shirts[idx % shirts.length], pants: pants[idx % pants.length], line: R.say[idx % R.say.length]
         });
       }
@@ -2135,7 +2135,7 @@ export function makeRegionResidents() {
       [[x + 8.3, z + 8.3], [x + 75.7, z + 8.3], [x + 75.7, z + 75.7], [x + 8.3, z + 75.7]])),
     [[-111.7, -159.7], [-80.3, -159.7], [-80.3, -128.3], [-111.7, -128.3]],
     [[-63.7, -351.7], [-32.3, -351.7], [-32.3, -320.3], [-63.7, -320.3]],
-    [[-329.7, 432.3], [-294.3, 432.3], [-294.3, 487.7], [-329.7, 487.7]]
+    [[-329.7, 432.3], [-294.3, 432.3], [-294.3, 487.7], [-329.7, 487.7]].map(([x,z])=>[x,z+LOS_AURA_DZ])
   ];
   for (const loop of joggingLoops) {
     for (let runner = 0; runner < 2; runner++) {
@@ -2260,13 +2260,13 @@ export function makeNorthernRoster() {
   const add = (name, role, aggro, x, z, shirt, pants, line, extra) => {
     n++;
     L.push(Object.assign({
-      name, role, aggro, x, z,
+      name, role, aggro, x, z: z + (x < 1650 && z >= 380 ? LOS_AURA_DZ : 0),
       yaw: hash01(900 + n * 3.7) * 6.283,
       shirt, pants, line
     }, extra || {}));
   };
   const clan = (name, x, z, line) => L.push({
-    name, role: 'clan', clanId: 'harbor_syndicate', x, z,
+    name, role: 'clan', clanId: 'harbor_syndicate', x, z: z + LOS_AURA_DZ,
     yaw: hash01(700 + L.length * 2.3) * 6.283, line
   });
 

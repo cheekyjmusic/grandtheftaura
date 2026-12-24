@@ -15,6 +15,7 @@ scriptstojoin.txt
 .qwen/
 node_modules/
 out/
+AGENTS.md
 
 
 

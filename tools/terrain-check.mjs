@@ -7,7 +7,7 @@ import PLAN from '../js/worldPlan.js';
 const stubs = {
   'assets.js': 'export const loadTexture=()=>null, syncBrightnessBump=()=>{}',
   'levelData.js': 'export const levelData={}, terrainHeightOffset=()=>0',
-  'worldkit.js': 'import {BoxGeometry} from \'three\'; export const UNIT_BOX=new BoxGeometry(), dist2=0, geo=0, inst=0, reserveFootprint=()=>{}, signBoxMaterials=0, querySolidBoxes=()=>[], addSolidBox=0, addRamp=0, defineGeo=()=>{}, prefabs={}, definePrefabs=p=>Object.assign(prefabs,p), groundMat=kind=>kind, groundTexture=kind=>kind, makeBox=0, registerBuilder=0, resolveMat=()=>undefined, rngFor=()=>()=>0.5',
+  'worldkit.js': 'import {BoxGeometry} from \'three\'; export const UNIT_BOX=new BoxGeometry(), dist2=0, geo=0, inst=0, reserveFootprint=()=>{}, signBoxMaterials=0, querySolidBoxes=()=>[], addSolidBox=0, addRamp=0, defineGeo=()=>{}, prefabs={}, definePrefabs=p=>Object.assign(prefabs,p), groundMat=kind=>kind, groundTexture=kind=>kind, makeBox=0, registerBuilder=0, resolveMat=()=>undefined, rngFor=()=>{let n=42;return ()=>(n=(Math.imul(n,1664525)+1013904223)>>>0)/4294967296}',
   'engine.js': "import {Group,MeshStandardMaterial} from 'three';export const scene=new Group(), sunLight=null, camera=null, procTextures={}, worldRoot=new Group(), makeMat=()=>new MeshStandardMaterial()",
   'water.js': 'export const OCEAN_HIGHLIGHT=String(), buildOceanSeabed=0, createWaterSurface=0, getOceanBedY=0, registerFloatingProp=0, waterBodies=[]',
   'items.js': 'export const spawnParticles=0',
@@ -21,7 +21,7 @@ registerHooks({
   load(url, ctx, next) {
     if(url.endsWith('/grass.js')){
       const source=fs.readFileSync(new URL(url),'utf8')+
-        '\n_baseGeo=createCrossedTuftGeometry(); sharedGrassMat=makeMat(); export {chunkGenerator};';
+        '\n_baseGeo=createCrossedTuftGeometry(); sharedGrassMat=farMaterial=makeMat(); export {chunkGenerator,CHUNK_SIZE,FAR_SCALE,FAR_RANGE};';
       return {format:'module',shortCircuit:true,source};
     }
     const source=stubs[url.split('/').pop()];
@@ -49,7 +49,19 @@ for(const row of world.TERRAIN){
   triangles+=mesh.geometry.index.count/3;
 }
 console.log({vertices,triangles,buildMs:Math.round(performance.now()-start)});
-assert(vertices<=955843);
+assert(vertices<=1000000);
+const {worldRoot}=await import('../js/engine.js');
+let scree=0;
+for(const batch of worldRoot.children.filter(m=>m.userData.terrainClutter)){
+  assert(batch.isInstancedMesh && batch.count<=28*6);
+  const a=batch.instanceMatrix.array;
+  assert(a.every(Number.isFinite));
+  for(let i=0;i<batch.count*16;i+=16){
+    if(Math.hypot(a[i],a[i+1],a[i+2])<.8) scree++;
+  }
+}
+assert(scree>100);
+console.log({scree});
 const sample={};
 export function ground(x,z){
   assert(terrain.meadowSample(x,z,sample));
@@ -108,8 +120,17 @@ for(const [x,z,h] of [...PLAN.villages,...PLAN.hamlets]){
   for(const dx of [-46,0,46])for(const dz of [-20,0,20])
     assert(Math.abs(ground(x+dx,z+dz)-h)<.2,'settlement grade at '+[x,z]);
 }
+assert(ground(0,-384)>7.9);
 assert(ground(0,-384)>ground(0,-240)+4);
-assert(ground(-260,648)>ground(-260,456)+4);
+const fuji=PLAN.FUJI;
+for(let i=0;i<12;i++){
+  const a=i*Math.PI/6;
+  assert(Math.abs(ground(fuji.x+18*Math.cos(a),fuji.z+18*Math.sin(a))-ground(fuji.x,fuji.z))<6);
+}
+assert(ground(-260,1548)>ground(-260,1356)+4);
+// A continuous 650 m band of open water separates the main islands.
+for (let x=-1650;x<=1100;x+=10) for (let z=450;z<=1100;z+=10) assert(ground(x,z)<PLAN.SEA, 'strait land at '+[x,z]);
+assert(state.I88.bridgeEnd-state.I88.bridgeStart>=3*(364-216));
 assert(ground(2220,324)>ground(2220,444)+2);
 console.log({islandArea,craterFloor:ground(vx,vz)});
 
@@ -158,11 +179,11 @@ for(const r of highrises){
   assert.equal(r.program.reduce((sum,[,n])=>sum+n,0),r.floors-1);
   assert(Math.abs(ground(...r.at)-r.baseY)<.25,r.id+' foundation');
 }
-const {chunkGenerator}=await import('../js/grass.js');
+const {chunkGenerator,CHUNK_SIZE,FAR_SCALE,FAR_RANGE}=await import('../js/grass.js');
 state.expandWorldBounds(-1800,3000,-2200,2200);
 await import('../js/worldObjects/cityKit.js');
 const {prefabs}=await import('../js/worldkit.js');
-const {coverAt,clearCover}=await import('../js/groundCover.js');
+const {coverAt,clearCover,coverRect,coverRoad}=await import('../js/groundCover.js');
 for(const r of world.PLACEMENTS.filter(r=>r.prefab==='lot')){
   const [x,z]=r.at;
   const lot=prefabs.lot.build({...r,xf:{x,z,y:r.y}});
@@ -171,7 +192,7 @@ for(const r of world.PLACEMENTS.filter(r=>r.prefab==='lot')){
 // Cedar Heights park has two intersecting paths and a central pond.
 assert(coverAt(9,-470)?.grass);
 assert(!coverAt(0,-470)?.grass);
-const park=chunkGenerator(0,-12);
+const park=chunkGenerator(0,Math.floor(-470/CHUNK_SIZE));
 let result;
 do {result=park.next();} while(!result.done);
 const lawn=result.value;
@@ -186,10 +207,47 @@ for(let k=0;k<lawn.count;k++){
 assert(blades>20);
 console.log({blades});
 clearCover();
+// Even an explicitly painted lawn must stop at the freeway and diagonal pavement.
+coverRect(state.I88.x,8,96,48,1,true);
+coverRoad([{x:168,z:0},{x:184,z:16}],2);
+assert.equal(coverAt(176,8).grass,false);
+assert.equal(coverAt(176,1).grass,true);
+let roadside=0;
+for(let cx=8;cx<=11;cx++){
+  const gen=chunkGenerator(cx,0);
+  do {result=gen.next();} while(!result.done);
+  const mesh=result.value;
+  if(!mesh)continue;
+  for(let i=0;i<mesh.count*16;i+=16){
+    const m=mesh.instanceMatrix.array;
+    assert(!state.onFreeway(m[i+12],m[i+14],.99));
+    assert(coverAt(m[i+12],m[i+14]).grass);
+    roadside++;
+  }
+  mesh.geometry.dispose();
+  mesh.dispose();
+}
+assert(roadside>500);
+assert(FAR_RANGE>=120);
+const farRoad=chunkGenerator(Math.floor(state.I88.x/(CHUNK_SIZE*FAR_SCALE)),0,true);
+do {result=farRoad.next();} while(!result.done);
+const verge=result.value;
+assert(verge?.count>0 && verge.userData.farMeadow);
+assert.equal(verge.geometry.drawRange.count,6);
+for(let i=0;i<verge.count*16;i+=16){
+  const m=verge.instanceMatrix.array;
+  assert(!state.onFreeway(m[i+12],m[i+14],1.99));
+  assert.notEqual(coverAt(m[i+12],m[i+14])?.grass,false);
+}
+verge.geometry.dispose();
+verge.dispose();
+const seeds=lawn.geometry.attributes.aSeed.array;
+assert(seeds.every((v,i)=>!i || v>=seeds[i-1]));
+clearCover();
 let tufts=0, high=0;
 const begin=performance.now();
 for(let cx=-20;cx<20;cx+=2)for(let cz=-38;cz<-22;cz+=2){
-  const gen=chunkGenerator(cx,cz);
+  const gen=chunkGenerator(Math.floor(cx*40/CHUNK_SIZE),Math.floor(cz*40/CHUNK_SIZE));
   let result;
   do {result=gen.next();} while(!result.done);
   if(!result.value)continue;

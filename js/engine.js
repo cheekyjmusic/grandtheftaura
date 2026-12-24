@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getCurrentEffectiveRD } from './renderDistance.js';
+import { airUniforms, getCurrentEffectiveRD, skyRadiance } from './renderDistance.js';
 import { gameState } from './state.js';
 import { applyWetnessShader } from './weather.js';
 import { isBrightnessBumpEnabled, setBrightnessBumpEnabled, syncBrightnessBump, detailSurface, bumpFromBrightness, loadTexture, onTextureUpgrade } from './assets.js';
@@ -29,7 +29,7 @@ export let renderer = null;
 export const scene = new THREE.Scene();
 
 scene.background = new THREE.Color(0xd6a374);
-scene.fog = new THREE.FogExp2(0xd6a374, 0.00084);
+scene.fog = new THREE.FogExp2(airUniforms.uAirColor.value, 0.00096);
 
 const sunScreenPosition = new THREE.Vector3();
 
@@ -205,73 +205,25 @@ skyGrad.addColorStop(1.0, '#fef08a');
 sCtx.fillStyle = skyGrad;
 sCtx.fillRect(0, 0, 32, 256);
 
-const SUN_SKY_DIR = new THREE.Vector3(160, 225, 120);
-
 export const skyShaderMaterial = new THREE.ShaderMaterial({
-  uniforms: {
-    topColor: { value: new THREE.Color(0x1a3680) },
-    horizonColor: { value: new THREE.Color(0xf57c1a) },
-    hazeColor: { value: new THREE.Color(0xfde68a) },
-    seaHaze: { value: new THREE.Color(0xb8d9ee) },
-    sunPosition: { value: SUN_SKY_DIR.clone() }
-  },
+  uniforms: airUniforms,
   vertexShader: `
     varying vec3 vWorldPosition;
-    varying vec3 vSunDir;
-    uniform vec3 sunPosition;
     void main() {
-      vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-      vWorldPosition = position.xyz;
-      vSunDir = normalize(sunPosition);
-      vec4 clipPos = projectionMatrix * viewMatrix * worldPosition;
+      vWorldPosition = position;
+      vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       gl_Position = vec4(clipPos.xy, clipPos.w * 0.999996, clipPos.w);
     }
   `,
   fragmentShader: `
     varying vec3 vWorldPosition;
-    varying vec3 vSunDir;
-    uniform vec3 topColor;
-    uniform vec3 horizonColor;
-    uniform vec3 hazeColor;
-    uniform vec3 seaHaze;
+    ${skyRadiance}
     void main() {
-      vec3 dir = normalize(vWorldPosition);
-      float h = max(-0.12, dir.y);
-
-      // Rayleigh-inspired vertical sky gradient
-      float skyGrad = sqrt(max(0.0, h));
-      vec3 skyCol = mix(horizonColor, topColor, skyGrad);
-
-      // Warm atmospheric horizon band + ground bounce below horizon
-      float invH = 1.0 - max(0.0, h);
-      float invH2 = invH * invH;
-      float horizonGlow = invH2 * invH2 * invH;
-      skyCol = mix(skyCol, hazeColor, horizonGlow * 0.48);
-      if (dir.y < 0.0) {
-        skyCol = mix(skyCol, hazeColor * 0.62, clamp(-dir.y * 4.5, 0.0, 0.75));
-      }
-
-      // Multi-lobe Mie forward-scattering solar aureole
-      float sunCos = max(0.0, dot(dir, vSunDir));
-      float s2 = sunCos * sunCos;
-      float s6 = s2 * s2 * s2;
-      float s12 = s6 * s6;
-      float s48 = s12 * s12 * s12 * s12;
-      float sunAbove = smoothstep(-0.15, 0.12, vSunDir.y);
-      float sunHalo = (s48 * 0.75 + s12 * 0.30 + s6 * 0.14) * sunAbove;
-      vec3 haloColor = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.93, 0.76), clamp(vSunDir.y * 2.2, 0.0, 1.0));
-      skyCol += haloColor * sunHalo;
-
-      // Extend the fogged ocean behind the far clip plane without drawing
-      // distant terrain or pushing out the depth range of the main camera.
-      if (cameraPosition.y > 0.2) {
-        float ocean = 1.0 - smoothstep(-0.003, 0.0, dir.y);
-        skyCol = mix(skyCol, seaHaze, ocean);
-      }
-
-      // Break up dark gradient bands before the linear RGBA8 target quantizes them.
+      vec3 skyCol = skyRadiance(normalize(vWorldPosition));
       float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.005837))));
       gl_FragColor = vec4(skyCol + (noise - 0.5) / 255.0, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
     }
   `,
   side: THREE.BackSide,
@@ -303,7 +255,7 @@ sunDiscMat.customProgramCacheKey = () => 'sun_disc_far_opt_v1';
 export const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(22, 20), sunDiscMat);
 sunDisc.frustumCulled = false;
 sunDisc.renderOrder = 2;
-sunDisc.position.copy(SUN_SKY_DIR);
+sunDisc.position.copy(airUniforms.uAirSun.value).multiplyScalar(355);
 sunDisc.lookAt(0, 0, 0);
 skyGroup.add(sunDisc);
 
@@ -441,7 +393,7 @@ export function updateSunLensFlare() {
   const sunY = (1 - sunScreenPosition.y) * 50;
   const edgeFade = Math.min(1, (1.18 - edge) / 0.2);
   const centerFade = 0.65 + 0.35 * (1 - Math.min(1, Math.hypot(sunScreenPosition.x, sunScreenPosition.y) / 1.5));
-  const nextOpacity = (edgeFade * centerFade * 0.8).toFixed(3);
+  const nextOpacity = (edgeFade * centerFade * 0.8 * airUniforms.uAirGlow.value.r).toFixed(3);
   if (nextOpacity !== lastFlareOpacity) {
     flare.style.opacity = nextOpacity;
     lastFlareOpacity = nextOpacity;
@@ -1054,31 +1006,40 @@ export function buildTexture(type) {
     }
     ctx.putImageData(img, 0, 0);
   } else if (type === 'grass') {
-    const img = ctx.createImageData(256, 256);
+    const size = 256;
+    const img = ctx.createImageData(size, size);
     const d = img.data;
-    let s = 0xc2b2ae35;
-    for (let i = 0; i < d.length; i += 4) {
-      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-      const n = ((s & 31) - 16);
-      d[i] = 96 + (n >> 1);
-      d[i + 1] = 161 + n;
-      d[i + 2] = 82 + (n >> 1);
-      d[i + 3] = 255;
-    }
-    for (let k = 0; k < 900; k++) {
-      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-      const px = s & 255;
-      const py = (s >>> 8) & 255;
-      const light = (k & 1) === 0;
-      const r = light ? 113 : 83;
-      const g = light ? 179 : 145;
-      const b = light ? 98 : 70;
-      for (let oy = 0; oy < 5; oy++) {
-        const row = ((py + oy) & 255) << 10;
-        const idx = row + (px << 2);
-        const idx2 = row + (((px + 1) & 255) << 2);
-        d[idx] = r; d[idx + 1] = g; d[idx + 2] = b;
-        d[idx2] = r; d[idx2 + 1] = g; d[idx2 + 2] = b;
+    const hash2 = (ix, iy, p) => {
+      const x = ((ix % p) + p) % p;
+      const y = ((iy % p) + p) % p;
+      let s = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) >>> 0;
+      s = Math.imul(s ^ (s >>> 13), 1274126177) >>> 0;
+      return ((s ^ (s >>> 16)) & 1023) / 1023;
+    };
+    const vnoise = (x, y, p) => {
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      const fx = x - x0, fy = y - y0;
+      const ux = fx * fx * (3 - 2 * fx);
+      const uy = fy * fy * (3 - 2 * fy);
+      const a = hash2(x0, y0, p), b = hash2(x0 + 1, y0, p);
+      const c = hash2(x0, y0 + 1, p), e = hash2(x0 + 1, y0 + 1, p);
+      return (a + (b - a) * ux) + ((c - a) + (a - b - c + e) * ux) * uy;
+    };
+
+    for (let py = 0; py < size; py++) {
+      for (let px = 0; px < size; px++) {
+        const n1 = vnoise(px / 64, py / 64, 4);
+        const n2 = vnoise(px / 32, py / 32, 8);
+        const n3 = vnoise(px / 16, py / 16, 16);
+        const n4 = vnoise(px / 4, py / 4, 64);
+        const m = n1 * 0.42 + n2 * 0.28 + n3 * 0.18 + n4 * 0.12;
+        const dry = Math.max(0, Math.min(1, (n1 - 0.62) * 2.4));
+
+        const idx = (py * size + px) << 2;
+        d[idx]     = 76 + m * 36 + dry * 20;
+        d[idx + 1] = 128 + m * 46 + dry * 6;
+        d[idx + 2] = 58 + m * 24 - dry * 8;
+        d[idx + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
@@ -1414,6 +1375,7 @@ export function makeMat(hex, opts = {}) {
       granite: 0.03,
       sand: 0.04,
       redrock: 0.06,
+      grass: 0.015,
       shingles: 0.05,
       wood: 0.04,
       metallicflake: 0.025,

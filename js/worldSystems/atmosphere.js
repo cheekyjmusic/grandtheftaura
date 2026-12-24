@@ -261,18 +261,24 @@ function makeSnow() {
 export function update(dt, elapsed) {
   updateIndoorAmbience(dt, elapsed);
   const b = biomeAt(player.x, player.z);
-  if (!bio.base && scene.fog) bio.base = scene.fog.color.clone();
+  if (!bio.base && scene.fog) bio.base = new THREE.Color(1, 1, 1);
 
   const camSurf = getWaterHeightAt(camera.position.x, camera.position.z, elapsed);
   const underwater = camSurf !== null && camera.position.y < camSurf - 0.04;
   if (!underwater && scene.fog && bio.base) {
     const tgt = cfg.fog[b];
     const k = Math.min(1, dt * 1.5);
-    const col = Array.isArray(tgt) ? (bioC[tgt[0]] || (bioC[tgt[0]] = new THREE.Color(tgt[0]))) : bio.base;
     const distance = Math.hypot((player.x + 550) / 155, (player.z - 210) / 145);
     const forestWeight = 1 - smooth01(0.55, 1.35, distance);
-    fogTargetColor.copy(col).lerp(coldForestFog, forestWeight);
-    scene.fog.color.lerp(fogTargetColor, k);
+    // Store a tint relative to neutral daylight. Weather applies it to the
+    // current horizon, so moving between biomes cannot reset dusk or rain.
+    fogTargetColor.setRGB(1, 1, 1);
+    if (Array.isArray(tgt)) {
+      const col = bioC[tgt[0]] || (bioC[tgt[0]] = new THREE.Color(tgt[0]));
+      fogTargetColor.lerp(col, 0.24);
+    }
+    fogTargetColor.lerp(coldForestFog, forestWeight * 0.32);
+    bio.base.lerp(fogTargetColor, k);
     const baseDensity = Array.isArray(tgt) ? tgt[1] : (cfg.fog.defaultDensity ?? 0.00096);
     const density = baseDensity + (0.0042 - baseDensity) * forestWeight;
     // Track the biome's ground-level density here; the altitude pass in

@@ -8,7 +8,7 @@ const { poseNpcGuard, jogHeading } = await import(`data:text/javascript,${encode
 const source = fs.readFileSync('js/npcs.js', 'utf8').replaceAll('\r\n', '\n');
 const residents = vm.runInNewContext(source.slice(source.indexOf('export function makeRegionResidents()'),
   source.indexOf('export function makeSunnyvaleResidents()')).replace('export ', '') + ';makeRegionResidents()',
-  { hash01: () => 0.5, villages: [], hamlets: [] });
+  { hash01: () => 0.5, villages: [], hamlets: [], LOS_AURA_DZ: 900 });
 assert.equal(residents.filter(n => n.name.startsWith('EASTGATE LOCAL')).length, 20);
 const runners = residents.filter(n => n.role === 'jogger');
 assert.equal(runners.length, 24);

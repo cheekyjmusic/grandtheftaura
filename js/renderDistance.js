@@ -1,4 +1,4 @@
-// RD_EARLYZ_OPT_V1 (Early-Z safe fog dissolve; keeps hz4 cache key on eligible materials)
+// RD_EARLYZ_OPT_V1 (Early-Z safe fog dissolve; linear atmospheric perspective)
 import * as THREE from 'three';
 
 // Set true to restore the original Bayer stipple discard() fade edge (disables GPU Early-Z).
@@ -56,8 +56,7 @@ export function updateRenderDistanceUniform(flying, scale = 1) {
 }
 
 const GLSL_FRAG_FUNCS = (USE_DITHER_DISCARD ? [
-  'uniform vec4 uRDFade;',
-  'varying vec2 vRDHoriz; varying float rdHeight;',
+  'varying vec3 vAirDelta;',
   'float rdBayer(vec2 p) {',
   '  vec2 q = floor(mod(p + 0.5, 4.0));',
   '  vec2 hi = step(vec2(1.5), q);',
@@ -67,14 +66,13 @@ const GLSL_FRAG_FUNCS = (USE_DITHER_DISCARD ? [
   '  return (4.0 * b0 + b1 + 0.5) * 0.0625;',
   '}'
 ] : [
-  'uniform vec4 uRDFade;',
-  'varying vec2 vRDHoriz; varying float rdHeight;'
+  'varying vec3 vAirDelta;'
 ]).join('\n');
 
 const GLSL_FRAG_DISCARD = [
   '{',
-  '  if (max(abs(vRDHoriz.x), abs(vRDHoriz.y)) > uRDFade.z) {',
-  '    float rdDist = length(vRDHoriz);',
+  '  if (max(abs(vAirDelta.x), abs(vAirDelta.z)) > uRDFade.z) {',
+  '    float rdDist = length(vAirDelta.xz);',
   '    if (rdDist > uRDFade.x) {',
   '      float rdT = clamp((rdDist - uRDFade.x) * uRDFade.w, 0.0, 1.0);',
   '      if (rdT + 0.001 > rdBayer(floor(gl_FragCoord.xy * 0.5))) discard;',
@@ -83,45 +81,92 @@ const GLSL_FRAG_DISCARD = [
   '}'
 ].join('\n');
 
-const HAZE_WEIGHT = USE_DITHER_DISCARD ? ' * 0.8' : '';
-const GLSL_FRAG_HAZE = [
-  '#ifdef USE_FOG',
-  '{',
-  '  #ifdef FOG_EXP2',
-  // Approximate column density with two samples along the view ray.
-  `    vec2 rdScaled = vRDHoriz * fogDensity;
-    float opticalDepth = dot(rdScaled, rdScaled);
-    if (uRainMist > 0.001) {
-      vec2 heights = max(vec2(0.0), cameraPosition.y + rdHeight * vec2(0.21, 0.79));
-      vec2 layer = 1.0 / (1.0 + heights * 0.024);
-      float mist = uRainMist * (0.0016 + 0.0025 * (layer.x + layer.y));
-      opticalDepth += mist * mist * (dot(vRDHoriz, vRDHoriz) + rdHeight * rdHeight);
-    }
-    float rdFogFactor = 1.0 - exp(-min(opticalDepth, 20.0));`,
-  '    float rdHaze = 0.0;',
-  '    if (max(abs(vRDHoriz.x), abs(vRDHoriz.y)) > uRDFade.z) {',
-  '      rdHaze = smoothstep(uRDFade.x, uRDFade.y, length(vRDHoriz))' + HAZE_WEIGHT + ';',
-  '    }',
-  '    float rdMix = rdFogFactor + rdHaze - rdFogFactor * rdHaze;',
-  '    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, rdMix);',
-  '  #else',
-  '    float rdDist = length(vRDHoriz);',
-  '    float rdFogFactor = smoothstep(fogNear, fogFar, rdDist);',
-  '    float rdHaze = rdDist > uRDFade.x ? smoothstep(uRDFade.x, uRDFade.y, rdDist)' + HAZE_WEIGHT + ' : 0.0;',
-  '    float rdMix = rdFogFactor + rdHaze - rdFogFactor * rdHaze;',
-  '    gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, rdMix);',
-  '  #endif',
-  '}',
-  '#endif'
-].join('\n');
+// Shared linear radiance for the sky, opaque materials and custom water shaders.
+export const airUniforms = {
+  uAirColor: { value: new THREE.Color(0xb8d4ea) },
+  uAirTop: { value: new THREE.Color(0x3265bf) },
+  uAirHorizon: { value: new THREE.Color(0x91b9e6) },
+  uAirHaze: { value: new THREE.Color(0xdbeafe) },
+  uAirSun: { value: new THREE.Vector3(0.42, 0.68, 0.59).normalize() },
+  uAirGlow: { value: new THREE.Color(0xfff8eb) },
+  uAirOutdoor: { value: 1 },
+  uAirDay: { value: 1 }
+};
 
-const GLSL_VERT_HORIZ = [
+export const skyRadiance = `
+  uniform float uAirDay;
+  uniform vec3 uAirColor, uAirTop, uAirHorizon, uAirHaze, uAirSun, uAirGlow;
+  vec3 skyRadiance(vec3 ray) {
+    float h = max(ray.y, 0.0);
+    vec3 blue = mix(uAirHorizon, uAirTop, sqrt(h));
+    vec3 sky = mix(uAirColor, blue, smoothstep(0.0, 0.38, h));
+    sky += (uAirHaze - uAirColor) * (0.28 * smoothstep(0.0, 0.12, h)
+      * (1.0 - smoothstep(0.12, 0.46, h)));
+    float facing = max(dot(ray, uAirSun), 0.0);
+    float lobe = facing * facing;
+    lobe *= lobe * lobe;
+    return sky + uAirGlow * (0.12 * lobe + 0.32 * lobe * lobe);
+  }
+`;
+
+export const airFogUniforms = { ...airUniforms, uRDFade: RD_UNIFORM, uRainMist: rainMist };
+const airFog = `
+  ${skyRadiance}
+  uniform float uAirOutdoor, uRainMist;
+  uniform vec4 uRDFade;
+
+  vec3 applyAir(vec3 surface, vec3 delta, float density) {
+    if (density <= 0.0 && uRDFade.x > 1e8) return surface;
+    float range = length(delta);
+    float optical = range * density;
+    if (uAirOutdoor < 0.5) {
+      return mix(surface, uAirColor, 1.0 - exp(-optical * optical));
+    }
+
+    vec3 ray = delta / max(range, 0.001);
+    // Integrate the denser low layer along the sightline, including tall facades.
+    vec2 heights = max(vec2(0.0), cameraPosition.y + delta.y * vec2(0.21, 0.79));
+    vec2 layer = 1.0 / (1.0 + heights * 0.024);
+    float lowAir = 0.5 * (layer.x + layer.y);
+    optical *= 1.2 + 0.85 * lowAir;
+    // Grazing rays stay in the boundary layer. Fade distant turf into the
+    // horizon before its projected height falls below a pixel.
+    float grazing = 1.0 - smoothstep(0.015, 0.12, abs(ray.y));
+    optical += range * 0.003 * lowAir * grazing * smoothstep(35.0, 180.0, range);
+    optical += range * uRainMist * (0.0016 + 0.005 * lowAir);
+    float transmittance = exp(-optical * (0.82 + 0.28 * optical));
+
+    // Soften the culling boundary separately from the physical distance curve.
+    float edge = smoothstep(uRDFade.x, uRDFade.y, length(delta.xz));
+    transmittance *= 1.0 - edge;
+    return mix(skyRadiance(ray), surface, transmittance);
+  }
+`;
+
+export const waterAir = `
+  ${airFog}
+  uniform float uFogMode, uFogDensity, uFogNear, uFogFar;
+  vec3 waterAtmosphere(vec3 surface, vec3 delta) {
+    if (uFogMode > 1.5) return applyAir(surface, delta, uFogDensity);
+    if (uFogMode > 0.5) return mix(surface, uAirColor, smoothstep(uFogNear, uFogFar, length(delta)));
+    return surface;
+  }
+`;
+
+const GLSL_FRAG_HAZE = `
+  #ifdef USE_FOG
+    #ifdef FOG_EXP2
+      gl_FragColor.rgb = applyAir(gl_FragColor.rgb, vAirDelta, fogDensity);
+    #else
+      float rdMix = smoothstep(fogNear, fogFar, length(vAirDelta));
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, uAirColor, rdMix);
+    #endif
+  #endif
+`;
+
+const GLSL_VERT_AIR = [
   '#include <project_vertex>',
-  'rdHeight = dot(viewMatrix[1].xyz, mvPosition.xyz);',
-  'vRDHoriz = vec2(',
-  '  dot(viewMatrix[0].xyz, mvPosition.xyz),',
-  '  dot(viewMatrix[2].xyz, mvPosition.xyz)',
-  ');'
+  'vAirDelta = mvPosition.xyz * mat3(viewMatrix);'
 ].join('\n');
 
 function eligible(mat) {
@@ -140,13 +185,14 @@ function patchShader(shader, mat) {
   let vs = shader.vertexShader, fs = shader.fragmentShader;
   if (!vs || !fs) return;
   if (!vs.includes('#include <common>') || !vs.includes('#include <project_vertex>')) return;
-  if (!fs.includes('#include <common>') || !fs.includes('#include <fog_fragment>')) return;
+  if (!fs.includes('#include <common>') || !fs.includes('#include <fog_fragment>') ||
+      !fs.includes('#include <tonemapping_fragment>')) return;
 
   vs = vs
-    .replace('#include <common>', '#include <common>\nvarying vec2 vRDHoriz; varying float rdHeight;')
-    .replace('#include <project_vertex>', GLSL_VERT_HORIZ);
+    .replace('#include <common>', '#include <common>\nvarying vec3 vAirDelta;')
+    .replace('#include <project_vertex>', GLSL_VERT_AIR);
 
-  fs = fs.replace('#include <common>', '#include <common>\n' + GLSL_FRAG_FUNCS + '\nuniform float uRainMist;');
+  fs = fs.replace('#include <common>', '#include <common>\n' + GLSL_FRAG_FUNCS + airFog);
   if (USE_DITHER_DISCARD) {
     if (fs.includes('#include <clipping_planes_fragment>')) {
       fs = fs.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + GLSL_FRAG_DISCARD);
@@ -154,7 +200,10 @@ function patchShader(shader, mat) {
       fs = fs.replace('#include <fog_fragment>', GLSL_FRAG_DISCARD + '\n#include <fog_fragment>');
     }
   }
-  fs = fs.replace('#include <fog_fragment>', GLSL_FRAG_HAZE);
+  // Three normally applies fog after display conversion. Both direct and
+  // composer paths must blend the same radiance before tone mapping.
+  fs = fs.replace('#include <fog_fragment>', '')
+    .replace('#include <tonemapping_fragment>', GLSL_FRAG_HAZE + '\n#include <tonemapping_fragment>');
 
   // Direct rendering (low tier) bypasses the graded output pass.
   fs = fs.replace('#include <tonemapping_fragment>', `
@@ -167,11 +216,10 @@ function patchShader(shader, mat) {
     #endif`);
   shader.vertexShader = vs;
   shader.fragmentShader = fs;
-  shader.uniforms.uRainMist = rainMist;
-  shader.uniforms.uRDFade = RD_UNIFORM;
+  Object.assign(shader.uniforms, airFogUniforms);
 }
 
-const RD_KEY_SUFFIX = '|rdf|renderDistance-hz4';
+const RD_KEY_SUFFIX = '|rdf|renderDistance-hz5';
 const _fnKeyCache = new WeakMap();
 const _ineligibleKeyCache = new WeakMap();
 let _compileDepth = 0;

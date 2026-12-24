@@ -583,7 +583,8 @@ function buildTerrainChunkCollider(cx, cz) {
     nrows,
     ncols,
     heights,
-    { x: CHUNK_SIZE, y: 1.0, z: CHUNK_SIZE }
+    { x: CHUNK_SIZE, y: 1.0, z: CHUNK_SIZE },
+    RAPIER.HeightFieldFlags.FIX_INTERNAL_EDGES
   )
     .setTranslation(originX + CHUNK_SIZE * 0.5, 0.0, originZ + CHUNK_SIZE * 0.5)
     .setFriction(0.85)
@@ -841,6 +842,8 @@ export function createVehicleBody({
     || RAPIER.ColliderDesc.cuboid(hx, hy, hz))
     .setMass(safeMass)
     .setFriction(0.0)
+    // Tire forces already supply grip. The default average adds road drag twice.
+    .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
     .setRestitution(0.0)
     .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
 

@@ -6,7 +6,7 @@
 // airport) and each archetype lays its buildings out against the street frontage the
 // way real lots work (front doors on the street, parking behind, greenbelts between).
 // =============================================================================
-import { addZone, cityRise, STARTER_HOME } from './worldPlan.js';
+import { addZone, cityRise, STARTER_HOME, sunnyvaleCrossings } from './worldPlan.js';
 import { HOUSE_PALETTE } from './worldObjects/cityKitData.js';
 import { stripShopKinds } from './worldObjects/interiors.js';
 
@@ -435,6 +435,9 @@ function eastgate() {
   kingpinMissionHouse = o.rows.find(row => row.prefab === 'bld_house' && Math.abs(row.at[0] - 364) <= row.w / 2 && Math.abs(row.at[1] + 359) <= row.d / 2) || null;
   if (kingpinMissionHouse) kingpinMissionHouse.kingpinTarget = true;
   o.add({ id: 'eg/starter_home', prefab: 'bld_cardboard_home', at: [STARTER_HOME.x, STARTER_HOME.z], y: STARTER_HOME.y, validate: false });
+  o.add({ id: 'eg/factory_mustang', prefab: 'vehicle', model: 'mustang', name: '2023 FORD MUSTANG',
+    at: [STARTER_HOME.x + 16, STARTER_HOME.z - 1.7], y: STARTER_HOME.y,
+    ry: PI / 2, body: 0x1858b8, coupe: true, validate: false });
   o.add({ id: 'eg/starter_fire', prefab: 'prop_newspaper_fire', at: [STARTER_HOME.x + 4.1, STARTER_HOME.z + 2.1], y: STARTER_HOME.y, validate: false });
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [196, -424], y: 0.02 + cityRise(196,-424), validate: false });
   o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [206, -500], y: 0.02 + cityRise(206,-500), validate: false });
@@ -443,7 +446,12 @@ function eastgate() {
   const roads = [
     { id: 'rd/eg_grid', prefab: 'road_grid', at: [0, 0], top: 0.1, thick: 0.08, solid: false, tag: 'city_road', map: ['#475569', '#64748b'],
       ns: { at: [212, 296, 380, 464], w: 14, d: 420, c: -332 }, ew: { at: [-122, -206, -290, -374, -458, -542], w: 14, d: 252, c: 338 } },
-    { id: 'rd/eg_link', prefab: 'road_run', at: [212, -109], w: 14, d: 26, top: 0.1, thick: 0.08, solid: false }
+    { id: 'rd/eg_link', prefab: 'road_ribbon', at: [0,0], pts: [[212,-122], [212,84]],
+      halfW: 7, samples: 104, dy: .09, center: 0xfacc15 },
+    ...[[-24,-24], [72,72], ...sunnyvaleCrossings].map(([west, east]) => ({
+      id: 'rd/eg_cross_' + west, prefab: 'road_ribbon', at: [0,0],
+      pts: [[120,west], [212,east]], halfW: 7, samples: 48, dy: .09, center: 0xfacc15
+    }))
   ];
   return { rows: o.rows, roads };
 }

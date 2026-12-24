@@ -5,13 +5,14 @@ import { mirrorNeedsPlayerPose } from './bathroomMirrors.js';
 // BAT_CHARGE_SWING_V1
 import { meleeSamples, traceMelee } from './meleeCollision.js';
 import { loadPlayerModel } from './localPlayerModel.js';
+import { poseCarHands, hasCarCabin } from './carHands.js';
 import { poseBikeHands, poseBikeRider } from './bikeRider.js';
 import * as THREE from 'three';
 import { hitWindow } from './glass.js';
 import { doorPromptText } from './doors.js';
-import PLAN, { STARTER_HOME } from './worldPlan.js';
+import PLAN, { STARTER_HOME, LOS_AURA_DZ } from './worldPlan.js';
 import { levelData } from './levelData.js';
-import { AO, MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, driveableRamps, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
+import { onFreeway, AO, MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, driveableRamps, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
 import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
@@ -214,7 +215,10 @@ export const sleeveMat = makeClothMat(initialPlayerParams.bodyColor ?? 0x1e293b)
 
 export const fpRight = createFirstPersonArm(1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: shortPlayerSleeves });
 export const fpLeft = createFirstPersonArm(-1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: shortPlayerSleeves });
-let bikeHandsActive = false;
+let vehicleHandsActive = false;
+function hasCarHands(v) {
+  return hasCarCabin(v) && (!gameState.isPassenger || v.entryAnim);
+}
 
 // Keep the original fist and muzzle positions with the shorter tee sleeves.
 for (const arm of shortPlayerSleeves ? [fpLeft, fpRight] : []) {
@@ -317,6 +321,8 @@ function syncFpVisibility(nextScreen = gameState.screen) {
     removeAmbulance();
     if (cinematicRespawnActive) {
       cinematicRespawnActive = false;
+      wastedTimer = 0;
+      showWasted(false);
       wakeupFov = respawnFov;
     }
     if (gameState.introActive) {
@@ -2022,14 +2028,7 @@ export function applyPlayerDamage(amount, sourceLabel) {
       hooks.mpWorldEvent({ t: 'player_died' });
     }
     triggerCinematicRespawn();
-    const wasted = getEl('wasted-screen');
-    if (wasted) {
-      const cause = getEl('wasted-cause');
-      if (cause) cause.textContent = sourceLabel;
-      wasted.style.display = 'flex';
-      clearTimeout(wasted._t);
-      wasted._t = setTimeout(() => { wasted.style.display = 'none'; }, 2600);
-    }
+
   }
   hooks.updateHUD();
 }
@@ -2117,7 +2116,7 @@ const wakeupHipOffset = new THREE.Vector3();
 
 export function setWakeupSkipHeld(held) {
   const prompt = getEl('cutscene-skip');
-  if (held && gameState.introActive && !cinematicRespawnActive && gameState.screen === 'playing') {
+  if (held && gameState.introActive && gameState.screen === 'playing') {
     if (wakeupSkipStarted === null) wakeupSkipStarted = performance.now();
     if (prompt) prompt.hidden = false;
   } else {
@@ -2178,9 +2177,12 @@ export function startWakeup() {
 
 function updateWakeup(dt) {
   if (wakeupSkipStarted !== null) {
-    const progress = Math.min(1, (performance.now() - wakeupSkipStarted) / 2000);
+    const progress = Math.min(1, (performance.now() - wakeupSkipStarted) / 1000);
     getEl('cutscene-skip')?.style.setProperty('--skip-progress', `${progress * 100}%`);
-    if (progress >= 1) wakeupTime = 21;
+    if (progress >= 1) {
+      if (cinematicRespawnActive) cinematicRespawnTimer = 14.1;
+      else wakeupTime = 21;
+    }
   }
   wakeupTime += dt;
   const t = wakeupTime;
@@ -2285,6 +2287,13 @@ let ambulanceRoot;
 let respawnGround = 0;
 let heartAttackIntro = false;
 let ambulanceRecoveryPending = false;
+let wastedTimer = 0;
+
+function showWasted(visible) {
+  document.body.classList.toggle('wasted-active', visible);
+  const wasted = getEl('wasted-screen');
+  if (wasted) wasted.style.display = visible ? 'flex' : 'none';
+}
 
 export function triggerCinematicRespawn(manual = false) {
   if (cinematicRespawnActive) return;
@@ -2292,6 +2301,8 @@ export function triggerCinematicRespawn(manual = false) {
   cinematicRespawnActive = true;
   cinematicRespawnTimer = 0;
   heartAttackIntro = manual;
+  wastedTimer = manual ? 0 : 2.6;
+  showWasted(!manual);
   savedThirdPerson = gameState.thirdPerson || 0;
   hooks.releaseAircraftForRespawn?.();
   respawnFov = camera.fov;
@@ -2327,7 +2338,7 @@ export function triggerCinematicRespawn(manual = false) {
   document.body.classList.add('intro-active');
   const eyes = getEl('wake-eyes');
   if (eyes) {
-    eyes.style.display = manual ? 'none' : 'block';
+    eyes.style.display = 'none';
     eyes.style.opacity = '1';
     eyes.style.background = '#000';
   }
@@ -2388,6 +2399,16 @@ function finishCinematicRespawn() {
 }
 
 function updateCinematicRespawn(dt) {
+  if (wakeupSkipStarted !== null) {
+    const progress = Math.min(1, (performance.now() - wakeupSkipStarted) / 1000);
+    getEl('cutscene-skip')?.style.setProperty('--skip-progress', `${progress * 100}%`);
+    if (progress >= 1) cinematicRespawnTimer = 14.1;
+  }
+  if (wastedTimer > 0) {
+    wastedTimer = Math.max(0, wastedTimer - dt);
+    if (wastedTimer > 0) return;
+    showWasted(false);
+  }
   cinematicRespawnTimer += dt;
   if (ambulanceRecoveryPending) {
     ambulanceRecoveryPending = false;
@@ -2520,11 +2541,11 @@ export function updateZoneAndPrompts(force = false) {
   if (zone === 'SUNNYVALE CITY') {
     const b = biomeAt(player.x, player.z);
     const pz = PLAN.planZone(player.x, player.z);
-    const onI88 = (player.x >= 140 && player.x <= 164 && player.z > -200 && player.z < 920) || (player.z >= 87 && player.z <= 109 && player.y > 2.2);
+    const onI88 = onFreeway(player.x, player.z, 1) && (player.z >= PLAN.I88.rampDownEnd || player.y > terrainH(player.x, player.z) + 1);
     if (onI88) zone = 'I-88 INTERSTATE FREEWAY';
     else if (pz) zone = pz;
     else if (b !== 'city') zone = BIOME_LABELS[b] || 'SUNNYVALE CITY';
-    else if (player.z > 380) zone = player.z < 450 ? 'SANTA AURA BOARDWALK' : 'LOS AURA';
+    else if (player.z > 310 + LOS_AURA_DZ) zone = player.z < 450 + LOS_AURA_DZ ? 'SANTA AURA BOARDWALK' : 'LOS AURA';
     else if (Math.abs(player.x) < 17 && Math.abs(player.z) < 17) zone = 'CENTRAL PLAZA';
     else if (player.z < -72) zone = player.z < -192 ? 'SUNNYVALE' : 'DOWNTOWN SKYSCRAPER DISTRICT';
     else if (player.x < -22 && player.z < -22) zone = 'COMMERCIAL DISTRICT';
@@ -3390,13 +3411,15 @@ export function stepSimulation(dt, elapsed) {
     camera.updateProjectionMatrix();
   }
 
-  if (bikeHandsActive && !(gameState.inCar && vehicles[gameState.activeCarIndex]?.isBicycle && !gameState.thirdPerson && !vehicles[gameState.activeCarIndex].entryAnim)) {
+  const ridden = gameState.inCar && vehicles[gameState.activeCarIndex];
+  if (vehicleHandsActive && (gameState.thirdPerson || !(hasCarHands(ridden) || (ridden?.isBicycle && !ridden.entryAnim)))) {
+    fpLeft.fist.scale.z = fpRight.fist.scale.z = 1;
     fpLeft.pivot.scale.set(1, 1, 1);
     fpRight.pivot.scale.set(1, 1, 1);
     fpLeft.itemMount.visible = fpRight.itemMount.visible = !isCarryingPawnItem();
     if (heldThird) heldThird.visible = !isCarryingPawnItem();
     if (heldLeftThird) heldLeftThird.visible = !isCarryingPawnItem();
-    bikeHandsActive = false;
+    vehicleHandsActive = false;
   }
   if (gameState.inCar) {
     wasSwimming = false;
@@ -3415,7 +3438,7 @@ export function stepSimulation(dt, elapsed) {
         fpRoot.rotation.set(0, 0, 0);
         fpLeft.itemMount.visible = fpRight.itemMount.visible = false;
         poseBikeHands(bike, camera, fpLeft, fpRight);
-        bikeHandsActive = true;
+        vehicleHandsActive = true;
       }
     }
   } else {
@@ -4725,9 +4748,9 @@ export function climbFrame(dt) {
   if (climb.t >= 1) { climb.on = false; manholeCovers[climb.i].visible = true; }
 }
 
-export const hazeC = new THREE.Color(0xb8d4ea);
+
 const UNDER_BG = new THREE.Color(0x070a09);
-const ABOVE_FOG_MAX = 0.02;
+
 
 const DEBUG_VOID = typeof location !== 'undefined' && /[?&]debugVoid\b/.test(location.search);
 let _dbgVoidEl = null;
@@ -4780,17 +4803,19 @@ export function auraFrame(dt, t) {
   if (u) {
     if (scene.fog) { scene.fog.color.set(0x0a100d); if ('density' in scene.fog) scene.fog.density = 0.016; }
     sunLight.intensity = 0; hemiLight.intensity = 0.22; uLight.position.set(player.x, player.y + 2.2, player.z);
-  } else {
-    if (player.z < -175 && scene.fog) {
-      scene.fog.color.lerp(hazeC, 0.02);
-    }
-  }
-  if (!u && scene.fog && Number.isFinite(scene.fog.density)) {
-    const d = scene.fog.density;
-    scene.fog.density = d < 0 ? 0 : (d > ABOVE_FOG_MAX ? ABOVE_FOG_MAX : d);
   }
   updateSewerLights(dt, t, u);
   copFrame(dt, t); suspFrame(dt, t);
+  // Sample the final steering and hinge transforms after suspension updates.
+  const car = gameState.inCar && vehicles[gameState.activeCarIndex];
+  if (!gameState.thirdPerson && hasCarHands(car)) {
+    fpRoot.visible = true;
+    fpRoot.position.set(0, 0, 0);
+    fpRoot.rotation.set(0, 0, 0);
+    fpLeft.itemMount.visible = fpRight.itemMount.visible = false;
+    poseCarHands(car, camera, fpLeft, fpRight);
+    vehicleHandsActive = true;
+  }
   {
     let wantDeep = u || climb.on;
     if (!wantDeep && !gameState.inCar) {

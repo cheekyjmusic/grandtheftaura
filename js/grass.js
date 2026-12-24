@@ -3,18 +3,22 @@ import { allKeepouts } from './worldObjects/keepouts.js';
 import { yieldToMain } from './yield.js';
 import * as THREE from 'three';
 import { worldRoot, makeMat, camera } from './engine.js';
-import { WORLD_BOUNDS, biomeAt, gameState, player, waterZones, worldBoxes } from './state.js';
+import { WORLD_BOUNDS, onFreeway, gameState, player, waterZones, worldBoxes } from './state.js';
 import { surfaceAt, meadowSample } from './worldTerrain.js';
 
-const CHUNK_SIZE = 40;
-const TUFT_SPACING = 1.5;         
-const MAX_INSTANCES_PER_CHUNK = 1800;
-const CHUNK_CULL_DISTANCE = 75;
+const CHUNK_SIZE = 16;
+const TUFT_SPACING = 0.64;
+const FAR_SCALE = 3;
+const FAR_RANGE = 144;
+let farMaterial;
+
+
+const CHUNK_CULL_DISTANCE = 54;
 const CHUNK_CULL_DISTANCE_SQ = CHUNK_CULL_DISTANCE * CHUNK_CULL_DISTANCE;
-const FLOWER_CULL_DISTANCE_SQ = 45 * 45;
+const FLOWER_CULL_DISTANCE_SQ = 34 * 34;
 const ASYNC_BUILD_BUDGET_MS = 12;
-const GRASS_SURFACES = new Set(['grass']);
-const GRASS_EDGE_MARGIN = 0.45;
+const GRASS_EDGE_MARGIN = 0.76;
+const edgeOffsets = [[1,0],[-1,0],[0,1],[0,-1]].map(pair => pair.map(n => n * GRASS_EDGE_MARGIN));
 const WATER_MARGIN = 2.5;
 const grassChunks = [];
 let sharedGrassMat = null;
@@ -125,15 +129,15 @@ function buildPs3GrassCardTexture() {
       const u = 0.06 + ((i + rng() * 0.75) / 69) * 0.88;
       const bx = ox + u * TILE;
       const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.48);
-      const mound = 0.28 + 0.72 * Math.pow(edge, 0.65);
+      const mound = 0.56 + 0.44 * Math.pow(edge, 0.65);
       const w = 3.2 + rng() * 3.4;
-      const h = (36 + rng() * 34) * mound;
+      const h = (38 + rng() * 30) * mound;
       const lean = (rng() - 0.5) * 16;
       drawBlade(
         bx, w, h, lean,
-        dry ? '#222611' : '#1b240f',
-        dry ? '#393e1b' : '#2d3b18',
-        dry ? '#4c5124' : '#3e4e20'
+        dry ? '#303618' : '#243316',
+        dry ? '#475223' : '#364d20',
+        dry ? '#5c662c' : '#4a6429'
       );
     }
 
@@ -141,17 +145,17 @@ function buildPs3GrassCardTexture() {
       const u = 0.07 + rng() * 0.86;
       const bx = ox + u * TILE;
       const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.46);
-      const mound = .42 + .58 * Math.pow(edge, .72) * (.78 + .22 * Math.sin(21 * u));
+      const mound = .62 + .38 * Math.pow(edge, .72) * (.84 + .16 * Math.sin(21 * u));
       const w = 1.7 + rng() * 2.2;
-      const h = (56 + rng() * 48) * mound;
+      const h = (52 + rng() * 38) * mound;
       const side = (u - 0.5) * 2.0;
       const lean = side * (10 + rng() * 18) + (rng() - 0.5) * 20;
       const warm = rng();
       drawBlade(
         bx, w, h, lean,
-        dry ? '#292d14' : '#202b11',
-        dry ? (warm > 0.45 ? '#555427' : '#484c22') : (warm > 0.45 ? '#435321' : '#37481c'),
-        dry ? (warm > 0.5 ? '#757036' : '#636530') : (warm > 0.55 ? '#616f30' : '#506028')
+        dry ? '#383f1c' : '#2a3b18',
+        dry ? (warm > 0.45 ? '#60622d' : '#535827') : (warm > 0.45 ? '#4a6426' : '#3f5721'),
+        dry ? (warm > 0.5 ? '#7a7839' : '#696c32') : (warm > 0.55 ? '#657e32' : '#56702b')
       );
     }
 
@@ -159,16 +163,16 @@ function buildPs3GrassCardTexture() {
       const u = 0.14 + rng() * 0.72;
       const bx = ox + u * TILE;
       const edge = 1.0 - Math.min(1.0, Math.abs(u - 0.5) / 0.42);
-      const mound = 0.35 + 0.65 * Math.pow(edge, 0.85);
+      const mound = 0.58 + 0.42 * Math.pow(edge, 0.85);
       const w = 1.2 + rng() * 1.5;
-      const h = (76 + rng() * 44) * mound;
+      const h = (68 + rng() * 34) * mound;
       const side = (u - 0.5) * 2.0;
       const lean = side * (14 + rng() * 22) + (rng() - 0.5) * 16;
       drawBlade(
         bx, w, h, lean,
-        dry ? '#353819' : '#283615',
-        dry ? '#64622e' : '#4c5e26',
-        dry ? '#888141' : '#6e7937'
+        dry ? '#424720' : '#32441c',
+        dry ? '#6f6f34' : '#526f2b',
+        dry ? '#8f8845' : '#738d3c'
       );
     }
   };
@@ -177,16 +181,15 @@ function buildPs3GrassCardTexture() {
   paintGrassLayer(TILE, true);
 
   const img = ctx.getImageData(0, 0, W, H);
-  bleedTransparentPixels(img, W, H, 2);
-  ctx.putImageData(img, 0, 0);
-
-  const tex = new THREE.CanvasTexture(c);
+  bleedTransparentPixels(img, W, H, 8);
+  const tex = new THREE.DataTexture(new Uint8Array(img.data.buffer), W, H);
+  tex.flipY = tex.generateMipmaps = true;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.anisotropy = 4;
+  tex.anisotropy = 2;
   tex.needsUpdate = true;
   return tex;
 }
@@ -197,48 +200,22 @@ function createCrossedTuftGeometry() {
   const uvs = [];
   const indices = [];
 
-  const planes = [
-    { yaw: 0.0,               tilt: 0.34,  scaleW: 1.02, scaleH: 1.00 },
-    { yaw: Math.PI / 3,       tilt: -0.30, scaleW: 0.96, scaleH: 0.92 },
-    { yaw: (Math.PI * 2) / 3, tilt: 0.32,  scaleW: 1.00, scaleH: 0.96 }
-  ];
-
-  const halfW = 0.52;
-  const fullH = 0.44;
-  const rows = [
-    { t: 0.0,  wf: 0.78 },
-    { t: 0.52, wf: 0.98 },
-    { t: 1.0,  wf: 1.12 }
-  ];
-
-  for (let p = 0; p < planes.length; p++) {
-    const { yaw, tilt, scaleW, scaleH } = planes[p];
-    const cosY = Math.cos(yaw);
-    const sinY = Math.sin(yaw);
-    const w = halfW * scaleW;
-    const h = fullH * scaleH;
-    const baseVert = p * 6;
-
-    for (let r = 0; r < rows.length; r++) {
-      const { t, wf } = rows[r];
-      const hw = w * wf;
-      const ly = t * h * (1.0 - t * 0.04 * Math.abs(tilt));
-      const lz = t * t * tilt * h * 0.85;
-      for (let side = 0; side < 2; side++) {
-        const lx = side === 0 ? -hw : hw;
-        const u = side;
-        positions.push(lx * cosY + lz * sinY, ly, -lx * sinY + lz * cosY);
-        normals.push(0.0, 1.0, 0.0);
-        uvs.push(u, t);
+  // Stagger four short rows across the footprint. Each leans into the
+  // adjacent row, leaving no star-shaped intersection at the center.
+  for (let row=0; row<4; row++) {
+    const a = row * Math.PI/2 + .17;
+    const c = Math.cos(a), s = Math.sin(a);
+    for (const t of [0,1]) {
+      const depth = .24 - .52*t;
+      for (const u of [0,1]) {
+        const x = (u-.5)*(.86+.12*t);
+        positions.push(x*c+depth*s, t*(.43+.04*(row%2)), -x*s+depth*c);
+        normals.push(0,1,0);
+        uvs.push(u,t);
       }
     }
-
-    indices.push(
-      baseVert, baseVert + 1, baseVert + 2,
-      baseVert + 2, baseVert + 1, baseVert + 3,
-      baseVert + 2, baseVert + 3, baseVert + 4,
-      baseVert + 4, baseVert + 3, baseVert + 5
-    );
+    const k = row*4;
+    indices.push(k,k+1,k+2,k+2,k+1,k+3);
   }
 
   const geo = new THREE.BufferGeometry();
@@ -255,14 +232,15 @@ function buildObstacleBuckets() {
   for (let i = 0; i < worldBoxes.length; i++) {
     const b = worldBoxes[i];
     if (b.tag === 'ground_patch' || b.tag === 'terrain_plane') continue;
-    if ((b.maxX - b.minX) > 45 || (b.maxZ - b.minZ) > 45) continue;
-    const x0 = Math.floor(b.minX / bucketSize);
-    const x1 = Math.floor(b.maxX / bucketSize);
-    const z0 = Math.floor(b.minZ / bucketSize);
-    const z1 = Math.floor(b.maxZ / bucketSize);
+    // Linear map features have their own pavement and water masks.
+    if ((b.maxX - b.minX) > 160 || (b.maxZ - b.minZ) > 160) continue;
+    const x0 = Math.floor((b.minX - .55) / bucketSize);
+    const x1 = Math.floor((b.maxX + .55) / bucketSize);
+    const z0 = Math.floor((b.minZ - .55) / bucketSize);
+    const z1 = Math.floor((b.maxZ + .55) / bucketSize);
     for (let cx = x0; cx <= x1; cx++) {
       for (let cz = z0; cz <= z1; cz++) {
-        const key = `${cx},${cz}`;
+        const key = cx*65536 + cz;
         let list = boxBuckets.get(key);
         if (!list) {
           list = [];
@@ -276,14 +254,14 @@ function buildObstacleBuckets() {
 
 function isBlockedByObstacle(x, y, z) {
   if (!boxBuckets) return false;
-  const key = `${Math.floor(x / 16)},${Math.floor(z / 16)}`;
+  const key = Math.floor(x / 16)*65536 + Math.floor(z / 16);
   const list = boxBuckets.get(key);
   if (!list) return false;
   for (let i = 0; i < list.length; i++) {
     const b = list[i];
     if (
-      x >= b.minX - 0.18 && x <= b.maxX + 0.18 &&
-      z >= b.minZ - 0.18 && z <= b.maxZ + 0.18 &&
+      x >= b.minX - .55 && x <= b.maxX + .55 &&
+      z >= b.minZ - .55 && z <= b.maxZ + .55 &&
       y >= b.minY - 0.30 && y <= b.maxY + 0.30
     ) {
       return true;
@@ -292,36 +270,27 @@ function isBlockedByObstacle(x, y, z) {
   return false;
 }
 
-const GRASS_BIOMES = new Set(['city', 'cove', 'desert', 'alpine', 'woods', 'hills', 'mountains', 'north', 'plain', 'jungle', 'range', 'japan', 'highland']);
-
-function sampleForestGrassPoint(wx, wz, out, gx, gz, water, roads) {
+function sampleForestGrassPoint(wx, wz, out, water, roads, pad=1) {
   if (wx <= WORLD_BOUNDS.minX + 1.5 || wx >= WORLD_BOUNDS.maxX - 1.5) return false;
   if (wz <= WORLD_BOUNDS.minZ + 1.5 || wz >= WORLD_BOUNDS.maxZ - 1.5) return false;
-  const biome = biomeAt(wx, wz);
-  const layer = coverAt(wx,wz);
+  if (onFreeway(wx, wz, pad)) return false;
+  const layer = coverAt(wx, wz);
   if (layer && !layer.grass) return false;
-  const surface = surfaceAt(wx, wz);
-  if (surface ? !GRASS_SURFACES.has(surface) : !GRASS_BIOMES.has(biome)) return false;
-
-  const westSurface = surfaceAt(wx - GRASS_EDGE_MARGIN, wz);
-  const eastSurface = surfaceAt(wx + GRASS_EDGE_MARGIN, wz);
-  const southSurface = surfaceAt(wx, wz - GRASS_EDGE_MARGIN);
-  const northSurface = surfaceAt(wx, wz + GRASS_EDGE_MARGIN);
-  if ((westSurface && !GRASS_SURFACES.has(westSurface))
-    || (eastSurface && !GRASS_SURFACES.has(eastSurface))
-    || (southSurface && !GRASS_SURFACES.has(southSurface))
-    || (northSurface && !GRASS_SURFACES.has(northSurface))) return false;
-
+  if (!layer) {
+    const surface = surfaceAt(wx, wz);
+    if (surface && surface !== 'grass') return false;
+  }
+  for (const [dx, dz] of edgeOffsets) {
+    const neighbor = coverAt(wx + dx*pad, wz + dz*pad);
+    if (neighbor ? !neighbor.grass : layer) return false;
+  }
   if (layer) {
-    const m = GRASS_EDGE_MARGIN;
-    if (!coverAt(wx-m,wz)?.grass || !coverAt(wx+m,wz)?.grass ||
-        !coverAt(wx,wz-m)?.grass || !coverAt(wx,wz+m)?.grass) return false;
     out.y = layer.y;
     out.nx = out.nz = out.slope = 0;
     out.ny = out.cover = 1;
   } else if (!meadowSample(wx, wz, out) || out.y <= -.08 || out.slope > .92) return false;
   for (const road of roads) {
-    if ((wx - road.x) ** 2 + (wz - road.z) ** 2 <= road.r ** 2) return false;
+    if ((wx - road.x) ** 2 + (wz - road.z) ** 2 <= (road.r+pad-1) ** 2) return false;
   }
   for (const zone of water) {
     if (zone.landAware && zone.surfaceY < out.y) continue;
@@ -330,10 +299,9 @@ function sampleForestGrassPoint(wx, wz, out, gx, gz, water, roads) {
   }
 
   // Use the same interpolated grass weight that drives the ground shader.
+  if (out.cover < .22) return false;
   const patch = .5 + .5 * Math.sin(wx * .23 + Math.sin(wz * .19)) * Math.cos(wz * .17 + wx * .09);
-  const density = Math.min(1, (out.cover - .14) * 1.65) * (.56 + .44 * patch);
-  if (hash2D(gx, gz, 13) >= density) return false;
-  out.vigor = (layer ? .55 : 1) * (.72 + .48 * patch) * (1 - .26 * out.slope);
+  out.vigor = (layer ? .88 : 1.0) * (.86 + .32 * patch) * (1 - .24 * out.slope);
   return !isBlockedByObstacle(wx, out.y, wz);
 }
 
@@ -545,7 +513,7 @@ function createFlowerMaterial() {
   if ('sheen' in mat) mat.sheen = 0.0;
   if (mat.emissive) mat.emissive.setHex(0x000000);
   mat.side = THREE.DoubleSide;
-  mat.customProgramCacheKey = () => 'rdr2_meadow_flowers_v4';
+  mat.customProgramCacheKey = () => 'rdr2_meadow_flowers_v5';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
@@ -639,7 +607,7 @@ function createFlowerMaterial() {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <alphatest_fragment>',
       `#include <alphatest_fragment>
-      float fLift = mix(0.42, 0.96, smoothstep(0.0, 0.72, clamp(vFlwH, 0.0, 1.0)));
+      float fLift = mix(0.62, 1.0, smoothstep(0.0, 0.68, clamp(vFlwH, 0.0, 1.0)));
       diffuseColor.rgb *= fLift;`
     );
 
@@ -654,28 +622,55 @@ function createFlowerMaterial() {
   return mat;
 }
 
+// The distant meadow uses a broken silhouette and skips interaction, gusts,
+// flower batches and fine rows. Its world lattice never follows the camera.
+function createFarMaterial(source) {
+  // Pack three irregular clumps into one strip, with lighter roots so the
+  // distant mip levels merge into turf instead of drawing dark lines.
+  const {width,height,data}=source.image;
+  const pixels=new Uint8Array(data.length);
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++){
+    const tile=x>>8, local=x%256;
+    const u=(local*3)%256, k=4*(y*width+x);
+    const src=4*(y*width+tile*256+u);
+    const weight=.35+.65*Math.sin(Math.PI*u/256);
+    for(let c=0;c<3;c++) pixels[k+c]=Math.min(255,data[src+c]*1.16+12);
+    pixels[k+3]=data[src+3]*weight;
+  }
+  const map=new THREE.DataTexture(pixels,width,height);
+  map.colorSpace=THREE.SRGBColorSpace;
+  map.generateMipmaps=map.flipY=map.needsUpdate=true;
+  map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.magFilter=THREE.LinearFilter;
+  const mat = new THREE.MeshLambertMaterial({map, alphaTest:.27, side:THREE.DoubleSide});
+  mat.customProgramCacheKey = () => 'distant_meadow_v2';
+  mat.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute float aSeed; attribute vec2 aMeadow; varying float vMeadowFade;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec2 ground = instanceMatrix[3].xz;
+        float d = length(ground-cameraPosition.xz);
+        float fade = smoothstep(12.+aSeed*7.,32.,d)
+          * (1.-smoothstep(76.+aSeed*22.,144.,d));
+        vMeadowFade = smoothstep(38., 132., d);
+        transformed.y *= fade;
+        // A fixed random azimuth and lean break up horizon-parallel lines.
+        transformed.xz = vec2(uv.x-.5,(uv.y-.35)*(.22+aSeed*.29))*min(1.,fade*3.);
+        vMapUv.x = uv.x*.48 + .01 + .5*aMeadow.y;`);
+    shader.fragmentShader = 'varying float vMeadowFade;\n' + shader.fragmentShader
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n normal = normalize(vNormal);')
+      .replace('#include <alphatest_fragment>', `
+        diffuseColor.a *= 1.0 - 0.72 * vMeadowFade;
+        #include <alphatest_fragment>
+        diffuseColor.rgb = mix(diffuseColor.rgb * vec3(.98, 1.04, .89),
+          vec3(.065, .105, .032), 0.78 * vMeadowFade);`);
+  };
+  return mat;
+}
+
 function createGrassMaterial() {
   const tuftTex = buildPs3GrassCardTexture();
-  const mat = makeMat(0xffffff, {
-    roughness: 1.0,
-    metalness: 0.0,
-    flatShading: false
-  });
-  mat.map = tuftTex;
-  mat.alphaTest = 0.36;
-  mat.roughness = 1.0;
-  mat.metalness = 0.0;
-  mat.envMap = null;
-  mat.envMapIntensity = 0.0;
-  if ('roughnessMap' in mat) mat.roughnessMap = null;
-  if ('metalnessMap' in mat) mat.metalnessMap = null;
-  if ('specularIntensity' in mat) mat.specularIntensity = 0.0;
-  if ('reflectivity' in mat) mat.reflectivity = 0.0;
-  if ('clearcoat' in mat) mat.clearcoat = 0.0;
-  if ('sheen' in mat) mat.sheen = 0.0;
-  if (mat.emissive) mat.emissive.setHex(0x000000);
-  mat.side = THREE.DoubleSide;
-  mat.customProgramCacheKey = () => 'rdr2_meadow_grass_v4';
+  const mat = new THREE.MeshLambertMaterial({ map: tuftTex, alphaTest: .36, side: THREE.DoubleSide });
+  mat.customProgramCacheKey = () => 'meadow_rows_v1';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
@@ -686,6 +681,7 @@ function createGrassMaterial() {
     shader.vertexShader =
       `attribute float aSeed;
       attribute vec3 aGroundNorm;
+      attribute vec2 aMeadow;
       uniform float uWindTime;
       uniform vec3 uPlayerPos;
       uniform vec3 uCamPos;
@@ -693,7 +689,6 @@ function createGrassMaterial() {
       varying vec2 vGrassUv;
       varying float vFarT;
       varying float vCulled;
-      varying vec3 vPatchTint;
       varying float vBladeH;
       varying vec3 vGrassNormalView;
       ` + shader.vertexShader;
@@ -703,33 +698,27 @@ function createGrassMaterial() {
       `#include <begin_vertex>
       vFarT = 0.0;
       vCulled = 0.0;
-      vPatchTint = vec3(1.0);
       vBladeH = uv.y;
       vGrassUv = vec2(uv.x * 0.48 + 0.01, uv.y);
       vGrassNormalView = normalize(transformedNormal);
       #ifdef USE_INSTANCING
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float distToCam = length(instPos.xz - uCamPos.xz);
-        float farT = smoothstep(22.0, 66.0, distToCam);
-        float edgeFade = 1.0 - smoothstep(52.0, 74.0, distToCam);
+        float farT = smoothstep(8.0, 37.0, distToCam);
+        float edgeFade = 1.0 - smoothstep(24.0 + aSeed*7.0, 42.0, distToCam);
         vFarT = farT;
-        float keepProb = uDensity * mix(1.0, 0.62, farT);
+        float keepProb = mix(1.0, 0.32 * uDensity, farT);
+        if (gl_VertexID >= 8 && distToCam > 9.0 + 7.0*aSeed) keepProb = -1.0;
         if (aSeed > keepProb || edgeFade <= 0.01) {
           vCulled = 1.0;
           transformed = vec3(0.0);
         } else {
           vec3 tuftNormW = normalize(mix(aGroundNorm, vec3(0.0, 1.0, 0.0), 0.16 + uv.y * 0.22));
           vGrassNormalView = normalize((viewMatrix * vec4(tuftNormW, 0.0)).xyz);
-          float macroN = 0.5 + 0.5 * sin(instPos.x * 0.055 + sin(instPos.z * 0.042) * 1.9) * cos(instPos.z * 0.048 - sin(instPos.x * 0.037) * 1.5);
-          float dryPatch = smoothstep(0.58, 0.92, macroN);
-          float lushPatch = 1.0 - smoothstep(0.14, 0.46, macroN);
-          vec3 baseTint = mix(vec3(0.84, 0.86, 0.72), vec3(0.72, 0.78, 0.62), lushPatch);
-          vPatchTint = mix(baseTint, vec3(0.96, 0.88, 0.66), dryPatch);
-          float flwN = sin(instPos.x * 0.10 + 1.3 + cos(instPos.z * 0.085) * 1.6) * cos(instPos.z * 0.095 - 0.7 + sin(instPos.x * 0.075) * 1.3);
-          float tileSel = step(0.24, flwN + aSeed * 0.32);
+          float tileSel = aMeadow.y;
           vGrassUv = vec2(uv.x * 0.48 + (tileSel > 0.5 ? 0.51 : 0.01), uv.y);
           float clumpWidth = 1.0 + farT * 0.12;
-          float heightVar = mix(0.86, 1.14, macroN) * edgeFade;
+          float heightVar = aMeadow.x * edgeFade;
           transformed.xz *= clumpWidth;
           transformed.y *= heightVar;
           float bend = uv.y * uv.y;
@@ -762,7 +751,6 @@ function createGrassMaterial() {
     shader.fragmentShader =
       `varying vec2 vGrassUv;
       varying float vFarT;
-      varying vec3 vPatchTint;
       varying float vBladeH;
       varying vec3 vGrassNormalView;
       ` + shader.fragmentShader;
@@ -786,21 +774,15 @@ function createGrassMaterial() {
       `diffuseColor.a *= (1.0 + vFarT * 0.08);
       #include <alphatest_fragment>
       float h = clamp(vBladeH, 0.0, 1.0);
-      float rootAO = mix(0.36, 0.98, smoothstep(0.0, 0.80, h));
-      vec3 tipWarm = mix(vec3(0.88, 0.90, 0.84), vec3(1.02, 0.98, 0.82), smoothstep(0.42, 1.0, h));
-      diffuseColor.rgb *= vPatchTint * tipWarm * rootAO;
+      float rootAO = mix(0.84, 1.12, smoothstep(0.0, 0.75, h));
+      vec3 tipWarm = mix(vec3(0.90, 0.94, 0.84), vec3(1.02, 1.00, 0.82), smoothstep(0.42, 1.0, h));
+      diffuseColor.rgb *= tipWarm * rootAO * 1.35;
       if (vFarT > 0.01) {
-        vec3 meadowTurfLinear = vec3(0.055, 0.062, 0.028);
-        diffuseColor.rgb = mix(diffuseColor.rgb, meadowTurfLinear, vFarT * 0.24);
+        vec3 meadowTurfLinear = vec3(0.065, 0.105, 0.032);
+        diffuseColor.rgb = mix(diffuseColor.rgb, meadowTurfLinear, vFarT * 0.20);
       }`
     );
 
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <lights_fragment_end>',
-      `#include <lights_fragment_end>
-      reflectedLight.directSpecular = vec3(0.0);
-      reflectedLight.indirectSpecular = vec3(0.0);`
-    );
   };
 
   return mat;
@@ -828,51 +810,63 @@ const EVICT_RADIUS_CHUNKS = 6;
 const chunkMap = new Map();                
 let _baseGeo = null;
 let _pending = null;                     
-let _lastScan = 0;
+let streamedCell = null;
 
-function* chunkGenerator(cx, cz) {
-  const cMinX = cx * CHUNK_SIZE, cMaxX = cMinX + CHUNK_SIZE;
-  const cMinZ = cz * CHUNK_SIZE, cMaxZ = cMinZ + CHUNK_SIZE;
-  let any = false;
-  for (let i = 0; i < 3 && !any; i++) for (let j = 0; j < 3; j++) {
-    if (GRASS_BIOMES.has(biomeAt(cMinX + (i + 0.5) * CHUNK_SIZE / 3, cMinZ + (j + 0.5) * CHUNK_SIZE / 3))) { any = true; break; }
-  }
-  if (!any) return null;
+// Only one generator is pending at a time. Published meshes copy their
+// occupied ranges, so subsequent chunks can reuse the staging arrays.
+const cellsPerSide = Math.round(CHUNK_SIZE/TUFT_SPACING);
+const maxCells = cellsPerSide ** 2;
+// Stable shuffled order lets a draw use only a prefix of its instances.
+// The seed is monotone even when roads remove some cells from that prefix.
+const order = Array.from({length:maxCells},(_,i)=>i)
+  .sort((a,b)=>hash2D(a,0,19)-hash2D(b,0,19));
+const matrices = new Float32Array(maxCells * 16);
+const colors = new Float32Array(maxCells * 3);
+const seeds = new Float32Array(maxCells);
+const meadow = new Float32Array(maxCells*2);
+const groundNorms = new Float32Array(maxCells * 3);
+const fMatrices = new Float32Array(maxCells * 16);
+const fColors = new Float32Array(maxCells * 3);
+const fSeeds = new Float32Array(maxCells);
+const fTypes = new Float32Array(maxCells);
+const fGroundNorms = new Float32Array(maxCells * 3);
 
+function* chunkGenerator(cx, cz, far=false) {
+  const scale = far ? FAR_SCALE : 1;
+  const size = CHUNK_SIZE*scale, spacing = TUFT_SPACING*scale;
+  const cMinX = cx * size, cMaxX = cMinX + size;
+  const cMinZ = cz * size, cMaxZ = cMinZ + size;
   const overlaps = (x0, x1, z0, z1) =>
     x1 >= cMinX && x0 < cMaxX && z1 >= cMinZ && z0 < cMaxZ;
-  const roads = allKeepouts().filter(({x, z, r, tag}) =>
-    (tag === 'road' || tag === 'loop') && r <= 12 && overlaps(x-r, x+r, z-r, z+r));
+  const roads = [];
+  for(let i=0;i<scale;i++) for(let j=0;j<scale;j++){
+    const list=roadBuckets.get((cx*scale+i)*65536+cz*scale+j);
+    if(list) roads.push(...list);
+  }
   const water = waterZones.filter(w => overlaps(w.minX - WATER_MARGIN, w.maxX + WATER_MARGIN,
     w.minZ - WATER_MARGIN, w.maxZ + WATER_MARGIN));
-  const xStart = Math.floor(cMinX / TUFT_SPACING), xEnd = Math.floor(cMaxX / TUFT_SPACING);
-  const zStart = Math.floor(cMinZ / TUFT_SPACING), zEnd = Math.floor(cMaxZ / TUFT_SPACING);
-  const maxCells = Math.max(1, (xEnd - xStart + 1) * (zEnd - zStart + 1));
-  const matrices = new Float32Array(maxCells * 16);
-  const colors = new Float32Array(maxCells * 3);
-  const seeds = new Float32Array(maxCells);
-  const groundNorms = new Float32Array(maxCells * 3);
-  const fMatrices = new Float32Array(maxCells * 16);
-  const fColors = new Float32Array(maxCells * 3);
-  const fSeeds = new Float32Array(maxCells);
-  const fTypes = new Float32Array(maxCells);
-  const fGroundNorms = new Float32Array(maxCells * 3);
+  const jitter = far ? .93 : .44;
+  const offset = Math.floor(hash2D(cx,cz,24)*maxCells);
   let count = 0;
   let fCount = 0;
   let bMinX = Infinity, bMinY = Infinity, bMinZ = Infinity, bMaxX = -Infinity, bMaxY = -Infinity, bMaxZ = -Infinity;
   let work = 0;
-  for (let gz = zStart; gz <= zEnd; gz++) {
-    for (let gx = xStart; gx <= xEnd; gx++) {
-      if ((++work & 63) === 0) yield;
-      const wx = (gx + 0.08 + hash2D(gx, gz, 1) * 0.84) * TUFT_SPACING;
-      const wz = (gz + 0.08 + hash2D(gx, gz, 2) * 0.84) * TUFT_SPACING;
+  for (let row=0;row<cellsPerSide;row++) {
+    for (let col=0;col<cellsPerSide;col++) {
+      const rank=row*cellsPerSide+col;
+      const cell=(order[rank]+offset)%maxCells;
+      const gx=cx*cellsPerSide+cell%cellsPerSide;
+      const gz=cz*cellsPerSide+Math.floor(cell/cellsPerSide);
+      if ((++work & 15) === 0) yield;
+      const wx = (gx + .5 + (hash2D(gx, gz, 1)-.5)*jitter) * spacing;
+      const wz = (gz + .5 + (hash2D(gx, gz, 2)-.5)*jitter) * spacing;
       if (wx < cMinX || wx >= cMaxX || wz < cMinZ || wz >= cMaxZ) continue;
-      if (count >= MAX_INSTANCES_PER_CHUNK) break;
-      if (!sampleForestGrassPoint(wx, wz, _sampleOut, gx, gz, water, roads)) continue;
-      const rSize = hash2D(gx, gz, 3), seed = hash2D(gx, gz, 4);
+
+      if (!sampleForestGrassPoint(wx, wz, _sampleOut, water, roads, far ? 2 : 1)) continue;
+      const rSize = hash2D(gx, gz, 3), seed = (rank+hash2D(gx,gz,4))/maxCells;
       const rHeight = hash2D(gx, gz, 5), rYaw = hash2D(gx, gz, 6);
-      const heightScale = (.65 + rHeight * .69) * _sampleOut.vigor, widthScale = .88 + rSize * .56, yaw = rYaw * Math.PI * 2;
-      const wy = _sampleOut.y - (0.015 + _sampleOut.slope * 0.04);
+      const heightScale = (.83 + rHeight * .36) * _sampleOut.vigor * (far ? 1.07 : 1), widthScale = (.99 + rSize * .16)*(far ? 2.36 : 1), yaw = rYaw * Math.PI * 2;
+      const wy = _sampleOut.y - (0.015 + _sampleOut.slope * 0.03);
 
       let ux = _sampleOut.nx * 0.85;
       let uy = _sampleOut.ny * 0.85 + 0.15;
@@ -896,20 +890,29 @@ function* chunkGenerator(cx, cz) {
       matrices[off + 12] = wx; matrices[off + 13] = wy; matrices[off + 14] = wz; matrices[off + 15] = 1;
       const cOff = count * 3;
       const shade = .87 + .18 * rSize + .12 * _sampleOut.vigor;
-      colors[cOff] = shade; colors[cOff + 1] = shade * (0.98 + (rHeight - 0.5) * 0.06); colors[cOff + 2] = shade * 0.90;
+      // Bake world-space tint and blade selection once per tuft instead of
+      // running eight trigonometric samples per vertex every frame.
+      const patch=.5+.5*Math.sin(wx*.055+Math.sin(wz*.042)*1.9)*Math.cos(wz*.048-Math.sin(wx*.037)*1.5);
+      const dry=THREE.MathUtils.smoothstep(patch,.58,.92);
+      const lush=1-THREE.MathUtils.smoothstep(patch,.14,.46);
+      colors[cOff] = shade*(.86-.10*lush+.10*dry);
+      colors[cOff+1] = shade*(.94-.06*lush-.02*dry);
+      colors[cOff+2] = shade*(.76-.10*lush-.08*dry);
+      meadow[count*2]=.86+.28*patch;
+      meadow[count*2+1]=patch+seed*.19>.75 ? 1 : 0;
       groundNorms[cOff] = _sampleOut.nx;
       groundNorms[cOff + 1] = _sampleOut.ny;
       groundNorms[cOff + 2] = _sampleOut.nz;
       seeds[count] = seed;
       count++;
 
-      const patchA = Math.sin(wx * 0.085 + Math.cos(wz * 0.07) * 1.8) * Math.cos(wz * 0.075 - Math.sin(wx * 0.065) * 1.4);
+      const patchA = far ? 0 : Math.sin(wx * 0.085 + Math.cos(wz * 0.07) * 1.8) * Math.cos(wz * 0.075 - Math.sin(wx * 0.065) * 1.4);
       const rFlw = hash2D(gx, gz, 7);
       const inDrift = patchA > 0.26;
-      if ((inDrift && rFlw < 0.12) || (!inDrift && rFlw > 0.99)) {
+      if (!far && ((inDrift && rFlw < 0.025) || (!inDrift && rFlw > 0.998))) {
         const flwX = wx + (hash2D(gx, gz, 11) - 0.5) * 0.45;
         const flwZ = wz + (hash2D(gx, gz, 12) - 0.5) * 0.45;
-        if (GRASS_SURFACES.has(surfaceAt(flwX, flwZ))) {
+        if (!onFreeway(flwX, flwZ, 1) && (coverAt(flwX, flwZ)?.grass ?? true)) {
           const rSpecies = hash2D(gx, gz, 8);
           const rPatch = Math.sin(wx * 0.11 - 1.9 + wz * 0.085);
           let sp = 0;
@@ -949,12 +952,15 @@ function* chunkGenerator(cx, cz) {
   if (count === 0) return null;
   const chunkGeo = _baseGeo.clone();
   chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.slice(0, count), 1));
-  chunkGeo.setAttribute('aGroundNorm', new THREE.InstancedBufferAttribute(groundNorms.slice(0, count * 3), 3));
+  chunkGeo.setAttribute('aMeadow',new THREE.InstancedBufferAttribute(meadow.slice(0,count*2),2));
+  if (!far) chunkGeo.setAttribute('aGroundNorm', new THREE.InstancedBufferAttribute(groundNorms.slice(0, count * 3), 3));
   const pad = 2.0, maxGrassHeight = 1.2;
   chunkGeo.boundingBox = new THREE.Box3(new THREE.Vector3(bMinX - pad, bMinY - 0.3, bMinZ - pad), new THREE.Vector3(bMaxX + pad, bMaxY + maxGrassHeight, bMaxZ + pad));
   chunkGeo.boundingSphere = new THREE.Sphere();
   chunkGeo.boundingBox.getBoundingSphere(chunkGeo.boundingSphere);
-  const mesh = new THREE.InstancedMesh(chunkGeo, sharedGrassMat, count);
+  const mesh = new THREE.InstancedMesh(chunkGeo, far ? farMaterial : sharedGrassMat, count);
+  mesh.userData.farMeadow = far;
+  if (far) chunkGeo.setDrawRange(0,6);
   mesh.instanceMatrix.array.set(matrices.subarray(0, count * 16));
   mesh.instanceColor = new THREE.InstancedBufferAttribute(colors.slice(0, count * 3), 3);
   // Instance translations are already included in the chunk bounds.
@@ -962,7 +968,7 @@ function* chunkGenerator(cx, cz) {
   mesh.boundingSphere = chunkGeo.boundingSphere.clone();
   mesh.boundingBox = chunkGeo.boundingBox.clone();
   mesh.count = count;
-  mesh.frustumCulled = true; mesh.castShadow = false; mesh.receiveShadow = true;
+  mesh.frustumCulled = true; mesh.castShadow = false; mesh.receiveShadow = false;
   mesh.userData.centerX = chunkGeo.boundingSphere.center.x;
   mesh.userData.centerZ = chunkGeo.boundingSphere.center.z;
 
@@ -996,8 +1002,10 @@ function adoptChunk(key, mesh) {
 
 function evictFarChunks(ccx, ccz) {
   for (const [key, mesh] of chunkMap) {
-    const [cx, cz] = key.split(',').map(Number);
-    if (Math.abs(cx - ccx) <= EVICT_RADIUS_CHUNKS && Math.abs(cz - ccz) <= EVICT_RADIUS_CHUNKS) continue;
+    const [cx, cz, far] = key.split(',').map(Number);
+    const scale = far ? FAR_SCALE : 1;
+    const dx = cx-Math.floor(ccx/scale), dz = cz-Math.floor(ccz/scale);
+    if (Math.abs(dx) <= EVICT_RADIUS_CHUNKS && Math.abs(dz) <= EVICT_RADIUS_CHUNKS) continue;
     chunkMap.delete(key);
     if (!mesh) continue;
     const i = grassChunks.indexOf(mesh);
@@ -1014,21 +1022,35 @@ function evictFarChunks(ccx, ccz) {
   }
 }
 
+// Prepare a prioritized queue once per cell crossing. Avoid rescanning the
+// entire neighborhood after every completed or empty chunk.
+let queue = [], queueCell = null;
 function streamGrass(budgetMs) {
   const viewX = camera ? camera.position.x : player.x, viewZ = camera ? camera.position.z : player.z;
   const ccx = Math.floor(viewX / CHUNK_SIZE), ccz = Math.floor(viewZ / CHUNK_SIZE);
   const t0 = performance.now();
+  const cell = ccx*65536+ccz;
+  if (queueCell !== cell) {
+    queueCell = cell;
+    queue = [];
+    for (const scale of [1,FAR_SCALE]) {
+      const far = scale !== 1;
+      const radius = BUILD_RADIUS_CHUNKS + (far ? 1 : 0);
+      for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
+        const cx=Math.floor(ccx/scale)+dx, cz=Math.floor(ccz/scale)+dz;
+        const key = [cx,cz,Number(far)].join(',');
+        if(chunkMap.has(key) || key===_pending?.key) continue;
+        const priority = (dx*dx+dz*dz)*scale*scale + (far ? 3 : 0);
+        queue.push({cx,cz,far,key,priority});
+      }
+    }
+    queue.sort((a,b)=>b.priority-a.priority);
+  }
   for (;;) {
     if (!_pending) {
-      let best = null, bd = Infinity;
-      for (let dz = -BUILD_RADIUS_CHUNKS; dz <= BUILD_RADIUS_CHUNKS; dz++) for (let dx = -BUILD_RADIUS_CHUNKS; dx <= BUILD_RADIUS_CHUNKS; dx++) {
-        const key = `${ccx + dx},${ccz + dz}`;
-        if (chunkMap.has(key)) continue;
-        const d = dx * dx + dz * dz;
-        if (d < bd) { bd = d; best = { key, cx: ccx + dx, cz: ccz + dz }; }
-      }
-      if (!best) return true;
-      _pending = { key: best.key, gen: chunkGenerator(best.cx, best.cz) };
+      if (!queue.length) return true;
+      const {cx,cz,far,key} = queue.pop();
+      _pending = {key,gen:chunkGenerator(cx,cz,far)};
     }
     let r;
     do {
@@ -1040,9 +1062,28 @@ function streamGrass(budgetMs) {
   }
 }
 
+const roadBuckets = new Map();
+function indexRoads() {
+  roadBuckets.clear();
+  for (const {x,z,r,tag} of allKeepouts()) {
+    // Long rectangular roads have exact coverRect footprints.
+    if (tag !== 'pullout' && tag !== 'culdesac') continue;
+    const radius = r + GRASS_EDGE_MARGIN + 1;
+    const road = {x,z,r:radius-1};
+    for (let i=Math.floor((x-radius)/CHUNK_SIZE); i<=Math.floor((x+radius)/CHUNK_SIZE); i++)
+      for (let j=Math.floor((z-radius)/CHUNK_SIZE); j<=Math.floor((z+radius)/CHUNK_SIZE); j++) {
+        const key = i * 65536 + j;
+        if (!roadBuckets.has(key)) roadBuckets.set(key, []);
+        roadBuckets.get(key).push(road);
+      }
+  }
+}
+
 function prepareGrass() {
+  indexRoads();
   disposeGrassChunks();
   chunkMap.clear();
+  queueCell = streamedCell = null;
   _pending = null;
   buildObstacleBuckets();
   if (_baseGeo) _baseGeo.dispose();
@@ -1050,6 +1091,7 @@ function prepareGrass() {
   if (_baseFlowerGeo) _baseFlowerGeo.dispose();
   _baseFlowerGeo = createFlowerClusterGeometry();
   if (!sharedGrassMat) sharedGrassMat = createGrassMaterial();
+  farMaterial ??= createFarMaterial(sharedGrassMat.map);
   if (!sharedFlowerMat) sharedFlowerMat = createFlowerMaterial();
 }
 
@@ -1062,9 +1104,9 @@ export function initGrass() {
 
 export async function initGrassAsync({ onProgress = null } = {}) {
   prepareGrass();
-  const total = (BUILD_RADIUS_CHUNKS * 2 + 1) ** 2;
+  const total = (BUILD_RADIUS_CHUNKS*2+1)**2 + (BUILD_RADIUS_CHUNKS*2+3)**2;
   for (let i = 0; ; i++) {
-    const done = streamGrass(14);
+    const done = streamGrass(ASYNC_BUILD_BUDGET_MS);
     if (onProgress) await onProgress(Math.min(chunkMap.size, total), total);
     if (done) break;
     await yieldToMain();
@@ -1076,8 +1118,10 @@ export async function initGrassAsync({ onProgress = null } = {}) {
 export function updateGrass(elapsed) {
   if (!_baseGeo) return;
   const now = performance.now();
-  if (_pending || now - _lastScan > 450) { _lastScan = now; streamGrass(2); }
+
   const viewX0 = camera ? camera.position.x : player.x, viewZ0 = camera ? camera.position.z : player.z;
+  const cell = Math.floor(viewX0/CHUNK_SIZE)*65536 + Math.floor(viewZ0/CHUNK_SIZE);
+  if (_pending || cell !== streamedCell) streamedCell = streamGrass(.85) ? cell : null;
   if (now - (updateGrass._evictAt || 0) > 2000) {
     updateGrass._evictAt = now;
     evictFarChunks(Math.floor(viewX0 / CHUNK_SIZE), Math.floor(viewZ0 / CHUNK_SIZE));
@@ -1090,10 +1134,34 @@ export function updateGrass(elapsed) {
     const dx = mesh.userData.centerX - viewX0;
     const dz = mesh.userData.centerZ - viewZ0;
     const d2 = dx * dx + dz * dz;
+    if (mesh.userData.farMeadow) {
+      const radius = mesh.boundingSphere.radius;
+      mesh.visible = d2 <= (FAR_RANGE+radius)**2;
+      if (mesh.visible) visibleCount++;
+      continue;
+    }
     const vis = d2 <= CHUNK_CULL_DISTANCE_SQ;
     mesh.visible = vis;
     if (mesh.userData.flowerMesh) mesh.userData.flowerMesh.visible = d2 <= FLOWER_CULL_DISTANCE_SQ;
-    if (vis) visibleCount++;
+    if (vis) {
+      // Beyond 16 m the shader uses only the first two rows. Skip
+      // the extra vertex invocations for entire distant chunks.
+      const bounds = mesh.boundingBox;
+      const x = Math.max(0, bounds.min.x-viewX0, viewX0-bounds.max.x);
+      const z = Math.max(0, bounds.min.z-viewZ0, viewZ0-bounds.max.z);
+      const closest=Math.hypot(x,z);
+      mesh.geometry.setDrawRange(0,closest>16 ? 12 : 24);
+      const limit=1-.68*THREE.MathUtils.smoothstep(closest,8,37);
+      const values=mesh.geometry.attributes.aSeed.array;
+      let lo=0,hi=values.length;
+      while(lo<hi) {
+        const mid=(lo+hi)>>1;
+        if(values[mid]<=limit) lo=mid+1;
+        else hi=mid;
+      }
+      mesh.count=lo;
+      visibleCount++;
+    }
   }
   if (visibleCount === 0) return;
 

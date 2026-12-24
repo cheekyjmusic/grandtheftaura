@@ -4968,7 +4968,7 @@ export const DEFAULT_LEVEL_DATA = {
     {"id":"building_mwr8qel73","type":"building","name":"Warehouse","pos":[219.107,0,82.773],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"#a3a3a3","building":{"width":22,"depth":16,"height":9,"roofColor":"#475569","windowColor":"#bae6fd"}},
     {"id":"building_mwr8ql3u4","type":"building","name":"Office Building","pos":[2.69,0,89.256],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"#64748b","building":{"width":14,"depth":12,"height":28,"roofColor":"#1e293b","windowColor":"#7dd3fc"}},
     {"id":"road_mwsebg0p1","type":"road","name":"Road Segment copy","pos":[152.278,8.379,180.032],"rot":[-0.1493,0,0],"scale":[0.867,1,6.209],"texture":"","texRepeat":[1,1],"color":"#313946","road":{"width":24,"depth":12,"markings":true}},
-    {"id":"vehicle_mwseh9qs4","type":"vehicle","name":"Apex GT Supercar","pos":[-36.089,0.41,492.432],"rot":[0,0,0],"scale":[1.35,1.35,1.35],"texture":"","texRepeat":[1,1],"color":"#1d23d3","vehicle":{"bodyHex":"#f97316","accentHex":"#0f172a","isCoupe":true,"isSupercar":true}}
+    {"id":"vehicle_mwseh9qs4","type":"vehicle","name":"Apex GT Supercar","pos":[-36.089,0.41,1392.432],"rot":[0,0,0],"scale":[1.35,1.35,1.35],"texture":"","texRepeat":[1,1],"color":"#1d23d3","vehicle":{"bodyHex":"#f97316","accentHex":"#0f172a","isCoupe":true,"isSupercar":true}}
   ]
 };
 export const ENTITY_TYPES = ['vehicle', 'pickup', 'crate', 'barrel', 'ramp', 'block', 'prop', 'building', 'road'];

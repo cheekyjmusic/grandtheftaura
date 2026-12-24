@@ -2,3 +2,8 @@ vendor/
 package-lock.json
 pnpm-lock.yaml
 *.min.js
+node_modules/
+package.json
+Play.bat
+play.py
+electron-main.js

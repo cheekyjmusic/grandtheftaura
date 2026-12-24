@@ -1,4 +1,5 @@
 // ./water/shaders.js
+import { waterAir } from '../renderDistance.js';
 import {
   BAND0_SIZE,
   BAND1_SIZE,
@@ -233,8 +234,7 @@ uniform float uShadowTexel;
 uniform vec3 uShallowColor;
 uniform vec3 uDeepColor;
 uniform vec3 uFoamColor;
-uniform vec3 uSkyColor;
-uniform vec3 uHorizonColor;
+${waterAir}
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec4 uPlayerWake;
@@ -245,11 +245,6 @@ uniform vec4 uNearHole;
 uniform float uUseNearHole;
 uniform float uClipBody;
 
-uniform float uFogMode;
-uniform vec3 uFogColor;
-uniform float uFogDensity;
-uniform float uFogNear;
-uniform float uFogFar;
 
 varying float vDepth;
 varying float vShoreAtten;
@@ -620,25 +615,12 @@ vec3 directSun(
 }
 
 // Procedural sky + wispy cloud reflection (fallback & off-plane borders)
-vec3 sampleProceduralSky(vec3 R, vec3 activeLightDir, vec3 activeLightCol, float dayAmt, float sunsetBand) {
+vec3 sampleProceduralSky(vec3 R) {
   float reflUp = clamp(R.y, 0.0, 1.0);
-  // Gently mute extreme orange/brown sunset fog so water never looks like flat brown metal
-  float lumSky = dot(uSkyColor, vec3(0.2126, 0.7152, 0.0722));
-  float lumHor = dot(uHorizonColor, vec3(0.2126, 0.7152, 0.0722));
-  vec3 coolZenith = vec3(0.09, 0.24, 0.46) * max(lumSky * 1.35, 0.35);
-  vec3 coolHorizon = vec3(0.26, 0.39, 0.52) * max(lumHor * 1.15, 0.40);
-  vec3 refZenith = mix(vec3(0.015, 0.035, 0.09), mix(uSkyColor, coolZenith, 0.48), dayAmt);
-  vec3 refHorizon = mix(vec3(0.04, 0.07, 0.14), mix(uHorizonColor, coolHorizon, 0.52), max(dayAmt, 0.28));
-
-  vec2 rXZ = normalize(vec2(R.x, R.z) + vec2(1e-5));
-  vec2 lXZ = normalize(vec2(activeLightDir.x, activeLightDir.z) + vec2(1e-5));
-  float sunAz = pow(max(dot(rXZ, lXZ), 0.0), 4.5);
-  refHorizon += activeLightCol * sunsetBand * sunAz * 0.22;
-
-  vec3 skyCol = mix(refHorizon, refZenith, pow(max(reflUp, 1e-5), 0.52));
-  vec2 cloudUV = (R.xz / (reflUp + 0.24)) * 0.19 + vec2(uTime * 0.0025, -uTime * 0.0018);
+  vec3 skyCol = skyRadiance(R);
+  vec2 cloudUV = (R.xz / (reflUp + 1.0)) * 0.48 + vec2(uTime * 0.0025, -uTime * 0.0018);
   float cloudMask = smoothstep(0.50, 0.84, texture2D(uSurfaceAtlas, cloudUV).b) * smoothstep(0.03, 0.28, reflUp);
-  vec3 cloudCol = mix(vec3(0.16, 0.20, 0.30), mix(vec3(0.76, 0.82, 0.88), vec3(0.92, 0.82, 0.72), sunsetBand * 0.5), dayAmt);
+  vec3 cloudCol = uAirHaze * 0.65 + uAirGlow * 0.28;
   return mix(skyCol, cloudCol, cloudMask * 0.45);
 }
 
@@ -718,13 +700,9 @@ void main() {
   vec2 screenUv = (vClipPos.xy / max(vClipPos.w, 1e-4)) * 0.5 + 0.5;
   float waterLinearZ = linearizeDepth(gl_FragCoord.z);
 
-  vec3 rawSun = normalize(uSunDir);
-  float dayAmt = smoothstep(-0.08, 0.16, rawSun.y);
-  float sunsetBand = (1.0 - smoothstep(0.08, 0.34, abs(rawSun.y - 0.11))) * smoothstep(-0.06, 0.05, rawSun.y);
-  vec3 activeLightDir = dayAmt > 0.01
-    ? normalize(vec3(rawSun.x, max(rawSun.y, 0.05), rawSun.z))
-    : normalize(vec3(-rawSun.x, 0.38, -rawSun.z));
-  vec3 activeLightCol = mix(vec3(0.22, 0.34, 0.58), uSunColor, dayAmt);
+  float dayAmt = uAirDay;
+  vec3 activeLightDir = normalize(uSunDir);
+  vec3 activeLightCol = uSunColor;
 
   float shadowVal = getWaterShadow();
 
@@ -1013,7 +991,7 @@ void main() {
     float reflStrength = clamp(mix(0.03, 0.92, fresnel), 0.02, 0.88) * (1.0 - totalFoam * 0.86);
 
     vec3 R_w = reflect(-V_w, wNorm);
-    vec3 procSky = sampleProceduralSky(R_w, activeLightDir, activeLightCol, dayAmt, sunsetBand);
+    vec3 procSky = sampleProceduralSky(R_w);
     vec3 reflCol = riverMirror(V_w, wNorm, procSky, foamRough);
 
     vec3 finalCol = mix(waterCol, reflCol, reflStrength);
@@ -1035,14 +1013,7 @@ void main() {
     }
 
     // Apply scene fog manually
-    if (uFogMode > 1.5) {
-      float f = 1.0 - exp(-uFogDensity * uFogDensity * viewDistW * viewDistW);
-      finalCol = mix(finalCol, uFogColor, clamp(f, 0.0, 1.0));
-    } else if (uFogMode > 0.5) {
-      float f = smoothstep(uFogNear, uFogFar, viewDistW);
-      finalCol = mix(finalCol, uFogColor, clamp(f, 0.0, 1.0));
-    }
-
+    finalCol = waterAtmosphere(finalCol, -vToCam);
     finalCol = sanitizeHDR(finalCol);
     gl_FragColor = vec4(finalCol, alpha);
   } else {
@@ -1052,7 +1023,7 @@ void main() {
     float snellOpen = 1.0 - smoothstep(0.86, 1.03, sinT2);
 
     vec3 outDir = vec3(-V_w.x * IOR_WATER, sqrt(max(0.04, 1.0 - min(sinT2, 0.99))), -V_w.z * IOR_WATER);
-    vec3 snellSky = sampleProceduralSky(normalize(outDir), activeLightDir, activeLightCol, dayAmt, sunsetBand);
+    vec3 snellSky = sampleProceduralSky(normalize(outDir));
     float sunDisc = pow(max(dot(normalize(outDir), activeLightDir), 0.0), 42.0) * dayAmt;
     snellSky += activeLightCol * sunDisc * 1.4;
 
@@ -1067,14 +1038,7 @@ void main() {
     vec3 finalCol = mix(internalCol, snellSky, snellOpen * 0.88);
     finalCol = mix(finalCol, rimCol, rimBand * 0.35);
 
-    if (uFogMode > 1.5) {
-      float f = 1.0 - exp(-uFogDensity * uFogDensity * viewDistW * viewDistW);
-      finalCol = mix(finalCol, uFogColor, clamp(f, 0.0, 1.0));
-    } else if (uFogMode > 0.5) {
-      float f = smoothstep(uFogNear, uFogFar, viewDistW);
-      finalCol = mix(finalCol, uFogColor, clamp(f, 0.0, 1.0));
-    }
-
+    finalCol = waterAtmosphere(finalCol, -vToCam);
     finalCol = sanitizeHDR(finalCol);
     gl_FragColor = vec4(finalCol, 0.97);
   }

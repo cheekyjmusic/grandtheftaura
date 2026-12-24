@@ -1,3 +1,4 @@
+import { treeTime, disposeTrees } from './trees.js';
 import * as THREE from 'three';
 import { loadTexture, bumpFromBrightness, syncBrightnessBump } from '../assets.js';
 import { onGraphicsTier } from '../engine.js';
@@ -7,9 +8,7 @@ import { defineMaterial } from '../worldkit.js';
 let barkTex = null, leafTex = null;
 let barkM = null, leafM = null, birchM = null, foliageDarkM = null, pineBoughM = null, pineBoughDarkM = null, pineSnowM = null;
 
-const windUniforms = {
-  uTime: { value: 0 }
-};
+const windUniforms = { uTime: treeTime };
 
 let lastElapsed = 0;
 
@@ -410,6 +409,7 @@ export function leafMaterial() { registerFoliage(); return leafM; }
 export function foliageDarkMaterial() { registerFoliage(); return foliageDarkM; }
 
 export function disposeFoliage() {
+  disposeTrees();
   for (const m of [barkM, leafM, birchM, foliageDarkM, pineBoughM, pineBoughDarkM, pineSnowM, frondM]) if (m) m.dispose();
   if (barkTex) barkTex.dispose();
   if (leafTex) leafTex.dispose();

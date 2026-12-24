@@ -1,6 +1,6 @@
 import { closePawn, pawnInventoryText, savePawnState, restorePawnState } from './pawn.js';
 import * as THREE from 'three';
-import PLAN_FULL, { EXTENT as PLAN_EXT } from './worldPlan.js';
+import PLAN_FULL, { EXTENT as PLAN_EXT, LOS_AURA_DZ } from './worldPlan.js';
 import { revealAllCells, restoreCulling } from './worldStream.js';
 import { withoutDetailCull } from './perfCull.js';
 import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, roadC, sausageRefillZones, under } from './state.js';
@@ -1134,7 +1134,7 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
       // Avoid a synchronous full-world render/readback when the stock
       // capture is missing. The existing vector map remains interactive.
       image.onerror=()=>{_snapshotScheduled=false;useShapeMap=true;};
-      image.src=new URL('../assets/relief.png?v=redrock-2',import.meta.url).href;
+      image.src=new URL('../assets/relief.png?v=mountain-pass',import.meta.url).href;
       return;
     }
   }
@@ -2791,7 +2791,7 @@ export function buildAuraUI() {
       border-color: rgba(251, 191, 36, 0.55) !important;
       color: #fde68a !important;
     }
-    #ao-stars{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:none;gap:4px;font-size:30px;padding:4px 16px;border-radius:0;text-shadow:0 0 12px currentColor;z-index:25}
+    #ao-stars{display:none;align-self:flex-end;gap:4px;font-size:24px;padding:2px 8px;border-radius:0;text-shadow:0 0 12px currentColor;z-index:25}
     #ao-compass{padding:6px 14px;font:700 12px 'Chakra Petch',sans-serif;letter-spacing:.15em;color:#e2e8f0;border-radius:0}
     #ao-vig{position:fixed;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,transparent 58%,rgba(0,0,0,.42) 100%)}
     @keyframes cashFloat {
@@ -2815,7 +2815,7 @@ export function buildAuraUI() {
 
   const hud = getEl('hud');
   if (!hud) return;
-  const s = document.createElement('div'); s.id = 'ao-stars'; s.className = 'glass-panel-glossy'; hud.appendChild(s);
+  const s = document.createElement('div'); s.id = 'ao-stars'; s.className = 'glass-panel-glossy'; document.getElementById('hud-stam-card').insertAdjacentElement('afterend', s);
   const v = document.createElement('div'); v.id = 'ao-vig'; document.body.appendChild(v);
   const tip = document.createElement('div');
   tip.id = 'ao-tip';
@@ -2827,7 +2827,7 @@ export function buildAuraUI() {
 const MAP_REGION_LABELS = [
   ['AURA HILLS', -470, -250], ['SOUTHERN RANGE', 205, -1100], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1390, -540],
   ['SUNNYVALE', -30, -300], ['EASTGATE', 340, -340], ['REDROCK DESERT', 1100, -1100], ['REDROCK AIR BASE', 796, -1290], ['VERDANT JUNGLE', 1220, -40],
-  ['FROSTPINE', -860, -530], ['GOLDEN GATE', 152, 300], ['LOS AURA', 20, 640], ['PORT', 640, 650], ['AURA HEIGHTS', -250, 1180],
+  ['FROSTPINE', -860, -530], ['GOLDEN GATE', 152, 300 + LOS_AURA_DZ / 2], ['LOS AURA', 20, 640 + LOS_AURA_DZ], ['PORT', 640, 650 + LOS_AURA_DZ], ['AURA HEIGHTS', -250, 1180 + LOS_AURA_DZ],
   ['AURA BAY', 1400, 520], ['TOKYO', 2340, 640], ['MT. AURAFUJI', 2770, 640], ['KYOTO', 2562, 1000], ['JAPAN', 2670, 1560], ['MT. AKARI', 2690, 1940]
 ];
 let _miniLastT = 0;
@@ -2864,8 +2864,9 @@ export function renderMapCanvas(cv, center) {
       }
       ctx.strokeStyle = '#e9c33a';
       ctx.beginPath();
-      ctx.moveTo(X(roadC(-583)), Y(-583));
-      for (let z = -587; z >= -999; z -= 4) ctx.lineTo(X(roadC(z)), Y(z));
+      const { from, to } = PLAN_FULL.mountainRoad;
+      ctx.moveTo(X(roadC(from)), Y(from));
+      for (let z = from - 2; z >= to; z -= 2) ctx.lineTo(X(roadC(z)), Y(z));
       ctx.stroke();
     }
     ctx.save();

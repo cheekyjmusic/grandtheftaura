@@ -2,7 +2,7 @@ import { createPlume } from './particles.js';
 import { blastWindows, hitWindow } from './glass.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
-import PLAN from './worldPlan.js';
+import PLAN, { LOS_AURA_DZ } from './worldPlan.js';
 import { AIRFIELD, AO, addWorldBox, aura, collidesHorizontally, computeSupportFloor, flashEdge, gameState, hooks, inputState, keys, meteorDrop, npcs, player, pushFeed, terrainH, worldBoxes } from './state.js';
 
 function getRapierCtx() {
@@ -82,7 +82,7 @@ const JET_WARP_DURATION = 0.48;
 const GEAR = 1.6, STALL = 32, ROTATE = 28;
 let MAX_SPEED = JET_MAX_SPEED_NORMAL, AFTERBURNER_SPEED = JET_AB_SPEED_NORMAL;
 const BOEING_GEAR = 2.6;
-const LAX_AIRPORT = { x: 336, z: 465, yaw: 0, minX: 180, maxX: 468, minZ: 435, maxZ: 695 };
+const LAX_AIRPORT = { x: 336, z: 465 + LOS_AURA_DZ, yaw: 0, minX: 180, maxX: 468, minZ: 435 + LOS_AURA_DZ, maxZ: 695 + LOS_AURA_DZ };
 const AIRSPACE_MARGIN = 80;
 const AIRSPACE = Object.freeze({
   minX: PLAN.EXTENT.minX + AIRSPACE_MARGIN,
@@ -220,8 +220,8 @@ function syncJetSpeedCaps() {
     activeAircraft.specs.maxSpeed = caps.maxSpeed;
     activeAircraft.specs.afterburnerSpeed = caps.afterburnerSpeed;
   }
-  if (typeof fleet !== 'undefined' && Array.isArray(fleet)) {
-    for (const ac of fleet) {
+  if (typeof aircraftFleet !== 'undefined' && Array.isArray(aircraftFleet)) {
+    for (const ac of aircraftFleet) {
       if (ac && ac.id === 'jet' && ac.specs) {
         ac.specs.maxSpeed = caps.maxSpeed;
         ac.specs.afterburnerSpeed = caps.afterburnerSpeed;
@@ -677,7 +677,7 @@ function onAirstrip(x,z) {
 
 function isWaterSurface(x, z) {
   if (onAirstrip(x,z)) return false;
-  if (x >= 180 && x <= 468 && z >= 435 && z <= 695) return false;
+  if (x >= 180 && x <= 468 && z >= LAX_AIRPORT.minZ && z <= LAX_AIRPORT.maxZ) return false;
   if (z > 208 && z < 380 && x >= -260 && x <= 500) return true;
   const th = terrainH(x, z);
   return Number.isFinite(th) && th <= 0.05;
@@ -685,7 +685,7 @@ function isWaterSurface(x, z) {
 
 function groundHeight(x, z, refY = null) {
   if (onAirstrip(x,z)) return AIRFIELD.y+.2;
-  if (x >= 180 && x <= 468 && z >= 435 && z <= 695) return 0.24;   
+  if (x >= 180 && x <= 468 && z >= LAX_AIRPORT.minZ && z <= LAX_AIRPORT.maxZ) return 0.24;
 
   const th = terrainH(x, z);
   const baseGround = Number.isFinite(th) ? Math.max(0.1, th) : 0.1;
@@ -2010,12 +2010,13 @@ function buildJet() {
   const nozzleTex = createJetNozzleTexture();
   const localEnv = scene.environment ? null : getGoldEnvMap();
 
-  const bodyMat = material(0xffffff, {
+  const bodyMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, clearcoat: 0.92, clearcoatRoughness: 0.13,
     map: livery.map,
     bumpMap: livery.bumpMap,
     bumpScale: 0.045,
     roughnessMap: livery.roughnessMap,
-    metalness: 0.62,
+    metalness: 0.58,
     roughness: 0.34,
     envMap: localEnv,
     envMapIntensity: 0.95
@@ -2349,7 +2350,9 @@ function buildJet() {
       { le: [s * 2.25, -0.08, 1.95], te: [s * 2.25, -0.08, -4.45], up: [0, 1, 0], thick: 0.062, camber: 0.012 },
       { le: [s * 6.18, -0.14, -2.05], te: [s * 6.18, -0.14, -4.05], up: [0, 1, 0], thick: 0.048, camber: 0.008 }
     ], 14);
-    jet.add(new THREE.Mesh(wingGeo, wingMat));
+    const wing = new THREE.Mesh(wingGeo, wingMat);
+    jet.add(wing);
+    (jet.userData.wingParts ??= {})[s] = [wing];
 
     const hinge = new THREE.Group();
     hinge.position.set(s * 4.2, -0.10, -3.72);
@@ -2358,6 +2361,7 @@ function buildJet() {
     flap.position.z = -0.30;
     hinge.add(flap);
     jet.add(hinge);
+    jet.userData.wingParts[s].push(hinge);
     (jet.userData.flapHinges ??= []).push({ hinge, side: s });
 
     const stabGeo = createAirfoilPanel([
@@ -2415,10 +2419,12 @@ function buildJet() {
       tf.scale.set(1.3, 1, 1.3); tf.position.z = -1.18; tf.rotation.z = ang; aam.add(tf);
     }
     jet.add(aam);
+    jet.userData.wingParts[s].push(aam);
 
     const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 2.2), wingMat);
     pylon.position.set(s * 2.95, -0.34, -0.95);
     jet.add(pylon);
+    jet.userData.wingParts[s].push(pylon);
     const tankGeo = createLoftedGeometry([
       { z: -2.95, hw: 0.04, top: 0.04, bot: 0.04 },
       { z: -2.10, hw: 0.28, top: 0.28, bot: 0.28 },
@@ -2428,10 +2434,12 @@ function buildJet() {
     const tank = new THREE.Mesh(tankGeo, missileBodyMat);
     tank.position.set(s * 2.95, -0.68, 0);
     jet.add(tank);
+    jet.userData.wingParts[s].push(tank);
 
     const nav = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 6), basic(s > 0 ? 0xff2626 : 0x22c55e));
     nav.position.set(s * 6.22, -0.06, -1.75);
     jet.add(nav);
+    jet.userData.wingParts[s].push(nav);
 
     const nzGroup = new THREE.Group();
     nzGroup.position.set(s * 0.72, -0.05, -6.50);
@@ -2906,25 +2914,32 @@ function buildBoeing() {
       { le: [s * 5.20, -0.22, 1.55], te: [s * 5.20, -0.22, -3.95], up: [0, 1, 0], thick: 0.115, camber: 0.022 },
       { le: [s * 13.75, 0.56, -3.65], te: [s * 13.75, 0.56, -5.45], up: [0, 1, 0], thick: 0.095, camber: 0.015 }
     ], 14);
-    boeing.add(new THREE.Mesh(mainWingGeo, wingMat));
+    const wing = new THREE.Mesh(mainWingGeo, wingMat);
+    boeing.add(wing);
+    (boeing.userData.wingParts ??= {})[s] = [wing];
 
     const upperWinglet = createAirfoilPanel([
       { le: [s * 13.72, 0.56, -3.66], te: [s * 13.72, 0.56, -5.42], up: [-s, 0.3, 0], thick: 0.082 },
       { le: [s * 14.12, 1.32, -4.18], te: [s * 14.12, 1.32, -5.52], up: [-s, 0.18, 0], thick: 0.072 },
       { le: [s * 14.62, 2.86, -5.18], te: [s * 14.62, 2.86, -5.78], up: [-s, 0.12, 0], thick: 0.060 }
     ], 8);
-    boeing.add(new THREE.Mesh(upperWinglet, liveryBlue));
+    const upperWingletMesh = new THREE.Mesh(upperWinglet, liveryBlue);
+    boeing.add(upperWingletMesh);
+    boeing.userData.wingParts[s].push(upperWingletMesh);
     const lowerFinlet = createAirfoilPanel([
       { le: [s * 13.74, 0.50, -3.95], te: [s * 13.74, 0.50, -5.32], up: [-s, -0.4, 0], thick: 0.070 },
       { le: [s * 14.24, -0.45, -4.78], te: [s * 14.24, -0.45, -5.38], up: [-s, -0.4, 0], thick: 0.055 }
     ], 6);
-    boeing.add(new THREE.Mesh(lowerFinlet, liveryBlue));
+    const lowerFinletMesh = new THREE.Mesh(lowerFinlet, liveryBlue);
+    boeing.add(lowerFinletMesh);
+    boeing.userData.wingParts[s].push(lowerFinletMesh);
 
     for (const [fx, fy, fz, sc] of [[3.25, -0.78, -2.55, 1.0], [5.85, -0.52, -2.92, 0.92], [8.55, -0.24, -3.38, 0.80], [11.05, 0.04, -3.82, 0.68]]) {
       const cn = new THREE.Mesh(canoeGeo, whiteGloss);
       cn.position.set(s * fx, fy, fz);
       cn.scale.setScalar(sc);
       boeing.add(cn);
+      boeing.userData.wingParts[s].push(cn);
     }
 
     const hStabGeo = createAirfoilPanel([
@@ -2937,6 +2952,7 @@ function buildBoeing() {
     const pylon = new THREE.Mesh(pylonGeo, silverMat);
     pylon.position.set(ex, -0.62, ez - 0.15);
     boeing.add(pylon);
+    boeing.userData.wingParts[s].push(pylon);
 
     const nacGroup = new THREE.Group();
     nacGroup.position.set(ex, ey, ez);
@@ -2994,15 +3010,18 @@ function buildBoeing() {
     plug.position.z = -2.42;
     nacGroup.add(plug);
     boeing.add(nacGroup);
+    boeing.userData.wingParts[s].push(nacGroup);
 
     attachFlameBlades(boeing, ex, ey, ez - 2.38, 0.36, s > 0 ? 2 : 0, bladesList);
 
     const nav = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), basic(s > 0 ? 0xff2222 : 0x22c55e));
     nav.position.set(s * 13.86, 0.56, -4.12);
     boeing.add(nav);
+    boeing.userData.wingParts[s].push(nav);
     const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), basic(0xffffff));
     strobe.position.set(s * 14.66, 2.86, -5.45);
     boeing.add(strobe);
+    boeing.userData.wingParts[s].push(strobe);
     beaconMeshes.push(strobe);
   }
 
@@ -3156,8 +3175,10 @@ function updateAircraftFlame(ac, throttle, afterburner, active, elapsed) {
 
 function findClearLaxRunwaySpot() {
   const candidates = [
-    [336, 465], [336, 500], [336, 540], [336, 580], [336, 620], [336, 650],
-    [394, 465], [394, 500], [394, 540], [394, 580], [394, 620], [394, 650]
+    [336, 465 + LOS_AURA_DZ], [336, 500 + LOS_AURA_DZ], [336, 540 + LOS_AURA_DZ],
+    [336, 580 + LOS_AURA_DZ], [336, 620 + LOS_AURA_DZ], [336, 650 + LOS_AURA_DZ],
+    [394, 465 + LOS_AURA_DZ], [394, 500 + LOS_AURA_DZ], [394, 540 + LOS_AURA_DZ],
+    [394, 580 + LOS_AURA_DZ], [394, 620 + LOS_AURA_DZ], [394, 650 + LOS_AURA_DZ]
   ];
   const halfExtent = 14;
   for (const [cx, cz] of candidates) {
@@ -3188,7 +3209,8 @@ function createAircraftRecord(specs, mesh, spawn) {
     ground: true,
     hull: 100,
     nukes: specs.hasWeapons ? 4 : 0,
-    dead: 0
+    dead: 0,
+    missingWings: new Set()
   };
 }
 
@@ -3244,6 +3266,7 @@ function resetAircraft(ac) {
   ac.hull = 100;
   ac.nukes = ac.specs.hasWeapons ? 4 : 0;
   ac.dead = 0;
+  ac.missingWings.clear();
   ac.bailout = null;
   ac.remoteVelocity = null;
   ac.mesh.visible = true;
@@ -3488,7 +3511,7 @@ function beginEjection(x, y, z, vx = 0, vz = 0) {
   player.grounded = false;
   player.peakAirY = y;
   ejectFreefall = { time: 0 };
-  pushFeed('EJECTED — AUTOMATIC PARACHUTE ARMED', 'border-l-sky-400');
+  pushFeed('EJECTED \u2014 AUTOMATIC PARACHUTE ARMED', 'border-l-sky-400');
 }
 
 function updateEjection(dt) {
@@ -3535,8 +3558,9 @@ function updateAbandonedAircraft(dt) {
     );
     if (ac.pos.y <= floor + ac.specs.gearHeight || hitBox) {
       ac.pos.y = Math.max(ac.pos.y, floor + 0.5);
-      crashExplosion(ac.pos);
-      if (ac.id === 'jet' && !fall.remote) hooks.mpWorldEvent({ t: 'jet_crash', x: ac.pos.x, y: ac.pos.y, z: ac.pos.z });
+      const explosive = fall.velocity.length() > 55 && direction.y < -0.65;
+      if (explosive) crashExplosion(ac.pos);
+      if (ac.id === 'jet' && !fall.remote) hooks.mpWorldEvent({ t: 'jet_crash', x: ac.pos.x, y: ac.pos.y, z: ac.pos.z, explosive });
       ac.bailout = null;
       ac.mesh.visible = false;
       ac.dead = 6;
@@ -3662,11 +3686,18 @@ function crashExplosion(position) {
     }, i * 140);
   }
   [0xf97316, 0xfacc15, 0xef4444, 0x1f2937, 0x111827].forEach(c => spawnParticles(position.x, position.y + 0.6, position.z, c, 22, 24));
-  if (fxFlashLight && fxFlashLight.userData && fxFlashLight.userData.origColor !== undefined) fxFlashLight.color.setHex(fxFlashLight.userData.origColor);
-  fxFlashLight.position.set(position.x, position.y + 3, position.z);
-  fxFlashLight.intensity = fxFlashLight.userData.baseIntensity;
-  const flashToken = (fxFlashLight.userData.flashToken = (fxFlashLight.userData.flashToken || 0) + 1);
-  scheduleTimeout(() => { if (fxFlashLight.userData.flashToken === flashToken) fxFlashLight.intensity = 0; }, 420);
+  if (fxFlashLight) {
+    if (!fxFlashLight.userData) fxFlashLight.userData = {};
+    if (fxFlashLight.userData.origColor !== undefined) fxFlashLight.color.setHex(fxFlashLight.userData.origColor);
+    fxFlashLight.position.set(position.x, position.y + 3, position.z);
+    fxFlashLight.intensity = fxFlashLight.userData.baseIntensity || 1600;
+    const flashToken = (fxFlashLight.userData.flashToken = (fxFlashLight.userData.flashToken || 0) + 1);
+    scheduleTimeout(() => {
+      if (fxFlashLight && fxFlashLight.userData && fxFlashLight.userData.flashToken === flashToken) {
+        fxFlashLight.intensity = 0;
+      }
+    }, 420);
+  }
 
   const chunkGeo = getDebrisGeo();
   const chunkMats = getDebrisMats();
@@ -3686,11 +3717,11 @@ function crashExplosion(position) {
   flashEdge('rgba(239,68,68,.65)');
 }
 
-function crash(message) {
+function crash(message, explosive = false) {
   if (!jetState.flying) return;
   const ac = activeAircraft || aircraftFleet[0];
   const crashSite = jetState.pos.clone();
-  crashExplosion(crashSite);
+  if (explosive) crashExplosion(crashSite);
   endJetFlight();
   ac.mesh.visible = false;
   ac.dead = 6;
@@ -3700,8 +3731,8 @@ function crash(message) {
   if (ac.id === 'boeing') {
     pushFeed(`${message} â€” AIRLINER CRASHED! NEW AIRLINER WILL ARRIVE AT LAX.`, 'border-l-rose-500');
   } else {
-    pushFeed(`${message} â€” JET EXPLODED! NEW JET WILL BE READY AT THE BUNKER.`, 'border-l-rose-500');
-    hooks.mpWorldEvent({ t: 'jet_crash', x: crashSite.x, y: crashSite.y, z: crashSite.z });
+    pushFeed(`${message} â€” JET CRASHED! NEW JET WILL BE READY AT THE BUNKER.`, 'border-l-rose-500');
+    hooks.mpWorldEvent({ t: 'jet_crash', x: crashSite.x, y: crashSite.y, z: crashSite.z, explosive });
   }
   gameState.damageCooldown = 0;
   hooks.applyPlayerDamage(gameState.maxHp, message);
@@ -4456,11 +4487,13 @@ function updateGoldFlash(dt) {
   if (k >= 1) hideGoldFlash();
 }
 
-function setJetGold(on, withFlash = true) {
+function setJetGold(on, withFlash = true, withWarp = withFlash) {
   const _wasGoldJet = goldJetActive;
   goldJetActive = !!on;
   syncJetSpeedCaps();
-  if (!_wasGoldJet && goldJetActive) triggerGoldWarpLunge();
+  if (!_wasGoldJet && goldJetActive && withWarp && jetState.flying && jetState.type === 'jet' && !jetState.dead) {
+    triggerGoldWarpLunge();
+  }
   const paintMats = jet && jet.userData ? jet.userData.paintMats : null;
   const whiteTex = jet && jet.userData ? jet.userData.whiteTex : null;
   if (paintMats) {
@@ -4473,9 +4506,11 @@ function setJetGold(on, withFlash = true) {
         m.metalness = entry.gold.metalness;
         m.roughness = entry.gold.roughness;
         if (entry.hasMaps && whiteTex) {
+          const mapsChanged = (!m.metalnessMap || !m.roughnessMap || (entry.origMap && !m.map));
           if (entry.origMap) m.map = whiteTex;
           m.metalnessMap = whiteTex;
           m.roughnessMap = whiteTex;
+          if (mapsChanged) m.needsUpdate = true;
         }
         if ('envMapIntensity' in m) m.envMapIntensity = entry.gold.envMapIntensity;
       } else {
@@ -4486,8 +4521,10 @@ function setJetGold(on, withFlash = true) {
         m.metalness = entry.origMetalness;
         m.roughness = entry.origRoughness;
         if (entry.hasMaps) {
+          const mapsChanged = ((!!m.metalnessMap !== !!entry.origMetalnessMap) || (!!m.roughnessMap !== !!entry.origRoughnessMap));
           m.metalnessMap = entry.origMetalnessMap;
           m.roughnessMap = entry.origRoughnessMap;
+          if (mapsChanged) m.needsUpdate = true;
         }
         if ('envMapIntensity' in m) m.envMapIntensity = entry.origEnvMapIntensity;
       }
@@ -4658,6 +4695,11 @@ function clearTransientEntities() {
   }
   debris.length = 0;
 
+  for (let i = detachedWings.length - 1; i >= 0; i--) {
+    scene.remove(detachedWings[i].mesh);
+  }
+  detachedWings.length = 0;
+
   for (let i = nukeWaves.length - 1; i >= 0; i--) {
     const w = nukeWaves[i];
     scene.remove(w.mesh);
@@ -4790,6 +4832,66 @@ function updateBombs(dt) {
   }
 }
 
+// Sweep each section through a solid box to catch impacts between frames.
+function aircraftImpact(points, origin, movement, box, radius) {
+  for (const offset of points) {
+    const start = origin.clone().add(offset);
+    let enter = 0, exit = 1;
+    const normal = new THREE.Vector3();
+    for (const [axis, min, max] of [['x', box.minX, box.maxX], ['y', box.minY, box.maxY], ['z', box.minZ, box.maxZ]]) {
+      const delta = movement[axis];
+      const low = min - radius, high = max + radius;
+      if (Math.abs(delta) < 1e-8) {
+        if (start[axis] < low || start[axis] > high) { exit = -1; break; }
+        continue;
+      }
+      const a = (low - start[axis]) / delta, b = (high - start[axis]) / delta;
+      const near = Math.min(a, b);
+      if (near > enter) {
+        enter = near;
+        normal.set(0, 0, 0);
+        normal[axis] = -Math.sign(delta);
+      }
+      exit = Math.min(exit, Math.max(a, b));
+      if (enter > exit) break;
+    }
+    if (enter <= exit) return normal;
+  }
+  return null;
+}
+
+const detachedWings = [];
+function detachWing(ac, side) {
+  if (ac.missingWings.has(side)) return;
+  ac.missingWings.add(side);
+  const debris = new THREE.Group();
+  debris.position.copy(jetState.pos);
+  debris.quaternion.copy(jetState.q);
+  for (const part of ac.mesh.userData.wingParts[side]) {
+    debris.add(part.clone());
+    part.visible = false;
+  }
+  scene.add(debris);
+  detachedWings.push({ mesh: debris, velocity: _vForward.clone().multiplyScalar(jetState.speed * 0.55).addScaledVector(_vLeft, side * 8), side, life: 8 });
+  jetState.hull = Math.max(1, jetState.hull - 30);
+  pushFeed('WING LOST - FLIGHT CONTROL DAMAGED', 'border-l-rose-500');
+}
+
+function updateDetachedWings(dt) {
+  for (let i = detachedWings.length - 1; i >= 0; i--) {
+    const wing = detachedWings[i];
+    wing.velocity.y -= 18 * dt;
+    wing.mesh.position.addScaledVector(wing.velocity, dt);
+    wing.mesh.rotateZ(wing.side * dt * 2);
+    wing.mesh.rotateX(dt);
+    wing.life -= dt;
+    if (wing.life <= 0 || wing.mesh.position.y < groundHeight(wing.mesh.position.x, wing.mesh.position.z) - 2) {
+      scene.remove(wing.mesh);
+      detachedWings.splice(i, 1);
+    }
+  }
+}
+
 function jetUpdate(dt) {
   if (typeof jetState !== 'undefined' && jetState.type === 'jet') syncJetSpeedCaps();
   const sp = jetState.specs;
@@ -4851,6 +4953,15 @@ function jetUpdate(dt) {
       jetState.sink *= Math.exp(-dt * 5);
     }
 
+    const missing = activeAircraft.missingWings;
+    if (missing.size) {
+      pitch *= 0.65;
+      yaw *= 0.65;
+      rollInput *= 0.55;
+      rollInput += (missing.has(1) ? -0.85 : 0) + (missing.has(-1) ? 0.85 : 0);
+      jetState.sink = Math.max(jetState.sink, missing.size * 6);
+      jetState.warning = 'WING DAMAGE - COUNTERSTEER';
+    }
     if (jetState.pos.y > AIRSPACE.ceiling) pitch -= ((jetState.pos.y - AIRSPACE.ceiling) * 0.004);
 
     _e0.set(-pitch * dt, -yaw * dt, rollInput * dt, 'XYZ');
@@ -4912,26 +5023,47 @@ function jetUpdate(dt) {
       jetState.pos.y = gh + sp.gearHeight;
       pushFeed('TOUCHDOWN', 'border-l-emerald-400');
     } else {
-      return crash(overOcean ? 'CRASHED INTO THE OCEAN' : 'CRASHED');
+      return crash(overOcean ? 'CRASHED INTO THE OCEAN' : 'CRASHED', !overOcean && jetState.verticalSpeed < -45 && _vForward.y < -0.65);
     }
-  } else if (jetState.agl < 110 && jetState.verticalSpeed < -30) {
-    jetState.warning = 'PULL UP (MOVE MOUSE DOWN)';
   }
 
   _vForward.copy(Z_FORWARD).applyQuaternion(jetState.q);
   _vLeft.copy(X_LEFT).applyQuaternion(jetState.q);
-  const exX = Math.abs(_vForward.x) * sp.halfLength + Math.abs(_vLeft.x) * sp.halfSpan;
-  const exZ = Math.abs(_vForward.z) * sp.halfLength + Math.abs(_vLeft.z) * sp.halfSpan;
+  const ac = activeAircraft;
+  const previous = new THREE.Vector3(px, py, pz);
+  const movement = jetState.pos.clone().sub(previous);
+  const nose = [_vForward.clone().multiplyScalar(sp.halfLength)];
+  const body = [-0.8, -0.4, 0, 0.4, 0.8].map(t => _vForward.clone().multiplyScalar(t * sp.halfLength));
+  const span = sp.id === 'jet' ? 6.2 : 14.6;
+  const wings = [-1, 1].map(side => ({ side, points: [] }));
+  for (const wing of wings) {
+    if (ac.missingWings.has(wing.side)) continue;
+    for (let x = 1.6; x <= span; x += 0.65) {
+      const sweep = (x - 1.6) / (span - 1.6);
+      for (const z of [3.8 - sweep * 7.6, -2.5 - sweep * 2]) {
+        wing.points.push(_vLeft.clone().multiplyScalar(wing.side * x).addScaledVector(_vForward, z));
+      }
+    }
+  }
   for (const b of worldBoxes) {
-    if ((b.type && b.type !== 'solid') || b.solid === false) continue;
-    if (b.tag === 'ocean_wall') continue;
-    if (b.maxY - b.minY < 2.2 || jetState.pos.x + exX < b.minX || jetState.pos.x - exX > b.maxX || jetState.pos.z + exZ < b.minZ || jetState.pos.z - exZ > b.maxZ || jetState.pos.y + sp.halfHeight < b.minY || jetState.pos.y - (sp.gearHeight - 0.5) > b.maxY) continue;
-    if (jetState.ground && jetState.speed < 24) {
-      jetState.pos.set(px, py, pz);
+    if ((b.type && b.type !== 'solid') || b.solid === false || b.tag === 'ocean_wall' || b.maxY - b.minY < 2.2) continue;
+    if (previous.x + span + sp.halfLength + movement.length() < b.minX || previous.x - span - sp.halfLength - movement.length() > b.maxX || previous.z + span + sp.halfLength + movement.length() < b.minZ || previous.z - span - sp.halfLength - movement.length() > b.maxZ) continue;
+    const noseHit = aircraftImpact(nose, previous, movement, b, 0.55);
+    const hullHit = aircraftImpact(body, previous, movement, b, sp.id === 'jet' ? 1.15 : 1.7);
+    const wingHits = wings.filter(wing => aircraftImpact(wing.points, previous, movement, b, 0.55));
+    if (!noseHit && !hullHit && !wingHits.length) continue;
+    if (!noseHit && !hullHit && wingHits.length === 1) {
+      detachWing(ac, wingHits[0].side);
+      wingHits[0].points.length = 0;
+      jetState.speed *= 0.82;
+      continue;
+    }
+    if (jetState.speed < 24 && jetState.ground) {
+      jetState.pos.copy(previous);
       jetState.speed *= 0.2;
       break;
     }
-    return crash('COLLISION');
+    return crash('COLLISION', !!noseHit && jetState.speed > 55 && Math.abs(noseHit.dot(_vForward)) > 0.65);
   }
 
   jetState.nukeCooldown = Math.max(0, jetState.nukeCooldown - dt);
@@ -4950,7 +5082,7 @@ function buildHUD() {
   if (document.getElementById('jet-hud')) return;
   const hud = document.createElement('div');
   hud.id = 'jet-hud';
-  hud.innerHTML = '<div id="jh-ret"></div><div class="p" style="top:14px;left:50%;transform:translateX(-50%)">HDG <span id="jh-hdg">N</span></div><div id="jh-warn"></div><div class="p" id="jh-help" style="left:24px;bottom:22px;text-align:left;line-height:1.55;font-size:11px">W/S THROTTLE · SHIFT AFTERBURNER · MOUSE DOWN = UP / MOUSE UP = DOWN<br>A/D ROLL · Q/E RUDDER · LMB/SPACE CANNON · N NUKE / M MISSILE · V CAMERA · Y INVERT · F EXIT</div>';
+  hud.innerHTML = '<div id="jh-ret"></div><div id="jh-warn"></div><div class="p" id="jh-help" style="left:24px;bottom:22px;text-align:left;line-height:1.55;font-size:11px">W/S THROTTLE &middot; SHIFT AFTERBURNER &middot; MOUSE DOWN = UP / MOUSE UP = DOWN<br>A/D ROLL &middot; Q/E RUDDER &middot; LMB/SPACE CANNON &middot; N NUKE / M MISSILE &middot; V CAMERA &middot; Y INVERT &middot; F EXIT</div>';
   document.body.appendChild(hud);
   const style = document.createElement('style');
   style.id = 'jet-hud-style';
@@ -4959,7 +5091,6 @@ function buildHUD() {
 
   hudEls.root = hud;
   hudEls.style = style;
-  hudEls.hdg = document.getElementById('jh-hdg');
   hudEls.warn = document.getElementById('jh-warn');
   hudEls.help = document.getElementById('jh-help');
   hudEls.crosshair = document.getElementById('crosshair');
@@ -5004,14 +5135,7 @@ function jetCamera(dt) {
   camera.updateMatrixWorld();
 }
 
-const COMPASS_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-
 function jetHUD(elapsed) {
-  _vHudFwd.copy(Z_FORWARD).applyQuaternion(jetState.q);
-  const deg = (Math.round(THREE.MathUtils.radToDeg(Math.atan2(_vHudFwd.x, _vHudFwd.z))) + 360) % 360;
-  const hdgStr = `${COMPASS_DIRS[Math.round(deg / 45) % 8]} ${String(deg).padStart(3, '0')}Â°`;
-  if (hudEls.hdg && hudCache.hdg !== hdgStr) { hudEls.hdg.textContent = hdgStr; hudCache.hdg = hdgStr; }
-
   if (hudEls.warn) {
     const wText = jetState.warning || '';
     if (hudCache.warn !== wText) { hudEls.warn.textContent = wText; hudCache.warn = wText; }
@@ -5038,6 +5162,9 @@ function syncAircraftVisuals(ac, elapsed) {
   const ab = isFlown ? jetState.afterburner : false;
   const nukes = isFlown ? jetState.nukes : ac.nukes;
 
+  for (const [side, parts] of Object.entries(ac.mesh.userData.wingParts || {})) {
+    for (const part of parts) part.visible = !ac.missingWings.has(Number(side));
+  }
   ac.mesh.position.copy(pos);
   ac.mesh.quaternion.copy(q);
   syncAircraftRapierBody(ac, pos, q, ac.dead <= 0 && ac.mesh.visible);
@@ -5274,6 +5401,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   updateJetSmoke(dt, jetState.flying && jetState.type === 'jet');
   for (const beacon of beaconMeshes) beacon.visible = Math.sin(elapsed * 6) > 0;
 
+  updateDetachedWings(dt);
   updateAbandonedAircraft(dt);
   updateEjection(dt);
 
@@ -5469,7 +5597,7 @@ export function drawAircraftMapOverlay(canvas, centerOnPlayer) {
   ctx.fillText('REDROCK AIR BASE', X(AIRFIELD.hangerX0), Y(AIRFIELD.hangerZ0 - 6));
 
   ctx.fillStyle = '#38bdf8';
-  ctx.fillText('LAX', X(365), Y(448));
+  ctx.fillText('LAX', X(365), Y(448 + LOS_AURA_DZ));
 
   for (const ac of aircraftFleet) {
     if (ac.dead > 0) continue;
@@ -5533,6 +5661,8 @@ export function disposeAircraft() {
   if (jetState.flying) endJetFlight();
   stopEngineAudio();
   clearTransientEntities();
+  for (const wing of detachedWings) scene.remove(wing.mesh);
+  detachedWings.length = 0;
 
   for (const { type, handler, options } of windowListeners) {
     window.removeEventListener(type, handler, options);
@@ -5613,10 +5743,8 @@ export function disposeAircraft() {
   if (solidWhiteTex) { solidWhiteTex.dispose(); solidWhiteTex = null; }
   for (const tex of procTextures) { if (tex && tex.dispose) tex.dispose(); }
   procTextures.length = 0;
-  const _wasGoldJet = goldJetActive;
   goldJetActive = false;
   syncJetSpeedCaps();
-  if (!_wasGoldJet && goldJetActive) triggerGoldWarpLunge();
   goldJetPressCount = 0;
   goldJetLastPressMs = 0;
   lastFlameSwap = -1;

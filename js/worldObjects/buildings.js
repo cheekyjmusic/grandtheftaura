@@ -78,14 +78,16 @@ export function buildWalkInHouse(o) {
   const w = o.w ?? 15.0, d = o.d ?? 12.5, h = o.h ?? 5.6;
   const { x, z } = o;
   const y = foundY(o.baseY, x, z, w, d, 0.18);
-  const wm = wallMat(o.wallColor ?? 0xe2e8f0);
+  const wm = o.cabin
+    ? M(o.wallColor, { texType: 'wood', repeatX: 3, repeatY: 2, roughness: .85 })
+    : wallMat(o.wallColor ?? 0xe2e8f0);
   const rm = M(o.roofColor ?? 0xb91c1c, { texType: 'shingles', repeatX: 4, repeatY: 4, bumpScale: 0.02 });
 
   const S = shell({
     x, z, y, w, d, h, t: 0.36, doorW: 2.6, doorH: 2.85, wallMat: wm,
     name: o.label || 'Walk-in house',
     back: [2.2, 1.35, 2.0], side: [1.8, 1.35, 2.0], front: [1.45, 1.3, 2.0],
-    floorMat: M(0xb45309, { texType: 'wood', repeatX: 4, repeatY: 4, roughness: 0.55 })
+    floorMat: M(0x926c44, { texType: 'wood', repeatX: 20, repeatY: 2, roughness: 0.82 })
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
 
@@ -145,6 +147,21 @@ export function buildWalkInHouse(o) {
   }
 
 
+  if (o.cabin) {
+    const timber = M(0x553321, { texType: 'wood' });
+    for (const side of [-1, 1]) {
+      B(g, .24, h, .24, side * (w/2-.1), h/2, d/2, timber);
+      B(g, .24, 2.8, .24, side * 2.3, 1.4, d/2 + 1.6, timber);
+    }
+    B(g, 5.3, .18, 2.1, 0, 2.8, d/2 + .85, timber);
+    B(g, 5.1, .16, 1.8, 0, 0, d/2 + .9, trim);
+    solid(x-2.55, x+2.55, y-.08, y+.08, maxZ, maxZ+1.8, 'cabin_porch', true);
+    B(g, 1.1, 3, .8, 0, h + 1.1, -d/2+.5, M(0x91482c, {texType: 'brick'}));
+    if (!placeInterior(inn, 'fireplace', [0,.08,-d/2+.65])) {
+      B(inn, 1.4, 1.3, .9, 0, .73, -d/2+.65, M(0x91482c, {texType: 'brick'}));
+    }
+    solid(x-.8, x+.8, y, y+1.5, minZ+.2, minZ+1.2, 'fireplace', true);
+  }
   gableRoof(g, w, d, h, 2.3, 0.55, rm);
   solid(minX, maxX, y + h - 0.2, y + h, minZ, maxZ, 'roof', true);
 

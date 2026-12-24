@@ -1564,7 +1564,7 @@ function applyWorldEvent(ev) {
       break;
     case 'jet_crash':
       if (ev.by !== me) {
-        spawnParticles(ev.x, ev.y, ev.z, 0xf97316, 16, 10);
+        if (ev.explosive !== false) spawnParticles(ev.x, ev.y, ev.z, 0xf97316, 16, 10);
         if (multiplayer.remoteJet) multiplayer.remoteJet.dead = true;
       }
       break;

@@ -118,6 +118,7 @@ export function pawnPickupPrompt() {
 export function pawnPickup() {
   if (gameState.inCar || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || player.ragdoll) return;
   const trunk=nearTrunk();
+  if (trunk?.trunkPivot && (carried ? !trunk.pawnCargo : trunk.pawnCargo)) trunk.trunkTimer=1.25;
   if (carried) {
     if (trunk&&!trunk.pawnCargo) { trunk.pawnCargo=carried; setItem(carried,'trunk'); carried=null; notify(catalog[trunk.pawnCargo.type].name.toUpperCase()+' STORED IN TRUNK'); }
     else floorDrop();

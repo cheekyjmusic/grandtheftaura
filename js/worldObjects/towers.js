@@ -196,7 +196,7 @@ function glassMat(hex) {
  *  - mode 1 (pane):        opaque FrontSide, 3D parallax interior offices per individual window pane.
  *  - mode 2 (lobby):       transparent DoubleSide, genuinely see-through ground-floor glazing.
  *  - mode 3 (fin):         opaque FrontSide, sleek sky-reflective structural glass (for roof fins/sails).
- * Reflections automatically adapt to scene fogColor (day / sunset / night) and directionalLights[0].
+ * Reflections use the shared sky radiance (day / sunset / night) and directionalLights[0].
  */
 function createArchitecturalGlassMat(cacheKey, {
   tintHex = 0x0ea5e9,
@@ -289,24 +289,13 @@ function createArchitecturalGlassMat(cacheKey, {
         vec3 R_g = reflect(-V_g, N_pane);
         float upMask = smoothstep(-0.04, 0.04, R_g.y);
 
-        // Scene-matched reflections driven by fogColor (day / golden-hour sunset / night)
-        vec3 fogC = vec3(0.46, 0.62, 0.80);
-        #ifdef USE_FOG
-          fogC = fogColor;
-        #endif
-        float fogLum = dot(fogC, vec3(0.2126, 0.7152, 0.0722));
+        vec3 fogC = uAirColor;
         float warmth = clamp((fogC.r - fogC.b) * 2.4, 0.0, 1.0);
-        float nightFactor = 1.0 - smoothstep(0.06, 0.24, fogLum);
-
-        vec3 skyHorizDay = mix(fogC * 1.04, vec3(0.68, 0.82, 0.96), 0.16 * (1.0 - warmth));
-        vec3 skyHoriz = mix(skyHorizDay, fogC * 1.15 + vec3(0.05, 0.02, 0.0), warmth * 0.78);
-        vec3 skyZenith = mix(vec3(0.07, 0.20, 0.46), vec3(0.11, 0.11, 0.23), warmth)
-                       * clamp(fogLum * 2.1, 0.14, 1.15);
-
+        float nightFactor = 1.0 - uAirDay;
+        vec3 upperRefl = skyRadiance(R_g);
         float cloud = smoothstep(0.22, 0.86, sin(R_g.x * 4.2 + R_g.z * 3.1) * cos(R_g.z * 4.9 - R_g.x * 2.3) * 0.5 + 0.5);
-        vec3 upperRefl = mix(skyHoriz, skyZenith, pow(max(R_g.y, 0.0001), 0.52));
-        vec3 cloudCol = mix(vec3(0.92, 0.95, 0.99) * clamp(fogLum * 1.6, 0.08, 1.0), fogC * 1.28, warmth * 0.68);
-        upperRefl = mix(upperRefl, cloudCol, cloud * 0.20 * (1.0 - clamp(R_g.y, 0.0, 1.0)));
+        vec3 cloudCol = uAirHaze * 0.65 + uAirGlow * 0.28;
+        upperRefl = mix(upperRefl, cloudCol, cloud * 0.20 * smoothstep(0.02, 0.35, R_g.y));
 
         // Grounded urban silhouette reflection below horizon
         float cityGrid = step(0.66, fract(sin(dot(floor(R_g.xz * 16.0), vec2(12.9898, 78.233))) * 43758.5453));

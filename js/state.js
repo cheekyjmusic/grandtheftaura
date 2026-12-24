@@ -1,6 +1,6 @@
 import { terrainHeightOffset } from './levelData.js';
 import { querySolidBoxes } from './worldkit.js';
-import PLAN, { vnoise } from './worldPlan.js';
+import PLAN, { vnoise, LOS_AURA_DZ } from './worldPlan.js';
 
 export const noop = () => {};
 
@@ -209,30 +209,7 @@ const boxCandidates = (x, z, r) => (
   hooks.queryWorldBoxes ? hooks.queryWorldBoxes(x, z, r) : querySolidBoxes(x - r, x + r, z - r, z + r)
 );
 
-export const I88 = Object.freeze({
-  x: 152,
-  halfW: 11,
-  deckHalfW: 10,
-  groundY: 0.06,
-  deckY: 5.0,
-  bridgeY: 14.0,
-  northY: 0.26,
-  southEnd: -190,
-  rampUpStart: 52,
-  rampUpEnd: 92,
-  deckStart: 92,
-  deckEnd: 164,
-  bridgeRampStart: 164,
-  bridgeRampEnd: 216,
-  bridgeStart: 216,
-  bridgeEnd: 364,
-  rampDownStart: 364,
-  rampDownEnd: 416,
-  northEnd: 910,
-  westOpenings: [-24, 72, 428, 448, 468, 738],
-  eastOpenings: [40, 534, 640],
-  openingHalf: 8
-});
+export const I88 = PLAN.I88;
 
 export function onFreeway(x, z, pad = 0) {
   return Math.abs(x - I88.x) <= I88.halfW + pad
@@ -668,8 +645,8 @@ export function ridgedFbm(x, z, o = 4, smooth = 0.06) {
   return s / norm;
 }
 
-export function roadC(z) { const t = -585 - z; return 116 + 64 * Math.sin(t * 0.019) + 24 * Math.sin(t * 0.052 + 1); }
-export function roadH(z) { return 0.2 + Math.min(82, Math.max(0, -585 - z) * 0.16); }
+export const roadC = PLAN.roadC;
+export const roadH = PLAN.roadH;
 
 export const AHC = { px: -480, pz: -45 };
 export const CAR_PTS = [[2.2, 0], [2.1, .9], [2.1, -.9], [0, .95], [0, -.95], [-2.1, .9], [-2.1, -.9], [-2.2, 0]];
@@ -685,9 +662,9 @@ export function hillsH(x, z) {
   const wx = x + (fbm(x * 0.0036 + 14.3, z * 0.0036 - 6.1, 3) - 0.5) * 88;
   const wz = z + (fbm(x * 0.0036 - 9.7, z * 0.0036 + 17.8, 3) - 0.5) * 88;
   const mass = fbm(wx * 0.0048 + 20, wz * 0.0048, 4);
-  const spine = ridgedFbm(wx * 0.0046 + 5.2, wz * 0.0046 - 3.4, 4, 0.065);
+  const spine = ridgedFbm(wx * 0.0046 + 5.2, wz * 0.0046 - 3.4, 4, 0.018);
   const crest = Math.pow(spine, 1.25) * 78;
-  const gully = (1 - ridgedFbm(wx * 0.0115, wz * 0.0115, 3, 0.07)) * 8.5;
+  const gully = 18 * Math.pow(ridgedFbm(wx * 0.008, wz * 0.013, 3, 0.009), 2);
   const raw = 6 + mass * 34 + crest - gully * sstep(0.18, 0.72, mass);
   const bench = Math.sin(raw * 0.16 + mass * 3) * 1.1 * sstep(18, 52, raw);
   let hm = env * Math.max(0, raw + bench + fbm(x * 0.024, z * 0.024, 3) * 4.5);
@@ -725,10 +702,12 @@ export function legacyMountainsH(x, z) {
   const wz = z + (fbm(x * 0.0022 - 8.3, z * 0.0022 + 19.2, 3) - 0.5) * 135;
   const rise = 0.28 + 0.72 * sstep(30, 320, t);
   const mass = fbm(wx * 0.0030, wz * 0.0030, 4);
-  const spine = ridgedFbm(wx * 0.0022 + 3.0, wz * 0.0022 - 2.1, 4, 0.07);
+  const spine = ridgedFbm(wx * 0.0022 + 3.0, wz * 0.0022 - 2.1, 3, 0.14);
   const subRidge = ridgedFbm(wx * 0.0056 - 5.4, wz * 0.0056 + 7.2, 3, 0.08);
-  const peaks = Math.pow(spine, 1.30) * 195 + Math.pow(mass, 1.55) * 52;
-  const spurs = Math.pow(subRidge, 1.2) * 24 * sstep(30, 130, t);
+  // Round off the upper spine and let the longer wavelength mass shape the summit.
+  const crown = sstep(.52, .86, spine);
+  const peaks = 184 * sstep(.05, .88, spine) + 72 * mass;
+  const spurs = Math.pow(subRidge, 1.2) * 32 * (1 - .88 * crown) * sstep(30, 130, t);
   let raw = 8 + (peaks + spurs) * rise;
 
   const roadPass = 0.34 + 0.66 * sstep(36, 145, roadDist);
@@ -737,10 +716,10 @@ export function legacyMountainsH(x, z) {
 
   const bench = Math.sin(raw * 0.11 + mass * 4) * 1.4 * sstep(35, 120, raw);
   const crag = (fbm(x * 0.020, z * 0.020, 3) - 0.35) * 7;
-  let m = Math.max(0, raw + bench + crag);
+  let m = Math.max(0, raw + (bench + crag) * (1 - .9 * crown));
   m = Math.max(m, roadH(z) * .85 * (1 - sstep(32, 180, roadDist)));
 
-  const w = sstep(8, 64, roadDist);
+  const w = sstep(PLAN.mountainRoad.halfW + 5, 64, roadDist);
   const pass = sstep(-585, -705, z);
   const shoulder = m * (1 - (1 - pass) * (1 - sstep(10, 140, roadDist)));
   return roadH(z) * (1 - w) + (0.2 + shoulder) * w;

@@ -4,16 +4,16 @@ import { STARTER_HOME } from './worldPlan.js';
 import { prepareHideout } from './worldSystems/kingpin.js';
 import './renderDistance.js';
 import { terrainReady } from './worldTerrain.js';
-import { getStreamCells } from './worldkit.js';
+import { getStreamCells, allPlacements } from './worldkit.js';
 import { timing, sample, skipFrame } from './sessionStats.js';
 import { worldBoxes, npcs } from './state.js';
-import { vehicles, updateMenuVehicles, spawnStarterBicycle } from './vehicles.js';
+import { vehicles, updateMenuVehicles, spawnStarterBicycle, registerGasPumps } from './vehicles.js';
 import { streamStats, cullRooms, restoreRooms } from './worldStream.js';
 import { registerPerfSources } from './engine.js';             
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
-  initEngine, scene, camera, renderer, worldRoot, skyGroup, skyDome, applyGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
+  initEngine, scene, camera, renderer, worldRoot, skyGroup, applyGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
   animatedWaterTex, updateSunPosition, updateSunLensFlare, updateWorldWobble,
   sunLight, hemiLight, uLight, fxFlashLight, AT, applySmoothShading } from './engine.js';
 import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures, hasTextureUpgrades } from './assets.js';
@@ -36,7 +36,7 @@ import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist } from './perfCull.js';
-import { setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
+import { airUniforms, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { nextFrame, yieldToMain, makeSlicer } from './yield.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
@@ -45,6 +45,7 @@ import { bio, updateIndoorLights } from './worldSystems/atmosphere.js';
 import { initWeather, updateWeather, setWeather } from './weather.js';
 import { timeUniforms, initTimeCycle, updateTimeCycle, setTimeOfDay, setTimePreset, setTimeScale, getTimeState } from './timeCycle.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { prepareCarPaint, captureCarPaint } from './carPaint.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -533,6 +534,7 @@ function renderComposerAligned() {
       2 / (target.height * camera.projectionMatrix.elements[5]), composer._tier === 'high' ? 1 : 0);
   }
   composer.render();
+  if (outputPassRef) captureCarPaint(renderer, camera, composer.renderTarget2);
 }
 
 let outputPassRef = null;
@@ -686,15 +688,13 @@ function updateEnvironment(dt) {
       updateSunDirection();
       const refreshed = skyEnv.refresh({
         horizon: bg,
+        zenith: airUniforms.uAirTop.value,
         sunDir: _sunDir,
         sunTint: sunLight ? sunLight.color : undefined,
         sunStrength: sunLight?.intensity || 1.45
       });
       if (refreshed) { envLast.copy(bg); envReady = true; }
     }
-  }
-  if (scene.fog && biomeAt(player.x, player.z) === 'city') {
-    scene.fog.color.lerp(bg, 0.25);
   }
 }
 
@@ -932,18 +932,19 @@ function animate(now) {
   updateDetailCull(camera);
   updatePropPlacement();
 
-  if (scene.fog && scene.fog.isFogExp2) {
+  if (!AT.on && scene.fog?.isFogExp2) {
     const safeBaseDensity = Number.isFinite(bio?.groundDensity) ? bio.groundDensity : 0.00084;
     updateHeightFog(camera, scene.fog, { baseDensity: safeBaseDensity });
     if (!Number.isFinite(scene.fog.density) || scene.fog.density < 0) {
       scene.fog.density = 0.00084;
     }
     if (!Number.isFinite(scene.fog.color.r) || !Number.isFinite(scene.fog.color.g) || !Number.isFinite(scene.fog.color.b)) {
-      scene.fog.color.setHex(0xd6a374);
+      scene.fog.color.copy(airUniforms.uAirHorizon.value);
     }
   }
   syncWaterAtmosphere(elapsed);
-  if (scene.fog) skyDome.material.uniforms.seaHaze.value.copy(scene.fog.color);
+  airUniforms.uAirOutdoor.value = skyGroup.visible && !AT.on ? 1 : 0;
+  if (scene.fog) airUniforms.uAirColor.value.copy(scene.fog.color);
   if (vignettePass) {
     const camY = Number.isFinite(camera.position.y) ? camera.position.y : 0;
     vignettePass.uniforms.uAltitude.value =
@@ -1009,6 +1010,7 @@ function animate(now) {
     initComposer();
   }
   const useComposer = Boolean(composer) && gameState.settings?.graphics !== 'low' && !blackDiag.bypassComposer;
+  prepareCarPaint(camera, useComposer && !!outputPassRef && composer._fboOk !== false);
   if (useComposer) {
     try {
       const tierNow = gameState.settings?.graphics;
@@ -1120,6 +1122,7 @@ async function boot() {
   console.info(`[boot] Physics initialized in ${Math.round(performance.now() - physicsStartedAt)} ms`);
   await initGrassAsync({ onProgress: (done, total) => updateLoadingProgress(62 + Math.round((done / Math.max(total, 1)) * 10), 'Planting foliage') });
   await updateLoadingProgress(74, 'Sunnyvale Beach built');
+  registerGasPumps(Array.from(allPlacements().values()).flatMap(rec => rec.anchors.pumpPoints ?? []));
   await buildCityTrafficAsync({ onProgress: (done, total) => updateLoadingProgress(74 + Math.round((done / Math.max(total, 1)) * 7), 'Spawning city traffic') });
   await spawnStarterBicycle();
   initAircraft();
@@ -1159,13 +1162,13 @@ async function boot() {
     updateSunDirection();
     skyEnv.refresh({
       horizon: bg0,
+      zenith: airUniforms.uAirTop.value,
       sunDir: _sunDir,
       sunTint: sunLight ? sunLight.color : undefined,
       sunStrength: sunLight?.intensity || 1.45
     });
     envLast.copy(bg0);
     envReady = true;
-    if (scene.fog) scene.fog.color.lerp(bg0, 0.5);
   }
   await yieldToMain();
   await lastTextures;

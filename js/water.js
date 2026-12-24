@@ -1,5 +1,6 @@
 // ./water.js
 import * as THREE from 'three';
+import { airFogUniforms } from './renderDistance.js';
 import { withRefractionCull } from './perfCull.js';
 import {
   camera,
@@ -115,11 +116,8 @@ const reflInvVP = new THREE.Matrix4();
 
 const UNDERWATER_FOG_COLOR = new THREE.Color(0x074b6e);
 const UNDERWATER_FOG_DENSITY = 0.046;
-const DEFAULT_SKY_COLOR = new THREE.Color(0x64a0de);
-const DEFAULT_HORIZON_COLOR = new THREE.Color(0xb8d9ee);
 
 const _playerWakeVec = new THREE.Vector4(0, 0, 0, 0);
-const _fogColorVec = new THREE.Color(0xb8d9ee);
 const _sunDirVec = new THREE.Vector3(0.44, 0.66, -0.61);
 const _sunColorVec = new THREE.Color(1.0, 0.97, 0.90);
 const _propWakeVecs = [
@@ -594,8 +592,7 @@ function createOceanWaterMaterial({
     uShallowColor: { value: new THREE.Color(shallowColor) },
     uDeepColor: { value: new THREE.Color(deepColor) },
     uFoamColor: { value: new THREE.Color(foamColor) },
-    uSkyColor: { value: DEFAULT_SKY_COLOR.clone() },
-    uHorizonColor: { value: DEFAULT_HORIZON_COLOR.clone() },
+    ...airFogUniforms,
     uSunDir: { value: _sunDirVec.clone() },
     uSunColor: { value: _sunColorVec.clone() },
 
@@ -608,7 +605,6 @@ function createOceanWaterMaterial({
     uClipBody: { value: clipBody ? 1.0 : 0.0 },
 
     uFogMode: { value: 0.0 },
-    uFogColor: { value: _fogColorVec.clone() },
     uFogDensity: { value: 0.0 },
     uFogNear: { value: 100.0 },
     uFogFar: { value: 1000.0 }
@@ -990,19 +986,11 @@ function updateUnderwaterAtmosphere(dt, elapsed) {
 }
 
 function pushFogUniformsToShaders() {
-  const skyCol = !underwaterActive && scene.background && scene.background.isColor
-    ? scene.background
-    : DEFAULT_SKY_COLOR;
-  const horizonCol = !underwaterActive && scene.fog
-    ? scene.fog.color
-    : DEFAULT_HORIZON_COLOR;
-
   let fogMode = 0.0;
   let fogDensity = 0.0;
   let fogNear = 100.0;
   let fogFar = 1000.0;
   if (scene.fog) {
-    _fogColorVec.copy(scene.fog.color);
     if (scene.fog.isFogExp2 || ('density' in scene.fog && !('near' in scene.fog))) {
       fogMode = 2.0;
       fogDensity = scene.fog.density ?? 0.0;
@@ -1015,10 +1003,7 @@ function pushFogUniformsToShaders() {
 
   for (let i = 0; i < waterShaderUniforms.length; i++) {
     const u = waterShaderUniforms[i];
-    u.uSkyColor.value.copy(skyCol);
-    u.uHorizonColor.value.copy(horizonCol);
     u.uFogMode.value = fogMode;
-    u.uFogColor.value.copy(_fogColorVec);
     u.uFogDensity.value = fogDensity;
     u.uFogNear.value = fogNear;
     u.uFogFar.value = fogFar;

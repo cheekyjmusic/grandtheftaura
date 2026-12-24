@@ -42,7 +42,7 @@
 // because armory CHAINS aura.ahF / aura.ahHint onto whatever estates left.
 // =============================================================================
 import { clearWindows, indexWindows } from './glass.js';
-import { EXTENT as PLAN_EXTENT } from './worldPlan.js';
+import { EXTENT as PLAN_EXTENT, LOS_AURA_DZ } from './worldPlan.js';
 import * as THREE from 'three';
 import { colorToHex, levelData } from './levelData.js';
 import {
@@ -332,7 +332,7 @@ const ROAD_STEP = {
   'br/jungle': 'biome:jungle',
   'br/jg_': 'biome:jungle',
   'br/aura_': 'terrain:mountains',
-  'rd/mtn_hwy': 'terrain:mountains',
+  'rd/mtn_': 'terrain:mountains',
   'rd/hills_villas': 'district:aura_hills+estates',
   'rd/westside_row': 'district:westside',
   'rd/hills': 'district:aura_hills+estates',
@@ -610,7 +610,7 @@ async function runStep(step, ctx) {
       systems.airport?.install?.({ spec: SYSTEMS.airport });
       systems.concertHall?.install?.();
       systems.nuclear?.install?.({ spec: SYSTEMS.nuclear });
-      mapShapes.push({ x: 50, z: 780, w: 120, d: 100, color: '#dc2626', border: '#fbbf24', enterable: false });
+      mapShapes.push({ x: 50, z: 780 + LOS_AURA_DZ, w: 120, d: 100, color: '#dc2626', border: '#fbbf24', enterable: false });
       camera.far = Math.max(camera.far, WORLD.cameraFar ?? 1150);
       camera.updateProjectionMatrix();
       break;

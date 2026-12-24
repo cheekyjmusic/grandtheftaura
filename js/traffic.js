@@ -1,4 +1,4 @@
-import { REDROCK } from './worldPlan.js';
+import { REDROCK, LOS_AURA_DZ, I88, mountainRoad, roadC } from './worldPlan.js';
 import * as THREE from 'three';
 import { AO, collidesHorizontally, computeSupportFloor, gameState, hooks, npcs, player, pushFeed, terrainH } from './state.js';
 import { camera, scene } from './engine.js';
@@ -184,6 +184,42 @@ function createTwoWayRoutes(points, laneOffset = TRAFFIC_LANE_OFFSET) {
   fwd.pairedRoute = rev;
   rev.pairedRoute = fwd;
   return [fwd, rev];
+}
+
+function mountainTrafficRoute() {
+  // Follow the same centerline as the pavement. Turn around inside the
+  // shoulders at the summit and on the straight approach to the pass.
+  const center = [];
+  for (let z = mountainRoad.from + 45; z >= mountainRoad.to + 24; z -= 3) {
+    center.push([roadC(z), z]);
+  }
+  const radius = 6;
+  const lanes = [[], []];
+  const turns = [[], []];
+  for (let i = 0; i < center.length; i++) {
+    const [x, z] = center[i];
+    const dx = roadC(z - 1) - roadC(z + 1);
+    const length = Math.hypot(dx, 2);
+    const nx = 2 / length, nz = dx / length;
+    lanes[0].push([x + nx * radius, z + nz * radius]);
+    lanes[1].push([x - nx * radius, z - nz * radius]);
+    if (i === 0 || i === center.length - 1) {
+      const end = i === 0 ? 1 : 0;
+      for (let j = 1; j < 12; j++) {
+        const angle = Math.PI * j / 12 + end * Math.PI;
+        const across = radius * Math.cos(angle), along = radius * Math.sin(angle);
+        turns[end].push([x + nx * across + nz * along, z + nz * across - nx * along]);
+      }
+    }
+  }
+  return createRoute([...lanes[0], ...turns[0], ...lanes[1].reverse(), ...turns[1]]);
+}
+
+function freewayTrafficRoute() {
+  const west = I88.x - 5.5, east = I88.x + 5.5;
+  const north = I88.northEnd - 10;
+  const south = I88.deckStart + 15;
+  return createRoute([[west, south], [west, north], [east, north], [east, south]]);
 }
 
 const [cityRoute, cityRouteRev] = createTwoWayRoutes([[-120, -168], [120, -168], [120, 72], [-120, 72]]);
@@ -485,6 +521,10 @@ function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorInd
   applyRealVehicleGlass(vehicle);
   vehicle.isTraffic = true;
   vehicle.trafficRoute = route;
+  if (route.elevated) {
+    vehicle.y = trafficRoadHeight(vehicle);
+    vehicle.root.position.y = vehicle.y;
+  }
   vehicle.trafficProgress = progress;
   speed *= speed >= 17 ? 1.36 : 1.17;
   vehicle.trafficSpeed = speed;
@@ -540,9 +580,20 @@ const EXTRA_ROUTES = [
 function* extraRegionTraffic() {
   const paint = [[0x2563eb, 0xe2e8f0], [0x16a34a, 0xf8fafc], [0x7c3aed, 0xfacc15], [0x334155, 0x38bdf8], [0xb91c1c, 0xf8fafc], [0xf59e0b, 0x111827]];
   let id = 900, k = 0;
+  const mountain = mountainTrafficRoute();
+  mountain.elevated = true;
+  for (let i = 0; i < 8; i++) {
+    const progress = mountain.totalLength * (i + .5) / 8;
+    const { x, z, yaw } = routePoint(mountain, progress);
+    const [bodyHex, accentHex] = paint[i % paint.length];
+    const vehicle = buildSportsCar({ name: `MOUNTAIN TRAFFIC ${i + 1}`, bodyHex, accentHex, x, z, yaw, isCoupe: i % 2 === 0 });
+    attachTrafficDriver(vehicle, mountain, progress, 9 + i % 3, id++, i);
+    trafficCars.push(vehicle);
+    yield;
+  }
   for (const R of EXTRA_ROUTES) {
     const points = ['ROUTE 40','DUSTBOWL'].includes(R.name)
-      ? R.pts.map(([x,z])=>[x+REDROCK.dx,z+REDROCK.dz]) : R.pts;
+      ? R.pts.map(([x,z])=>[x+REDROCK.dx,z+REDROCK.dz]) : ['WEST LOS AURA','PORT','NORTH LA W','NORTH LA E'].includes(R.name) ? R.pts.map(([x,z])=>[x,z+LOS_AURA_DZ]) : R.pts;
     const routes = R.twoWay ? createTwoWayRoutes(points) : [createRoute(points)];
     for (let i = 0; i < R.n; i++) {
       const route = routes[i % routes.length];
@@ -625,7 +676,7 @@ export function buildCityTraffic() {
 
   const laxRec = getPlacement('lax/terminal');
   const tx = laxRec?.row?.at?.[0] ?? 248;
-  const tz = laxRec?.row?.at?.[1] ?? 565;
+  const tz = laxRec?.row?.at?.[1] ?? (565 + LOS_AURA_DZ);
 
   const laxDeparturesRoute = createRoute([
     [tx - 16, tz - 148],
@@ -706,7 +757,7 @@ export function buildCityTraffic() {
 
   const streamColors = [[0x0ea5e9, 0xf8fafc], [0xdc2626, 0x111827], [0x16a34a, 0xf8fafc], [0xf59e0b, 0x111827]];
 
-  const [dtRoute, dtRouteRev] = createTwoWayRoutes([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
+  const [dtRoute, dtRouteRev] = createTwoWayRoutes([[-108, 468], [124, 468], [124, 660], [-108, 660]].map(([x,z])=>[x,z+LOS_AURA_DZ]));
   [40, 140, 240, 340, 440, 540].forEach((progress, index) => {
     const laneRoute = index % 2 === 0 ? dtRoute : dtRouteRev;
     const laneProg = progress % laneRoute.totalLength;
@@ -723,7 +774,8 @@ export function buildCityTraffic() {
 
   for (const _ of extraRegionTraffic()) { /* synchronous build */ }
 
-  const fwyRoute = createRoute([[146.5, -170], [146.5, 900], [157.5, 900], [157.5, -170]]);
+  const fwyRoute = freewayTrafficRoute();
+  fwyRoute.elevated = true;
   [60, 220, 380, 540, 700, 860].forEach((progress, index) => {
     const point = routePoint(fwyRoute, progress);
     const vehicle = buildSportsCar({
@@ -780,11 +832,11 @@ export function buildCityTraffic() {
 
   const parkedSemi = buildVehicle({
     type: 'semi', name: 'LAX FREIGHT TRACTOR',
-    bodyHex: 0x1e3a8a, accentHex: 0xf8fafc, x: 470, z: 664, yaw: Math.PI
+    bodyHex: 0x1e3a8a, accentHex: 0xf8fafc, x: 470, z: 664 + LOS_AURA_DZ, yaw: Math.PI
   });
   const parkedTrailer = buildVehicle({
     type: 'trailer', name: 'LAX CARGO TRAILER',
-    bodyHex: 0xf8fafc, accentHex: 0xb91c1c, x: 470, z: 664, yaw: Math.PI
+    bodyHex: 0xf8fafc, accentHex: 0xb91c1c, x: 470, z: 664 + LOS_AURA_DZ, yaw: Math.PI
   });
   coupleTrailerToTruck(parkedSemi, parkedTrailer, 0);
   parkedSemi.isTraffic = false;
@@ -868,7 +920,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
 
   const laxRec = getPlacement('lax/terminal');
   const tx = laxRec?.row?.at?.[0] ?? 248;
-  const tz = laxRec?.row?.at?.[1] ?? 565;
+  const tz = laxRec?.row?.at?.[1] ?? (565 + LOS_AURA_DZ);
 
   const laxDeparturesRoute = createRoute([
     [tx - 16, tz - 148],
@@ -951,7 +1003,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
 
   const streamColors = [[0x0ea5e9, 0xf8fafc], [0xdc2626, 0x111827], [0x16a34a, 0xf8fafc], [0xf59e0b, 0x111827]];
 
-  const [dtRoute, dtRouteRev] = createTwoWayRoutes([[-108, 468], [124, 468], [124, 660], [-108, 660]]);
+  const [dtRoute, dtRouteRev] = createTwoWayRoutes([[-108, 468], [124, 468], [124, 660], [-108, 660]].map(([x,z])=>[x,z+LOS_AURA_DZ]));
   await buildEach([40, 140, 240, 340, 440, 540], (progress, index) => {
     const laneRoute = index % 2 === 0 ? dtRoute : dtRouteRev;
     const laneProg = progress % laneRoute.totalLength;
@@ -968,7 +1020,8 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
 
   for (const _ of extraRegionTraffic()) await slice();
 
-  const fwyRoute = createRoute([[146.5, -170], [146.5, 900], [157.5, 900], [157.5, -170]]);
+  const fwyRoute = freewayTrafficRoute();
+  fwyRoute.elevated = true;
   await buildEach([60, 220, 380, 540, 700, 860], (progress, index) => {
     const point = routePoint(fwyRoute, progress);
     const vehicle = buildSportsCar({
@@ -1028,11 +1081,11 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
 
   const parkedSemi = buildVehicle({
     type: 'semi', name: 'LAX FREIGHT TRACTOR',
-    bodyHex: 0x1e3a8a, accentHex: 0xf8fafc, x: 470, z: 664, yaw: Math.PI
+    bodyHex: 0x1e3a8a, accentHex: 0xf8fafc, x: 470, z: 664 + LOS_AURA_DZ, yaw: Math.PI
   });
   const parkedTrailer = buildVehicle({
     type: 'trailer', name: 'LAX CARGO TRAILER',
-    bodyHex: 0xf8fafc, accentHex: 0xb91c1c, x: 470, z: 664, yaw: Math.PI
+    bodyHex: 0xf8fafc, accentHex: 0xb91c1c, x: 470, z: 664 + LOS_AURA_DZ, yaw: Math.PI
   });
   coupleTrailerToTruck(parkedSemi, parkedTrailer, 0);
   parkedSemi.isTraffic = false;
@@ -1461,6 +1514,12 @@ function routeClearance(vehicle, route) {
   return Math.max(0, free);
 }
 
+function trafficRoadHeight({x, z}) {
+  if (z < I88.southEnd) return terrainH(x, z) + mountainRoad.dy + .02;
+  // Traffic can spawn or return from distant simulation directly on the deck.
+  return computeSupportFloor(x, z, I88.bridgeY, .3) + .02;
+}
+
 export function updateCityTraffic(dt) {
   trafficFrame++;
   const stepDt = Math.min(Math.max(dt || 0, 0), TRAFFIC_MAX_DT);
@@ -1563,7 +1622,8 @@ export function updateCityTraffic(dt) {
       vehicle.speed = advance / lodDt;
       vehicle.velX = Math.sin(_pt0.yaw) * vehicle.speed;
       vehicle.velZ = Math.cos(_pt0.yaw) * vehicle.speed;
-      if (vehicle.x>2100 || vehicle.z<-700) vehicle.y=terrainH(vehicle.x,vehicle.z)+.12;
+      if (route.elevated) vehicle.y = trafficRoadHeight(vehicle);
+      else if (vehicle.x>2100 || vehicle.z<-700) vehicle.y=terrainH(vehicle.x,vehicle.z)+.12;
       vehicle.root.position.set(vehicle.x, vehicle.y, vehicle.z);
       vehicle.root.rotation.y = vehicle.yaw;
       if (vehicle.driver && vehicle.driver.mesh) vehicle.driver.mesh.visible = false;
@@ -1719,7 +1779,7 @@ export function updateCityTraffic(dt) {
     vehicle.velX = newFx * vehicle.speed;
     vehicle.velZ = newFz * vehicle.speed;
 
-    // Leave vehicle.y under vehicles.js control so suspension never fights or bounces
+    if (route.elevated) vehicle.y = trafficRoadHeight(vehicle);
     vehicle.root.position.set(vehicle.x, vehicle.y, vehicle.z);
     vehicle.root.rotation.y = vehicle.yaw;
 

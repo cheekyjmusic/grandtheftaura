@@ -2,6 +2,7 @@
 // worldObjects/gasStation.js — Gas station prefab (mart + pump canopy)
 // =============================================================================
 import * as THREE from 'three';
+import { coverRect } from '../groundCover.js';
 import {
   makeBox, makeMat, inst, UNIT_BOX, signBoxMaterials, rngFor, addSolidBox
 } from '../worldkit.js';
@@ -47,6 +48,7 @@ export function buildGasStation(opts = {}) {
   const {
     parent,
     at = [0, 0],
+    baseY = 0,
     yaw = 0,
     name = 'AURA FUEL',
     martColor = 0xf5f0e1,
@@ -58,6 +60,7 @@ export function buildGasStation(opts = {}) {
 
   const [cx, cz] = at;
   const g = new THREE.Group();
+  g.position.y = baseY;
   g.userData.studioName = `Gas Station: ${name}`;
   if (parent) parent.add(g);
 
@@ -65,14 +68,14 @@ export function buildGasStation(opts = {}) {
   const S = (x0, x1, y0, y1, z0, z1, tag, climb) => {
     // Register with the world's collision index (previously these were plain objects that nothing
     // ever registered, so the station had no collision at all).
-    if (addColliders) boxes.push(addSolidBox(x0, x1, y0, y1, z0, z1, tag, climb));
+    if (addColliders) boxes.push(addSolidBox(x0, x1, baseY + y0, baseY + y1, z0, z1, tag, climb));
   };
 
   // Dimensions
   const martW = 14, martD = 10, martH = 4.8;
   const canopyW = 6, canopyD = 22, canopyH = 5.2, canopyClear = 4.2;
   const islandW = 2.8, islandD = 6.5;
-  const padW = martW + canopyW + 4, padD = Math.max(martD, canopyD) + 6;
+  const padW = baseY ? 40 : 24, padD = Math.max(martD, canopyD) + 6;
   const padY = 0.12;
 
   // Rotate helper
@@ -92,6 +95,7 @@ export function buildGasStation(opts = {}) {
   padMesh.rotation.y = yaw;
   padMesh.receiveShadow = true;
   g.add(padMesh);
+  coverRect(cx, cz, padW, padD, baseY + padY);
   S(cx - padW/2, cx + padW/2, padY - 0.24, padY, cz - padD/2, cz + padD/2, 'gas_pad', true);
 
   // --- Mart building ---
@@ -247,7 +251,7 @@ export function buildGasStation(opts = {}) {
   for (let i = 0; i < islandCount; i++) {
     const iz = -canopyD/2 + (i + 1) * islandSpacing;
     const [ix, izRot] = rot(canopyX, canopyZ + iz);
-    pumpPoints.push({ x: ix, y: padY + 0.18, z: izRot });
+    pumpPoints.push({ x: ix, y: baseY + padY + 0.18, z: izRot });
 
     // Island base
     makeBox(g, islandW + 0.4, 0.18, islandD + 0.4, ix, padY + 0.09, izRot, concreteMat(), { recv: true, ry: yaw });
@@ -341,7 +345,7 @@ export function buildGasStation(opts = {}) {
   S(px - 1.1, px + 1.1, 0, 1.8, pz - 0.6, pz + 0.6, 'propane_cage', false);
 
   // --- Ground markings (pump island lines, arrows) ---
-  const markY = padY + 0.015;
+  const markY = baseY + padY + 0.015;
   const markMat = whitePaint();
   for (let i = 0; i < islandCount; i++) {
     const iz = -canopyD/2 + (i + 1) * islandSpacing;
@@ -371,11 +375,11 @@ export function buildGasStation(opts = {}) {
 
   // --- Anchors for external reference ---
   const anchors = {
-    mart: [mx, martH/2, mz],
-    pumps: [canopyCx, canopyClear, canopyCz],
+    mart: [mx, baseY + martH/2, mz],
+    pumps: [canopyCx, baseY + canopyClear, canopyCz],
     pumpPoints,
-    sign: [signCx, signH - signHt/2, signCz],
-    pad: [cx, padY, cz]
+    sign: [signCx, baseY + signH - signHt/2, signCz],
+    pad: [cx, baseY + padY, cz]
   };
 
   return { object: g, boxes, anchors };
@@ -388,6 +392,7 @@ export function registerGasStationPrefab(registerBuilder) {
     return buildGasStation({
       parent: ctx?.parent ?? row.parent,
       at: [x, z],
+      baseY: row.baseY,
       yaw: row.yaw || 0,
       name: row.name || 'AURA FUEL',
       martColor: row.martColor || 0xf5f0e1,
@@ -397,7 +402,7 @@ export function registerGasStationPrefab(registerBuilder) {
       addColliders: row.colliders !== false
     });
   }, {
-    params: ['at', 'yaw', 'name', 'martColor', 'roofColor', 'canopyColor', 'pumps', 'colliders'],
+    params: ['at', 'baseY', 'yaw', 'name', 'martColor', 'roofColor', 'canopyColor', 'pumps', 'colliders'],
     doc: 'Gas station with mart, pump canopy, price sign, and props.'
   });
 }
