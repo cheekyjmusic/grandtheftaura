@@ -14,7 +14,7 @@ function aimBone(bone, localAxis, worldDirection) {
 }
 
 // Two-bone IK with a pole vector to keep elbows and knees facing outward.
-function solveLimb(upper, lower, lowerAxis, length2, goal, bend) {
+export function solveLimb(upper, lower, lowerAxis, length2, goal, bend) {
   upper.quaternion.identity();
   lower.quaternion.identity();
   upper.updateWorldMatrix(true, true);

@@ -24,10 +24,11 @@ function handleWorld(v, anim, out = handle) {
 // behind the trailing edge until there is enough clearance to duck inside.
 export function boardingCamera(v, anim, camera, seat, eyeHeight) {
   const entering = anim.type === 'enter';
-  const t = entering ? anim.timer - anim.approachDuration : anim.timer / anim.duration;
+  const doorTime = entering ? anim.timer - anim.approachDuration : 0;
+  const t = entering ? doorTime - (anim.pull?.offset || 0) : anim.timer / anim.duration;
   const approach = entering ? smooth(anim.timer / anim.approachDuration, 0, 1) : 1 - smooth(t, .81, 1);
   const sit = entering ? smooth(t, .27, .89) : 1 - smooth(t, .22, .72);
-  const pull = entering ? smooth(t, 0, .25) : 1 - smooth(t, .78, .98);
+  const pull = entering ? smooth(doorTime, 0, .25) : 1 - smooth(t, .78, .98);
   const side = anim.sideSign;
   eye.set(side * (1.48 + .39 * pull), 0, -.61 - .26 * pull);
   v.root.localToWorld(eye);
@@ -52,11 +53,18 @@ export function boardingCamera(v, anim, camera, seat, eyeHeight) {
     }
     v.chassis.localToWorld(aim);
     if (entering) {
-      const track = smooth(t, -.14, .08) * (1 - smooth(t, .21, .44));
+      const track = smooth(doorTime, -.14, .08) * (1 - smooth(doorTime, .21, .44));
       aim.lerp(handleWorld(v, anim, target), track * .53);
     }
     const focus = entering ? 1 - smooth(t, .05, .56) : 1 - smooth(t, .26, .62) + smooth(t, .62, .78);
     look.lerp(aim, focus * approach * .86);
+  }
+  if (anim.pull) {
+    const focus = smooth(doorTime, .12, .36) * (1 - smooth(t, -.12, .25));
+    const grip = anim.pull.grip;
+    eye.copy(grip).add(target.set(-Math.cos(v.yaw) * .76, .38, Math.sin(v.yaw) * .76));
+    camera.position.lerp(eye, focus);
+    look.lerp(grip, focus);
   }
   facing.setFromRotationMatrix(rotation.lookAt(camera.position, look, up));
   const turn = entering ? approach : smooth(t, 0, .16);
@@ -82,10 +90,11 @@ function placeArm(arm, side, point) {
 export function poseCarHands(v, camera, left, right) {
   const a = v.entryAnim;
   const entering = a?.type === 'enter';
-  const t = !a ? 1 : entering ? a.timer - a.approachDuration : a.timer / a.duration;
-  const wheel = v.localSeat > 0 ? 0 : entering || !a ? smooth(t, .52, .96) : 1 - smooth(t, 0, .26);
+  const doorTime = entering ? a.timer - a.approachDuration : 0;
+  const t = !a ? 1 : entering ? doorTime - (a.pull?.offset || 0) : a.timer / a.duration;
+  const wheel = v.localSeat > 0 || !v.steeringPivot ? 0 : entering || !a ? smooth(t, .52, .96) : 1 - smooth(t, 0, .26);
   const reach = !a ? 0 : entering
-    ? smooth(t, -.25, 0) * (1 - smooth(t, .19, .44))
+    ? smooth(doorTime, -.25, 0) * (1 - smooth(doorTime, .19, .44))
     : smooth(t, .02, .17) * (1 - smooth(t, .31, .48));
   const grip = reach > 0 && handleWorld(v, a);
   camera.updateMatrixWorld(true);
@@ -104,6 +113,9 @@ export function poseCarHands(v, camera, left, right) {
         door.localToWorld(grip.set(-a.sideSign * .16, .14, -.52));
       }
       target.lerp(camera.worldToLocal(grip), reach);
+    }
+    if (side === 1 && a?.pull?.contact) {
+      target.lerp(camera.worldToLocal(eye.copy(a.pull.grip)), a.pull.contact);
     }
     placeArm(side < 0 ? left : right, side, target);
   }

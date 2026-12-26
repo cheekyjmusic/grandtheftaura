@@ -360,6 +360,8 @@ export function genBiomes() {
     ribbon('rd/eg_base',[[860,-1116],[830,-1170],[801,-1198],[801,-1240]],{halfW:6,center:0xfacc15,samples:100}),
     ribbon('rd/eg_link40',[[778,-980],[847,-1020],[860,-1116]],{halfW:6,center:0xfacc15,samples:110}),
     ribbon('rd/la_west_parkway', [[-234, 744], [-234, 773], [-245, 796], [-228, 822], [-228, 838]], { halfW: 5.8, name: 'West Park Avenue' }),
+    ribbon('rd/la_crescent', [[-60,935],[-30,935],[12,950],[46,957],[89,934],[124,913],[152,910],[188,910]],
+      { halfW: 6.3, samples: 132, center: 0xfacc15, name: 'Crescent Boulevard' }),
     ribbon('rd/la_school_link', [[-60, 838], [-44, 820], [18, 802], [88, 780], [136, 760]], { halfW: 5.8, name: 'School Parkway' }),
     ribbon('rd/la_east_parkway', [[152, 860], [172, 854], [188, 838]], { halfW: 5.8, name: 'Harbor Parkway' }),
     ribbon('rd/la_dock_link', [[440, 838], [470, 836], [492, 824], [506, 816]], { halfW: 5.8, name: 'Dock Road' }),

@@ -3558,7 +3558,7 @@ function updateAbandonedAircraft(dt) {
     );
     if (ac.pos.y <= floor + ac.specs.gearHeight || hitBox) {
       ac.pos.y = Math.max(ac.pos.y, floor + 0.5);
-      const explosive = fall.velocity.length() > 55 && direction.y < -0.65;
+      const explosive = ac.id === 'jet' || (fall.velocity.length() > 55 && direction.y < -0.65);
       if (explosive) crashExplosion(ac.pos);
       if (ac.id === 'jet' && !fall.remote) hooks.mpWorldEvent({ t: 'jet_crash', x: ac.pos.x, y: ac.pos.y, z: ac.pos.z, explosive });
       ac.bailout = null;
@@ -3674,7 +3674,7 @@ function getDebrisMats() {
   return debrisMats;
 }
 
-function crashExplosion(position) {
+function crashExplosion(position, local = true) {
   boom(position, 2.8, 8, 1.55);
   for (let i = 0; i < 3; i++) {
     const offset = new THREE.Vector3((Math.random() - 0.5) * 9, Math.random() * 4.5, (Math.random() - 0.5) * 9);
@@ -3712,16 +3712,16 @@ function crashExplosion(position) {
     scene.add(chunk);
     debris.push({ mesh: chunk, vel, rotVel, life: 2.6 + Math.random() * 0.8, smokeTimer: 0 });
   }
-  sfx.tone(110, 20, 1.5, 'sawtooth', 0.36);
+  sfx.explosion();
   sfx.tone(55, 16, 1.9, 'sine', 0.42);
-  flashEdge('rgba(239,68,68,.65)');
+  if (local) flashEdge('rgba(239,68,68,.65)');
 }
 
-function crash(message, explosive = false) {
+function crash(message, airlinerImpact = false) {
   if (!jetState.flying) return;
   const ac = activeAircraft || aircraftFleet[0];
   const crashSite = jetState.pos.clone();
-  if (explosive) crashExplosion(crashSite);
+  if (ac.id === 'jet' || airlinerImpact) crashExplosion(crashSite);
   endJetFlight();
   ac.mesh.visible = false;
   ac.dead = 6;
@@ -3732,7 +3732,7 @@ function crash(message, explosive = false) {
     pushFeed(`${message} — AIRLINER CRASHED! NEW AIRLINER WILL ARRIVE AT LAX.`, 'border-l-rose-500');
   } else {
     pushFeed(`${message} — JET CRASHED! NEW JET WILL BE READY AT THE BUNKER.`, 'border-l-rose-500');
-    hooks.mpWorldEvent({ t: 'jet_crash', x: crashSite.x, y: crashSite.y, z: crashSite.z, explosive });
+    hooks.mpWorldEvent({ t: 'jet_crash', x: crashSite.x, y: crashSite.y, z: crashSite.z, explosive: true });
   }
   gameState.damageCooldown = 0;
   hooks.applyPlayerDamage(gameState.maxHp, message);
@@ -5360,6 +5360,15 @@ export function initAircraft() {
     mpJetPassengerState: getPassengerJetState,
     mpJetLeavePassenger: () => { if (jetPassenger) leaveJet(); },
     mpJetApplyRemote: applyRemoteJet,
+    mpJetCrash: ({x,y,z}) => {
+      const ac = aircraftFleet[0];
+      if (!ac || (jetState.flying && jetState.type === 'jet')) return;
+      if (ac.dead <= 0) crashExplosion(new THREE.Vector3(x,y,z), false);
+      ac.bailout = ac.remoteVelocity = null;
+      ac.dead = 6;
+      ac.mesh.visible = false;
+      removeAircraftRapierBody(ac);
+    },
     mpSpawnBomb: spawnNetBomb,
   });
   return jetState;

@@ -136,7 +136,11 @@ export function installDetailCull(renderer) {
   }
 }
 
-export function updateDetailCull(camera) {
+export function updateDetailCull(camera, scale = 1) {
+  // Keep the projected cutoff stable in framebuffer pixels as resolution changes.
+  const pixelScale = Math.max(0.55, scale);
+  state.kMainSq = (K_MAIN / pixelScale) ** 2;
+  state.kShadowSq = (K_SHADOW / pixelScale) ** 2;
   camera.getWorldPosition(_v);
   state.cx = _v.x; state.cy = _v.y; state.cz = _v.z;
 }
@@ -210,6 +214,16 @@ export function beginWorldView(root, camera, shadowLight) {
       if (!child.matrix.equals(identity)) bounds.applyMatrix4(child.matrix);
       if (!rootIdentity) bounds.applyMatrix4(root.matrixWorld);
       if (!view.intersectsBox(bounds) && !shadow?.intersectsBox(bounds)) continue;
+    } else if (child._viewBounds) {
+      child.updateWorldMatrix(false, false);
+      // If Studio moved the object, let Three handle it normally.
+      if (child.matrixWorld.equals(child._viewMatrix)) {
+        const box = child._viewBounds;
+        const dx = Math.max(box.min.x - state.cx, 0, state.cx - box.max.x);
+        const dz = Math.max(box.min.z - state.cz, 0, state.cz - box.max.z);
+        if ((dx*dx + dz*dz > state.maxDistSq || !view.intersectsBox(box)) &&
+            !shadow?.intersectsBox(box)) continue;
+      }
     } else if (child._viewRadius || (child.userData.vehicleUid && !child._hasViewLight)) {
       // Leave room for trailers, doors, suspension and oversized models.
       vehicle.center.copy(child.position);

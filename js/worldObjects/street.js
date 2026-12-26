@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { propMesh } from '../propModels.js';
 import { plankMaterial } from './planks.js';
 // =============================================================================
@@ -89,11 +90,12 @@ function lampGeos() {
       [0.26,0],[0.26,0.06],[0.20,0.105],[0.10,0.15],[0.065,0.23],[0,0.23]
     ]), 12);
     lampLensGeo = new THREE.SphereGeometry(0.205, 12, 6);
-    lampArmGeo.userData.shared = lampLensGeo.userData.shared = true;
-    lampFlangeGeo.userData.shared = true;
+    lampPoleGeo = mergeGeometries([lampPoleGeo.translate(0,2.2,0), lampArmGeo,
+      lampFlangeGeo.translate(0,4.225,.62)]);
+    lampLensGeo.userData.shared = true;
     lampPoleGeo.userData.shared = true;
   }
-  return { flange: lampFlangeGeo, pole: lampPoleGeo };
+  return lampPoleGeo;
 }
 
 // -----------------------------------------------------------------------------
@@ -246,6 +248,13 @@ function updateLampLights(dt) {
   lampDistances.fill(30 * 30);
   nearestLamps.fill(null);
   for (const lp of lampPosts) {
+    if (lp.state === 'standing') {
+      const outage = !!hooks.gridDown?.(lp.x, lp.z);
+      if (outage !== !!lp.outage) {
+        lp.outage = outage;
+        restoreLamppostVisuals(lp);
+      }
+    }
     const dx = player.x - lp.x, dz = player.z - lp.z - 0.62;
     const d2 = dx * dx + dz * dz;
     if (d2 >= lampDistances[LAMP_LIGHT_COUNT - 1] || lp.state !== 'standing' || lp.outage) continue;
@@ -279,17 +288,12 @@ export function buildKnockableLamppost(x, z, baseY = terrainH(x,z) + .18) {
   pivot.userData.studioName = 'Streetlight';
   pivot._viewRadius = 6; // Includes the full swing when knocked over.
   pivot.position.set(x, baseY, z);
-  const lg = lampGeos();
-  const pole = new THREE.Mesh(lg.pole, poleMat);
-  pole.position.y = 2.2;
+  const pole = new THREE.Mesh(lampGeos(), poleMat);
   pole.castShadow = true;
-  const arm = new THREE.Mesh(lampArmGeo, poleMat);
-  const shade = new THREE.Mesh(lg.flange, poleMat);
-  shade.position.set(0, 4.225, 0.62);
   const lamp = new THREE.Mesh(lampLensGeo, bulbMat);
   lamp.position.set(0, 4.22, 0.62);
   lamp.scale.y = 0.46;
-  pivot.add(pole, arm, shade, lamp);
+  pivot.add(pole, lamp);
   worldRoot.add(pivot);
   const boxRef = addSolidBox(x - 0.18, x + 0.18, baseY, baseY + 4.42, z - 0.18, z + 0.18, 'lamppost', false);
   const lp = {

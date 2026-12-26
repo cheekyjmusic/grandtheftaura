@@ -29,7 +29,7 @@ float oceanHighlight(vec3 normalDir, vec3 viewDir, vec3 activeLightDir, float Nd
 `;
 
 // Shared swell multiplier (exported so CPU sampleOceanWave in water.js matches 1:1)
-export const OCEAN_SWELL_GAIN = 0.35;
+export const OCEAN_SWELL_GAIN = 0.58;
 export function oceanSwellFactor(depth) {
   const t = Math.max(0.0, Math.min(1.0, (depth - 1.6) / (6.4 - 1.6)));
   return 1.0 + OCEAN_SWELL_GAIN * (t * t * (3.0 - 2.0 * t));
@@ -48,6 +48,8 @@ uniform vec4 uWakeBounds;     // xy = originXZ, z = worldSize, w = active
 uniform float uUseShadowMap;
 uniform mat4 uShadowMatrix;
 
+uniform sampler2D uOceanDepth;
+uniform vec4 uDepthTransform;
 attribute float aDepth;
 
 varying float vDepth;
@@ -100,9 +102,14 @@ void addGerstnerWave(
 void main() {
   vec4 baseWorld = modelMatrix * vec4(position, 1.0);
   vec2 baseXZ = baseWorld.xz;
-  float shoreAtten = smoothstep(0.0, 1.4, max(aDepth, 0.0));
+  float depth = aDepth;
+  if (uDepthTransform.z > 0.0) {
+    vec2 uv = (baseXZ-uDepthTransform.xy)*uDepthTransform.zw;
+    depth = texture2D(uOceanDepth,uv).r * (255.0/16.0) - 2.0;
+  }
+  float shoreAtten = smoothstep(0.0, 1.4, max(depth, 0.0));
   float s = clamp(uWaveScale, 0.0, 1.6) * shoreAtten;
-  float swell = 1.0 + ${OCEAN_SWELL_GAIN.toFixed(2)} * smoothstep(1.6, 6.4, aDepth);
+  float swell = 1.0 + ${OCEAN_SWELL_GAIN.toFixed(2)} * smoothstep(1.6, 6.4, depth);
 
   // Fade finest chop smoothly before the 100 m near-mesh seam
   float camDistXZ = length(baseXZ - cameraPosition.xz);
@@ -118,9 +125,9 @@ void main() {
     vec2 uv1 = baseXZ * INV_BAND1;
 
     vec2 hPair = texture2D(uHeightTex, uv0).rg;
-    vec2 hShort = texture2D(uHeightTex, uv1).rg;
+    vec2 hShort = fineFade > 0.0 ? texture2D(uHeightTex, uv1).rg : vec2(0.0);
     vec4 gPair = texture2D(uGradTex, uv0);
-    vec4 gShort = texture2D(uGradTex, uv1);
+    vec4 gShort = fineFade > 0.0 ? texture2D(uGradTex, uv1) : vec4(0.0);
 
     float w0 = s * swell;
     float w1 = s * fineFade;
@@ -160,6 +167,15 @@ void main() {
     pinch = clamp((0.72 - jacobian) * 1.25, 0.0, 1.0) * smoothstep(0.05, 0.48 * max(swell, 1.0), disp.y);
   }
 
+  if (depth > 4.0 && camDistXZ < 92.0) {
+    vec2 k = vec2(0.47, -0.31);
+    float phase = dot(baseXZ, k) - 2.35 * uTime;
+    float amp = 0.22 * smoothstep(4.0, 12.0, depth) * s;
+    disp.y += amp * sin(phase);
+    macroN.xz -= macroN.y * k * amp * cos(phase);
+    macroN = normalize(macroN);
+  }
+
   // Persistent wake simulation wavelet vertex displacement (jet ski / surfboard / splashes)
   if (uWakeBounds.w > 0.5 && uQuality > 0.5) {
     vec2 wUv = (baseXZ - uWakeBounds.xy) / uWakeBounds.z;
@@ -176,7 +192,7 @@ void main() {
   vec3 worldPos = baseWorld.xyz + disp;
   vec4 clipPos = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
 
-  vDepth = aDepth;
+  vDepth = depth;
   vShoreAtten = shoreAtten;
   vWaveDisp = disp.y;
   vCrestPinch = pinch;
@@ -212,6 +228,7 @@ uniform float uWakeTexel;
 
 uniform sampler2D uRefractionTex;
 uniform sampler2D uRefractionDepth;
+uniform float uPlanarWeight;
 uniform float uUseRefraction;
 uniform sampler2D uReflectionTex;
 uniform sampler2D uReflectionDepth;
@@ -239,6 +256,7 @@ uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec4 uPlayerWake;
 uniform vec4 uPropWakes[4];
+uniform float uSea;
 uniform vec4 uFlow;
 uniform vec4 uBodyBounds;
 uniform vec4 uNearHole;
@@ -675,7 +693,7 @@ vec3 riverMirror(vec3 V, vec3 wNorm, vec3 procSky, float waveRough) {
 
   vec3 mirrorCol = sanitizeHDR(texture2D(uReflectionTex, reflUv).rgb);
   // Subtle darkening in occluded rapid troughs
-  vec3 outCol = mix(procSky, mirrorCol, edgeFade);
+  vec3 outCol = mix(procSky, mirrorCol, edgeFade*uPlanarWeight*(1.0-smoothstep(60.0,130.0,length(vToCam))));
   return outCol * mix(0.76, 1.0, troughOcc);
 }
 
@@ -860,9 +878,17 @@ void main() {
   vec3 wetSand = mix(vec3(0.16, 0.16, 0.11), uShallowColor, 0.48);
   vec3 shallowRich = mix(vec3(0.012, 0.295, 0.305), uShallowColor, 0.58);
   vec3 deepRich = mix(vec3(0.004, 0.029, 0.062), uDeepColor, 0.62);
+  if (uSea > 0.5) {
+    float tropics = smoothstep(-420.0, 520.0, vBaseXZ.x + 0.42 * vBaseXZ.y);
+    float offshore = smoothstep(2.5, 13.5, vDepthPos);
+    vec3 coast = mix(vec3(0.015, 0.29, 0.52), vec3(0.025, 0.72, 0.80), tropics);
+    vec3 abyss = mix(vec3(0.003, 0.025, 0.16), vec3(0.004, 0.078, 0.26), tropics);
+    shallowRich = mix(coast, abyss, offshore);
+    deepRich = mix(coast * 0.53, abyss, offshore);
+  }
   vec3 sigmaExt = mix(vec3(0.22, 0.075, 0.045), vec3(0.39, 0.22, 0.29), uFlow.w);
 
-  vec3 waterCol;
+  vec3 waterCol = vec3(0.0);
   float alpha = 1.0;
 
   if (gl_FrontFacing) {
@@ -940,7 +966,9 @@ void main() {
       }
     }
 
-    if (!didRefract) {
+    float localBed = didRefract ? uPlanarWeight*(1.0-smoothstep(52.0,95.0,viewDistW)) : 0.0;
+    if (localBed < 1.0) {
+      vec3 captured = waterCol;
       float shoreBlend = smoothstep(0.02, 0.62, vDepthPos);
       float dAbs = max(vDepthPos - 0.12, 0.0);
       vec3 transmittance = exp(-sigmaExt * dAbs);
@@ -948,16 +976,19 @@ void main() {
 
       float caustFade = smoothstep(0.08, 0.40, vDepthPos) * (1.0 - smoothstep(1.25, 3.8, vDepthPos));
       float caustDist = 1.0 - smoothstep(12.0, 140.0, viewDistW);
-      float v1 = 1.0 - texture2D(uSurfaceAtlas, vWorldPosW.xz * 0.16 + vec2(uTime * 0.04, uTime * 0.025)).a * 1.5;
-      float v2 = 1.0 - texture2D(uSurfaceAtlas, vWorldPosW.xz * 0.27 - vec2(uTime * 0.03, -uTime * 0.035)).a * 1.5;
-      float caustNet = pow(max(v1, 0.0) * max(v2, 0.0) * 2.2, 1.4);
-      waterCol += vec3(0.055, 0.125, 0.125) * caustNet * caustFade * caustDist * (0.28 + 0.72 * dayAmt) * shadowVal;
+      if (caustFade * caustDist > 0.0) {
+        float v1 = 1.0 - texture2D(uSurfaceAtlas, vWorldPosW.xz * 0.16 + vec2(uTime * 0.04, uTime * 0.025)).a * 1.5;
+        float v2 = 1.0 - texture2D(uSurfaceAtlas, vWorldPosW.xz * 0.27 - vec2(uTime * 0.03, -uTime * 0.035)).a * 1.5;
+        float caustNet = pow(max(v1, 0.0) * max(v2, 0.0) * 2.2, 1.4);
+        waterCol += vec3(0.055, 0.125, 0.125) * caustNet * caustFade * caustDist * (0.28 + 0.72 * dayAmt) * shadowVal;
+      }
+      waterCol = mix(waterCol, captured, localBed);
     }
 
     // Trough darkening vs crest brightening & cast shadows
     float ndl = max(dot(wNorm, activeLightDir), 0.0);
     float lightShade = mix(0.68, 1.06, waveHNorm) * (0.76 + 0.36 * ndl) * mix(0.32, 1.0, dayAmt) * mix(0.58, 1.0, shadowVal);
-    waterCol *= didRefract ? mix(0.84, 1.05, lightShade) : lightShade;
+    waterCol *= mix(lightShade, mix(0.84, 1.05, lightShade), localBed);
 
     // Backlit emerald-aqua subsurface scattering inside thin wave crests (crestLightThrough)
     float crestThin = smoothstep(0.30, 0.96, waveHNorm) * (0.28 + 0.72 * vCrestPinch);
@@ -1003,14 +1034,10 @@ void main() {
     finalCol += sunGlint * (1.0 - totalFoam * 0.92) * smoothstep(0.05, 0.25, vDepthPos) * shadowVal;
 
     float edgeAlpha = smoothstep(0.004, 0.18, effDepth);
-    if (didRefract) {
-      // Refraction already composited the submerged bed; keep surface opaque past thin beach contact
-      alpha = clamp(max(edgeAlpha, totalFoam * 0.95), 0.0, 1.0);
-    } else {
-      float pathLength = effDepth / max(abs(V_w.y), 0.18);
-      float depthAlpha = mix(0.15, 0.98, 1.0 - exp(-pathLength * mix(0.105, 0.28, uFlow.w)));
-      alpha = clamp(max(mix(depthAlpha, 0.96, fresnel * 0.72), totalFoam * 0.95) * edgeAlpha, 0.0, 1.0);
-    }
+    float pathLength = effDepth / max(abs(V_w.y), 0.18);
+    float depthAlpha = mix(0.15, 0.98, 1.0 - exp(-pathLength * mix(0.105, 0.28, uFlow.w)));
+    alpha = mix(max(mix(depthAlpha, 0.96, fresnel * 0.72), totalFoam * 0.95) * edgeAlpha,
+                max(edgeAlpha, totalFoam * 0.95), localBed);
 
     // Apply scene fog manually
     finalCol = waterAtmosphere(finalCol, -vToCam);

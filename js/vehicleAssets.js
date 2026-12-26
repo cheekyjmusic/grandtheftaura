@@ -1,3 +1,4 @@
+import { vehicleLevels } from './vehicleLod.js';
 import * as THREE from 'three';
 import { carPaint } from './carPaint.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -130,6 +131,10 @@ function spawn(id, cfg, defaultScale, body = 0xdc2626, accent = 0xf8fafc) {
   root.position.set(x, Number.isFinite(y) ? y : parts.isJetski ? 0 : 0.12, z);
   root.rotation.set(0, yaw, 0, 'YXZ');
   (parts.isJetski ? parts.chassis : root).scale.setScalar(parts.carScale);
+  if (!parts.isJetski) {
+    const variant = [id,!!parts.isPolice,!!parts.reefer?.parent,!!parts.skirts?.parent,!!parts.legsDown?.parent].join('/');
+    parts.lod = vehicleLevels(root,variant,colors);
+  }
   return parts;
 }
 

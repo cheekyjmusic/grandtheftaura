@@ -19,7 +19,7 @@ import {
 } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
 import {
-  UNIT_BOX, addSolidBox, flushInstances, footprintClear, makeBox, xform
+  UNIT_BOX, addSolidBox, batchStaticGroup, flushInstances, footprintClear, makeBox, xform
 } from '../worldkit.js';
 import { neon } from './shell.js';
 import * as foliage from './foliage.js';
@@ -2291,6 +2291,8 @@ export function buildTower(p) {
   liftRing.position.set(0, h + 0.60, topD / 2 - 1.8);
   lod.add(liftRing);
 
+  // Keep the independently streamed trim, beacons and lift separate.
+  batchStaticGroup(g);
   g.add(lod);
   freezeStaticTransforms(g);
 

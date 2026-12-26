@@ -1,4 +1,5 @@
-import { closePawn, pawnInventoryText, savePawnState, restorePawnState } from './pawn.js';
+import { objective as demolitionObjective } from './worldSystems/demolition.js';
+import { closePawn, pawnInventory, savePawnState, restorePawnState } from './pawn.js';
 import * as THREE from 'three';
 import PLAN_FULL, { EXTENT as PLAN_EXT, LOS_AURA_DZ } from './worldPlan.js';
 import { revealAllCells, restoreCulling } from './worldStream.js';
@@ -7,10 +8,10 @@ import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes
 import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
 import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
 import { sfx } from './audio.js';
-import { weaponReadout, LEFT_ITEMS, RIGHT_WEAPONS, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
+import { addLeftItemToBag, LEFT_ITEMS, RIGHT_WEAPONS, buildLeftItemMesh, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
 import { exitCurrentCar, vehicles, saveBicycleState, restoreBicycleState } from './vehicles.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
-import { syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding, starterSpawn, startWakeup } from './player.js';
+import { fpRight, fpLeft, syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding, starterSpawn, startWakeup } from './player.js';
 
 export let hudClock = 0;
 const _elCache = new Map();
@@ -31,19 +32,6 @@ function setClass(el, v) { if (el && (_hudForce || _cls.get(el) !== v)) { _cls.s
 function setDisp(el, v) { if (el && (_hudForce || _disp.get(el) !== v)) { _disp.set(el, v); el.style.display = v; } }
 function setAttr(el, k, v) { if (!el) return; const m = _attr.get(el) || {}; if (_hudForce || m[k] !== v) { m[k] = v; _attr.set(el, m); el.setAttribute(k, v); } }
 function setWidth(el, v) { if (el && (_hudForce || el.__w !== v)) { el.__w = v; el.style.width = v; } }
-
-const _svgTpl = new Map();
-function setSvgIcon(el, svg) {
-  if (!el || (!_hudForce && el.__svg === svg)) return;
-  el.__svg = svg;
-  let tpl = _svgTpl.get(svg);
-  if (!tpl) {
-    tpl = document.createElement('template');
-    tpl.innerHTML = svg;
-    _svgTpl.set(svg, tpl);
-  }
-  el.replaceChildren(tpl.content.cloneNode(true));
-}
 
 let satelliteMapCanvas = null;
 let _snapshotScheduled = false;
@@ -557,18 +545,6 @@ function getStaticShapesCanvas() {
   staticShapesCanvas = cv;
   return cv;
 }
-let weaponWheelOpen = false;
-let weaponWheelSelectedIndex = 0;
-let weaponWheelHideTimer = null;
-let weaponWheelCaptureMovement = true;
-let lastWeaponCycleAt = 0;
-
-const WHEEL_CARD_H = 64;
-const WHEEL_GAP = 8;
-const WHEEL_STEP = WHEEL_CARD_H + WHEEL_GAP;
-const WHEEL_VIEW_H = 148;
-const WHEEL_REST_Y = -30;
-
 const MAP_WORLD = { minX: PLAN_EXT.minX, maxX: PLAN_EXT.maxX, minZ: PLAN_EXT.minZ, maxZ: PLAN_EXT.maxZ };
 
 const FULL_MAP_EDGE_INSET = 0.85;
@@ -1355,7 +1331,7 @@ export function updateHUD(force) {
   }
 
   const hpPct = Math.max(0, Math.min(100, (gameState.hp / gameState.maxHp) * 100));
-  const stPct = Math.max(0, Math.min(100, gameState.stamina));
+  const stPct = Math.max(0, Math.min(100, (gameState.stamina / 200) * 100));
   const hpBar = getEl('hud-hp-bar');
   const stamBar = getEl('hud-stam-bar');
   if (hpBar) {
@@ -2112,7 +2088,6 @@ export function openInventoryModal() {
   hideWeaponWheel();
   hooks.releaseControls?.();
   gameState.inventoryOpen = true;
-  gameState.inspectedLeftSlot = gameState.activeLeftSlot;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   renderInventoryModal();
   setDisp(getEl('inventory-menu'), 'flex');
@@ -2484,6 +2459,11 @@ function captureSave() {
       ak47Reserve: Number.isFinite(gameState.ak47Reserve) ? gameState.ak47Reserve : 270,
       jobs: hooks.saveJobs?.(),
       kingpinJobReceived: gameState.kingpinJobReceived,
+      kingpinStage: gameState.kingpinStage,
+      kingpinPlanted: gameState.kingpinPlanted,
+      kingpinCharges: gameState.kingpinCharges,
+      cargo: hooks.saveCargo?.(),
+      heists: hooks.saveHeists?.(),
       kingpinDoorOpened: gameState.kingpinDoorOpened,
       weaponAmmo: gameState.weaponAmmo,
       rightWeapons: gameState.rightWeapons,
@@ -2637,11 +2617,13 @@ function loadWorld(data) {
   gameState.kingpinDoorOpened = Boolean(st.kingpinDoorOpened || st.kingpinJobReceived);
   gameState.kingpinEntrancePending = false;
   gameState.kingpinHostile = false;
+  hooks.restoreKingpin?.(st);
+  hooks.restoreHeists?.(st.heists);
   player.mantle.active=false;
   player.attackTimer=player.slideTimer=player.stepCD=player.combo=player.pulseCharge=0;
   hooks.resetWeapons?.();hooks.releaseControls?.();hooks.restoreJobs?.(st.jobs);
   gameState.hp = Math.min(gameState.maxHp, Math.max(10, Number(st.hp) || gameState.maxHp));
-  gameState.stamina = Math.min(100, Math.max(0, Number.isFinite(Number(st.stamina)) ? Number(st.stamina) : 100));
+  gameState.stamina = Math.min(200, Math.max(0, Number.isFinite(Number(st.stamina)) ? Number(st.stamina) : 200));
   gameState.cash = Math.min(1e9,Math.max(0,Number.isFinite(+st.cash)?+st.cash:0));
   gameState.hotdogAmmo = st.hotdogAmmo !== undefined && Number.isFinite(Number(st.hotdogAmmo))
     ? Math.max(0, Math.min(MAX_HOTDOG_AMMO, Number(st.hotdogAmmo)))
@@ -2669,11 +2651,13 @@ function loadWorld(data) {
   gameState.activeRightWeapon=gameState.rightWeapons.includes(st.activeRightWeapon)?st.activeRightWeapon:gameState.rightWeapons[0];
   if (Array.isArray(st.leftHotbar) && st.leftHotbar.length === 5) {
     gameState.leftHotbar = st.leftHotbar.map((slot) => {
-      if (!slot || typeof slot !== 'object' || !Object.hasOwn(LEFT_ITEMS,slot.id)) return null;
-      return {
-        id: slot.id,
-        count: Math.min(9999,Math.max(1, Math.floor(Number(slot.count) || 1)))
-      };
+      if (!slot || typeof slot !== 'object') return null;
+      const count = Math.min(9999, Math.max(1, Math.floor(Number(slot.count) || 1)));
+      if (slot.id === 'cash') {
+        addLeftItemToBag(slot.id, count);
+        return null;
+      }
+      return Object.hasOwn(LEFT_ITEMS, slot.id) ? { id: slot.id, count } : null;
     });
   }
   gameState.activeLeftSlot = Math.min(4, Math.max(0, Number.isFinite(Number(st.activeLeftSlot)) ? Math.floor(Number(st.activeLeftSlot)) : 0));
@@ -2703,94 +2687,6 @@ export function buildAuraUI() {
     /* .glass-panel / HUD chips are styled by styles/glass.css (frosted glass); the opaque override that used to live here is gone. */
     #minimap-box,#minimap-box canvas{border-radius:0!important}
     #minimap-box{border:0!important;box-shadow:none!important;overflow:hidden!important}
-    #radial-menu {
-      position: fixed !important;
-      top: 50% !important;
-      left: 50% !important;
-      right: auto !important;
-      bottom: auto !important;
-      margin: 0 !important;
-      margin-top: -138px !important;
-      transform: translateX(-50%) !important;
-      width: 356px !important;
-      max-width: 92vw !important;
-      background: transparent !important;
-      border: none !important;
-      box-shadow: none !important;
-      z-index: 40 !important;
-      pointer-events: auto !important;
-    }
-    #weapon-wheel-backdrop,
-    #weapon-wheel-close,
-    #wheel-center-name {
-      display: none !important;
-    }
-    #weapon-wheel-panel {
-      width: 356px !important;
-      max-width: 92vw !important;
-      background: transparent !important;
-      border: none !important;
-      box-shadow: none !important;
-      padding: 0 !important;
-    }
-    /* E Inventory: matching translucent frosted-glass design language */
-    #inventory-menu {
-      background: rgba(6, 10, 18, 0.38) !important;
-      backdrop-filter: blur(6px) !important;
-      -webkit-backdrop-filter: blur(6px) !important;
-    }
-    #inventory-menu > div,
-    #inventory-menu .glass-panel {
-      background: rgba(15, 23, 42, 0.30) !important;
-      backdrop-filter: blur(16px) saturate(140%) !important;
-      -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
-      border: 1px solid rgba(255, 255, 255, 0.16) !important;
-      border-top: 2px solid rgba(245, 158, 11, 0.72) !important;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
-      border-radius: 0 !important;
-    }
-    #inventory-menu .inv-glass-slot:hover,
-    #inventory-menu .inv-glass-weapon:hover {
-      background: rgba(15, 23, 42, 0.44) !important;
-      border-color: rgba(255, 255, 255, 0.28) !important;
-    }
-    #btn-inv-use,
-    #btn-inv-drop,
-    #btn-inv-close {
-      border-radius: 0 !important;
-      backdrop-filter: blur(10px) saturate(140%) !important;
-      -webkit-backdrop-filter: blur(10px) saturate(140%) !important;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
-      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease !important;
-    }
-    #btn-inv-use {
-      background: rgba(16, 185, 129, 0.22) !important;
-      border: 1px solid rgba(52, 211, 153, 0.5) !important;
-      color: #6ee7b7 !important;
-    }
-    #btn-inv-use:hover {
-      background: rgba(16, 185, 129, 0.34) !important;
-      border-color: rgba(52, 211, 153, 0.75) !important;
-    }
-    #btn-inv-drop {
-      background: rgba(244, 63, 94, 0.18) !important;
-      border: 1px solid rgba(251, 113, 133, 0.45) !important;
-      color: #fda4af !important;
-    }
-    #btn-inv-drop:hover {
-      background: rgba(244, 63, 94, 0.30) !important;
-      border-color: rgba(251, 113, 133, 0.7) !important;
-    }
-    #btn-inv-close {
-      background: rgba(15, 23, 42, 0.36) !important;
-      border: 1px solid rgba(255, 255, 255, 0.18) !important;
-      color: #e2e8f0 !important;
-    }
-    #btn-inv-close:hover {
-      background: rgba(245, 158, 11, 0.22) !important;
-      border-color: rgba(251, 191, 36, 0.55) !important;
-      color: #fde68a !important;
-    }
     #ao-stars{display:none;align-self:flex-end;gap:4px;font-size:24px;padding:2px 8px;border-radius:0;text-shadow:0 0 12px currentColor;z-index:25}
     #ao-compass{padding:6px 14px;font:700 12px 'Chakra Petch',sans-serif;letter-spacing:.15em;color:#e2e8f0;border-radius:0}
     #ao-vig{position:fixed;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,transparent 58%,rgba(0,0,0,.42) 100%)}
@@ -2884,8 +2780,53 @@ export function renderMapCanvas(cv, center) {
     ctx.fillStyle = '#fbbf24';
     ctx.fillText(coordinates, cv.width - 22, 20);
     ctx.restore();
+
+    // One marker per property, shared by the vault and its contents.
+    ctx.save();
+    ctx.font = 'bold 13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const marked = new Set();
+    for (const h of aura.estates?.houses || []) {
+      if (h.taken || marked.has(h.site)) continue;
+      marked.add(h.site);
+      const x=X(h.x), y=Y(h.z);
+      ctx.fillStyle = '#063f31';
+      ctx.beginPath();
+      ctx.arc(x,y,8,0,TWO_PI);
+      ctx.fill();
+      ctx.fillStyle = '#a7f3d0';
+      ctx.fillText('$', x, y+.5);
+    }
+    ctx.restore();
   }
 
+  const goal = demolitionObjective();
+  if (goal) {
+    let x = X(goal.row.at[0]), y = Y(goal.row.at[1]);
+    if (center) {
+      const dx = x-cv.width/2, dy = y-cv.height/2;
+      const ratio = Math.max(1, Math.abs(dx)/(cv.width/2-10), Math.abs(dy)/(cv.height/2-10));
+      x = cv.width/2 + dx/ratio;
+      y = cv.height/2 + dy/ratio;
+    }
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.fillStyle='#ffca58';
+    ctx.strokeStyle='#331f09';
+    ctx.lineWidth=2;
+    ctx.rotate(Math.PI/4);
+    ctx.fillRect(-5,-5,10,10);
+    ctx.strokeRect(-5,-5,10,10);
+    if (!center) {
+      ctx.rotate(-Math.PI/4);
+      ctx.textAlign='center';
+      ctx.font='bold 14px sans-serif';
+      ctx.strokeText(goal.label,0,-13);
+      ctx.fillText(goal.label,0,-13);
+    }
+    ctx.restore();
+  }
 }
 
 export function initUI() {
@@ -3144,14 +3085,9 @@ export function initUI() {
   getEl('btn-inv-close').onclick = () => { sfx.uiClick(); closeInventoryModal(); };
 
   getEl('btn-inv-use').onclick = () => {
-    const slotIdx = Number.isInteger(gameState.inspectedLeftSlot) ? gameState.inspectedLeftSlot : gameState.activeLeftSlot;
-    useLeftHandItem(slotIdx);
+    useLeftHandItem();
   };
-
-  getEl('btn-inv-drop').onclick = () => {
-    const slotIdx = Number.isInteger(gameState.inspectedLeftSlot) ? gameState.inspectedLeftSlot : gameState.activeLeftSlot;
-    dropLeftSlot(slotIdx);
-  };
+  getEl('btn-inv-drop').onclick = () => dropLeftSlot(gameState.activeLeftSlot);
 
   getEl('btn-map-close').onclick = () => { sfx.uiClick(); closeMapModal(); };
 

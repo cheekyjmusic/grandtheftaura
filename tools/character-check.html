@@ -1,0 +1,103 @@
+<!doctype html><meta charset="utf-8"><base href="../">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}</script>
+<body><pre id="result">Running character checks</pre>
+<script type="module">
+import * as THREE from 'three';
+const log = document.getElementById('result');
+const check = (pass, label) => { if (!pass) throw Error(label); };
+try {
+  const html = await (await fetch('./index.html')).text();
+  const dom = new DOMParser().parseFromString(html,'text/html');
+  for (const id of ['game-canvas','kingpin-cinematic','npc-dialogue']) document.body.append(dom.getElementById(id));
+  const {initEngine} = await import('./js/engine.js');
+  const {renderer} = await initEngine();
+  renderer.setSize(720,360);
+  const {playerRig} = await import('./js/player.js');
+  const {buildNpcMeshRaw,buildCopMesh} = await import('./js/npcs.js');
+  const {buildCharacterRig,setCharacterLOD,setCharacterTattoos} = await import('./js/characterModels.js');
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff,0x858493,2));
+  const light = new THREE.DirectionalLight(0xffffff,2);
+  light.position.set(1,2,-3);
+  scene.add(light);
+  const camera = new THREE.OrthographicCamera(-1.9,1.9,.95,-.95,.01,10);
+  camera.position.set(0,.92,-4);
+  camera.lookAt(0,.92,0);
+  const npc = opts => buildNpcMeshRaw(0x456985,0x282931,null,opts);
+  const actors = [
+    [playerRig.tpRig,'man'],
+    [npc({gender:'female',hairstyle:'long',topStyle:'jacket',bottomStyle:'pants'}),'woman'],
+    [npc({age:'child',hairstyle:'bob'}),'kid'],
+    [buildCopMesh(1),'man'],
+    [buildCharacterRig({gender:'female',outfit:'beach',hairstyle:'ponytail',glasses:true}).rig,'woman'],
+    [buildCharacterRig({age:'child',topStyle:'tank',bottomStyle:'pants',hairstyle:'short'}).rig,'kid']
+  ];
+  const vertex = new THREE.Vector3(), rest = new THREE.Vector3();
+  for (const [i,[root]] of actors.entries()) {
+    root.visible = true;
+    root.position.set(1.5-i*.6,0,0);
+    scene.add(root);
+  }
+  for (const lod of ['high','medium','low','high']) {
+    for (const [root] of actors) setCharacterLOD(root,lod);
+    await Promise.all(actors.map(([root])=>root.userData.characterReady));
+    for (const [root,kind] of actors) {
+      const u = root.userData;
+      check(u.characterAsset === kind+'-'+lod,kind+' '+lod+' loaded '+u.characterAsset);
+      check(u.skeleton.bones.length===13 && u.body.geometry.attributes._ink,'skin and joint layout');
+      const used = new Set();
+      for (const angle of [0,.75,1.5,2.2]) {
+        for (const bone of u.skeleton.bones) {
+          const bend = bone.name.startsWith('knee') ? -1 : 1;
+          bone.rotation.set(angle*bend*.65,angle*.11,angle*.06);
+        }
+        root.updateMatrixWorld(true);
+        u.skeleton.update();
+        for (const mesh of [u.body,root.getObjectByName('clothes'),root.getObjectByName('shoes')]) {
+          const {position,skinWeight,skinIndex} = mesh.geometry.attributes;
+          let moved=0;
+          for (let i=0;i<position.count;i++) {
+            let total=0;
+            for (let j=0;j<4;j++) {
+              const w=skinWeight.getComponent(i,j);
+              if (w>0) used.add(skinIndex.getComponent(i,j));
+              total+=w;
+            }
+            check(Math.abs(total-1)<1e-5,'weight sum');
+            mesh.getVertexPosition(i,vertex);
+            check(vertex.length()<2.5,'deformation bounds');
+            if (vertex.distanceTo(rest.fromBufferAttribute(position,i))>1e-4) moved++;
+          }
+          check(angle ? moved>0 : moved===0,mesh.name+' bind or posed deformation');
+        }
+      }
+      check(used.size===13,'unused bone');
+      u.skeleton.bones.forEach(b=>b.rotation.set(0,0,0));
+    }
+    renderer.render(scene,camera);
+  }
+  const {poseBikeRider} = await import('./js/bikeRider.js');
+  const {poseNpcGuard} = await import('./js/npcMotion.js');
+  const bike = {root:new THREE.Group(),x:1.5,y:0,z:0,yaw:0};
+  for (let frame=0;frame<16;frame++) {
+    bike.pedalPhase = frame*Math.PI/8;
+    poseBikeRider(bike,playerRig);
+    poseNpcGuard(actors[3][0].userData,frame<8 ? 1 : -1,bike.pedalPhase);
+    scene.updateMatrixWorld(true);
+    for (const [root] of actors) {
+      for (const bone of root.userData.skeleton.bones) {
+        check(bone.matrixWorld.elements.every(Number.isFinite),bone.name+' animation');
+      }
+    }
+    renderer.render(scene,camera);
+  }
+  check(playerRig.body.geometry.attributes.position.count>1500,'player mesh');
+  await setCharacterTattoos(playerRig,['leftArm','rightArm','shoulder']);
+  renderer.render(scene,camera);
+  await setCharacterTattoos(playerRig,[]);
+  renderer.render(scene,camera);
+  log.textContent='PASS | Player, NPCs, all body and LOD combinations, joint weights, pose deformation, cycling, guard stance and tattoo switching';
+} catch(error) {
+  log.textContent='FAIL | '+error.stack;
+}
+</script>

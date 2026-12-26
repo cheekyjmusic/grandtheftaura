@@ -1,5 +1,6 @@
 import { pawnPickup, tryTalkPawn, pawnIsOpen, closePawn, isCarryingPawnItem } from './pawn.js';
-import { tryTalkToKingpin, advanceKingpinDialogue } from './worldSystems/kingpin.js';
+import { tryTalkToKingpin, kingpinKey } from './worldSystems/kingpin.js';
+import { openTrailer } from './worldSystems/cargo.js';
 import { levelData } from './levelData.js';
 import { MAX_HOTDOG_AMMO, aura, climb, flashEdge, gameState, hooks, inputState, keys, manholeOpen, meteorDrop, npcs, player, pushFeed, sausageRefillZones, under } from './state.js';
 import { canvas } from './engine.js';
@@ -95,7 +96,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && gameState.introActive && !e.repeat) setWakeupSkipHeld(true);
   if (gameState.kingpinDialogueActive) {
     e.preventDefault();
-    if (e.code === 'Space' && !e.repeat) advanceKingpinDialogue();
+    if (!e.repeat || e.code.startsWith('Arrow')) kingpinKey(e.code);
     return;
   }
   if (gameState.introActive) { e.preventDefault(); return; }
@@ -124,6 +125,7 @@ window.addEventListener('keydown', (e) => {
   sfx.unlock();
 
   if (swimState.jet && code !== 'KeyV' && code !== 'KeyM') {
+    if (code === 'KeyE' && !e.repeat && !gameState.mapOpen && !gameState.settingsOpen) tryTalkToKingpin();
     if (code === 'KeyF' && !e.repeat && !gameState.mapOpen && !gameState.settingsOpen) toggleJet();
     return;
   }
@@ -240,6 +242,7 @@ window.addEventListener('keydown', (e) => {
     } else if(!player.grounded)player.jumpBuffer=.15;
   } else if (code === 'KeyF') {
     if (e.repeat) return;
+    if (!climb.on && openTrailer()) return;
     if (!gameState.inCar && !climb.on && !meteorDrop.active && toggleJet()) return;
     if (!gameState.inCar && !climb.on && tryToggleNearbyDoor()) {
       e.preventDefault();

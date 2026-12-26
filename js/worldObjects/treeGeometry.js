@@ -20,7 +20,7 @@ function buffer() {
       if (wood) g.setAttribute('rootSeat', new THREE.Float32BufferAttribute(root,2));
       g.setIndex(indices);
       g.computeBoundingSphere();
-      g.boundingSphere.radius += wood ? .18 : .05;
+      g.boundingSphere.radius += wood ? .18 : .1;
       g.userData.shared = true;
       return g;
     }
@@ -117,8 +117,9 @@ export function buildTreeGeometry(variant, distant = false) {
   for (let i=0;i<6;i++) {
     const a=i*2.4+variant+.38*Math.sin(i*45+variant);
     const base=trunk[3+i], t=i/6;
-    const reach=(pine ? 1.55-1.38*t : 1.62-1.08*t)*(1+.14*Math.sin(i*17+variant));
-    const end=base.clone().add(radial(a,reach,pine ? .08 : 1.18-.54*t));
+    const aspect = Math.sin(a + variant*2.13);
+    const reach=(pine ? 1.55-1.38*t : 1.62-1.08*t)*(1+.14*Math.sin(i*17+variant)+.15*aspect);
+    const end=base.clone().add(radial(a,reach,pine ? .25-.56*(1-t) : 1.15-.54*t+.28*aspect));
     if (distant) {
       for (const side of [-1,1]) {
         const b=a+(side<0 ? 2.8 : 0);

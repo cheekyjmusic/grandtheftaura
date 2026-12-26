@@ -13,7 +13,7 @@ import { registerPerfSources } from './engine.js';
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
 import {
-  initEngine, scene, camera, renderer, worldRoot, skyGroup, applyGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
+  initEngine, scene, camera, renderer, worldRoot, skyGroup, applyGraphicsTier, onGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
   animatedWaterTex, updateSunPosition, updateSunLensFlare, updateWorldWobble,
   sunLight, hemiLight, uLight, fxFlashLight, AT, applySmoothShading } from './engine.js';
 import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures, hasTextureUpgrades } from './assets.js';
@@ -21,7 +21,7 @@ import { updateDoors } from './doors.js';
 import { sfx } from './audio.js';
 import { gameState, player, sewerLights, biomeAt, meteorDrop } from './state.js';
 import { buildWorldAsync } from './world.js';
-import { initGrassAsync, updateGrass } from './grass.js';
+import { initGrassAsync, updateGrass, collectGrassPrograms } from './grass.js';
 import { buildSewerRats, prewarmWildlife, prepareNearbyRigs } from './npcs.js';
 import { syncEquippedMeshes, applyLevelParams, tpRig, fpRoot } from './player.js';
 import { updateMissionNavigation } from './worldSystems/kingpin.js';
@@ -36,6 +36,7 @@ import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist } from './perfCull.js';
+import { filterViewDraws } from './occlusion.js';
 import { airUniforms, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { nextFrame, yieldToMain, makeSlicer } from './yield.js';
 import {
@@ -715,7 +716,7 @@ async function prepareFirstView() {
   updateTimeCycle(0, 0);
   skyGroup.position.copy(camera.position);
   setCullMaxDist(updateRenderDistanceUniform(false) * 1.03);
-  updateDetailCull(camera);
+  updateDetailCull(camera, renderScale.dyn);
   const frustum = new THREE.Frustum();
   const materials = new Map(), textures = new Set(), objects = [];
   function collect(o) {
@@ -772,7 +773,7 @@ async function prepareFirstView() {
       });
     } finally {
       endWorldView(worldRoot);
-      updateDetailCull(camera);
+      updateDetailCull(camera, renderScale.dyn);
     }
     await yieldToMain();
   }
@@ -796,9 +797,19 @@ async function prepareFirstView() {
       await slice();
     }
   }
-  for (const v of vehicles) if (v.isBicycle) v.root.traverse(collect);
+  // Warm material variants from one of each nearby fleet model. A proxy
+  // can be visible during loading even though its full chassis is hidden.
+  const fleet = new Set();
+  for (const v of vehicles) {
+    const shape = v.lod?.geometries[0]?.attributes.position;
+    if (shape && !fleet.has(shape)) {
+      fleet.add(shape);
+      v.root.traverse(collect);
+    } else if (v.isBicycle) v.root.traverse(collect);
+  }
   worldRoot.getObjectByName('LampPools')?.traverse(collect);
   worldRoot.getObjectByName('Streetlamp halos')?.traverse(collect);
+  collectGrassPrograms(collect);
   await prepareNearbyRigs(collect, slice);
   for (const tex of textures) {
     renderer.initTexture(tex);
@@ -850,6 +861,65 @@ async function prepareFirstView() {
     }
   }
   await warmupWater(renderer, camera, scene);
+  if (gameState.settings.graphics !== 'low') {
+    await updateLoadingProgress(98.5, 'Preparing the coast');
+    primeCoast();
+    preparedCoast.add(gameState.settings.graphics);
+  }
+}
+
+// An upgrade in Settings must prepare the same reflection and refraction
+// passes as a cold start on High. Do this once per quality level.
+const preparedCoast = new Set();
+async function prepareCoastTier(tier) {
+  if (tier === 'low' || preparedCoast.has(tier)) return;
+  preparedCoast.add(tier);
+  try {
+    await warmupWater(renderer, camera, scene);
+    if (tier === gameState.settings.graphics) primeCoast();
+    else preparedCoast.delete(tier);
+  } catch (err) {
+    preparedCoast.delete(tier);
+    console.warn('[water] Tier warmup failed', err);
+  }
+}
+
+// compileAsync does not exercise driver specialization for the oblique
+// reflection camera or first use of a depth texture. Submit the two real
+// capture passes and a small offscreen sea view while the loader is up.
+function primeCoast() {
+  const position = camera.position.clone(), orientation = camera.quaternion.clone();
+  const previous = renderer.getRenderTarget(), sky = skyGroup.position.clone();
+  const target = new THREE.WebGLRenderTarget(128,72, {
+    type: composer?.renderTarget2?.texture.type ?? THREE.UnsignedByteType
+  });
+  try {
+    for (const [x,z] of [[0,64],[64,161]]) {
+      camera.position.set(x,2.25,z);
+      camera.lookAt(x,.25,z+24);
+      skyGroup.position.copy(camera.position);
+      updateDetailCull(camera, renderScale.dyn);
+      syncWaterAtmosphere();
+      renderer.setRenderTarget(target);
+      beginWorldView(worldRoot, camera, null);
+      try {
+        renderWaterPrePasses(renderer, scene, camera, {beginWorldView, endWorldView});
+        renderer.render(scene,camera);
+      } finally {
+        endWorldView(worldRoot);
+      }
+    }
+  } finally {
+    renderer.setRenderTarget(previous);
+    target.dispose();
+    skyGroup.position.copy(sky);
+    camera.position.copy(position);
+    camera.quaternion.copy(orientation);
+    camera.updateMatrixWorld();
+    updateDetailCull(camera, renderScale.dyn);
+    syncWaterAtmosphere();
+    if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+  }
 }
 
 function animate(now) {
@@ -929,7 +999,7 @@ function animate(now) {
     skyGroup.traverse((o) => { if (!o.userData.noDetailCull) o.userData.noDetailCull = true; });
   }
   updateWorldWobble(elapsed, 0);
-  updateDetailCull(camera);
+  updateDetailCull(camera, renderScale.dyn);
   updatePropPlacement();
 
   if (!AT.on && scene.fog?.isFogExp2) {
@@ -987,6 +1057,8 @@ function animate(now) {
       }
     }
   }
+  const sunlight=sunLight.intensity, skylight=hemiLight.intensity;
+  if(gameState.factoryBlackout){sunLight.intensity=0;hemiLight.intensity=.035;}
   try {
   beginWorldView(worldRoot, camera, shadows ? sunLight : null);
   cullRooms(camera, shadows ? sunLight.shadow.getFrustum() : null);
@@ -1005,6 +1077,7 @@ function animate(now) {
     }
   }
   if (mirrorReady) showBathroomMirror();
+  renderer.filterViewDraws = filterMainView;
   if (!composer && !animate._postTried && gameState.settings.graphics !== 'low') {
     animate._postTried = true;
     initComposer();
@@ -1049,11 +1122,17 @@ function animate(now) {
     }
   }
   } finally {
+    sunLight.intensity=sunlight;hemiLight.intensity=skylight;
+    renderer.filterViewDraws = null;
     hideBathroomMirror();
     endWorldView(worldRoot);
     restoreRooms();
   }
   if(measure)sample(now,submitStart-simStart,performance.now()-submitStart);
+}
+
+function filterMainView(target, view, draws) {
+  if (target === scene && view === camera && gameState.screen === 'playing') filterViewDraws(view, draws);
 }
 
 let _progressMax = 0;
@@ -1181,6 +1260,7 @@ async function boot() {
   await updateLoadingProgress(95, 'Preparing shaders and textures');
   try { await prepareFirstView(); }
   catch (err) { console.warn('[boot] Falling back to on-demand preparation', err); }
+  onGraphicsTier(prepareCoastTier);
   await updateLoadingProgress(99, 'Finishing setup');
 
   window.addEventListener('blur', () => {

@@ -1,3 +1,4 @@
+import { storeLayout, fridgeLayout } from './storeLayout.js';
 import { itemModel, displayItemModel } from './itemModels.js';
 import { createBurstPool } from './particles.js';
 import { propMesh } from './propModels.js';
@@ -117,7 +118,7 @@ export const RIGHT_WEAPONS = {
 export const LEFT_ITEMS = {
   dynamite: {
     id: 'dynamite', name: 'Dynamite', stat: 'MISSION ITEM', color: '#c74436',
-    desc: 'Five sticks supplied by the kingpin for the job.',
+    desc: 'Aim at the marked site and right-click to plant. Dina sells five for $10.',
     svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M7 7h10M7 17h10" stroke="#252525" stroke-width="2"/></svg>'
   },
   surfboard: {
@@ -181,14 +182,6 @@ export const LEFT_ITEMS = {
     color: '#f97316',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M6 2h9l3 3v2h2v4h-2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 3v5h7V6l-2-2H8v1H7zm-1 8v6h10v-6H6z"/></svg>`
   },
-  cash: {
-    id: 'cash',
-    name: 'Cash Stack',
-    stat: 'DEPOSIT +$100',
-    desc: 'Strapped $100 bills. Right-click to deposit into your cash wallet.',
-    color: '#10b981',
-    svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M3 6h18v12H3V6zm9 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>`
-  },
   bear_meat: {
     id: 'bear_meat',
     name: 'Bear Meat',
@@ -230,6 +223,7 @@ barrelMat.userData.shared = true;
 
 const bursts = createBurstPool(worldRoot);
 export const spawnParticles = bursts.spawn;
+export const updateBurstEffects = dt => bursts.update(dt);
 
 export function freeGeo(o) {
   if (!o) return;
@@ -450,7 +444,7 @@ export function buildPickupMesh(type, id) {
         switchback: 0xffb84a, relay: 0x55e6dc, shotgun: 0x94a3b8, hotdog_shooter: 0xfacc15 }[id] ?? color;
       mesh.rotation.z = .45;
     } else {
-      color = new THREE.Color(LEFT_ITEMS[id]?.color ?? LEFT_ITEMS.cash.color).getHex();
+      color = new THREE.Color(LEFT_ITEMS[id]?.color ?? '#10b981').getHex();
     }
   } else if (type === 'right') {
     if (id==='switchback'||id==='relay') {
@@ -523,8 +517,7 @@ export function buildPickupMesh(type, id) {
       mesh = cereal;
     }
   } else {
-    const itemDef = LEFT_ITEMS[id] || LEFT_ITEMS.cash;
-    color = new THREE.Color(itemDef.color).getHex();
+    color = new THREE.Color(LEFT_ITEMS[id]?.color ?? '#10b981').getHex();
     mesh = new THREE.Mesh(
       boxGeo(0.42, 0.28, 0.32),
       weaponMat('pkLeft' + color, color, { emissive: color, emissiveIntensity: 0.3 })
@@ -597,49 +590,51 @@ function addStoreStock(id, position, fridge = null, scale = 1) {
   if (fridge) fridge.stock.push(stock);
 }
 
-function createFridgeDoors(xf, width, depth) {
+function createFridgeDoors(xf, { width, front }) {
   const materials = fridgeDoorMaterials();
-  const count = 5, doorWidth = (width - 0.35) / count;
-  const frontZ = -depth / 2 + 0.47;
-  const center = storeLocalToWorld(xf, 0, 0, frontZ);
-  const fridge = { x: center.x, y: xf.y, z: center.z, open: false, angle: 0, stock: [], doors: [] };
+  const count = FRIDGE_PRODUCTS.length;
+  const bay = (width - .35) / count, doorWidth = bay / 2;
+  const center = storeLocalToWorld(xf, 0, 0, front);
+  const track = new THREE.Group();
+  track.position.set(center.x, xf.y, center.z);
+  track.rotation.y = xf.ry || 0;
+  track.scale.setScalar(xf.s || 1);
+  track.userData.studioName = 'Interactive refrigerator';
+  const fridge = {
+    ...center, track, open: false, slide: 0, stock: [], doors: [],
+    halfWidth: width * track.scale.x / 2,
+    ux: Math.cos(track.rotation.y), uz: -Math.sin(track.rotation.y)
+  };
+  // Two parallel tracks keep open doors clear of the shoppers and stock.
   for (let i = 0; i < count; i++) {
-    const centerX = -width / 2 + (i + 0.5) * doorWidth, hingeX = centerX - doorWidth / 2;
-    const point = storeLocalToWorld(xf, hingeX, 0, frontZ);
-    const hinge = new THREE.Group();
-    hinge.position.set(point.x, xf.y, point.z);
-    hinge.rotation.y = xf.ry || 0;
-    hinge.scale.setScalar(xf.s || 1);
-    hinge.userData.baseYaw = xf.ry || 0;
-    hinge.userData.studioName = 'Interactive refrigerator door';
-    const leaf = new THREE.Group();
-    leaf.position.x = doorWidth / 2;
-    hinge.add(leaf);
-    const pane = new THREE.Mesh(boxGeo(doorWidth - 0.12, 1.88, 0.055), materials.glass);
-    pane.position.y = 1.38;
-    pane.castShadow = false;
-    leaf.add(pane);
-    for (const edge of [-1, 1]) {
-      const frame = new THREE.Mesh(boxGeo(0.075, 1.96, 0.085), materials.frame);
-      frame.position.set(edge * (doorWidth / 2 - 0.035), 1.38, 0);
-      frame.castShadow = true;
-      leaf.add(frame);
+    const x = (i + .5 - count / 2) * bay;
+    for (const side of [-1, 1]) {
+      const leaf = new THREE.Group();
+      leaf.position.set(x + side * doorWidth / 2, 1.38, side > 0 ? .105 : 0);
+      track.add(leaf);
+      const pane = new THREE.Mesh(boxGeo(doorWidth - .07, 1.88, .045), materials.glass);
+      leaf.add(pane);
+      for (const edge of [-1, 1]) {
+        const post = new THREE.Mesh(boxGeo(.045, 1.96, .08), materials.frame);
+        post.position.x = edge * (doorWidth / 2 - .023);
+        leaf.add(post);
+        const rail = new THREE.Mesh(boxGeo(doorWidth, .07, .08), materials.frame);
+        rail.position.y = edge * .945;
+        leaf.add(rail);
+      }
+      if (side > 0) {
+        const handle = new THREE.Mesh(boxGeo(.045, .38, .10), materials.handle);
+        handle.position.set(doorWidth * .41, 0, .07);
+        leaf.add(handle);
+        fridge.doors.push({ leaf, closedX: leaf.position.x, travel: doorWidth - .12 });
+      }
     }
-    for (const edge of [-1, 1]) {
-      const frame = new THREE.Mesh(boxGeo(doorWidth, 0.07, 0.085), materials.frame);
-      frame.position.set(0, 1.38 + edge * 0.945, 0);
-      leaf.add(frame);
-    }
-    const handle = new THREE.Mesh(boxGeo(0.045, 0.38, 0.10), materials.handle);
-    handle.position.set(doorWidth * 0.36, 1.37, 0.07);
-    leaf.add(handle);
-    worldRoot.add(hinge);
-    fridge.doors.push({ hinge, sign: -1 });
   }
+  worldRoot.add(track);
   const doorStockIds = FRIDGE_PRODUCTS;
   for (let i = 0; i < doorStockIds.length; i++) {
-    const x = -width / 2 + (i + 0.5) * doorWidth;
-    const point = storeLocalToWorld(xf, x, 0.48 + (i % 2) * 0.78, frontZ + 0.36);
+    const x = (i + .75 - count / 2) * bay;
+    const point = storeLocalToWorld(xf, x, .59 + (i % 2) * .72, front - .34);
     addStoreStock(doorStockIds[i], point, fridge, xf.s || 1);
   }
   storeFridges.push(fridge);
@@ -653,12 +648,13 @@ export function registerStoreFixtures(placements) {
     if (!row || row.prefab !== 'bld_warehouse' || !row.store || !placement.xf) continue;
     const { xf } = placement;
     const width = Number(row.w) || 36, depth = Number(row.d) || 24;
-    const fridge = createFridgeDoors(xf, Math.min(20, width * 0.45), depth);
+    const layout = storeLayout(width, depth);
+    createFridgeDoors(xf, fridgeLayout(width, depth));
     for (let aisle = 0; aisle < 4; aisle++) {
-      const x = (aisle - 1.5) * 8.4;
+      const x = layout.aisles[aisle];
       for (let slot = 0; slot < 3; slot++) {
         const side = slot % 2 === 0 ? -1 : 1;
-        const z = -depth / 2 + 2.5 + slot * 2 * ((depth - 5) / 5);
+        const z = layout.productZ(slot * 2);
         const point = storeLocalToWorld(xf, x + side * 0.73, 0.68 + slot * 0.43, z);
         addStoreStock(STORE_PRODUCTS[aisle * 3 + slot], point, null, xf.s || 1);
       }
@@ -702,10 +698,12 @@ export function tryCollectStoreStock() {
 }
 
 export function nearbyFridge() {
-  if (gameState.inCar || meteorDrop.active || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return false;
+  if (gameState.inCar || meteorDrop.active || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return false;
   let target = null, nearest = 3.4;
   for (const fridge of storeFridges) {
-    const distance = Math.hypot(player.x - fridge.x, player.z - fridge.z);
+    const dx = player.x - fridge.x, dz = player.z - fridge.z;
+    const t = THREE.MathUtils.clamp(dx * fridge.ux + dz * fridge.uz, -fridge.halfWidth, fridge.halfWidth);
+    const distance = Math.hypot(dx - fridge.ux * t, dz - fridge.uz * t);
     if (distance < nearest && Math.abs(player.y - fridge.y) < 2.0) {
       target = fridge;
       nearest = distance;
@@ -725,9 +723,11 @@ export function tryToggleNearbyFridge() {
 
 export function updateStoreFixtures(dt) {
   for (const fridge of storeFridges) {
-    const wanted = fridge.open ? 1.12 : 0;
-    fridge.angle += (wanted - fridge.angle) * Math.min(1, dt * 7);
-    for (const door of fridge.doors) door.hinge.rotation.y = (door.hinge.userData.baseYaw || 0) + fridge.angle * door.sign;
+    const wanted = fridge.open ? 1 : 0;
+    if (fridge.slide === wanted) continue;
+    fridge.slide = THREE.MathUtils.damp(fridge.slide, wanted, 9, dt);
+    if (Math.abs(fridge.slide - wanted) < .001) fridge.slide = wanted;
+    for (const { leaf, closedX, travel } of fridge.doors) leaf.position.x = closedX - travel * fridge.slide;
   }
 }
 
@@ -737,10 +737,8 @@ export function resetStoreFixtures() {
     freeGeo(stock.group);
   }
   for (const fridge of storeFridges) {
-    for (const door of fridge.doors) {
-      worldRoot.remove(door.hinge);
-      freeGeo(door.hinge);
-    }
+    worldRoot.remove(fridge.track);
+    freeGeo(fridge.track);
   }
   storeStock.length = 0;
   storeFridges.length = 0;
@@ -751,6 +749,8 @@ export function getNetSeq() { return netSeq; }
 export function setNetSeq(v) { netSeq = Math.max(netSeq, v | 0); }
 
 export function spawnWorldPickup(type, id, x, y, z, opts = {}) {
+  // Older levels and network events use a left-hand pickup for money.
+  if (id === 'cash') type = 'money';
   const g = buildPickupMesh(type, id);
   g.position.set(x, y + 0.55, z);
   if (opts.rot) g.rotation.set(opts.rot[0], opts.rot[1], opts.rot[2]);
@@ -1029,9 +1029,6 @@ export function buildLeftItemMesh(id) {
   } else if (id === 'flashlight') {
     part(g, cylGeo(0.028, 0.028, 0.22, 8), weaponMat('liTorch', 0x1e293b, { metalness: 0.8 }), 0, 0, 0, Math.PI / 2);
     part(g, cylGeo(0.038, 0.032, 0.05, 8), weaponMat('liLens', 0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.6 }), 0, 0, -0.12, Math.PI / 2, 0, 0, false);
-  } else if (id === 'cash') {
-    part(g, boxGeo(0.16, 0.05, 0.09), weaponMat('liCash', 0x10b981), 0, 0, 0);
-    part(g, boxGeo(0.03, 0.054, 0.094), weaponMat('liBand', 0xfef3c7), 0, 0, 0, 0, 0, 0, false);
   } else if (id === 'gas_can') {
     part(g, boxGeo(0.16, 0.20, 0.10), weaponMat('liGasCan', 0xf97316, { metalness: 0.4, roughness: 0.5 }), 0, 0, 0);
     part(g, boxGeo(0.05, 0.04, 0.06), weaponMat('liGasCap', 0x1e293b), 0.05, 0.12, 0, 0, 0, 0, false);
@@ -1299,7 +1296,7 @@ function bindAK47Keys() {
     const tag = e.target && e.target.tagName;
     if (tag && /INPUT|TEXTAREA|SELECT/.test(tag)) return;
     if (gameState.screen !== 'playing' || gameState.inCar) return;
-    if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
+    if (gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
     const id = gameState.activeRightWeapon;
     if (id === 'ak47' && startAK47Reload()) e.preventDefault();
     else if (genericGuns[id] && startGenericReload(id)) e.preventDefault();
@@ -1455,7 +1452,7 @@ function stepWeaponSystems(dt) {
 
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
   const blocked = gameState.screen !== 'playing' || gameState.inCar
-    || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen
+    || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen
     || meteorDrop.active || player.mantle.active || climb.on;
 
   const wasEquipped = ak.equipped;
@@ -1876,12 +1873,13 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
   if (!item) return;
   player.leftUseTimer = 0.32;
   if (item.id === 'dynamite') {
+    if (slotIndex !== gameState.activeLeftSlot) return;
     if (!placeProp()) return;
     slot.count -= 1;
     if (slot.count <= 0) gameState.leftHotbar[slotIndex] = null;
     sfx.uiClick();
     hooks.syncEquippedMeshes();
-    hooks.updateHUD();
+    hooks.updateHUD(true);
     if (gameState.inventoryOpen) hooks.renderInventoryModal();
     return;
   }
@@ -1920,43 +1918,38 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
     flashEdge('rgba(16, 185, 129, 0.35)');
     pushFeed('USED MEDKIT (+40 HEALTH)', 'border-l-emerald-400');
   } else if (item.id === 'soda') {
-    gameState.stamina = Math.min(100, gameState.stamina + 65);
+    gameState.stamina = Math.min(200, gameState.stamina + 65);
     gameState.speedBoostTimer = 7.5;
     sfx.heal();
     flashEdge('rgba(56, 189, 248, 0.35)');
     pushFeed('DRANK ENERGY DRINK (+STAMINA & SPEED)', 'border-l-sky-400');
   } else if (item.id === 'burger') {
     gameState.hp = Math.min(gameState.maxHp, gameState.hp + 20);
-    gameState.stamina = Math.min(100, gameState.stamina + 20);
+    gameState.stamina = Math.min(200, gameState.stamina + 20);
     sfx.heal();
     flashEdge('rgba(245, 158, 11, 0.32)');
     pushFeed('ATE STREET BURGER (+20 HP / +20 STAM)', 'border-l-amber-400');
   } else if (item.id === 'apple') {
     gameState.hp = Math.min(gameState.maxHp, gameState.hp + 12);
-    gameState.stamina = Math.min(100, gameState.stamina + 8);
+    gameState.stamina = Math.min(200, gameState.stamina + 8);
     sfx.heal();
     flashEdge('rgba(239, 68, 68, 0.28)');
     pushFeed('ATE FRESH APPLE (+12 HP / +8 STAM)', 'border-l-red-400');
   } else if (item.id === 'cereal') {
     gameState.hp = Math.min(gameState.maxHp, gameState.hp + 24);
-    gameState.stamina = Math.min(100, gameState.stamina + 14);
+    gameState.stamina = Math.min(200, gameState.stamina + 14);
     sfx.heal();
     flashEdge('rgba(250, 204, 21, 0.30)');
     pushFeed('ATE CEREAL (+24 HP / +14 STAM)', 'border-l-amber-400');
-  } else if (item.id === 'cash') {
-    gameState.cash += 100;
-    sfx.pickup();
-    flashEdge('rgba(16, 185, 129, 0.32)');
-    pushFeed('DEPOSITED +$100 CASH', 'border-l-emerald-400');
   } else if (item.id === 'bear_meat') {
     gameState.hp = Math.min(gameState.maxHp, gameState.hp + 35);
-    gameState.stamina = Math.min(100, gameState.stamina + 15);
+    gameState.stamina = Math.min(200, gameState.stamina + 15);
     sfx.heal();
     flashEdge('rgba(139, 69, 19, 0.35)');
     pushFeed('ATE BEAR MEAT (+35 HP / +15 STAM)', 'border-l-amber-400');
   } else if (item.id === 'deer_meat') {
     gameState.hp = Math.min(gameState.maxHp, gameState.hp + 25);
-    gameState.stamina = Math.min(100, gameState.stamina + 10);
+    gameState.stamina = Math.min(200, gameState.stamina + 10);
     sfx.heal();
     flashEdge('rgba(160, 82, 45, 0.35)');
     pushFeed('ATE VENISON (+25 HP / +10 STAM)', 'border-l-amber-400');
@@ -1974,6 +1967,11 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
 }
 
 export function addLeftItemToBag(id, qty = 1) {
+  if (id === 'cash') {
+    gameState.cash += 100 * qty;
+    return true;
+  }
+  if (!Object.hasOwn(LEFT_ITEMS, id)) return false;
   for (let i = 0; i < 5; i++) {
     if (gameState.leftHotbar[i] && gameState.leftHotbar[i].id === id) {
       gameState.leftHotbar[i].count += qty;
@@ -1987,6 +1985,24 @@ export function addLeftItemToBag(id, qty = 1) {
     }
   }
   return false;
+}
+
+export function collectPickup({ type, id }) {
+  if (type === 'right') {
+    if (!grantRightWeapon(id, { equip: true, announce: false })) return false;
+    pushFeed('EQUIPPED ' + RIGHT_WEAPONS[id].name.toUpperCase(), 'border-l-amber-400');
+  } else {
+    if (!addLeftItemToBag(id)) return false;
+    if (id === 'cash') {
+      pushFeed('+$100', 'border-l-emerald-400');
+    } else {
+      hooks.syncEquippedMeshes();
+      pushFeed('COLLECTED ' + LEFT_ITEMS[id].name.toUpperCase(), 'border-l-sky-400');
+    }
+    hooks.updateHUD();
+  }
+  sfx.pickup();
+  return true;
 }
 
 export function dropLeftSlot(slotIndex) {

@@ -299,9 +299,12 @@ function sampleForestGrassPoint(wx, wz, out, water, roads, pad=1) {
   }
 
   // Use the same interpolated grass weight that drives the ground shader.
-  if (out.cover < .22) return false;
+  if (out.cover < .07) return false;
+  // Thin the meadow at its margins rather than exposing a hard cut line.
+  const density = THREE.MathUtils.smoothstep(out.cover, .07, .63);
+  if (density < 1 && hash2D(Math.floor(wx*7), Math.floor(wz*7), 83) > density) return false;
   const patch = .5 + .5 * Math.sin(wx * .23 + Math.sin(wz * .19)) * Math.cos(wz * .17 + wx * .09);
-  out.vigor = (layer ? .88 : 1.0) * (.86 + .32 * patch) * (1 - .24 * out.slope);
+  out.vigor = (layer ? .88 : 1.0) * (.68 + .57 * patch) * (.68 + .32 * density) * (1 - .24 * out.slope);
   return !isBlockedByObstacle(wx, out.y, wz);
 }
 
@@ -893,10 +896,10 @@ function* chunkGenerator(cx, cz, far=false) {
       // Bake world-space tint and blade selection once per tuft instead of
       // running eight trigonometric samples per vertex every frame.
       const patch=.5+.5*Math.sin(wx*.055+Math.sin(wz*.042)*1.9)*Math.cos(wz*.048-Math.sin(wx*.037)*1.5);
-      const dry=THREE.MathUtils.smoothstep(patch,.58,.92);
+      const dry=THREE.MathUtils.smoothstep(patch + (1-_sampleOut.cover)*.54,.58,.92);
       const lush=1-THREE.MathUtils.smoothstep(patch,.14,.46);
-      colors[cOff] = shade*(.86-.10*lush+.10*dry);
-      colors[cOff+1] = shade*(.94-.06*lush-.02*dry);
+      colors[cOff] = shade*(.86-.10*lush+.27*dry);
+      colors[cOff+1] = shade*(.94-.06*lush-.08*dry);
       colors[cOff+2] = shade*(.76-.10*lush-.08*dry);
       meadow[count*2]=.86+.28*patch;
       meadow[count*2+1]=patch+seed*.19>.75 ? 1 : 0;
@@ -1093,6 +1096,19 @@ function prepareGrass() {
   if (!sharedGrassMat) sharedGrassMat = createGrassMaterial();
   farMaterial ??= createFarMaterial(sharedGrassMat.map);
   if (!sharedFlowerMat) sharedFlowerMat = createFlowerMaterial();
+}
+
+// The opening block can be entirely paved. Compile the same instancing
+// and vertex-color variants used by streamed meadows even in that case.
+export function collectGrassPrograms(visit) {
+  for (const [geometry, material] of [[_baseGeo,sharedGrassMat],
+    [_baseGeo,farMaterial], [_baseFlowerGeo,sharedFlowerMat]]) {
+    if (!geometry || !material) continue;
+    const sample = new THREE.InstancedMesh(geometry, material, 1);
+    sample.setColorAt(0, new THREE.Color(0xffffff));
+    sample.receiveShadow = material === sharedFlowerMat;
+    visit(sample);
+  }
 }
 
 export function initGrass() {

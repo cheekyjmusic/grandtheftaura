@@ -106,6 +106,7 @@ export function kitStats() {
 // =============================================================================
 export const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 UNIT_BOX.userData.shared = true;
+UNIT_BOX.userData.solidUnitBox = true;
 
 const geoCache = new Map();
 const ownedGeos = [];
@@ -787,7 +788,6 @@ function idOf(o) {
   if (id === undefined) { id = nextObjId++; objIds.set(o, id); }
   return id;
 }
-function chunkCoord(v) { return Math.floor(v / KIT.chunkSize); }
 
 // These groups contain only static batches with world-space instance transforms.
 function updateBatchMatrices(force) {
@@ -823,7 +823,9 @@ function pushBatch(geometry, material, matrix, x, z, o = {}) {
   const cast = o.castShadow !== undefined ? !!o.castShadow : !!o.cast;
   const recv = o.receiveShadow !== undefined ? !!o.receiveShadow : !!o.recv;
   const tier = o.tier || 'base';
-  const cx = chunkCoord(x), cz = chunkCoord(z);
+  // Detail cells should retire with their own block, not an entire district.
+  const cell = tier === 'detail' ? 48 : geometry.distant ? 64 : KIT.chunkSize;
+  const cx = Math.floor(x / cell), cz = Math.floor(z / cell);
   const key = `${idOf(geometry)}|${idOf(material)}|${cast ? 1 : 0}${recv ? 1 : 0}|${tier}|${cx}|${cz}`;
   let b = batches.get(key);
   if (!b) {
@@ -974,7 +976,7 @@ function* flushBatches(parent) {
   for (const b of batches.values()) {
     yield;
     if (!b.count) continue;
-    const g = chunkGroup(b.cx, b.cz, b.tier);
+    const g = chunkGroup(b.geometry.distant ? "tree"+b.cx : b.cx, b.cz, b.tier);
     if (!g.parent) parent.add(g);
     const im = flushInstances(g, b.geometry, b.material, b.elements, { cast: b.cast, recv: b.recv, batchBounds: true });
     if (im) {
@@ -986,7 +988,11 @@ function* flushBatches(parent) {
         for (let i = 0; i < im.count; i++) {
           im.getMatrixAt(i, _instanceMatrix);
           _instanceSphere.copy(im.geometry.boundingSphere).applyMatrix4(_instanceMatrix);
-          box.union(_instanceSphere.getBoundingBox(_batchBox));
+          if (im.geometry === UNIT_BOX) {
+            // A long wall's bounding sphere extends far behind the camera.
+            if (!UNIT_BOX.boundingBox) UNIT_BOX.computeBoundingBox();
+            box.union(_batchBox.copy(UNIT_BOX.boundingBox).applyMatrix4(_instanceMatrix));
+          } else box.union(_instanceSphere.getBoundingBox(_batchBox));
           radius = Math.max(radius, _instanceSphere.radius);
         }
         im.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
@@ -1084,10 +1090,10 @@ function unindexBoxBroadphase(box) {
 }
 
 /** Deduplicated broadphase candidates overlapping an XZ AABB. Reused scratch array. */
-export function querySolidBoxes(minX, maxX, minZ, maxZ) {
-  querySolidBoxesScratch.length = 0;
+export function querySolidBoxes(minX, maxX, minZ, maxZ, out = querySolidBoxesScratch) {
+  out.length = 0;
   if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) {
-    return querySolidBoxesScratch;
+    return out;
   }
   if (minX > maxX) { const t = minX; minX = maxX; maxX = t; }
   if (minZ > maxZ) { const t = minZ; minZ = maxZ; maxZ = t; }
@@ -1108,12 +1114,12 @@ export function querySolidBoxes(minX, maxX, minZ, maxZ) {
         const box = arr[i];
         if (box._broadphaseStamp !== stamp) {
           box._broadphaseStamp = stamp;
-          querySolidBoxesScratch.push(box);
+          out.push(box);
         }
       }
     }
   }
-  return querySolidBoxesScratch;
+  return out;
 }
 
 let _querySolidBoxesStamp = 0;
@@ -1814,6 +1820,19 @@ export function place(row, parent = worldRoot, opts = {}) {
       if (rec.object) {
         rec.object.userData.studioKey = `static:${id}`;
         rec.object.userData.studioName = rec.object.userData.studioName || row.name || id;
+        // Static shells include their hidden interiors. Leave lights in the
+        // scene graph so looking away cannot change the shader light count.
+        if (/^(tower|penthouse|house_walkin|house_suburban|shop_.*|road_grid|road_run|road_ribbon)$/.test(row.prefab)) {
+          let lit = false;
+          rec.object.traverse(o => { if (o.isLight) lit = true; });
+          if (!lit) {
+            const bounds = new THREE.Box3().setFromObject(rec.object);
+            if (!bounds.isEmpty()) {
+              rec.object._viewBounds = bounds.expandByScalar(4);
+              rec.object._viewMatrix = rec.object.matrixWorld.clone();
+            }
+          }
+        }
       }
       placements.set(id, rec);
       if (Object.keys(rec.anchors).length) anchorsById.set(id, rec.anchors);

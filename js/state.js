@@ -1,6 +1,6 @@
 import { terrainHeightOffset } from './levelData.js';
 import { querySolidBoxes } from './worldkit.js';
-import PLAN, { vnoise, LOS_AURA_DZ } from './worldPlan.js';
+import PLAN, { EASTGATE_DRAINS, vnoise, LOS_AURA_DZ } from './worldPlan.js';
 
 export const noop = () => {};
 
@@ -93,6 +93,10 @@ export const gameState = {
   screen: 'start',
   introActive: false,
   kingpinJobReceived: false,
+  kingpinStage: 'intro',
+  factoryBlackout: false,
+  kingpinPlanted: 0,
+  kingpinCharges: [],
   kingpinDialogueActive: false,
   kingpinDoorOpened: false,
   kingpinEntrancePending: false,
@@ -104,7 +108,7 @@ export const gameState = {
   isAiming: false,
   hp: 100,
   maxHp: 100,
-  stamina: 100,
+  stamina: 200,
   speedBoostTimer: 0,
   cash: 150,
   boardReady: false,
@@ -121,14 +125,13 @@ export const gameState = {
     null
   ],
   activeLeftSlot: 0,
-  inspectedLeftSlot: 0,
   flashlightOn: false,
   inCar: false,
   isPassenger: false,
   activeCarIndex: -1,
   zoneName: 'CENTRAL PLAZA',
   damageCooldown: 0,
-  wheelTimer: 0,
+  weaponWheelOpen: false,
   dialogueTimer: 0,
   settings: {
     sensitivity: 1.0,
@@ -446,6 +449,7 @@ export function pushFeed(text, borderClass = 'border-l-amber-400') {
 export const keys = {};
 export const inputState = { isDraggingLook: false, isPrimaryFireHeld: false, lastMouseX: 0, lastMouseY: 0 };
 
+const supportBoxes = [];
 export function computeSupportFloor(x, z, footY, radius) {
   if (footY < -1.0 && !isInWater(x, z)) return sewerFloor(x, z);
 
@@ -462,7 +466,7 @@ export function computeSupportFloor(x, z, footY, radius) {
     }
   }
 
-  const cands = boxCandidates(x, z, radius);
+  const cands = querySolidBoxes(x-radius, x+radius, z-radius, z+radius, supportBoxes);
   for (let i = 0; i < cands.length; i++) {
     const b = cands[i];
     if (x + radius > b.minX && x - radius < b.maxX && z + radius > b.minZ && z - radius < b.maxZ) {
@@ -742,7 +746,7 @@ export function terrainH(x, z) {
 export const SCX = 20, SCZ = -30, SFY = -9;
 export function sewerFloor() { return SFY; }
 
-export const manholes = [[-4, 24], [48, -16], [-40, -30], [20, -66]];
+export const manholes = [[-4, 24], [48, -16], [-40, -30], [20, -66], ...EASTGATE_DRAINS];
 export const sewerLights = [];
 export const manholeCovers = [];
 export const manholeOpen = [];
@@ -830,7 +834,7 @@ export function resetWorldState() {
   sRects.length = 0;
 
   manholes.length = 0;
-  manholes.push([-4, 24], [48, -16], [-40, -30], [20, -66]);
+  manholes.push([-4, 24], [48, -16], [-40, -30], [20, -66], ...EASTGATE_DRAINS);
 
   aura.ahCull = null;
   aura.ahF = null;

@@ -6,9 +6,11 @@
 // Row: { id:'sys/sewer', prefab:'sewer_network', width, wallH, nodes, edges,
 //        exits, autoExits }
 // =============================================================================
+import { EASTGATE_DRAINS } from '../worldPlan.js';
+import { kingpinProp } from '../kingpinProps.js';
 import * as THREE from 'three';
 import {
-  SFY, collidesHorizontally, hooks, manholeCovers, manholeHoles, manholeOpen, manholes, sRects
+  SFY, terrainH, collidesHorizontally, hooks, manholeCovers, manholeHoles, manholeOpen, manholes, sRects
 } from '../state.js';
 import { worldRoot } from '../engine.js';
 import { UNIT_BOX, flushInstances, makeBox, xform } from '../worldkit.js';
@@ -90,6 +92,7 @@ export function buildSewer(row = {}) {
   holeGeo.rotateX(Math.PI / 2);
 
   const lamps = [];
+  const street = (x,z) => EASTGATE_DRAINS.some(([a,b])=>a===x && b===z) ? terrainH(x,z) + .14 : .22;
   for (const k in N) {
     const [x, z] = N[k];
     sRects.push([x - H2, x + H2, z - H2, z + H2]);
@@ -100,11 +103,12 @@ export function buildSewer(row = {}) {
       const c = new THREE.Mesh(holeGeo, holeM());
       c.position.set(x, CY + 0.6, z);
       root.add(c);
-      const sh = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, -SFY + 0.1, 16, 1, true), shaftM());
-      sh.position.set(x, (SFY + 0.1) / 2, z);
+      const top = street(x,z)-.12, height = top-SFY;
+      const sh = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, height, 16, 1, true), shaftM());
+      sh.position.set(x, (SFY + top) / 2, z);
       root.add(sh);
-      for (const sx of [-0.3, 0.3]) box(blueM(), x + sx, SFY / 2, z + 0.95, 0.05, -SFY, 0.05);
-      for (let y = SFY + 0.6; y < 0; y += 0.6) box(blueM(), x, y, z + 0.95, 0.6, 0.05, 0.05);
+      for (const sx of [-0.3, 0.3]) box(blueM(), x + sx, (SFY+top) / 2, z + 0.95, 0.05, height, 0.05);
+      for (let y = SFY + 0.6; y < top; y += 0.6) box(blueM(), x, y, z + 0.95, 0.6, 0.05, 0.05);
       lamps.push([x, CY - 0.1, z + 1.6]);
     }
     for (const d of ['+x', '-x', '+z', '-z']) {
@@ -149,13 +153,15 @@ export function buildSewer(row = {}) {
   const hdG = new THREE.CircleGeometry(0.72, 20).rotateX(-Math.PI / 2);
   for (const m of manholes) {
     const c = new THREE.Mesh(cvG, coverM());
-    c.position.set(m[0], 0.22, m[1]);
+    c.position.set(m[0], street(...m), m[1]);
     c.userData.studioName = 'Manhole cover';
+    const grille=kingpinProp('drain_grille');
+    if(grille) c.add(grille);
     root.add(c);
     manholeCovers.push(c);
     manholeOpen.push(false);
     const hd = new THREE.Mesh(hdG, discM());
-    hd.position.set(m[0], 0.2, m[1]);
+    hd.position.set(m[0], street(...m)-.02, m[1]);
     hd.visible = false;
     root.add(hd);
     manholeHoles.push(hd);
@@ -170,7 +176,7 @@ export function update(dt) {
   const k = Math.min(1, dt * 6);
   for (let i = 0; i < manholeCovers.length; i++) {
     const c = manholeCovers[i], m = manholes[i];
-    if (!c || !m) continue;
+    if (!c || !m || c.userData.spinning) continue;
     const tx = m[0] + (manholeOpen[i] ? 1.5 : 0);
     c.position.x += (tx - c.position.x) * k;
     if (manholeHoles[i]) manholeHoles[i].visible = !!manholeOpen[i];

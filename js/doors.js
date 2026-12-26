@@ -201,6 +201,16 @@ export function registerDoors(list, placementId) {
   }
 }
 
+// The mission house has one locked entrance, independent of its mesh.
+export function setMissionDoorPresent(placementId, present) {
+  const d = byId.get(placementId+'#0');
+  if (!d || !d.locked) return;
+  d.removed = !present;
+  if (present) addBox(d);
+  else { dropBox(d); if (d.group) disposeMesh(d); }
+  scanTimer = 0;
+}
+
 export function resetDoors() {
   for (const d of doors) {
     if (d.group) { worldRoot.remove(d.group); d.group = null; }
@@ -322,6 +332,7 @@ export function getNearestDoor() {
   let best = null, bd = 1e9;
   for (let i = 0; i < nearList.length; i++) {
     const d = nearList[i];
+    if (d.removed) continue;
     if (Math.abs(player.y - d.y) > 2.4) continue;
     const dx = player.x - d.x, dz = player.z - d.z;
     const dist = Math.hypot(dx, dz);
@@ -462,6 +473,7 @@ export function updateDoors(dt) {
     const now = performance.now() / 1000;
     for (let i = 0; i < doors.length; i++) {
       const d = doors[i];
+      if (d.removed) continue;
       const dx = d.x - px, dz = d.z - pz;
       const dist2 = dx * dx + dz * dz;
       if (dist2 < NEAR_R * NEAR_R) nearList.push(d);

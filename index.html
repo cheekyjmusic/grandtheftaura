@@ -740,6 +740,17 @@
             }
         }
 
+        #dina-business {position:fixed;z-index:1001;right:6vw;top:50%;transform:translateY(-50%);width:min(380px,88vw);box-sizing:border-box;padding:24px;background:linear-gradient(145deg,#202329fa,#101215fc);color:#fff;font:15px/1.45 Arial,sans-serif;border-top:4px solid #ffca68;box-shadow:0 22px 80px #0009;max-height:94vh;overflow:auto}
+        #dina-business header {color:#ffca68;letter-spacing:2px;font-weight:bold}
+        #dina-business strong {float:right;color:#a1efbc}
+        #dina-business h2 {font-size:28px;margin:16px 0 0}
+        #dina-business p {margin:6px 0 16px;color:#ccd2da;font-size:14px}
+        #dina-business div {display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+        #dina-business button {display:block;border:1px solid #ffffff30;background:#ffffff0d;color:white;width:100%;padding:11px;margin:5px 0;font-weight:bold;cursor:pointer}
+        #dina-business div button {width:48px;font-size:20px}
+        #dina-business button.selected {background:#ffca68;color:#151515}
+        #dina-business button:hover {border-color:#ffca68}
+        #dina-business [role=status] {min-height:40px;margin-top:16px}
         body.kingpin-cinematic-active #hud, body.kingpin-cinematic-active #multiplayer-hud, body.kingpin-cinematic-active #lock-hint { visibility:hidden !important; }
         body.intro-active #hud,
         body.intro-active #lock-hint, body.intro-active #ammo-hud-card { visibility: hidden; }
@@ -1298,22 +1309,12 @@
                 </svg>
             </div>
 
-            <div id="radial-menu" class="fixed inset-0 z-[35] flex items-center justify-center pointer-events-none">
-                <div id="weapon-wheel-backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm opacity-0 transition-opacity duration-200"></div>
-                <div id="weapon-wheel-panel" class="relative glass-panel-glossy-amber p-6 w-full max-w-md mx-4 transform scale-95 opacity-0 transition-all duration-200 ease-out">
-                    <div class="flex items-center justify-between border-b border-white/15 pb-3 mb-4">
-                        <div>
-                            <div class="text-[10px] font-tactical uppercase text-amber-400 font-bold">WEAPON SELECT</div>
-                            <div id="wheel-center-name" class="font-display text-xl uppercase text-white">FISTS</div>
-                        </div>
-                        <button id="weapon-wheel-close" class="menu-btn px-3 py-1.5 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white" aria-label="Close weapon wheel">CLOSE [Q]</button>
-                    </div>
-                    <div id="weapon-wheel-list" class="glass-panel-glossy max-h-[60vh] overflow-y-auto overflow-x-hidden pr-1 scrollbar-hide p-4">
-                        <!-- Weapon items will be injected here -->
-                    </div>
-                    <div id="weapon-wheel-stats" class="glass-panel-glossy mt-4 pt-3 border-t border-white/10 min-h-[80px] p-4">
-                        <!-- Weapon stats will be injected here -->
-                    </div>
+            <div id="radial-menu" role="dialog" aria-label="Weapon wheel">
+                <div id="weapon-wheel">
+                    <button aria-label="Top slot"></button>
+                    <button aria-label="Right slot"></button>
+                    <button aria-label="Bottom slot"></button>
+                    <button aria-label="Left slot"></button>
                 </div>
             </div>
         </div>
@@ -1349,7 +1350,7 @@
         </div>
 
         <div id="onfoot-hotbar" class="fixed bottom-4 left-1/2 -translate-x-1/2 pointer-events-auto">
-            <div id="hotbar-container" class="flex items-center gap-1.5"></div>
+            <div id="hotbar-container"></div>
         </div>
 
     </div>
@@ -1586,7 +1587,7 @@
                     <div><span class="text-amber-300 font-bold">SPACE / C</span> MANTLE / CROUCH</div><div><span class="text-amber-300 font-bold">G</span> PICKPOCKET</div>
                     <div><span class="text-amber-300 font-bold">SHIFT + SPACE</span> LOW VAULT</div><div><span class="text-amber-300 font-bold">X + MOVE</span> STEP</div>
                     <div><span class="text-amber-300 font-bold">RMB</span> USE LEFT HAND</div><div><span class="text-amber-300 font-bold">Z</span> STREET JOB / BUY</div>
-                    <div><span class="text-amber-300 font-bold">LMB / T</span> FIRE / AIM</div><div><span class="text-amber-300 font-bold">Q / SCROLL</span> WEAPON WHEEL</div>
+                    <div><span class="text-amber-300 font-bold">LMB / T</span> FIRE / AIM</div><div><span class="text-amber-300 font-bold">Q</span> WHEEL / NEXT &middot; <span class="text-amber-300 font-bold">CLICK / ENTER</span> EQUIP</div>
                     <div><span class="text-amber-300 font-bold">F / V</span> VEHICLE / POV</div><div><span class="text-amber-300 font-bold">J</span> AIR BUNKER</div>
                     <div><span class="text-amber-300 font-bold">TAB</span> PAUSE</div>
                 </div>
@@ -1604,50 +1605,26 @@
         </div>
     </div>
 
-    <div id="inventory-menu" class="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-4">
-        <div class="glass-panel-glossy-amber w-full max-w-4xl p-0 overflow-hidden" style="max-height: 90vh;">
-            <div class="flex items-center justify-between border-b border-white/15 px-6 py-4">
-                <div>
-                    <div class="text-[10px] font-tactical uppercase text-sky-400 font-bold">DUAL-HAND EQUIPMENT</div>
-                    <h2 class="font-display text-2xl uppercase text-white">INVENTORY &amp; ARSENAL</h2>
-                </div>
-                <button id="btn-inv-close" class="menu-btn px-3.5 py-1.5 font-tactical text-xs font-bold uppercase text-white cursor-pointer">
-                    CLOSE [E]
-                </button>
+    <div id="inventory-menu" role="dialog" aria-label="Inventory">
+        <section class="inventory-panel">
+            <header>
+                <h2>Inventory</h2>
+                <span id="inv-balance"></span>
+                <button id="btn-inv-close">Close <kbd>E</kbd></button>
+            </header>
+            <h3>Quick slots</h3>
+            <div id="inv-left-grid" class="inventory-grid"></div>
+            <div id="inv-actions">
+                <button id="btn-inv-use">Use</button>
+                <button id="btn-inv-drop">Drop</button>
             </div>
-
-            <div class="grid grid-cols-1 lg:grid-cols-2 p-6 gap-6 overflow-y-auto overflow-x-hidden max-h-[calc(90vh-80px)] scrollbar-hide">
-                <!-- LEFT HAND / UTILITY -->
-                <div class="glass-panel-glossy p-5 flex flex-col">
-                    <div class="flex items-center justify-between mb-4">
-                        <span class="font-tactical text-xs font-bold uppercase text-sky-400">LEFT HAND &bull; UTILITY BAG [RMB]</span>
-                        <span class="text-[10px] font-tactical text-slate-400">5 SLOTS</span>
-                    </div>
-                    <div id="inv-left-grid" class="grid grid-cols-5 gap-3 mb-5"></div>
-                    <div id="inv-left-inspector" class="glass-panel-glossy border-t border-white/10 pt-4 min-h-[120px] flex-1"></div>
-                    <div class="glass-panel-glossy grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-white/10 p-4">
-                        <button id="btn-inv-use" class="menu-btn-primary py-3 px-4 font-tactical text-sm font-bold uppercase cursor-pointer w-full">
-                            USE / EQUIP [RMB]
-                        </button>
-                        <button id="btn-inv-drop" class="menu-btn py-3 px-4 font-tactical text-sm font-bold uppercase text-rose-300 cursor-pointer w-full">
-                            DROP ITEM
-                        </button>
-                    </div>
-                </div>
-
-                <!-- RIGHT HAND / WEAPONS -->
-                <div class="glass-panel-glossy p-5 flex flex-col">
-                    <div class="flex items-center justify-between mb-4">
-                        <span class="font-tactical text-xs font-bold uppercase text-amber-400">RIGHT HAND &bull; COMBAT [LMB]</span>
-                        <span class="text-[10px] font-tactical text-slate-400">CYCLE [Q]</span>
-                    </div>
-                    <div id="inv-right-preview" class="glass-panel-glossy mb-3 flex-shrink-0" style="height:146px;overflow:hidden;display:flex;align-items:center;justify-content:center;">
-                        <div id="inv-right-preview-name" class="sr-only"></div>
-                    </div>
-                    <div id="inv-right-list" class="glass-panel-glossy flex flex-col gap-2 flex-1 overflow-y-auto overflow-x-hidden pr-1 scrollbar-hide p-3"></div>
-                </div>
-            </div>
-        </div>
+            <h3>Weapons</h3>
+            <div id="inv-right-list" class="inventory-grid"></div>
+            <section id="inv-pawn">
+                <h3>Pawnable goods</h3>
+                <div id="inv-pawn-grid" class="inventory-grid"></div>
+            </section>
+        </section>
     </div>
 
     <div id="map-modal" class="fixed inset-0 z-40 items-center justify-center bg-black/80 p-4">

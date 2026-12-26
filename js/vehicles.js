@@ -8,7 +8,7 @@ import {
   CAR_PTS, collidesHorizontally, computeSupportFloor, gameState, hooks, inputState,
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { releaseVehicleLevels } from './vehicleLod.js';
 import { camera, worldRoot } from './engine.js';
 import { stepDynamics, getSpec, getDynState, resetDynState, RPM_LIMIT, G_TIRE } from './vehicleDynamics.js';
 import { getWeatherState } from './weather.js';
@@ -74,8 +74,8 @@ const ROOF_DOWN_FACTOR   = 0.30;
 const ROOF_SCRAPE_DRAG   = 3.6;
 const ROOF_RIGHT_SPEED   = 1.5;
 
-const VEHICLE_LOD_FULL_DISTANCE = 145;
-const VEHICLE_LOD_HYSTERESIS = 14;
+const VEHICLE_LOD_FULL_DISTANCE = 26;
+const VEHICLE_LOD_HYSTERESIS = 5;
 export const VEHICLE_LOD_FAR2 = 520 * 520;
 
 const FIRE_HP_RATIO      = 0.30;
@@ -83,40 +83,6 @@ const FIRE_FUSE_SECONDS  = 4.8;
 const EXPLOSION_RADIUS   = 9.5;
 let vehicleUid = 0;
 const carCollisionCooldowns = new Map();
-
-const paintMaterialCache = new Map();
-const PAINT_VARIANT_DEFAULT = 'default';
-
-function paintVariantKey(parts = {}) {
-  if (parts.variant !== undefined) return String(parts.variant);
-  if (parts.isSupercar) return 'supercar';
-  if (parts.isCoupe !== undefined) return `coupe_${parts.isCoupe ? 1 : 0}`;
-  return PAINT_VARIANT_DEFAULT;
-}
-
-function paintMaterialSet(bodyHex, accentHex, variant = PAINT_VARIANT_DEFAULT) {
-  const key = `${bodyHex}|${accentHex}|${variant}`;
-  let set = paintMaterialCache.get(key);
-  if (set) return set;
-  set = {
-    body: new THREE.MeshPhysicalMaterial({
-      color: bodyHex,
-      metalness: 0.58,
-      roughness: 0.34,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.13
-    }),
-    accent: new THREE.MeshStandardMaterial({
-      color: accentHex,
-      metalness: 0.55,
-      roughness: 0.42
-    })
-  };
-  set.body.userData.shared = true;
-  set.accent.userData.shared = true;
-  paintMaterialCache.set(key, set);
-  return set;
-}
 
 let _dentPatchGeo = null;
 let _dentPatchMat = null;
@@ -929,12 +895,12 @@ function waterLevelFallback() {
 
 export function waterSurfaceY(x, z) {
   if (typeof hooks.getWaterHeightAt === 'function') {
-    const n = Number(hooks.getWaterHeightAt(x, z));
-    if (Number.isFinite(n)) return n;
+    const n = hooks.getWaterHeightAt(x, z);
+    if (n === null || Number.isFinite(n)) return n;
   }
   if (typeof hooks.waterSurfaceY === 'function') {
-    const n = Number(hooks.waterSurfaceY(x, z));
-    if (Number.isFinite(n)) return n;
+    const n = hooks.waterSurfaceY(x, z);
+    if (n === null || Number.isFinite(n)) return n;
   }
   if (!isInWater(x, z)) return null;
   return waterLevelFallback();
@@ -1124,6 +1090,7 @@ function seatSideSign(seatIndex, v = null) {
 }
 
 function nearestEntrySeat(v) {
+  if (v.isPolice && v.driver) return 0;
   const local = v.root.worldToLocal(new THREE.Vector3(player.x, player.y, player.z));
   let best = -1;
   let distance = Infinity;
@@ -1275,7 +1242,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
     _phys: null,
     _physOwned: true
   };
-  carObj._lodProxyCfg = { bodyHex: cfg.bodyHex, accentHex: cfg.accentHex };
+  carObj.lod = parts.lod;
   const maxHp = Number.isFinite(cfg.hp) ? cfg.hp : defaultVehicleMaxHp(carObj);
   carObj.maxHp = maxHp;
   carObj.hp = maxHp;
@@ -1494,8 +1461,7 @@ export function resetVehicles() {
   }
   vehicles.length = 0;
   carCollisionCooldowns.clear();
-  for (const geo of proxyGeometryCache.values()) geo.dispose();
-  proxyGeometryCache.clear();
+  releaseVehicleLevels();
   clearDriftMarks();
 }
 
@@ -1536,6 +1502,7 @@ function poseEntryProxy(proxy, walkBlend, stride, sitBlend) {
 
 function disposeEntryProxy(anim) {
   if (!anim || !anim.proxy) return;
+  anim.pull?.finish();
   resetEntryProxyPose(anim.proxy);
   anim.proxy.rig.visible = false;
   anim.proxy = null;
@@ -1831,8 +1798,6 @@ export function enterVehicle(idx, requestedSeat = null) {
       return;
     }
   }
-  if (takingDriverSeat && hooks.onVehicleEnter) hooks.onVehicleEnter(v);
-
   v.occupants.push({ id: me, seat, local: true });
   v.localSeat = seat;
   gameState.isPassenger = !takingDriverSeat;
@@ -1861,12 +1826,13 @@ export function enterVehicle(idx, requestedSeat = null) {
   proxy.rig.rotation.y = v.yaw + (sideSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
   proxy.rig.visible = Boolean(gameState.thirdPerson);
 
+  const approachDuration = Math.max(0.35, Math.hypot(outsideWorld.x - player.x, outsideWorld.z - player.z) / 2.8);
   v.entryAnim = {
     type: 'enter',
     liftBike: Boolean(v.isBicycle && v.laidDown),
     timer: 0,
-    duration: Math.max(0.35, Math.hypot(outsideWorld.x - player.x, outsideWorld.z - player.z) / 2.8) + 1.0,
-    approachDuration: Math.max(0.35, Math.hypot(outsideWorld.x - player.x, outsideWorld.z - player.z) / 2.8),
+    duration: approachDuration + 1,
+    approachDuration,
     side,
     sideSign,
     seat,
@@ -1879,6 +1845,13 @@ export function enterVehicle(idx, requestedSeat = null) {
     weightDropped: false,
     doorClosedSound: false
   };
+  if (takingDriverSeat) {
+    const pull = hooks.onVehicleEnter?.(v, v.entryAnim);
+    if (pull) {
+      v.entryAnim.pull = pull;
+      v.entryAnim.duration += pull.offset;
+    }
+  }
   if (v.isBicycle) v.laidDown = false;
 
   gameState.inCar = true;
@@ -1998,9 +1971,10 @@ function stepVehicleEntryExitAnim(v, dt) {
 
   if (anim.type === 'enter') {
     const approachDuration = anim.approachDuration;
-    const boardingTime = anim.timer - approachDuration;
-    if (!v.isMotorcycle && boardingTime >= 0 && boardingTime < 0.8) {
-      const open = cabin ? THREE.MathUtils.smoothstep(boardingTime, 0, .19) : 1;
+    const doorTime = anim.timer - approachDuration;
+    const boardingTime = doorTime - (anim.pull?.offset || 0);
+    if (!v.isMotorcycle && doorTime >= 0 && boardingTime < 0.8) {
+      const open = cabin ? THREE.MathUtils.smoothstep(doorTime, 0, .19) : 1;
       if (anim.side === 'L') v.doorTargetL = open;
       else v.doorTargetR = open;
     }
@@ -2025,18 +1999,20 @@ function stepVehicleEntryExitAnim(v, dt) {
       const sitEase = sitT * sitT * (3 - 2 * sitT);
       const curPos = _eaCur.lerpVectors(anim.startPlayerPos, anim.outsidePos, approachEase);
       curPos.lerp(seatFloorWorld, sitEase);
-      curPos.y -= duckDip * 0.5;
+      curPos.y -= (anim.pull ? Math.sin(sitEase * Math.PI) * 0.18 : duckDip) * 0.5;
       anim.proxy.rig.position.copy(curPos);
       const walkYaw = Math.atan2(anim.outsidePos.x - anim.startPlayerPos.x, anim.outsidePos.z - anim.startPlayerPos.z);
+      const facingOffset = anim.pull ? Math.PI : 0;
       const doorYaw = v.yaw - anim.sideSign * Math.PI * 0.5;
-      const targetYaw = approachT < 1 ? walkYaw : doorYaw + anim.sideSign * Math.PI * 0.5 * sitEase;
+      const targetYaw = facingOffset + (approachT < 1 ? walkYaw : doorYaw + anim.sideSign * Math.PI * 0.5 * sitEase);
       anim.proxy.rig.rotation.y += Math.atan2(Math.sin(targetYaw - anim.proxy.rig.rotation.y), Math.cos(targetYaw - anim.proxy.rig.rotation.y)) * Math.min(1, dt * 12);
       poseEntryProxy(anim.proxy, approachT < 1 ? Math.min(1, approachT * 8, (1 - approachT) * 8) : 0, anim.timer * 10, sitEase);
+      if (anim.pull && doorTime >= 0) anim.pull.pose(doorTime, anim.proxy);
     }
 
     if (!gameState.thirdPerson) {
       const cameraSeatWorld = v.root.localToWorld(cameraSeatLocalPos(v, anim.seat, _eaTgt));
-      if (cabin) boardingCamera(v, anim, camera, cameraSeatWorld, player.eyeHeight || 1.62);
+      if (cabin || anim.pull) boardingCamera(v, anim, camera, cameraSeatWorld, player.eyeHeight || 1.62);
       else {
         const targetCamPos = _eaTgt.copy(cameraSeatWorld);
         targetCamPos.y -= duckDip;
@@ -2060,6 +2036,13 @@ function stepVehicleEntryExitAnim(v, dt) {
       );
       camera.position.lerpVectors(anim.startCamPos, endCamPos, ease);
       const lookAtPos = _eaLook.set(v.x, v.y + chaseLookHeight(v), v.z);
+      if (anim.pull) {
+        const focus = THREE.MathUtils.smoothstep(doorTime, -0.24, 0.24) * (1 - THREE.MathUtils.smoothstep(boardingTime, 0, 0.74));
+        const sideView = v.root.localToWorld(_eaMid.set(-3.6, 1.95, -1.65));
+        camera.position.lerp(sideView, focus);
+        lookAtPos.lerp(anim.proxy.rig.position, focus);
+        lookAtPos.y += 1.15 * focus;
+      }
       const endMat = _eaMat.lookAt(camera.position, lookAtPos, _eaUp);
       const endQuat = _eaQuat.setFromRotationMatrix(endMat);
       camera.quaternion.slerpQuaternions(anim.startCamQuat, endQuat, ease);
@@ -2192,6 +2175,12 @@ function vehicleMass(v) {
 const carCollisionLayouts = [];
 const carCollisionSupportYs = [];
 
+// Reuse the spatial buckets and preserve deterministic pair order. Most
+// cars in a frame are separated and never need narrow-phase circles.
+const carCells = new Map(), carBuckets = [], carBounds = [];
+const carCandidates = [], carSeen = [];
+let candidateStamp = 0;
+const cellId = (x,z) => x * 65536 + z;
 function resolveVehicleCollisions(dt) {
   const now = performance.now();
   const numCars = vehicles.length;
@@ -2215,24 +2204,31 @@ function resolveVehicleCollisions(dt) {
   const cellSize = 16;
   const iterations = 2;
   for (let iter = 0; iter < iterations; iter++) {
-    const cells = new Map();
-    const bounds = new Array(numCars);
+    const cells = carCells, bounds = carBounds;
+    cells.clear();
+    let used = 0;
     for (let i = 0; i < numCars; i++) {
       const v = vehicles[i], layout = carCollisionLayouts[i];
+      if (bounds[i]) bounds[i].valid = false;
       if (!v || !layout || !Number.isFinite(v.x) || !Number.isFinite(v.z)) continue;
       const radius = layout.d * 1.4 + layout.r;
       if (!Number.isFinite(radius) || radius <= 0) continue;
-      const range = [
-        Math.floor((v.x - radius) / cellSize), Math.floor((v.x + radius) / cellSize),
-        Math.floor((v.z - radius) / cellSize), Math.floor((v.z + radius) / cellSize)
-      ];
+      const range = bounds[i] ??= [];
+      range[0] = Math.floor((v.x - radius) / cellSize);
+      range[1] = Math.floor((v.x + radius) / cellSize);
+      range[2] = Math.floor((v.z - radius) / cellSize);
+      range[3] = Math.floor((v.z + radius) / cellSize);
       if (!range.every(Number.isSafeInteger) || range[1] - range[0] > 64 || range[3] - range[2] > 64) continue;
-      bounds[i] = range;
+      range.valid = true;
       for (let x = range[0]; x <= range[1]; x++) {
         for (let z = range[2]; z <= range[3]; z++) {
-          const key = x + ',' + z;
+          const key = cellId(x,z);
           let bucket = cells.get(key);
-          if (!bucket) cells.set(key, bucket = []);
+          if (!bucket) {
+            bucket = carBuckets[used++] ??= [];
+            bucket.length = 0;
+            cells.set(key, bucket);
+          }
           bucket.push(i);
         }
       }
@@ -2241,16 +2237,22 @@ function resolveVehicleCollisions(dt) {
       const v1 = vehicles[i];
       const l1 = carCollisionLayouts[i];
       const range = bounds[i];
-      if (!v1 || !l1 || !range) continue;
-      const candidates = new Set();
+      if (!v1 || !l1 || !range?.valid) continue;
+      const stamp = ++candidateStamp;
+      carCandidates.length = 0;
       for (let x = range[0]; x <= range[1]; x++) {
         for (let z = range[2]; z <= range[3]; z++) {
-          for (const j of cells.get(x + ',' + z) || []) {
-            if (j > i) candidates.add(j);
+          const bucket = cells.get(cellId(x,z));
+          for (const j of bucket) {
+            if (j > i && carSeen[j] !== stamp) {
+              carSeen[j] = stamp;
+              carCandidates.push(j);
+            }
           }
         }
       }
-      for (const j of [...candidates].sort((a, b) => a - b)) {
+      if (carCandidates.length > 1) carCandidates.sort((a,b) => a-b);
+      for (const j of carCandidates) {
         const v2 = vehicles[j];
         const l2 = carCollisionLayouts[j];
         if (!v2 || !l2) continue;
@@ -3215,31 +3217,6 @@ function stepVehicleFire(v, dt, t) {
   }
 }
 
-const proxyGeometryCache = new Map();
-let _lodSharedAssets = null;
-function getLodSharedAssets() {
-  if (_lodSharedAssets) return _lodSharedAssets;
-  const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-  const wheelGeo = new THREE.CylinderGeometry(1, 1, 1, 10);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const cabinGeo = boxGeo.clone();
-  const p = cabinGeo.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    if (p.getY(i) > 0) p.setXYZ(i, p.getX(i) * 0.84, 0.5, p.getZ(i) * 0.66 - 0.045);
-  }
-  cabinGeo.computeVertexNormals();
-  _lodSharedAssets = {
-    boxGeo,
-    wheelGeo, cabinGeo,
-    tireMat: new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9, metalness: 0.1 }),
-    glassMat: new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.18, metalness: 0.78 }),
-    trimMat: new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.7, metalness: 0.45 }),
-    headlightMat: new THREE.MeshBasicMaterial({ color: 0xfef9c3 }),
-    taillightMat: new THREE.MeshBasicMaterial({ color: 0xdc2626 })
-  };
-  return _lodSharedAssets;
-}
-
 function ensureVehicleLodCache(v) {
   if (v._lodFull) return;
   const full = [];
@@ -3251,157 +3228,14 @@ function ensureVehicleLodCache(v) {
     }
   }
   v._lodFull = full;
-  v._lodProxy = null;
-  v._lodUsingProxy = false;
-}
-
-function buildVehicleProxy(v) {
-  const c = v._lodProxyCfg || {};
-  const bodyHex = c.bodyHex ?? 0x3b82f6;
-  const accentHex = c.accentHex ?? 0x1e293b;
-  const paint = paintMaterialSet(bodyHex, accentHex, paintVariantKey(v));
-  const { boxGeo, wheelGeo, tireMat, glassMat, trimMat, headlightMat, taillightMat } = getLodSharedAssets();
-
-  const proxy = new THREE.Group();
-  const addBox = (mat, w, h, l, x, y, z, rx = 0) => {
-    const m = new THREE.Mesh(boxGeo, mat);
-    m.scale.set(w, h, l);
-    m.position.set(x, y, z);
-    if (rx) m.rotation.x = rx;
-    m.castShadow = false;
-    m.receiveShadow = false;
-    proxy.add(m);
-    return m;
-  };
-  const addWheel = (x, y, z, r, width) => {
-    const m = new THREE.Mesh(wheelGeo, tireMat);
-    m.scale.set(width, r, r);
-    m.position.set(x, y, z);
-    m.castShadow = false;
-    m.receiveShadow = false;
-    proxy.add(m);
-    return m;
-  };
-
-  const s = v.carScale || DEFAULT_SCALE;
-  const hw = bodyHalfWidth(v);
-  const hl = bodyHalfLength(v);
-  const ht = roofHeight(v);
-  const wx = wheelHalfX(v);
-  const wz = wheelHalfZ(v);
-  const wr = wheelRadius(v) * s;
-
-  if (v.isSemiTruck) {
-    const tireW = 0.34 * s;
-    for (const sx of [-1, 1]) {
-      addWheel(sx * wx, wr, wz, wr, tireW);
-      addWheel(sx * wx, wr, -wz * 0.68, wr, tireW * 1.35);
-      addWheel(sx * wx, wr, -wz * 1.05, wr, tireW * 1.35);
-    }
-    addBox(trimMat, hw * 1.45, wr * 0.65, hl * 1.92, 0, wr * 0.95, -hl * 0.02);
-    addBox(trimMat, hw * 1.25, 0.16 * s, hl * 0.36, 0, wr * 1.38, -hl * 0.56);
-    const cabL = hl * 0.78;
-    const cabZ = hl * 0.44;
-    const cabBaseY = wr * 1.25;
-    const cabH = ht - cabBaseY;
-    addBox(paint.body, hw * 1.94, cabH * 0.54, cabL, 0, cabBaseY + cabH * 0.27, cabZ);
-    addBox(glassMat, hw * 1.84, cabH * 0.32, cabL * 0.92, 0, cabBaseY + cabH * 0.68, cabZ + cabL * 0.02);
-    addBox(paint.body, hw * 1.90, cabH * 0.16, cabL * 0.96, 0, cabBaseY + cabH * 0.92, cabZ);
-    addBox(paint.accent, hw * 1.20, cabH * 0.38, 0.12 * s, 0, cabBaseY + cabH * 0.24, cabZ + cabL * 0.51);
-    addBox(headlightMat, hw * 1.65, 0.16 * s, 0.08 * s, 0, cabBaseY + 0.16 * s, cabZ + cabL * 0.51);
-    addBox(taillightMat, hw * 1.35, 0.14 * s, 0.08 * s, 0, wr * 0.95, -hl * 0.98);
-  } else if (v.isTrailer) {
-    const tireW = 0.36 * s;
-    for (const sx of [-1, 1]) {
-      addWheel(sx * wx, wr, -wz * 0.72, wr, tireW * 1.35);
-      addWheel(sx * wx, wr, -wz * 0.96, wr, tireW * 1.35);
-      addBox(trimMat, 0.16 * s, wr * 1.4, 0.18 * s, sx * hw * 0.72, wr * 0.75, hl * 0.52);
-    }
-    const bedY = wr * 1.52;
-    const boxH = Math.max(1.2, ht - bedY);
-    addBox(trimMat, hw * 1.72, wr * 0.55, hl * 1.94, 0, bedY - wr * 0.25, 0);
-    addBox(paint.body, hw * 1.96, boxH, hl * 1.98, 0, bedY + boxH * 0.5, 0);
-    addBox(paint.accent, hw * 2.00, boxH * 0.14, hl * 1.99, 0, bedY + boxH * 0.22, 0);
-    addBox(taillightMat, hw * 1.65, 0.16 * s, 0.08 * s, 0, bedY + 0.12 * s, -hl * 0.99);
-  } else if (v.isBus) {
-    const tireW = 0.32 * s;
-    for (const sx of [-1, 1]) {
-      addWheel(sx * wx, wr, wz * 1.05, wr, tireW);
-      addWheel(sx * wx, wr, -wz * 1.02, wr, tireW);
-    }
-    const base = wr * 0.72;
-    const bodyH = ht - base;
-    addBox(paint.body, hw * 1.96, bodyH * 0.44, hl * 1.98, 0, base + bodyH * 0.22, 0);
-    addBox(glassMat, hw * 1.90, bodyH * 0.38, hl * 1.94, 0, base + bodyH * 0.62, 0);
-    addBox(paint.body, hw * 1.94, bodyH * 0.18, hl * 1.98, 0, base + bodyH * 0.91, 0);
-    addBox(headlightMat, hw * 1.62, 0.18 * s, 0.08 * s, 0, base + 0.24 * s, hl * 0.99);
-    addBox(taillightMat, hw * 1.62, 0.18 * s, 0.08 * s, 0, base + 0.28 * s, -hl * 0.99);
-  } else if (v.isTank) {
-    addBox(trimMat, hw * 0.46, wr * 1.45, hl * 1.95, -hw * 0.78, wr * 0.75, 0);
-    addBox(trimMat, hw * 0.46, wr * 1.45, hl * 1.95, hw * 0.78, wr * 0.75, 0);
-    addBox(paint.body, hw * 1.78, ht * 0.44, hl * 1.88, 0, wr * 1.15, 0);
-    addBox(paint.accent, hw * 1.12, ht * 0.34, hl * 0.86, 0, wr * 1.15 + ht * 0.38, -hl * 0.08);
-    addBox(paint.accent, 0.18 * s, 0.18 * s, hl * 1.15, 0, wr * 1.15 + ht * 0.38, hl * 0.85);
-  } else if (v.isMotorcycle) {
-    addWheel(0, wr, wz * 0.92, wr, 0.16 * s);
-    addWheel(0, wr, -wz * 0.92, wr, 0.18 * s);
-    addBox(paint.body, hw * 0.75, ht * 0.42, hl * 1.25, 0, wr * 1.25, 0);
-    addBox(trimMat, hw * 1.45, 0.10 * s, 0.12 * s, 0, ht * 0.92, hl * 0.36);
-  } else {
-    const tireW = 0.27 * s;
-    for (const sx of [-1, 1]) {
-      addWheel(sx * wx, wr, wz, wr, tireW);
-      addWheel(sx * wx, wr, -wz, wr, tireW);
-    }
-    const base = wr * 0.62;
-    const beltH = (v.isSupercar ? 0.48 : 0.54) * ht;
-    const cabinH = Math.max(0.32 * s, ht - base - beltH);
-    const cabinL = hl * (v.isCoupe === false ? 1.14 : 0.94);
-    const cabinZ = -hl * 0.13;
-
-    addBox(paint.body, hw * 1.96, beltH, hl * 1.98, 0, base + beltH * 0.5, 0);
-    addBox(paint.accent, hw * 1.99, beltH * 0.22, hl * 1.99, 0, base + beltH * 0.12, 0);
-    const cabin = addBox(glassMat, hw * 1.84, cabinH * 0.92, cabinL * 1.18, 0, base + beltH + cabinH * 0.44, cabinZ);
-    cabin.geometry = getLodSharedAssets().cabinGeo;
-    for (const side of [-1, 1]) {
-      addBox(trimMat, 0.12 * s, cabinH * 0.9, 0.105 * s, side * hw * 0.86, base + beltH + cabinH * 0.44, cabinZ);
-      addBox(paint.body, 0.23 * s, 0.12 * s, 0.18 * s, side * hw, base + beltH, cabinZ + cabinL * 0.36);
-    }
-    addBox(paint.body, hw * 1.56, cabinH * 0.24, cabinL * 0.82, 0, base + beltH + cabinH * 0.88, cabinZ - cabinL * 0.04);
-    if (v.isSupercar) {
-      addBox(paint.accent, hw * 1.78, 0.08 * s, 0.24 * s, 0, base + beltH + 0.20 * s, -hl * 0.88);
-    }
-    addBox(headlightMat, hw * 1.58, 0.14 * s, 0.08 * s, 0, base + beltH * 0.58, hl * 0.99);
-    addBox(taillightMat, hw * 1.62, 0.14 * s, 0.08 * s, 0, base + beltH * 0.66, -hl * 0.99);
+  v._detailLevel = 0;
+  if (v.lod && !v.isTank) {
+    const proxy = v._lodProxy = new THREE.Mesh(v.lod.geometries[0],v.lod.material);
+    proxy.name = 'Fleet silhouette';
+    proxy.visible = false;
+    proxy.castShadow = proxy.receiveShadow = true;
+    v.root.add(proxy);
   }
-
-  // Bake repeated parts once per shape. Paint stays independent of geometry.
-  const shape = [v.isSemiTruck, v.isTrailer, v.isBus, v.isTank, v.isMotorcycle,
-    v.isSupercar, v.isCoupe, s, hw, hl, ht, wx, wz, wr].join('|');
-  const groups = new Map();
-  for (const part of proxy.children) {
-    if (!groups.has(part.material)) groups.set(part.material, []);
-    groups.get(part.material).push(part);
-  }
-  let groupIndex = 0;
-  for (const parts of groups.values()) {
-    if (parts.length < 2) continue;
-    const key = shape + ':' + groupIndex++;
-    let geometry = proxyGeometryCache.get(key);
-    if (!geometry) {
-      geometry = mergeGeometries(parts.map(part => {
-        part.updateMatrix();
-        return part.geometry.clone().applyMatrix4(part.matrix);
-      }));
-      proxyGeometryCache.set(key, geometry);
-    }
-    proxy.remove(...parts);
-    proxy.add(new THREE.Mesh(geometry, parts[0].material));
-  }
-  proxy.visible = false;
-  v.root.add(proxy);
-  proxy.updateMatrixWorld = updateLodBranch;
-  v._lodProxy = proxy;
 }
 
 function setVehicleFullVisible(v, on) {
@@ -3471,30 +3305,20 @@ function updateVehicleLod(v, activeHere) {
 
   const tier = gameState.settings.graphics;
   // Approximate projected length, including zoom. Resolution scaling must not change silhouettes.
-  const range = tier === 'high' ? 185 : tier === 'low' ? 105 : VEHICLE_LOD_FULL_DISTANCE;
-  const size = Math.max(0.8, Math.min(1.6, bodyHalfLength(v) / 3.1));
-  const zoom = Math.max(0.85, Math.min(2, camera.projectionMatrix.elements[5] / 1.43));
-  const baseFullDist = range * size * zoom;
-  const effectiveDist = v._lodUsingProxy ? baseFullDist : (baseFullDist + VEHICLE_LOD_HYSTERESIS);
-
-  if (activeHere || v.entryAnim || (v.isBicycle && d2 < VEHICLE_LOD_FAR2) || d2 < effectiveDist * effectiveDist) {
-    v._lodUsingProxy = false;
-    setVehicleFullVisible(v, true);
-    if (v._lodProxy) v._lodProxy.visible = false;
-    return;
+  const range = tier === 'high' ? 35 : tier === 'low' ? 18 : VEHICLE_LOD_FULL_DISTANCE;
+  const size = Math.max(.78, Math.min(1.8, bodyHalfLength(v)/3.1));
+  const zoom = Math.max(.85, Math.min(2, camera.projectionMatrix.elements[5]/1.43));
+  const near = range*size*zoom + (v._detailLevel===0 ? VEHICLE_LOD_HYSTERESIS : 0);
+  const far = range*size*zoom*3.1 + (v._detailLevel<2 ? 10 : 0);
+  const full = activeHere || v.entryAnim || d2<near*near || !v._lodProxy || v.destroyed;
+  const level = !activeHere && !v.entryAnim && d2>=VEHICLE_LOD_FAR2 ? 3 : full ? 0 : d2<far*far ? 1 : 2;
+  if (level===v._detailLevel) return;
+  v._detailLevel=level;
+  setVehicleFullVisible(v,level===0 && !v.isTank);
+  if (v._lodProxy) {
+    v._lodProxy.visible=level===1 || level===2;
+    if (v._lodProxy.visible) v._lodProxy.geometry=v.lod.geometries[level-1];
   }
-
-  if (d2 >= VEHICLE_LOD_FAR2) {
-    v._lodUsingProxy = true;
-    setVehicleFullVisible(v, false);
-    if (v._lodProxy) v._lodProxy.visible = false;
-    return;
-  }
-
-  v._lodUsingProxy = true;
-  if (!v._lodProxy) buildVehicleProxy(v);
-  setVehicleFullVisible(v, false);
-  v._lodProxy.visible = true;
 }
 
 // The menu camera orbits before suspension or physics starts.
@@ -3588,6 +3412,12 @@ export function suspFrame(dt, t) {
       continue;
     }
 
+    // The distant traffic controller already updates transforms on a
+    // 250 ms tick. Do not resample terrain or queue identical physics poses
+    // between those ticks. Fire, lights and LOD still run every frame.
+    if (!isActiveCar && v.isTraffic && v._routeOnly && v._lodAcc > 0 &&
+        !v.water?.active && !v.destroyed && !v.entryAnim && !v._physOwned && !hooks.mpCarOwner?.(vi)) continue;
+
     const body = ensureVehicleBody(v);
     const driven = gameState.inCar && gameState.activeCarIndex === vi && !gameState.isPassenger;
     const owner = hooks.mpCarOwner ? hooks.mpCarOwner(vi) : null;
@@ -3642,6 +3472,14 @@ export function suspFrame(dt, t) {
     ch.position.y = THREE.MathUtils.clamp(S.hy * 0.35, -0.065, 0.045);
 
     if (!driven && !remoteDriven) {
+      const distance2 = (v.x - player.x) ** 2 + (v.z - player.z) ** 2;
+      const stationary = !v.isTraffic && !v.vy && !v.velX && !v.velZ && !v.yawVel &&
+        !v.destroyed && !v.water?.active && !v.entryAnim && body?.sentX === v.x &&
+        body.sentY === v.y && body.sentZ === v.z && body.sentYaw === v.yaw;
+      if (stationary && distance2 > 90 * 90) {
+        if (t < v._nextRestCheck) continue;
+        v._nextRestCheck = t + .35 + .011 * (vi % 13);
+      }
       const water = updateVehicleWater(v, dt);
       if (water.active) {
         stepVehicleSinking(v, dt, water);
@@ -3681,11 +3519,10 @@ export function suspFrame(dt, t) {
 
       // Wheel probes only affect visual body roll here. Ground height,
       // water, collisions and the driven vehicle still update every tick.
-      const distance2 = (v.x - player.x) ** 2 + (v.z - player.z) ** 2;
       if (body && distance2 < 90 * 90) {
-        if (distance2 < 30 * 30 || !v._groundPose || t >= v._nextProbe) {
+        if (!v._groundPose || t >= v._nextProbe || (distance2 < 18 * 18 && !stationary)) {
           v._groundPose = sampleVehicleGround(v, body.collider);
-          v._nextProbe = t + 0.10 + (vi % 7) * 0.007;
+          v._nextProbe = t + (stationary ? .28 : distance2 < 40*40 ? .055 : .135) + (vi % 7) * .005;
         }
         const gInfo = v._groundPose;
         if (gInfo.grounded) {

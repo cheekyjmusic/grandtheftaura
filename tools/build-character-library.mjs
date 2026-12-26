@@ -1,3 +1,4 @@
+import { fitBody } from './fit-character.mjs';
 import fs from 'node:fs';
 import * as THREE from '../vendor/three.module.js';
 
@@ -5,7 +6,7 @@ import * as THREE from '../vendor/three.module.js';
 const source = fs.readFileSync('js/characterModels.js', 'utf8')
   .replace(/^import .*$/gm, '').replace(/^export /gm, '');
 const api = new Function('THREE', 'makeMat', source + `
-return {resolveBodyShape,makeBodyProfiles,resolveCoverage,createSkeletonRig,buildBodySkin,
+return {MeshAcc,tube,buildHand,armWeights,armSlant,legWeights,torsoWeights,bodyAO,headProfile,resolveBodyShape,makeBodyProfiles,resolveCoverage,createSkeletonRig,buildBodySkin,
   buildBareFoot,buildClothing,buildShoes,getHairGeo,buildHatAcc,buildGlassesMeshNew,buildBackpackMesh,rgbOf};
 `)(THREE, color => new THREE.MeshStandardMaterial({color}));
 const tops = ['tshirt','tank','longsleeve','hoodie','jacket','suit','labcoat','cop'];
@@ -56,9 +57,26 @@ function exportLibrary(type, lod, shape) {
     added.add(name);
     const g = geo.clone();
     const p = g.attributes.position;
+    if(geo.userData.ink) {
+      const uv=new Float32Array(p.count*2);
+      geo.userData.ink.forEach((pair,i)=>{
+        uv[i*2]=pair[0]/256;
+        uv[i*2+1]=pair[1]/256;
+      });
+      g.setAttribute('_ink',new THREE.BufferAttribute(uv,2));
+    }
     // Refine garment folds, cheekbones and hair surfaces without moving the joints.
     for (let i=0;i<p.count;i++) {
       let x=p.getX(i), y=p.getY(i), z=p.getZ(i);
+      // Clear the hips in the relaxed pose. Apply the same lateral adjustment
+      // to sleeve and skin vertices without changing hand attachment bones.
+      if((kind==='skin'||kind==='clothes') && type!=='man') {
+        const index=g.attributes.skinIndex.getX(i);
+        if(index>=3 && index<=8) {
+          const reach=THREE.MathUtils.clamp((.22-y)/.25,0,1);
+          x+=Math.sign(x)*reach*(type==='woman' ? .038 : .017);
+        }
+      }
       if(kind==='skin' && y>.55 && z<-.02){
         const headY=(y-.57)/S.headScale;
         x *= 1-.045*Math.exp(-(((headY-.018)/.032)**2));
@@ -77,7 +95,7 @@ function exportLibrary(type, lod, shape) {
     }
     g.computeVertexNormals();
     const attrs={};
-    for(const [key,semantic] of Object.entries({position:'POSITION',normal:'NORMAL',uv:'TEXCOORD_0',color:'COLOR_0',skinIndex:'JOINTS_0',skinWeight:'WEIGHTS_0'})){
+    for(const [key,semantic] of Object.entries({position:'POSITION',normal:'NORMAL',uv:'TEXCOORD_0',_ink:'_INK',color:'COLOR_0',skinIndex:'JOINTS_0',skinWeight:'WEIGHTS_0'})){
       const a=g.attributes[key];
       if(a) attrs[semantic]=accessor(a.array,a.itemSize,34962);
     }
@@ -85,12 +103,16 @@ function exportLibrary(type, lod, shape) {
     const node=doc.nodes.push({name,mesh,...(g.attributes.skinIndex?{skin:0}:{})})-1;
     doc.nodes[0].children.push(node);
   }
+  const fitted=fitBody(api,S,lod);
+  add('street_body',fitted.body,'body');
+  add('street_outfit',fitted.outfit,'outfit');
+  add('street_shoes',fitted.shoes,'shoe');
   for(const top of tops) for(const bottom of bottoms){
     for(const shoe of ['sneakers','sandals']){
       const cover=api.resolveCoverage(top,bottom,shoe);
       const key=['skin',cover.armFrom,cover.legFrom,cover.barefoot].join('_');
       if(added.has(key)) continue;
-      const skin=api.buildBodySkin(S,P,cover,lod);
+      const skin=api.buildBodySkin(S,P,cover,lod,fitted.skin);
       if(cover.barefoot) api.buildBareFoot(skin,S,lod);
       add(key,skin.build(),'skin');
     }

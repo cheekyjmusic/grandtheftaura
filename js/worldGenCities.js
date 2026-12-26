@@ -6,7 +6,7 @@
 // airport) and each archetype lays its buildings out against the street frontage the
 // way real lots work (front doors on the street, parking behind, greenbelts between).
 // =============================================================================
-import { addZone, cityRise, STARTER_HOME, sunnyvaleCrossings } from './worldPlan.js';
+import { addZone, cityRise, STARTER_HOME, sunnyvaleCrossings, frontageShifts } from './worldPlan.js';
 import { HOUSE_PALETTE } from './worldObjects/cityKitData.js';
 import { stripShopKinds } from './worldObjects/interiors.js';
 
@@ -61,7 +61,8 @@ const A = {
       for (let i = 0; i < n; i++) {
         const hx = x - w / 2 + (i + 0.5) * (w / n);
         const hw = Math.min(14.5, w / n - 3);
-        o.bld('bld_house', hx, z + side * (belt / 2 + depth - 3.4 - hd / 2), lt, {
+        const setback = Math.min(depth - hd - .8, 3.5 + .95 * Math.sin(hx * .19 + cz * .37));
+        o.bld('bld_house', hx, z + side * (belt / 2 + depth - setback - hd / 2), lt, {
           w: r1(hw), d: r1(hd), floors: rng() < 0.35 ? 2 : 1, wall: pick(rng, HOUSE_PALETTE.walls), roof: pick(rng, HOUSE_PALETTE.roofs),
           variant: rng() < 0.12 ? 'flat' : rng() < 0.3 ? 'hip' : 'gable', garage: rng() < 0.6, ry: side > 0 ? 0 : PI
         });
@@ -360,26 +361,34 @@ const LIFE = {
 };
 
 /** Fill a rectangular grid of blocks (z increases with j). */
+// Keep through routes on their surveyed perimeter. Inside each district the
+// parcel edges, utilities, lamp positions and asphalt share the same offsets.
+function blockEdges({ x0, z0, px, pz, nx, nz, xShift = [], zShift = [] }) {
+  const axis = (origin, pitch, count, shift) => Array.from({length: count + 1},
+    (_, i) => r1(origin + (i - .5) * pitch + (shift[i] || 0)));
+  return { ax: axis(x0, px, nx, xShift), az: axis(z0, pz, nz, zShift) };
+}
+
 function zonedGrid(o, cfg) {
-  const { x0, z0, nx, nz, px, pz, road, roadTop, zone, seed, dens0 } = cfg;
+  const { nx, nz, road, roadTop, zone, seed, dens0 } = cfg;
+  const { ax, az } = blockEdges(cfg);
   const rng = mk(hashStr(seed));
 
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
-    const x = x0 + i * px, z = z0 + j * pz;
+    const px = ax[i+1] - ax[i], pz = az[j+1] - az[j];
+    const x = ax[i] + px / 2, z = az[j] + pz / 2;
     const top = roadTop + 0.1 + cityRise(x,z);
     const kind = zone(i, j);
     if (!kind || !A[kind]) continue;
     const c = { o, x, z, w: px - road, d: pz - road, top, rng, life: mk(hashStr(`${seed}:life:${i},${j}`)), dens: dens0 ? Math.min(1, Math.hypot(x - dens0.x, z - dens0.z) / dens0.r) : 0.5 };
     A[kind](c);
     LIFE[kind]?.(c);
-    o.lamp(x - c.w / 2 - 1.1, z - c.d / 2 - 1.1, top); o.lamp(x + c.w / 2 + 1.1, z + c.d / 2 + 1.1, top);
+    o.lamp(x - c.w / 2 + .85, z - c.d / 2 + .85, top); o.lamp(x + c.w / 2 - .85, z + c.d / 2 - .85, top);
   }
 }
 const gridRoad = (id, cfg) => {
   const { x0, z0, nx, nz, px, pz, road, roadTop } = cfg;
-  const ax = [], az = [];
-  for (let i = 0; i <= nx; i++) ax.push(r1(x0 - px / 2 + i * px));
-  for (let j = 0; j <= nz; j++) az.push(r1(z0 - pz / 2 + j * pz));
+  const { ax, az } = blockEdges(cfg);
   return {
     id, prefab: 'road_grid', at: [0, 0], top: roadTop, thick: 0.08, solid: false, tag: 'city_road', map: ['#475569', '#64748b'],
     ns: { at: ax, w: road, d: nz * pz, c: r1(z0 - pz / 2 + (nz * pz) / 2) },
@@ -388,6 +397,18 @@ const gridRoad = (id, cfg) => {
 };
 
 // ----------------------------------------------------------------------------- SUNNYVALE (south of the civic core)
+export const southStreet = i => -216 - 48*i + (frontageShifts.south[i] || 0);
+export function sunnyvaleRoads(road) {
+  const gaps = [
+    // The dealership spans two parcels. Keep both driveways off the through road.
+    {x:24, from:-72, to:-24},
+    {x:-24, from:-360, to:-312},
+    {x:24, from:-504, to:-456}
+  ];
+  const at = road.ew.at.map(z => z > -216 ? z : southStreet((-216-z)/48));
+  return {...road, ns:{...road.ns,gaps}, ew:{...road.ew,at}};
+}
+
 function sunnyvaleSouth() {
   const o = new Out('sv');
   const MAP = {
@@ -402,14 +423,27 @@ function sunnyvaleSouth() {
   const rng = mk(hashStr('svsouth'));
 
   for (const [zs, row] of Object.entries(MAP)) {
-    const bz = Number(zs);
+    const j = (-240-Number(zs))/48;
+    const bz = (southStreet(j)+southStreet(j+1))/2;
+    const d = southStreet(j)-southStreet(j+1)-14;
     row.forEach((kind, i) => {
       const bx = -96 + i * 48, top = 0.18 + cityRise(bx,bz);
-      const cc = { o, x: bx, z: bz, w: 34, d: 34, top, rng, life: mk(hashStr(`svsouth:life:${i},${bz}`)), dens: Math.min(1, (-bz - 192) / 340) };
+      const cc = { o, x: bx, z: bz, w: 34, d, top, rng, life: mk(hashStr(`svsouth:life:${i},${bz}`)), dens: Math.min(1, (-bz - 192) / 340) };
       A[kind](cc);
       LIFE[kind]?.(cc);
-      o.lamp(bx - 19.5, bz - 19.5, top); o.lamp(bx + 19.5, bz + 19.5, top);
+      o.lamp(bx - 16, bz - d/2 + 1, top); o.lamp(bx + 16, bz + d/2 - 1, top);
     });
+  }
+  // Join the park with its neighboring residential block. Where the
+  // through street ends, leave a path between the two planted verges.
+  for (const [x,z] of [[-24,-336],[24,-480]]) {
+    const top = .2 + cityRise(x,z);
+    o.lot(x,z,14,34,SIDEWALK,top);
+    for (const side of [-1,1]) {
+      o.lot(x+side*4.8,z,3.4,29,LAWN,top+.025,{surface:'grass'});
+      for (const dz of [-10,0,10]) o.tree(x+side*4.8,z+dz,top+.03,'oak');
+      o.bench(x+side*2.3,z-side*5,top,side*Math.PI/2);
+    }
   }
   addZone('SOUTHGATE', -126, 126, -312, -216, 2); addZone('MARKET DISTRICT', -126, 126, -408, -312, 2);
   addZone('CEDAR HEIGHTS', -126, 126, -504, -408, 2); addZone('SUNNYVALE RAIL YARDS', -126, 126, -580, -504, 2);
@@ -430,10 +464,11 @@ function eastgate() {
     const cc = { o, x, z, w: 70, d: 70, top, rng, life: mk(hashStr(`eastgate:life:${i},${j}`)), dens: j / 4, starterHome: j === 4 && i === 1 };
     A[MAP[j][i]](cc);
     LIFE[MAP[j][i]]?.(cc);
-    o.lamp(x - 37, z - 37, top); o.lamp(x + 37, z + 37, top);
+    o.lamp(x - 34, z - 34, top); o.lamp(x + 34, z + 34, top);
   }
   kingpinMissionHouse = o.rows.find(row => row.prefab === 'bld_house' && Math.abs(row.at[0] - 364) <= row.w / 2 && Math.abs(row.at[1] + 359) <= row.d / 2) || null;
-  if (kingpinMissionHouse) kingpinMissionHouse.kingpinTarget = true;
+  // Keep this one shell independent of the district instance batches.
+  if (kingpinMissionHouse) Object.assign(kingpinMissionHouse,{kingpinTarget:true,selectable:true});
   o.add({ id: 'eg/starter_home', prefab: 'bld_cardboard_home', at: [STARTER_HOME.x, STARTER_HOME.z], y: STARTER_HOME.y, validate: false });
   o.add({ id: 'eg/factory_mustang', prefab: 'vehicle', model: 'mustang', name: '2023 FORD MUSTANG',
     at: [STARTER_HOME.x + 16, STARTER_HOME.z - 1.7], y: STARTER_HOME.y,
@@ -460,7 +495,7 @@ function eastgate() {
 function losAura() {
   const o = new Out('la');
   const roads = [];
-  const W = { x0: -312, z0: 456, nx: 2, nz: 5, px: 52, pz: 64, road: 14, roadTop: 0.24, seed: 'wla' };
+  const W = { x0: -312, z0: 456, nx: 2, nz: 5, px: 52, pz: 64, road: 15, xShift: [0, 6], zShift: frontageShifts.west, roadTop: 0.24, seed: 'wla' };
   const wz = [['houses', 'rowhouses'], ['rowhouses', 'midrise'], ['park', 'midrise'], ['houses', 'apartments'], ['houses', 'school']];
   zonedGrid(o, { ...W, zone: (i, j) => wz[j][i] });
   roads.push(gridRoad('rd/la_west', W));
@@ -470,15 +505,15 @@ function losAura() {
   zonedGrid(o, { ...N, zone: (i) => ['midrise', 'tower', 'plaza', 'tower', 'midrise'][i] });
   addZone('DOWNTOWN LOS AURA', -112, 130, 444, 740, 3);
 
-  const S1 = { x0: -270, z0: 880, nx: 3, nz: 2, px: 84, pz: 84, road: 14, roadTop: 0.24, seed: 'nsub1' };
+  const S1 = { x0: -270, z0: 880, nx: 3, nz: 2, px: 84, pz: 84, road: 15, xShift: [0,0,12], zShift: frontageShifts.northWest, roadTop: 0.24, seed: 'nsub1' };
   zonedGrid(o, { ...S1, zone: (i, j) => (j === 0 && i === 1 ? 'park' : j === 1 && i === 2 ? 'school' : 'houses') });
   roads.push(gridRoad('rd/la_nsub1', S1));
-  const S2 = { x0: 230, z0: 880, nx: 3, nz: 2, px: 84, pz: 84, road: 14, roadTop: 0.24, seed: 'nsub2' };
+  const S2 = { x0: 230, z0: 880, nx: 3, nz: 2, px: 84, pz: 84, road: 15, xShift: [0,11,-4], zShift: frontageShifts.northEast, roadTop: 0.24, seed: 'nsub2' };
   zonedGrid(o, { ...S2, zone: (i, j) => (j === 1 && i === 1 ? 'park' : 'houses') });
   roads.push(gridRoad('rd/la_nsub2', S2));
   addZone('NORTH LOS AURA', -330, -10, 810, 1010, 2); addZone('NORTH LOS AURA', 180, 490, 810, 1010, 2);
 
-  const E = { x0: 548, z0: 480, nx: 3, nz: 5, px: 84, pz: 84, road: 14, roadTop: 0.24, seed: 'port' };
+  const E = { x0: 548, z0: 480, nx: 3, nz: 5, px: 84, pz: 84, road: 17, xShift: [0,-8,7], zShift: [0,10,-2,-11,4], roadTop: 0.24, seed: 'port' };
   const ez = [['industrial', 'industrial', 'industrial'], ['industrial', 'bigbox', 'industrial'],
     ['industrial', 'industrial', 'lot'], ['strip', 'industrial', 'industrial'], ['apartments', 'apartments', 'bigbox']];
   zonedGrid(o, { ...E, zone: (i, j) => ez[j][i] });

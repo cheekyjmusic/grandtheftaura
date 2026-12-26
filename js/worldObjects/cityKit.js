@@ -1,10 +1,11 @@
+import { storeLayout, fridgeLayout } from '../storeLayout.js';
 import { interiorPart } from '../interiorModels.js';
 import { propPart } from '../propModels.js';
 import { coverRect } from '../groundCover.js';
 import * as THREE from 'three';
 import { defineGeo, definePrefabs, groundMat } from '../worldkit.js';
 import { HOUSE_PALETTE } from './cityKitData.js';
-import { furnishHouse, furnishBlockGround, furnishStrip, furnishWarehouse, furnishAdobe, ceilingLights, sofa, diningChair, bathSink, toilet } from './interiors.js';
+import { furnishHouse, furnishBlockGround, furnishStrip, furnishWarehouse, furnishAdobe, sofa, diningChair, bathSink, toilet } from './interiors.js';
 
 defineGeo('prism', () => {
   const p = [
@@ -14,6 +15,8 @@ defineGeo('prism', () => {
     [-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0, 0.5, -0.5],
     [-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [0.5, -0.5, -0.5]
   ];
+  // Outward facing gables, roof slopes and soffit.
+  for (let i=0; i<p.length; i+=3) [p[i+1],p[i+2]] = [p[i+2],p[i+1]];
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(p.flat(), 3));
   g.computeVertexNormals();
@@ -326,7 +329,7 @@ const bld_warehouse = {
       const darkBrick = { hex: 0x403332, texType: 'brick', roughness: 0.94, wallDetail: true };
       addBuildingShell(parts, solids, { w, d, h, wall: darkBrick, floor: 0x656665,
         doors: [{ face: 'f', x: 0, w: 1.5, h: 2.5, style: 'rustySteel', color: 0x655d53 }], frame: 0x433d36 });
-      parts.push({ g: 'prism', m: 0x6c7580, p: [0, h + 0.9, 0], s: [d + 0.6, 1.8, w + 0.6], ry: Math.PI / 2, cast: true });
+      parts.push({ g: 'prism', m: 0x6c7580, p: [0, h + 0.9, 0], s: [d + 0.6, 1.8, w + 0.6], r: [0, Math.PI / 2, 0], cast: true });
       const officeStart = -d / 2 + 9;
       const panel = (x, y, z, sx, sy, sz, color) => {
         parts.push(box(color, [x, y, z], [sx, sy, sz], { cast: true, recv: true }));
@@ -358,20 +361,61 @@ const bld_warehouse = {
       ? { f: [{ x: -w * 0.35, y: 2.1, w: 5.6, h: 2.8 }, { x: w * 0.35, y: 2.1, w: 5.6, h: 2.8 }], l: [{ x: 0, y: 2.1, w: 3.4, h: 2.6 }], r: [{ x: 0, y: 2.1, w: 3.4, h: 2.6 }] }
       : { b: addWindowRow(Math.max(2, Math.floor(w / 8)), w, h - 1.4, 2.2, 0.9, 6) };
     addBuildingShell(parts, solids, { w, d, h, wall, floor: store ? 0xd6d3d1 : 0x9ca3af, doors, windows, frame: store ? 0x475569 : 0x334155, doorStyle: store ? 'glass' : 'garage', doorColor: 0xc9ced4 });
-    parts.push({ g: 'prism', m: 0x6c7580, p: [0, h + 0.9, 0], s: [d + 0.6, 1.8, w + 0.6], ry: Math.PI / 2, cast: true });
+    parts.push({ g: 'prism', m: 0x6c7580, p: [0, h + 0.9, 0], s: [d + 0.6, 1.8, w + 0.6], r: [0, Math.PI / 2, 0], cast: true });
+    // Continuous ceiling, with exposed purlins on the factory floor.
+    const ceiling = store ? Math.min(h-.3, 5.1) : h-.2;
+    parts.push(box(store ? 0xe5e7e5 : 0x758394, [0,ceiling,0], [w,.2,d], {recv:true}));
+    const diffuser = { hex: 0xf8fafc, emissive: store ? 0xfff9ea : 0xedf6ff, emissiveIntensity: 1.4 };
+    const bays = Math.max(2, Math.round(w / 7));
+    for (let z=-d/2+1.6; z<d/2-.35; z+=store ? 3.2 : 5.4) {
+      parts.push(box(store?0xbec8c9:0x364859,[0,ceiling-.2,z],[w-.25,store ? .12 : .34,.19],{tier:'detail'}));
+      if (!store) parts.push(box(0x48586d,[0,ceiling-.39,z],[w-.25,.075,.44],{tier:'detail'}));
+      for (let n = 0; n < bays; n++) {
+        const x = w * ((n + .5) / bays - .5), y = ceiling - (store ? .3 : .47);
+        parts.push(box(0x8e9ca4,[x,y,z],[3.15,.1,.42],{tier:'detail'}));
+        parts.push(box(diffuser,[x,y-.064,z],[3,.04,.31],{tier:'detail'}));
+      }
+    }
     if (store) {
+      const { aisles, center, halfRun, checkout, tillZ, productZ } = storeLayout(w, d);
+      const fixtures = parts.length;
       const colors = [0x22c55e, 0xf97316, 0xef4444, 0xfacc15, 0xa3e635];
+      // The first four aisles own the pickup slots. Wider stores also have
+      // lower gondolas, leaving the central sightline and cross aisles open.
+      if (w > 46) for (const offset of [-.43,-.27,-.19,-.048,.048,.19,.27,.43]) {
+        const x = w * offset, span = halfRun * 1.74;
+        parts.push(box(0x334155,[x,.65,center],[1.24,1.3,span]));
+        for (let shelf=0;shelf<3;shelf++) {
+          const y=.33+shelf*.42;
+          parts.push(box(0xe2e8f0,[x,y,center],[1.57,.06,span]));
+          for(let k=0;k<8;k++) {
+            const z=center+((k+.5)/8-.5)*span;
+            const tone = [0xab624d,0xd0a65b,0x649379,0x547c94,0xa05838][(shelf*3+k)%5];
+            for (const side of [-1,1]) {
+              const sx = x + side*.69;
+              for (const dz of [-.25,.25]) {
+                const pz=z+dz*span/8;
+                parts.push(box(tone,[sx,y+.19,pz],[.21,.31,span/16-.035]));
+                parts.push(box(0xeee1c4,[sx+side*.11,y+.21,pz],[.018,.13,span/20]));
+              }
+            }
+          }
+        }
+        solids.push({b:[x-.78,x+.78,0,1.52,center-span/2,center+span/2],tag:'gondola',climb:true});
+      }
       for (let i = 0; i < 4; i++) {
-        const x = (i - 1.5) * 8.4;
-        parts.push(box(0x334155, [x, 1.05, -0.2], [1.35, 2.1, d - 4.0], { cast: true }));
+        const x = aisles[i];
+        parts.push(box(0x334155, [x, 1.05, center], [1.35, 2.1, halfRun * 2], { cast: true }));
         for (const side of [-1, 1]) {
           const sx = x + side * 0.73;
           for (let level = 0; level < 4; level++) {
             const y = 0.48 + level * 0.43;
-            parts.push(box(0x9ca3af, [sx, y, -0.2], [0.12, 0.045, d - 4.2]));
-            parts.push(box(0x64748b, [sx, y + 0.025, -0.2], [0.08, 0.08, d - 4.25]));
+            parts.push(box(0x9ca3af, [sx, y, center], [0.12, 0.045, halfRun * 2 - .2]));
+            parts.push(box(0x64748b, [sx, y + 0.025, center], [0.08, 0.08, halfRun * 2 - .25]));
             for (let item = 0; item < 6; item++) {
-              const iz = -d / 2 + 2.5 + item * ((d - 5) / 5);
+              // Reserve the exact slots filled by interactive stock.
+              if (level < 3 && item === level * 2 && side === (level % 2 ? 1 : -1)) continue;
+              const iz = productZ(item);
               const color = colors[(i * 3 + level + item) % colors.length];
               const cereal = (i + level + item) % 2 === 0;
               const carton = cereal && propPart('cereal');
@@ -386,59 +430,57 @@ const bld_warehouse = {
           }
         }
         for (const end of [-1, 1]) for (const side of [-1, 1]) {
-          parts.push(box(0x64748b, [x + side * 0.62, 1.08, -0.2 + end * (d - 4.0) / 2], [0.07, 2.12, 0.08]));
+          parts.push(box(0x64748b, [x + side * 0.62, 1.08, center + end * halfRun], [0.07, 2.12, 0.08]));
         }
-        parts.push(box(0xf8fafc, [x, 2.16, -0.2], [1.6, 0.20, 0.9]));
-        solids.push({ b: [x - 0.7, x + 0.7, 0, 2.2, -d / 2 + 2, d / 2 - 2], tag: 'supermarket_aisle', climb: true });
+        parts.push(box(0xf8fafc, [x, 2.16, center], [1.54, .13, halfRun*2]));
+        for (const end of [-1,1]) {
+          const z = center + end * halfRun;
+          parts.push(box(colors[i],[x,1.92,z+end*.04],[1.22,.28,.09]));
+          for (let k=0;k<3;k++) {
+            parts.push(box(0x9ca3af,[x,.36+k*.48,z+end*.18],[1.28,.06,.36]));
+            for(let j=-1;j<=1;j++) parts.push(box(colors[(i+k)%5],[x+j*.36,.56+k*.48,z+end*.18],[.33,.33,.26]));
+          }
+        }
+        solids.push({ b: [x - .82, x + .82, 0, 2.2, center - halfRun - .36, center + halfRun + .36], tag: 'supermarket_aisle', climb: true });
       }
-      for (let i = 0; i < 3; i++) {
-        const x = w * 0.29 + i * 2.2, z = d / 2 - 3.0 - i * 1.2;
-        parts.push(box(0x78350f, [x, 0.52, z], [2.8, 1.04, 1.0], { cast: true }));
-        parts.push(box(0x5b3826, [x, 1.08, z], [2.88, 0.08, 1.05]));
-        addCashRegister(parts, x, 1.12, z - 0.05, 0.68);
-        parts.push(box(0x1e293b, [x + 0.78, 1.28, z - 0.2], [0.34, 0.12, 0.30]));
-        parts.push(box(0x22c55e, [x - 0.7, 1.14, z - 0.15], [0.4, 0.16, 0.28]));
-        solids.push({ b: [x - 1.4, x + 1.4, 0, 1.1, z - 0.5, z + 0.5], tag: 'checkout_counter', climb: true });
+      for (const x of checkout) {
+        const z = tillZ;
+        parts.push(box(0x225955, [x, .52, z], [1.08, 1.04, 3.1]));
+        parts.push(box(0xb8bfc4, [x, 1.05, z], [1.16, .09, 3.2]));
+        parts.push(box(0x20272c, [x, 1.11, z - .64], [.91, .04, 1.74]));
+        parts.push(box(0x455766, [x, 1.12, z + .49], [.48, .07, .36]));
+        addCashRegister(parts, x + .12, 1.1, z + 1.06, .92);
+        parts.push(box(0x44505c, [x - .48, 1.91, z + 1.3], [.05, 1.65, .05]));
+        parts.push(box(0x38b98d, [x - .48, 2.73, z + 1.3], [.54, .35, .21]));
+        solids.push({ b: [x - .58, x + .58, 0, 1.12, z - 1.6, z + 1.6], tag: 'checkout_counter', climb: true });
       }
-      addProduceBin(parts, -w * 0.36, 0.06, d / 2 - 3.0, [0xef4444, 0xdc2626, 0x16a34a, 0xfacc15], 18);
-      parts.push(box(0xf8fafc, [-w * 0.36, 1.12, d / 2 - 1.65], [3.2, 0.24, 0.18]));
-      for (let i = 0; i < 4; i++) {
-        const x = -w * 0.36 - 1.1 + (i % 2) * 1.45;
-        const z = d / 2 - 3.5 + Math.floor(i / 2) * 1.0;
-        parts.push({ g: 'sphere', m: [0xef4444, 0xdc2626, 0x22c55e, 0xfacc15][i], p: [x, 1.03, z], s: [0.22, 0.20, 0.22], cast: true });
+      for (const [offset, color] of [[.36, 0xd34b28], [.18, 0x89a83a]]) {
+        const x = -w * offset;
+        addProduceBin(parts, x, .06, tillZ, [color, color, 0xe7b644], 12);
+        solids.push({ b:[x-1.2,x+1.2,0,.9,tillZ-.85,tillZ+.85], tag:'produce_bin', climb:true });
       }
-      const fridgeW = Math.min(20, w * 0.45), fridgeZ = -d / 2 + 1.2;
-      parts.push(box(0x0f172a, [0, 1.3, fridgeZ + 0.50], [fridgeW - 0.35, 2.5, 0.08]));
+      const { width: fridgeW, z: fridgeZ, front: fridgeFront } = fridgeLayout(w, d);
+      parts.push(box(0x0f172a, [0, 1.3, fridgeZ - 0.50], [fridgeW - 0.35, 2.5, 0.08]));
       parts.push(box(0x94a3b8, [-fridgeW / 2, 1.3, fridgeZ], [0.18, 2.6, 1.2]));
       parts.push(box(0x94a3b8, [fridgeW / 2, 1.3, fridgeZ], [0.18, 2.6, 1.2]));
       parts.push(box(0xe2e8f0, [0, 2.54, fridgeZ], [fridgeW, 0.12, 1.2]));
       parts.push(box(0xe2e8f0, [0, 0.06, fridgeZ], [fridgeW, 0.12, 1.2]));
       for (let shelf = 0; shelf < 3; shelf++) {
         const sy = 0.55 + shelf * 0.72;
-        parts.push(box(0x94a3b8, [0, sy, fridgeZ - 0.25], [fridgeW - 0.35, 0.06, 0.68]));
+        parts.push(box(0x94a3b8, [0, sy, fridgeZ + 0.18], [fridgeW - 0.35, 0.06, 0.68]));
       }
       for (let i = 0; i < 5; i++) {
         const x = -fridgeW / 2 + (i + 0.5) * (fridgeW / 5);
-        parts.push(box(0xe2e8f0, [x, 2.3, -d / 2 + 0.42], [fridgeW / 5 - 0.15, 0.08, 0.12]));
-        parts.push(box(0x38bdf8, [x, 2.58, -d / 2 + 0.42], [fridgeW / 5 - 0.05, 0.30, 0.12]));
+        parts.push(box({ hex: 0xe2e8f0, emissive: 0xc4eeff, emissiveIntensity: 1 }, [x, 2.37, fridgeFront + .08], [fridgeW / 5 - 0.15, 0.08, 0.12]));
+        parts.push(box(0x38bdf8, [x, 2.58, fridgeFront + .08], [fridgeW / 5 - 0.05, 0.30, 0.12]));
       }
-      for (let i = 0; i < 6; i++) {
-        const lx = -w * 0.37 + i * 2.6;
-        parts.push(box({ hex: 0xfff7ed, emissive: 0xfef3c7, emissiveIntensity: 0.24 }, [lx, 5.2, 0], [1.8, 0.12, 0.52]));
-        parts.push(box(0xffffff, [lx, 5.12, 0], [1.45, 0.04, 0.28]));
+      solids.push({ b:[-fridgeW/2,fridgeW/2,0,2.6,fridgeZ-.6,fridgeZ+.6], tag:'store_fridge', climb:false });
+      for (let i = fixtures; i < parts.length; i++) {
+        parts[i].tier = 'detail';
+        parts[i].cast = false;
       }
-    } else {
-      for (let i = 0; i < 3; i++) {
-        const x = (i - 1) * 6;
-        parts.push(box(0x475569, [x, 1.1, -d * 0.15], [3.0, 2.2, 1.2], { cast: true }));
-        parts.push(box(0x9ca3af, [x, 2.23, -d * 0.15], [3.12, 0.08, 1.3]));
-        solids.push({ b: [x - 1.5, x + 1.5, 0, 2.2, -d * 0.15 - 0.6, -d * 0.15 + 0.6], tag: 'warehouse_rack', climb: true });
-      }
-      addDesk(parts, -w * 0.30, 0.04, d * 0.28, 1.6, 0.78);
-      addChair(parts, -w * 0.30, 0.04, d * 0.28 + 0.95, 0x475569);
     }
-    if (store) ceilingLights(parts, h - 0.7, w, d, Math.max(3, Math.floor(w / 8)), 3, 1.6, 3.0);
-    else furnishWarehouse(parts, solids, w, d, h, hash01(w * 0.9 + d * 1.7 + h));
+    if (!store) furnishWarehouse(parts, solids, w, d, h, hash01(w * 0.9 + d * 1.7 + h));
     return { parts, solids, doors: parts.doors };
   }
 };

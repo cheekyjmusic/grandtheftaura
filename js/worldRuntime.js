@@ -1154,7 +1154,7 @@ export function createEntityObject(entity, { register = true } = {}) {
       break;
     }
     case 'pickup': {
-      const p = entity.pickup || { kind: 'left', itemId: 'cash' };
+      const p = entity.pickup || { kind: 'money', itemId: 'cash' };
       if (register) { record = spawnWorldPickup(p.kind, p.itemId, x, y, z, { rot, scale }); object = record.group; }
       else {
         object = buildPickupMesh(p.kind, p.itemId);

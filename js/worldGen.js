@@ -8,7 +8,7 @@
 // SCATTERS / PLACEMENTS exactly as before.
 // =============================================================================
 import PLAN, { EXTENT, SEA, JP_DX, JUNGLE_DX, LOS_AURA_DZ } from './worldPlan.js';
-import { genCities } from './worldGenCities.js';
+import { genCities, sunnyvaleRoads } from './worldGenCities.js';
 import { genBiomes } from './worldGenBiomes.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -62,25 +62,12 @@ function terrainTiles() {
 
 // ----------------------------------------------------------------------------- sea
 function seaRows() {
-  const rows = [];
-  const SEA_TILES_X = 12, SEA_TILES_Z = 10;
-  const tw = (EXTENT.maxX - EXTENT.minX) / SEA_TILES_X, td = (EXTENT.maxZ - EXTENT.minZ) / SEA_TILES_Z;
-  for (let i = 0; i < SEA_TILES_X; i++) for (let j = 0; j < SEA_TILES_Z; j++) {
-    const x0 = EXTENT.minX + i * tw, x1 = x0 + tw, z0 = EXTENT.minZ + j * td, z1 = z0 + td;
-    let sea = false;
-    for (let a = 0; a <= 8 && !sea; a++) for (let b = 0; b <= 8; b++) {
-      if (PLAN.landSDF(x0 + (tw * a) / 8, z0 + (td * b) / 8) < 12) { sea = true; break; }
-    }
-    if (!sea) continue;
-    const nearStrait = x1 > -300 && x0 < 900 && z1 > 100 && z0 < 500 + LOS_AURA_DZ;
-    rows.push({
-      id: `wat/sea_${i}_${j}`, prefab: 'water_surface', bounds: [r1(x0), r1(x1), r1(z0), r1(z1)],
-      y: SEA, bed: 'ocean', wave: 0.5, current: [0.3, 0.15], ocean: true, landAware: true,
-      seg: nearStrait ? 4 : 16,
-      shallow: 0x22d3ee, deep: 0x04436b, foam: 0xf0f9ff
-    });
-  }
-  return rows;
+  const {minX,maxX,minZ,maxZ} = EXTENT;
+  return [{
+    id: 'wat/sea_world', prefab: 'water_surface', bounds: [minX,maxX,minZ,maxZ],
+    y: SEA, bed: 'ocean', wave: 0.5, current: [0.3,0.15], ocean: true, landAware: true,
+    shallow: 0x22d3ee, deep: 0x04436b, foam: 0xf0f9ff
+  }];
 }
 
 // Placement coordinates, road points and scatter rectangles use different layouts.
@@ -131,6 +118,7 @@ function moveLosAura(row) {
 
 function widen(row) {
   if(row.prefab==='road_grid'){
+    if(row.id==='rd/sv_grid') row=sunnyvaleRoads(row);
     const lane=a=>a && {...a,w:Math.max(14,a.w)};
     return {...row,ns:lane(row.ns),ew:lane(row.ew)};
   }

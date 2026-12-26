@@ -1,10 +1,10 @@
 import { pawnPickupPrompt, pawnTalkPrompt, isCarryingPawnItem } from './pawn.js';
 import { updateKingpin, kingpinTalkPrompt } from './worldSystems/kingpin.js';
+import { trailerPrompt } from './worldSystems/cargo.js';
 import { startAmbulance, removeAmbulance, ambulancePatientView, ambulanceArrive, ambulanceDoors, poseDoctors, departAmbulance, dropX, dropZ } from './ambulanceRespawn.js';
 import { mirrorNeedsPlayerPose } from './bathroomMirrors.js';
 // BAT_CHARGE_SWING_V1
 import { meleeSamples, traceMelee } from './meleeCollision.js';
-import { loadPlayerModel } from './localPlayerModel.js';
 import { poseCarHands, hasCarCabin } from './carHands.js';
 import { poseBikeHands, poseBikeRider } from './bikeRider.js';
 import * as THREE from 'three';
@@ -16,7 +16,7 @@ import { onFreeway, AO, MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacon
 import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
 import { applyModelPreset, loadTexture } from './assets.js';
 import { sfx } from './audio.js';
-import { nearbyStock, nearbyFridge, LEFT_ITEMS, RIGHT_WEAPONS, addLeftItemToBag, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, detonateBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, tryCollectStoreStock, updateProjectileWieners } from './items.js';
+import { nearbyStock, nearbyFridge, LEFT_ITEMS, RIGHT_WEAPONS, collectPickup, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, detonateBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, updateBurstEffects, tryCollectStoreStock, updateProjectileWieners } from './items.js';
 import { GEAR_CAPS_MPH, collidesWithVehicle, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame, meleeVehicleBoxes, damageVehicle, vehicles } from './vehicles.js';
 import { forceChunkUpdateAt } from './physics.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateSkyscraperInteriors } from './world.js';
@@ -194,17 +194,12 @@ function stepSkydiveFlameTrail(dt) {
 
 const defaultPlayerAppearance = {
   age: 'adult', height: 1.75,
-  gender: 'male', build: 'athletic', topStyle: 'tshirt', bottomStyle: 'pants', shoeStyle: 'sneakers', hairstyle: 'curly',
+  gender: 'male', build: 'athletic', topStyle: 'tank', bottomStyle: 'pants', shoeStyle: 'sneakers', hairstyle: 'buzz',
   skinColor: 0xbb7956, irisColor: 0x472818, hairColor: 0x271b17,
   bodyColor: 0x364956, accentColor: 0x29303b, pantsColor: 0x29303b
 };
 const appearance = levelData?.params?.player?.appearance || {};
 const initialPlayerParams = {...defaultPlayerAppearance, ...appearance};
-// Mateo remains the default; other outfit/body/hair choices use the shared library.
-const modularAccessoryKeys = new Set(['hat','hatColor','hatTrimColor','glasses','backpack','packColor','bandanaColor']);
-initialPlayerParams.customPlayerModel = Object.keys(appearance).every(
-  key => modularAccessoryKeys.has(key) || appearance[key] === defaultPlayerAppearance[key]
-);
 const shortPlayerSleeves = ['tshirt','tank','cop'].includes(initialPlayerParams.topStyle);
 export const fpRoot = new THREE.Group();
 fpRoot.visible = false;
@@ -217,7 +212,7 @@ export const fpRight = createFirstPersonArm(1, { parent: fpRoot, skinMat, sleeve
 export const fpLeft = createFirstPersonArm(-1, { parent: fpRoot, skinMat, sleeveMat, shortSleeve: shortPlayerSleeves });
 let vehicleHandsActive = false;
 function hasCarHands(v) {
-  return hasCarCabin(v) && (!gameState.isPassenger || v.entryAnim);
+  return v?.entryAnim?.pull || (hasCarCabin(v) && (!gameState.isPassenger || v.entryAnim));
 }
 
 // Keep the original fist and muzzle positions with the shorter tee sleeves.
@@ -309,7 +304,31 @@ spotLight.visible = true;
 camera.add(spotLight);
 camera.add(spotLight.target);
 
+// Reuse the player light so entering the briefing keeps the same shader light count.
+hooks.factoryFlashlight = (origin, target) => {
+  if (origin) {
+    spotLight.position.copy(camera.worldToLocal(origin.clone()));
+    spotLight.target.position.copy(camera.worldToLocal(target.clone()));
+    spotLight.color.setHex(0xffedbb);
+    spotLight.distance = 13;
+    spotLight.angle = .34;
+    spotLight.penumbra = .5;
+    spotLight.decay = 1.5;
+    spotLight.intensity = 105;
+  } else {
+    spotLight.position.set(-.32, -.24, -.64);
+    spotLight.target.position.set(-.32, -.24, -10.64);
+    spotLight.color.setHex(0xfef9c3);
+    spotLight.distance = 36;
+    spotLight.angle = Math.PI / 5.5;
+    spotLight.penumbra = .42;
+    spotLight.decay = 1.1;
+    refreshFlashlightBeam();
+  }
+};
+
 function refreshFlashlightBeam() {
+  if (gameState.factoryBlackout) return;
   const lSlot = gameState.leftHotbar[gameState.activeLeftSlot];
   const on = Boolean(gameState.flashlightOn && lSlot && lSlot.id === 'flashlight' && fpRoot.visible && fpLeft.pivot.visible);
   const target = on ? FLASHLIGHT_INTENSITY : 0;
@@ -349,7 +368,6 @@ function syncFpVisibility(nextScreen = gameState.screen) {
 export const playerRig = buildPlayerRigMesh(initialPlayerParams);
 export const { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = playerRig;
 worldRoot.add(tpRig);
-if (initialPlayerParams.customPlayerModel) loadPlayerModel(playerRig).catch(error => console.warn('Using procedural player fallback', error));
 
 let heldThird=null;
 let heldLeftThird=null;
@@ -811,7 +829,7 @@ function animateSwimFirstPerson() {
 
 function updateSwimFeedback(dt) {
   const sprinting = swimInputActive() && swimSprintHeld();
-  gameState.stamina = Math.max(0, Math.min(100, gameState.stamina + (sprinting ? -6 : 12) * dt));
+  gameState.stamina = Math.max(0, Math.min(200, gameState.stamina + (sprinting ? -6 : 12) * dt));
   if (swimState.submerged) {
     swimState.oxygen = Math.max(0, swimState.oxygen - (sprinting ? 8.5 : 5.5) * dt);
     if (swimState.oxygen <= 25 && !swimO2Warned) {
@@ -984,6 +1002,10 @@ function isBatWeapon(w) {
   return /(?:^|[^a-z])bat(?:[^a-z]|$)|baseball/i.test(id) || /(?:^|[^a-z])bat(?:[^a-z]|$)|baseball/i.test(name);
 }
 
+function isChargedMeleeWeapon(w) {
+  return isBatWeapon(w) || w?.id === 'machete';
+}
+
 function _batSmooth(t) {
   const u = Math.max(0, Math.min(1, t));
   return u * u * (3 - 2 * u);
@@ -1144,7 +1166,7 @@ function cancelBatCharge() {
 function releaseBatSwing() {
   if (!_bat.charging) return;
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
-  if (!isBatWeapon(w) || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll) {
+  if (!isChargedMeleeWeapon(w) || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll) {
     cancelBatCharge();
     return;
   }
@@ -1179,7 +1201,7 @@ function bindBatListeners() {
 
 function updateBatChargeState(dt) {
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon];
-  if (_bat.swingActive && !isBatWeapon(w)) {
+  if (_bat.swingActive && !isChargedMeleeWeapon(w)) {
     _bat.swingActive = false;
     _bat.swingStartWindup = 0;
     _bat.swingPower = 0;
@@ -1193,7 +1215,7 @@ function updateBatChargeState(dt) {
     updateBatChargeHud();
     return;
   }
-  if (!isBatWeapon(w) || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || gameState.isAiming) {
+  if (!isChargedMeleeWeapon(w) || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || gameState.isAiming) {
     cancelBatCharge();
     return;
   }
@@ -1588,7 +1610,7 @@ function cancelPunchCharge() {
 function releasePunchSwing() {
   if (!_punch.charging) return;
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
-  if (w.id !== 'fists' || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || climb.on) {
+  if (w.id !== 'fists' || gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || climb.on) {
     cancelPunchCharge();
     return;
   }
@@ -1652,7 +1674,7 @@ function updatePunchChargeState(dt) {
     if (Math.abs(_punch.camPitch) < 0.0005) _punch.camPitch = 0;
     return;
   }
-  const blocked = gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || climb.on || gameState.isAiming;
+  const blocked = gameState.inCar || meteorDrop.active || legBreak.active || cinematicRespawnActive || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || swimState.active || player.mantle.active || player.ragdoll || climb.on || gameState.isAiming;
   if (_punch.charging) {
     if (blocked) {
       cancelPunchCharge();
@@ -1704,7 +1726,7 @@ export function triggerRightHandAttack() {
   if (gameState.inCar || player.attackTimer > 0 || meteorDrop.active || legBreak.active || player.mantle.active || player.ragdoll || climb.on) return;
   const w = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
   if (!w.isRanged && tryCollectStoreStock()) return;
-  if (isBatWeapon(w)) {
+  if (isChargedMeleeWeapon(w)) {
     if (swimState.active || player.mantle.active || player.ragdoll) return;
     bindBatListeners();
     if (_bat.charging) return;
@@ -1806,7 +1828,7 @@ export function evaluateMeleeHit(hit) {
     playPunchSfx();
   }
   player.hitApplied = true;
-  const charge = w.id === 'bat' ? player._batChargePower || 0 : w.id === 'fists' ? player._punchChargePower || 0 : 0;
+  const charge = (w.id === 'bat' || w.id === 'machete') ? player._batChargePower || 0 : w.id === 'fists' ? player._punchChargePower || 0 : 0;
   const damage = w.id === 'switchback' && player.follow ? 44 :
     Math.round(w.damage * (1 + charge * (w.id === 'fists' ? 1.25 : 1.35)));
   const box = hit.box;
@@ -2329,8 +2351,6 @@ export function triggerCinematicRespawn(manual = false) {
   if (gameState.settingsOpen) hooks.closeSettingsModal();
   hooks.hideWeaponWheel?.();
   hooks.releaseControls?.();
-  const radial = getEl('radial-menu');
-  if (radial) radial.style.display = 'none';
   inputState.isPrimaryFireHeld = false;
   gameState.isAiming = false;
   gameState.introActive = true;
@@ -2379,7 +2399,7 @@ function finishCinematicRespawn() {
   tpHip.position.y = .88;
   for (const joint of [tpHip, tpTorso, tpHead, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR]) joint.rotation.set(0, 0, 0);
   gameState.hp = gameState.maxHp;
-  gameState.stamina = 100;
+  gameState.stamina = 200;
   gameState.cash = Math.max(0, gameState.cash - 50);
   gameState.damageCooldown = 2;
   gameState.thirdPerson = savedThirdPerson;
@@ -2558,11 +2578,12 @@ export function updateZoneAndPrompts(force = false) {
     zone = wb && wb.isOcean ? 'OPEN WATER' : 'RIVER SWIM';
   }
   gameState.zoneName = zone;
-  const blocked = gameState.kingpinDialogueActive || meteorDrop.active || gameState.inventoryOpen || gameState.mapOpen ||
+  const blocked = gameState.kingpinDialogueActive || meteorDrop.active || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen ||
     gameState.settingsOpen || climb.on || player.mantle.active;
   let action = '', talk = '', street = '', utility = '', utilityKey = 'RMB';
   if (!blocked) {
-    action = gameState.inCar ? 'EXIT VEHICLE' : jetPrompt();
+    action = gameState.inCar ? 'EXIT VEHICLE' : trailerPrompt() || jetPrompt();
+    if(swimState.jet) talk=kingpinTalkPrompt();
     if (!action) {
       action = doorPromptText();
       if (!action) {
@@ -2620,7 +2641,8 @@ export function updateZoneAndPrompts(force = false) {
     }
   }
   showAction('interact', 'F', action);
-  showAction('talk', 'E', talk);
+  const plant = blocked ? '' : hooks.missionPlantPrompt?.();
+  showAction('talk', plant ? 'RMB' : 'E', plant || talk);
   showAction('street', 'Z', street);
   const pawnPrompt = blocked ? '' : pawnPickupPrompt();
   showAction('utility', pawnPrompt ? 'P' : utilityKey, pawnPrompt || utility);
@@ -3043,9 +3065,11 @@ function enforceCameraClearance() {
   cam.set(cx, cy, cz);
 }
 
+let wasKingpinCutscene=false;
 export function stepSimulation(dt, elapsed) {
-  const wasKingpinCutscene = gameState.kingpinDialogueActive;
   if (updateKingpin(dt, playerRig)) {
+    wasKingpinCutscene=true;
+    updateBurstEffects(dt);
     updateZoneAndPrompts();
     fpRoot.visible = false;
     tpRig.visible = true;
@@ -3055,6 +3079,7 @@ export function stepSimulation(dt, elapsed) {
     return;
   }
   if (wasKingpinCutscene) {
+    wasKingpinCutscene=false;
     if (heldThird) heldThird.visible = true;
     if (heldLeftThird) heldLeftThird.visible = true;
   }
@@ -3330,13 +3355,6 @@ export function stepSimulation(dt, elapsed) {
   if (meteorDrop.cameraShake > 0) {
     meteorDrop.cameraShake = Math.max(0, meteorDrop.cameraShake - dt);
   }
-  if (gameState.wheelTimer > 0) {
-    gameState.wheelTimer -= dt;
-    if (gameState.wheelTimer <= 0) {
-      const radialEl = getEl('radial-menu');
-      if (radialEl) radialEl.style.display = 'none';
-    }
-  }
   if (gameState.dialogueTimer > 0) {
     gameState.dialogueTimer -= dt;
     if (gameState.dialogueTimer <= 0) {
@@ -3356,6 +3374,7 @@ export function stepSimulation(dt, elapsed) {
     !gameState.inCar &&
     player.attackTimer <= 0 &&
     gameState.activeRightWeapon === 'hotdog_shooter' &&
+    !gameState.weaponWheelOpen &&
     !gameState.inventoryOpen &&
     !gameState.mapOpen &&
     !gameState.settingsOpen &&
@@ -3429,6 +3448,11 @@ export function stepSimulation(dt, elapsed) {
     _camLastAnchor.valid = false;
     stepVehicleDriving(dt, elapsed);
     const bike = vehicles[gameState.activeCarIndex];
+    if (gameState.thirdPerson) {
+      const showItems = !bike?.entryAnim?.pull && !isCarryingPawnItem();
+      if (heldThird) heldThird.visible = showItems;
+      if (heldLeftThird) heldLeftThird.visible = showItems;
+    }
     if (bike?.isBicycle && !bike.entryAnim) {
       if (gameState.thirdPerson) {
         poseBikeRider(bike, playerRig);
@@ -3685,7 +3709,7 @@ export function stepSimulation(dt, elapsed) {
         player.sprintCycle += dt * 15.5;
       } else {
         const regenRate = player.crouching ? 48.0 : 16.0;
-        gameState.stamina = Math.min(100, gameState.stamina + regenRate * dt);
+        gameState.stamina = Math.min(200, gameState.stamina + regenRate * dt);
         player.sprintCycle = 0;
       }
       player.sprinting = Boolean(wantsSprint && !climb.on && player.grounded && !player.sprintExhausted && gameState.stamina > 0);
@@ -3805,8 +3829,9 @@ export function stepSimulation(dt, elapsed) {
         }
       }
       if (wbHere && swimState.wading) {
-        const driftX = wbHere.currentX * dt * 0.2;
-        const driftZ = wbHere.currentZ * dt * 0.2;
+        const drift = dt * (wbHere.isOcean ? 0.55 : 1.15);
+        const driftX = wbHere.currentX * drift;
+        const driftZ = wbHere.currentZ * drift;
         if (!collidesHorizontally(player.x + driftX, player.z, player.y, bodyH, player.radius)
           && !collidesWithVehicle(player.x + driftX, player.z, player.y, bodyH, player.radius)) player.x += driftX;
         if (!collidesHorizontally(player.x, player.z + driftZ, player.y, bodyH, player.radius)
@@ -4490,6 +4515,19 @@ export function stepSimulation(dt, elapsed) {
             tpKneeL.rotation.x -= 0.28 * st;
             tpKneeR.rotation.x -= 0.24 * st;
           }
+        } else if (curW?.id === 'machete' && _bat.charging) {
+          const c = _bat.windup;
+          tpTorso.rotation.y = -.55 * c;
+          tpArmR.rotation.set(1.25 * c, -.72 * c, .82 * c);
+          tpElbowR.rotation.x = .72 * c;
+        } else if (curW?.id === 'machete' && _bat.swingActive && player.attackTimer > 0) {
+          const t = 1-player.attackTimer/player.attackDuration;
+          const wind = THREE.MathUtils.smoothstep(t, 0, .18);
+          const slash = THREE.MathUtils.smoothstep(t, .18, .44);
+          const recover = 1-THREE.MathUtils.smoothstep(t, .50, 1);
+          tpTorso.rotation.y = (-.55 * (1-wind) + .92*slash)*recover;
+          tpArmR.rotation.set((1.3*(1-wind)-.46*slash)*recover,(-.72*(1-wind)+1.25*slash)*recover,(.82*(1-wind)-1.30*slash)*recover);
+          tpElbowR.rotation.x = (.82*(1-wind)-.72*slash)*recover;
         } else if (curW?.id === 'machete' && player.attackTimer > 0) {
           const t = 1-player.attackTimer/player.attackDuration;
           const wind = THREE.MathUtils.smoothstep(t, 0, .22);
@@ -4582,7 +4620,7 @@ export function stepSimulation(dt, elapsed) {
       const camPad = getCameraNearPad();
       const safePivot = resolveCameraPosition(player.x, chestY, player.z, player.x, basePivotY, player.z, camPad);
       const pivotY = safePivot.y;
-      const camDist = 6.5;
+      const camDist = 3.25;
       const sinYaw = Math.sin(player.yaw);
       const cosYaw = Math.cos(player.yaw);
       const sinPitch = Math.sin(player.pitch);
@@ -4590,7 +4628,7 @@ export function stepSimulation(dt, elapsed) {
       const shakeX = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
       const shakeY = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
       const idealX = player.x + camSign * sinYaw * cosPitch * camDist + shakeX;
-      const idealY = pivotY - camSign * sinPitch * camDist + 0.35 + shakeY;
+      const idealY = pivotY - camSign * sinPitch * camDist - 0.15 + shakeY;
       const idealZ = player.z + camSign * cosYaw * cosPitch * camDist;
       const safeTp = resolveCameraPosition(player.x, pivotY, player.z, idealX, idealY, idealZ, camPad);
       _camLastAnchor.x = player.x; _camLastAnchor.y = pivotY; _camLastAnchor.z = player.z; _camLastAnchor.valid = true;
@@ -4651,21 +4689,7 @@ export function stepSimulation(dt, elapsed) {
         if (!p.asked) { p.asked = true; hooks.mpWorldEvent({ t: 'pickup_take', netId: p.netId }); }
         continue;
       }
-      if (p.type === 'right') {
-        if (!gameState.rightWeapons.includes(p.id)) gameState.rightWeapons.push(p.id);
-        gameState.activeRightWeapon = p.id;
-        if (p.id === 'hotdog_shooter') gameState.hotdogAmmo = MAX_HOTDOG_AMMO;
-        sfx.pickup();
-        syncEquippedMeshes();
-        pushFeed(`EQUIPPED ${RIGHT_WEAPONS[p.id].name.toUpperCase()}`, 'border-l-amber-400');
-        hooks.mpWorldEvent({ t: 'pickup_taken', netId: p.netId });
-        worldRoot.remove(p.group);
-        freeGeo(p.group);
-        worldPickups.splice(i, 1);
-      } else if (addLeftItemToBag(p.id, 1)) {
-        sfx.pickup();
-        syncEquippedMeshes();
-        pushFeed(`COLLECTED ${LEFT_ITEMS[p.id].name.toUpperCase()}`, 'border-l-sky-400');
+      if (collectPickup(p)) {
         hooks.mpWorldEvent({ t: 'pickup_taken', netId: p.netId });
         worldRoot.remove(p.group);
         freeGeo(p.group);
@@ -4742,7 +4766,7 @@ export function startClimb(dir, i) {
 export function climbFrame(dt) {
   if (!climb.on) return;
   climb.t = Math.min(1, climb.t + dt / 2.2);
-  const e = climb.t * climb.t * (3 - 2 * climb.t), top = 0.18, bot = SFY + 0.02, m = manholes[climb.i];
+  const e = climb.t * climb.t * (3 - 2 * climb.t), top = manholeCovers[climb.i].position.y - .04, bot = SFY + 0.02, m = manholes[climb.i];
   player.x = m[0]; player.z = m[1]; player.vy = 0; player.grounded = true;
   player.y = climb.dir < 0 ? top + (bot - top) * e : bot + (top - bot) * e; player.peakAirY = player.y;
   if (climb.t >= 1) { climb.on = false; manholeCovers[climb.i].visible = true; }

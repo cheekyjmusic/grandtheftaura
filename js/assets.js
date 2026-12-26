@@ -260,7 +260,8 @@ let brightnessBumpEnabled = true;
 
 const BUMP_SCALE_BY_NAME = [
   [/rock|stone|cliff|gravel/i, 0.090], [/bark|wood|plank/i, 0.070], [/dirt|soil|mud/i, 0.050],
-  [/concrete|asphalt|brick|plaster|tile/i, 0.045], [/sand/i, 0.040], [/grass|lush|leaf|foliage/i, 0.035],
+  [/road|asphalt/i, 0.12], [/concrete/i, 0.14],
+  [/brick|plaster|tile/i, 0.045], [/sand/i, 0.040], [/grass|lush|leaf|foliage/i, 0.035],
   [/cloth|fabric|carpet|flag/i, 0.020], [/metal|steel|scratch|iron/i, 0.012]
 ];
 
@@ -275,7 +276,7 @@ export function bumpScaleForTexture(tex) {
   return 0.04 * BUMP_STRENGTH;
 }
 
-function buildLumaCanvas(image, existing) {
+function buildLumaCanvas(image, existing, pavement) {
   const [w0, h0] = imageSize(image);
   if (!w0 || !h0) return existing || null;
   const k = Math.min(1, BUMP_MAX_SIZE / Math.max(w0, h0));
@@ -307,7 +308,9 @@ function buildLumaCanvas(image, existing) {
       if (!flat) {
         const s = lum[ym + xm] + lum[ym + x] + lum[ym + xp] + lum[y0 + xm] + lum[y0 + x] + lum[y0 + xp]
                 + lum[yp + xm] + lum[yp + x] + lum[yp + xp];
-        v = (s / 9 - lo) * inv;
+        // Keep sharp aggregate and pits alongside the smoother surface relief.
+        const height = pavement ? 0.65 * lum[y0 + x] + 0.35 * s / 9 : s / 9;
+        v = (height - lo) * inv;
         v = v < 0 ? 0 : v > 255 ? 255 : v;
       }
       const o = (y0 + x) * 4;
@@ -320,7 +323,7 @@ function buildLumaCanvas(image, existing) {
 
 function refreshLuma(entry, image) {
   const prev = entry.canvas;
-  entry.canvas = buildLumaCanvas(image, prev) || prev;
+  entry.canvas = buildLumaCanvas(image, prev, entry.pavement) || prev;
   const resized = entry.canvas !== prev;
   for (const b of entry.byKey.values()) {
     b.image = entry.canvas;
@@ -337,7 +340,8 @@ export function bumpFromBrightness(map) {
   let entry = lumaBySource.get(source);
   if (!entry) {
     const owner = ownerBySource.get(source) || map;
-    entry = { canvas: buildLumaCanvas(map.image, null), byKey: new Map(), owner };
+    const pavement = /(?:road|concrete)\.png$/i.test(owner.userData.src);
+    entry = { canvas: buildLumaCanvas(map.image, null, pavement), byKey: new Map(), owner, pavement };
     lumaBySource.set(source, entry);
     onTextureUpgrade(owner, (img) => refreshLuma(entry, img));
   }

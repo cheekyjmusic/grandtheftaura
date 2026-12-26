@@ -90,8 +90,10 @@ export function updateSunPosition(targetPos) {
   // Recenter after real displacement, not every time a player oscillates
   // across a grid boundary. Spare frame time can refresh moving casters.
   const moved = shadowCenter.distanceToSquared(sunAnchor) > SHADOW_CELL ** 2;
-  // Moving casters need the current pose even when resolution scales down.
-  if (gameState.screen === 'playing' || moved || now - lastShadowTime > 1200) invalidateShadows();
+  // Keep the full shadow resolution. Under load amortize the caster pass
+  // across frames, refreshing immediately after camera jumps.
+  const interval = gameState.screen !== 'playing' ? 1200 : renderScale.dyn < .8 ? 75 : 32;
+  if (moved || now - lastShadowTime >= interval) invalidateShadows();
   if (!Number.isFinite(lastShadowTime) || renderer?.shadowMap.needsUpdate) {
     shadowCenter.copy(sunAnchor);
     // Quantize in the shadow camera's actual image plane. Snapping world
@@ -1368,7 +1370,7 @@ export function makeMat(hex, opts = {}) {
   if (opts.texType) {
     const defaultBumpScales = {
       asphalt: 0.05,
-      concrete: 0.035,
+      concrete: 0.24,
       cobblestone: 0.08,
       brick: 0.07,
       diamondplate: 0.06,

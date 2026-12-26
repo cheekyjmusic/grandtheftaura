@@ -683,7 +683,7 @@ function soilFissure(u, v) {
 
 function getMacroDetailTexture() {
   if (_macroNormalTex) return _macroNormalTex;
-  const w = 128, h = 128;
+  const w = 256, h = 256;
   const lum = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
     const v = y / h;
@@ -696,7 +696,7 @@ function getMacroDetailTexture() {
     }
   }
   const data = new Uint8Array(w * h * 4);
-  writeFastMacroNHO(data, lum, w, h, 3.2);
+  writeFastMacroNHO(data, lum, w, h, 6.4);
   for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
     data[4*(y*w+x)+2] = Math.round(255 * soilFissure(x/w,y/h));
   }
@@ -1115,8 +1115,8 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         float steepSlope = 1.0 - clamp(wNormBase.y, 0.0, 1.0);
         float camDist = length(vGroundToCam);
         vec3 V_w = vGroundToCam / max(camDist, 0.001);
-        float microFade = (1.0 - smoothstep(12.0, 85.0, camDist));
-        float parallaxFade = (1.0 - smoothstep(6.0, 38.0, camDist));
+        float microFade = (1.0 - smoothstep(12.0, 52.0, camDist));
+        float parallaxFade = (1.0 - smoothstep(6.0, 26.0, camDist));
         float antiTileAmt = (1.0 - smoothstep(24.0, 180.0, camDist));
         float macroFade = (1.0 - smoothstep(80.0, 950.0, camDist));
         float macroDetailFade = smoothstep(18.0, 90.0, camDist) * (1.0 - smoothstep(260.0, 980.0, camDist));
@@ -1290,8 +1290,8 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
 
         // Strong crisp 3D tangent-projected micro-gradient (restores full pebble/grass/rock relief)
         vec3 microGradW = vec3(0.0);
-        float soil = bD * (1.0 - smoothstep(4.0, 19.0, camDist));
-        vec2 soilUV = groundUV * 0.56 + vec2(fineN, detailN) * 0.24;
+        float soil = (bD + .63*bC + .42*bR + .16*bG) * (1.0 - smoothstep(7.0, 30.0, camDist));
+        vec2 soilUV = groundUV * .34 + vec2(fineN, detailN) * .46;
         vec2 soilDx = dFdx(soilUV), soilDy = dFdy(soilUV);
         vec3 fissureGrad = vec3(0.0);
         if (soil > 0.015) {
@@ -1307,7 +1307,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           float eps = 0.045;
           float hc = evalMicroHeightFast(shiftedPos, wNormBase, wNormSplat, wConc);
           float hx = evalMicroHeightFast(shiftedPos + vec3(eps, 0.0, 0.0), wNormBase, wNormSplat, wConc);
-          float hy = evalMicroHeightFast(shiftedPos + vec3(0.0, eps, 0.0), wNormBase, wNormSplat, wConc);
+          float hy = steepSlope < .035 ? hc : evalMicroHeightFast(shiftedPos + vec3(0.0, eps, 0.0), wNormBase, wNormSplat, wConc);
           float hz = evalMicroHeightFast(shiftedPos + vec3(0.0, 0.0, eps), wNormBase, wNormSplat, wConc);
           float bumpGain = uMicroDepth * 16.5 * microFade;
           vec3 rawG = vec3((hx - hc) / eps, (hy - hc) / eps, (hz - hc) / eps) * bumpGain;
@@ -1530,6 +1530,14 @@ export function paintTerrainSplat(geometry, mode, offsetX = 0, offsetZ = 0, dirt
       sand = R.desert + shore * 1.25;
       dirt = .09 + R.desert * .14 + sstep(.24, .68, slope) * .33 + R.jungle * .09;
       rock = exposed + summit + R.desert * sstep(10, 40, h) * .5;
+      // Broken bands of scrub and scree between the dry basin, meadow and
+      // snow line. The grass system samples this same normalized field.
+      const scrub = 4 * R.desert * (1 - R.desert) * (1 - shore);
+      const scree = 4 * R.alpine * (1 - R.alpine);
+      const exposure = .5 + .25 * Math.sin(x*.097 + z*.039) + .25 * Math.sin(z*.143 - x*.066);
+      grass *= 1 - scrub * exposure * .58 - scree * .24;
+      dirt += scrub * (.19 + .37 * exposure) + scree * .19;
+      rock += scree * (.12 + slope * .55) + scrub * exposed * .32;
       if (h < -.5) { sand = 1.6; grass = 0; rock *= .3; }
       if (R.bank) {
         grass *= 1 - R.bank;
@@ -3175,6 +3183,8 @@ export function buildRiverSystem({
     const localRapid = pts[Math.min(pts.length - 1, Math.max(0, Math.round((midZ - z0) / step)))]?.rapid ?? 0;
     const bx0 = minX - halfWidth - 0.4, bx1 = maxX + halfWidth + 0.4;
 
+    const slope = (centerX(midZ + 1) - centerX(midZ - 1)) * 0.5;
+    const downstream = currentZ * (1 + localRapid * 1.4) / Math.hypot(1, slope);
     waterBodies.push({
       id: `${id}_${segIndex++}`,
       minX: bx0,
@@ -3185,8 +3195,8 @@ export function buildRiverSystem({
       bedY: sy - (river?.depth ?? .6),
       bedFn: terrainH, surfaceAtZ: surfAt, contains,
       waveScale: waveScale * (1 + localRapid * 0.8),
-      currentX,
-      currentZ: currentZ * (1 + localRapid * 1.4),
+      currentX: currentX + slope * downstream,
+      currentZ: downstream,
       isOcean: false,
       mesh: null
     });

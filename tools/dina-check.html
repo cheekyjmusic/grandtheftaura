@@ -1,0 +1,137 @@
+<!doctype html><meta charset="utf-8"><base href="../">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}</script>
+<body><pre id="result">Running</pre>
+<script type="module">
+const result=document.querySelector('#result');
+function check(value,label){
+  if(!value) throw Error(label);
+  result.textContent+=' / '+label;
+}
+try {
+  const html=await (await fetch('./index.html')).text();
+  const dom=new DOMParser().parseFromString(html,'text/html');
+  for(const id of ['game-canvas','kingpin-cinematic','npc-dialogue']) document.body.append(dom.getElementById(id));
+  const {PLACEMENTS,SYSTEMS}=await import('./js/worldData.js');
+  const {kingpinFactory:factory,kingpinMissionHouse:house}=await import('./js/worldGenCities.js');
+  const {camera,worldRoot,initEngine,scene}=await import('./js/engine.js');
+  const {renderer}=await initEngine();
+  renderer.setSize(320,180);
+  const {allPlacements}=await import('./js/worldkit.js');
+  const {Group}=await import('three');
+  const {gameState:g,hooks,player,SFY,sewerOK,manholeCovers,computeSupportFloor}=await import('./js/state.js');
+  const {buildSewer}=await import('./js/worldSystems/sewer.js');
+  const {prepareHideout,tryTalkToKingpin:use,kingpinKey:key,updateKingpin}=await import('./js/worldSystems/kingpin.js');
+  const {playerRig:actor,spotLight}=await import('./js/player.js');
+  const {initInput}=await import('./js/input.js');
+  const {registerBuildingNPCs,npcBlocked}=await import('./js/npcs.js');
+  const {npcs}=await import('./js/state.js');
+  const {trailerPrompt}=await import('./js/worldSystems/cargo.js');
+  const {ski,swimState,updateWater,toggleJet,createWaterSurface}=await import('./js/water.js');
+  const {objective}=await import('./js/worldSystems/demolition.js');
+  registerBuildingNPCs([{id:factory.id,row:factory,xf:{x:factory.at[0],z:factory.at[1],y:factory.y}}]);
+  check(!npcs.some(n=>n.buildingId===factory.id) && npcBlocked(...factory.at),'private hideout');
+  initInput();
+  const press=code=>{
+    window.dispatchEvent(new KeyboardEvent('keydown',{code}));
+    window.dispatchEvent(new KeyboardEvent('keyup',{code}));
+  };
+  const advance=n=>{
+    for(let i=0;i<n;i++){
+      updateKingpin(.05,actor);
+      if(!camera.position.toArray().every(Number.isFinite)) throw Error('camera');
+    }
+  };
+  const pyramid=PLACEMENTS.find(r=>r.id==='rr/hideout');
+  for(const row of [house,pyramid]) allPlacements().set(row.id,{row,object:new Group(),boxes:[]});
+  const {recomputeWorldBounds,keys,terrainH}=await import('./js/state.js');
+  createWaterSurface({minX:40,maxX:130,minZ:155,maxZ:600,surfaceY:-.15,isOcean:true,landAware:true,bedFn:terrainH});
+  recomputeWorldBounds();
+  buildSewer(SYSTEMS.sewer);
+  prepareHideout();
+  Object.assign(g,{kingpinJobReceived:true,kingpinDoorOpened:true,cash:100,leftHotbar:Array(5).fill(null)});
+  const visit=()=>Object.assign(player,{x:factory.at[0],y:factory.y+.08,z:factory.at[1]-factory.d/2+4.8});
+  visit();
+  hooks.restoreKingpin({kingpinStage:'house'});
+  use();advance(2);key('ArrowRight');key('Enter');
+  check(g.cash===80 && g.leftHotbar[0].count===10,'shop');
+  key('ArrowDown');key('Enter');
+  check(document.querySelector('#dina-business [role=status]').textContent.includes('Finish'),'reminder');
+  key('Escape');
+  const blast=row=>{
+    Object.assign(player,{x:row.at[0]+(row.half||row.w/2)+15,z:row.at[1],y:row.y??row.baseY});
+    g.kingpinPlanted=5;
+    check(use() && g.kingpinDialogueActive,'blast');
+  };
+  blast(house);advance(5);check(g.kingpinStage==='house','before flash');advance(57);
+  check(worldRoot.getObjectByName('Rotor'),'helicopter');
+  advance(100);check(manholeCovers[4].rotation.y>0,'cover');
+  advance(40);check(!g.kingpinDialogueActive && player.y<SFY+.1 && sewerOK(player.x,player.z,.3),'escape');
+  check(objective().row.at[1]===-489,'exit marker');
+  for(let d=-350;d>=-489;d--) if(!sewerOK(380,d,.4)) throw Error('tunnel gap');
+  visit();use();key('Space');blast(pyramid);advance(85);
+  check(!g.kingpinDialogueActive && g.kingpinStage==='briefing','pyramid');
+  visit();use();advance(1);
+  renderer.render(scene,camera);
+  check(g.factoryBlackout && spotLight.intensity===105 && spotLight.position.toArray().every(Number.isFinite),'flashlight');
+  advance(144);
+  renderer.render(scene,camera);
+  check(document.querySelector('#kingpin-cinematic-line').textContent.includes('D05'),'briefing dialogue');
+  key('Space');check(!g.factoryBlackout && !spotLight.intensity && g.kingpinStage==='intercept','briefing');
+  Object.assign(player,{x:ski.x,y:0,z:ski.z});updateWater(.01,0);
+  check(toggleJet(),'jet ski');
+  advance(25);
+  keys.KeyW=true;
+  for(let i=0;i<400 && ski.z<objective().row.at[1]-1;i++){
+    const [targetX,targetZ]=objective().row.at;
+    ski.yaw=Math.atan2(targetX-ski.x,targetZ-ski.z);
+    updateWater(.05,1+i*.05);advance(1);
+  }
+  keys.KeyW=false;
+  const [x,z]=objective().row.at;
+  check(Math.hypot(ski.x-x,ski.z-z)<3,'interception');
+  check(z>310 && worldRoot.getObjectByName('Freighter'),'moving ship');
+
+  check(use() && !swimState.jet && g.kingpinStage==='search','board');
+  hooks.restoreKingpin({kingpinStage:'search',cargo:hooks.saveCargo()});
+  advance(1);
+  const {collidesHorizontally}=await import('./js/state.js');
+  for(let lane=77;lane<=91;lane+=.25) if(collidesHorizontally(lane,z,3.85,1.75,.3)) throw Error('blocked cross aisle');
+  check(collidesHorizontally(80,z+3,3.85,1.75,.3),'trailer collision');
+  check(Math.abs(computeSupportFloor(player.x,player.z,player.y,.3)-3.85)<.01,'deck restore');
+  g.screen='playing';
+  g.introActive=false;
+  const open=(id,x,s)=>{
+    Object.assign(player,{x,z:z+s*.9,y:3.88});
+    check(trailerPrompt()==='OPEN '+id && !use(),'closed '+id);
+    press('KeyF');
+    advance(5);
+    const trailer=worldRoot.getObjectByName(id);
+    const left=trailer.getObjectByName('doorLeftPivot'),right=trailer.getObjectByName('doorRightPivot');
+    check(left.rotation.y>0 && left.rotation.y<Math.PI/2 && right.rotation.y===-left.rotation.y,'swing '+id);
+    advance(10);
+    check(left.rotation.y===Math.PI/2 && !collidesHorizontally(x,z+s*2,5.17,1.75,.3),'open '+id);
+    for(let distance=0;distance<=2.6;distance+=.05){
+      player.z=z+s*distance;
+      checkStep(x,player.z);
+    }
+    check(Math.abs(player.y-5.17)<.01,'walk inside '+id);
+  };
+  function checkStep(x,at){
+    if(collidesHorizontally(x,at,player.y,player.height,player.radius)) throw Error('blocked trailer step');
+    player.y=computeSupportFloor(x,at,player.y,player.radius);
+  }
+  open('C08',88,-1);check(use() && g.kingpinStage==='search','decoy');
+  open('B12',80,-1);
+  open('A21',88,1);
+  open('D05',80,1);
+  hooks.restoreKingpin({kingpinStage:'search',cargo:hooks.saveCargo()});
+  advance(1);
+  const shipment=worldRoot.getObjectByName('Cargo D05');
+  check(shipment.visible && shipment.children.length===2 && !trailerPrompt(),'restored packages');
+  check(use() && g.kingpinStage==='delivery' && !shipment.visible,'D05');
+  Object.assign(player,{x:91,z});check(use() && swimState.jet,'return ski');
+  check(toggleJet() && !swimState.jet,'dismount');visit();use();key('Space');advance(1);
+  check(g.kingpinStage==='delivered' && !objective() && !g.kingpinDialogueActive,'delivery');
+  result.textContent+=' PASS';
+} catch(e){result.textContent+=' FAILED '+e.message+' '+e.stack;}
+</script>

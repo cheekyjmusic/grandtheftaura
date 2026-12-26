@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { camera, worldRoot } from './engine.js';
-import { gameState, player, driveableRamps, terrainH } from './state.js';
+import { gameState, player, driveableRamps, terrainH, hooks, meteorDrop } from './state.js';
 import { querySolidBoxes } from './worldkit.js';
 import { itemModel } from './itemModels.js';
 
@@ -16,8 +16,9 @@ const side = new THREE.Vector3();
 const basis = new THREE.Matrix4();
 const pose = new THREE.Quaternion();
 const position = new THREE.Vector3();
-const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x9fffe2, transparent: true, opacity: .95, depthWrite: false });
-const ghostMaterial = new THREE.MeshBasicMaterial({ color: 0x73ffce, transparent: true, opacity: .12, depthWrite: false });
+const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x85d4ff, transparent: true, opacity: .95, depthWrite: false });
+const ghostMaterial = new THREE.MeshBasicMaterial({ color: 0x329cff, transparent: true, opacity: .22, depthWrite: false });
+const shellRay = new THREE.Raycaster();
 let template, preview, valid = false, depth = 0;
 const placed = [];
 
@@ -56,7 +57,7 @@ function prepare() {
   return true;
 }
 
-function surfaceHit() {
+function surfaceHit(site) {
   camera.updateMatrixWorld();
   if (gameState.thirdPerson) {
     const cp = Math.cos(player.pitch);
@@ -68,6 +69,18 @@ function surfaceHit() {
   }
   const end = ray.at(range, new THREE.Vector3());
   let distance = Infinity;
+  const shell = site?.object?.getObjectByName('Hideout shell');
+  if (shell) {
+    shellRay.ray.copy(ray);
+    shellRay.far = range;
+    const hit = shellRay.intersectObject(shell, false)[0];
+    if (hit) {
+      distance = hit.distance;
+      position.copy(hit.point);
+      normal.copy(hit.face.normal).transformDirection(shell.matrixWorld);
+      if (normal.dot(direction) > 0) normal.negate();
+    }
+  }
   const candidates = querySolidBoxes(Math.min(ray.origin.x, end.x), Math.max(ray.origin.x, end.x),
     Math.min(ray.origin.z, end.z), Math.max(ray.origin.z, end.z));
   for (const b of candidates) {
@@ -124,11 +137,13 @@ export function updatePropPlacement() {
   valid = false;
   const slot = gameState.leftHotbar[gameState.activeLeftSlot];
   if (gameState.screen !== 'playing' || gameState.inCar || gameState.inventoryOpen ||
-      gameState.kingpinDialogueActive || slot?.id !== 'dynamite' || !prepare()) {
+      gameState.mapOpen || gameState.settingsOpen || meteorDrop.active ||
+      gameState.kingpinDialogueActive || slot?.id !== 'dynamite' || !slot.count || !prepare()) {
     if (preview) preview.visible = false;
     return;
   }
-  if (!surfaceHit()) {
+  const site = hooks.missionPlacement?.();
+  if (!surfaceHit(site) || (site && !site.accepts(position))) {
     preview.visible = false;
     return;
   }
@@ -149,20 +164,28 @@ export function updatePropPlacement() {
   preview.visible = valid = true;
 }
 
+export function createPlacedStick(position, pose) {
+  if (!prepare()) return null;
+  const mesh = template.clone(true);
+  mesh.position.copy(position);
+  mesh.quaternion.copy(pose);
+  worldRoot.add(mesh);
+  return mesh;
+}
+
 export function placeProp() {
   updatePropPlacement();
   if (!valid) return false;
   const slot = gameState.leftHotbar[gameState.activeLeftSlot];
   if (!slot || slot.count <= 0) return false;
-  const mesh = template.clone(true);
-  mesh.position.copy(position);
-  mesh.quaternion.copy(pose);
-  worldRoot.add(mesh);
-  placed.push(mesh);
+  const mesh = createPlacedStick(position, pose);
+  if (!hooks.plantMissionItem?.(mesh)) placed.push(mesh);
+  preview.visible = false;
   return true;
 }
 
 export function clearPlacedProps() {
+  if (preview) preview.visible = false;
   for (const mesh of placed) worldRoot.remove(mesh);
   placed.length = 0;
 }

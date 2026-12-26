@@ -1,3 +1,5 @@
+import { storeLayout } from './storeLayout.js';
+import { kingpinFactory } from './worldGenCities.js';
 import { jogHeading, poseNpcGuard } from './npcMotion.js';
 import { hamlets, villages, LOS_AURA_DZ } from './worldPlan.js';
 import * as THREE from 'three';
@@ -223,6 +225,8 @@ function inferCharacterAppearance(npc = {}, overrides = {}) {
     ? { topStyle: 'tshirt', bottomStyle: pick(['shorts', 'pants'], 4.7), shoeStyle: 'sneakers' }
     : age === 'senior'
     ? { topStyle: 'longsleeve', bottomStyle: pick(['pants', 'skirt'], 4.7), shoeStyle: 'dress' }
+    : hash01(seed * 21.7) < .16
+    ? { topStyle: 'tank', bottomStyle: 'pants', shoeStyle: 'sneakers' }
     : {
         topStyle: pick(['tshirt', 'longsleeve', 'hoodie', 'jacket'], 4.3),
         bottomStyle: pick(['pants', 'cargo', 'shorts', 'sweatpants'], 4.7),
@@ -384,7 +388,7 @@ export const CLAN_LIST = Object.values(CLAN_DEFS);
 export const NPC_ROSTER = [
   { name: 'DEALER VANCE', role: 'stationary', aggro: 'fighter', x: -5.6, z: -53.6, yaw: 0, shirt: 0x0284c7, pants: 0x0f172a, line: '"Take the Aura Apex GT Supercar out for a spin! Downshift [K] to spit exhaust flames!"' },
   { name: 'HOTDOG VENDOR', role: 'stationary', aggro: 'fighter', x: -39.9, z: -41.1, yaw: 0, shirt: 0xdc2626, pants: 0xf8fafc, line: '"Grab the Ballistic Hotdog Shooter in the back! Refill sausages at the vat or Plaza Cart!"' },
-  { name: 'BANK TELLER MARCUS', role: 'stationary', aggro: 'passive', x: -1.8, z: -98.3, yaw: 0, shirt: 0x1e3a8a, pants: 0x0f172a, line: '"Welcome to Sunnyvale Reserve Bank. Our vault is open for inspection."' },
+  { name: 'BANK TELLER MARCUS', role: 'stationary', aggro: 'passive', x: -1.8, z: -98.3, yaw: 0, shirt: 0x1e3a8a, pants: 0x0f172a, line: '"Welcome to Sunnyvale Reserve Bank. The vault is restricted to staff."' },
   { name: 'BANK GUARD REYES', role: 'stationary', aggro: 'fighter', x: 3.1, z: -92.5, yaw: -0.35, shirt: 0x0284c7, pants: 0x1e293b, line: '"Keep it peaceful inside the Reserve Bank, citizen."' },
   { name: 'OUTPOST ATTENDANT', role: 'stationary', aggro: 'fighter', x: 674, z: -929, yaw: 0, shirt: 0xd97706, pants: 0x1e293b, line: '"Watch out for the Redrock Scorpions around the desert outpost!"' },
   { name: 'PLAZA JOGGER MAYA', role: 'patrol', aggro: 'passive', x: -8.0, z: 10.0, yaw: 1.57, shirt: 0x10b981, pants: 0x1e293b, line: '"Central Plaza is a neutral safe zone—and there is a hotdog cart right across the fountain!"' },
@@ -472,13 +476,13 @@ export function registerBuildingNPCs(placements) {
   resetBuildingNPCs();
   for (const placement of placements) {
     const row = placement.row;
-    if (!row || !BUILDING_NPC_PREFABS.has(row.prefab)) continue;
+    if (!row || row.kingpinHideout || !BUILDING_NPC_PREFABS.has(row.prefab)) continue;
     const xf = placement.xf;
     if (!xf) continue;
     const scale = xf.s || 1;
     const defaults = {
       house_walkin: [15, 12.5], house_suburban: [16, 13.5], gas_station: [14, 10],
-      shop_hotdog: [11.4, 9.6], shop_pawn: [22, 18], shop_bank: [16.4, 13.6], shop_dealer: [64, 32],
+      shop_hotdog: [11.4, 9.6], shop_pawn: [22, 18], shop_bank: [25, 21], shop_dealer: [64, 32],
       shop_armory: [20, 22], shop_diner: [10, 10], apartment_block: [24, 24]
     };
     const [defaultW, defaultD] = defaults[row.prefab] || [10, 9];
@@ -498,10 +502,11 @@ export function registerBuildingNPCs(placements) {
         topStyle: 'tshirt', bottomStyle: 'shorts', hair: 0xe4b765, homeRadius: 0.05,
         line: 'Boards are $10. Right-click to ride when you hit the water.', ...at(0, -3.5) });
     } else if (row.prefab === 'bld_warehouse' && row.store) {
-      shopWorker('SUPERMARKET CASHIER', w * 0.31, d * 0.5 - 1.4);
-      shopper('SUPERMARKET SHOPPER', -w * 0.28, d * 0.5 - 2.8, 3.8);
-      shopper('GROCERY SHOPPER', -w * 0.12, 0, 4.0);
-      shopper('FRESH FOOD SHOPPER', w * 0.12, 0, 4.0);
+      const { checkout, tillZ, center } = storeLayout(w, d);
+      shopWorker('SUPERMARKET CASHIER', checkout[0] + 1.1, tillZ + .72);
+      shopper('SUPERMARKET SHOPPER', -w * .26, tillZ, 3.8);
+      shopper('GROCERY SHOPPER', -w * .23, center, 4.0);
+      shopper('FRESH FOOD SHOPPER', w * .23, center, 4.0);
     } else if (row.prefab === 'shop_pawn') {
       occupants.push({ name: 'VIC THE PAWNBROKER', gender: 'male', hairstyle: 'short', topStyle: 'longsleeve', bottomStyle: 'pants', role: 'stationary', shirt: 0x334b37, pants: 0x463b31, line: 'What have you got for me?', ...at(0,-7.1) });
     } else if (row.prefab === 'shop_hotdog') {
@@ -536,7 +541,7 @@ export function registerBuildingNPCs(placements) {
       shopWorker('SHOP WORKER', w * 0.28, -d * 0.12);
       shopper('CUSTOMER', -w * 0.12, d * 0.18, 3.5);
     } else if (row.prefab === 'bld_warehouse') {
-      shopWorker('WAREHOUSE WORKER', -w * 0.2, -d * 0.15);
+      shopWorker('WAREHOUSE WORKER', 0, -d * 0.12);
     } else {
       resident(row.prefab === 'bld_stilt_hut' ? 'ISLAND RESIDENT' : 'LOCAL RESIDENT');
     }
@@ -2080,6 +2085,8 @@ function npcWallCandidates(x, z, radius = 0.4) {
 }
 
 export function npcBlocked(nx, nz, selfIdx = -1, roster = null) {
+  if (kingpinFactory && Math.abs(nx - kingpinFactory.at[0]) < kingpinFactory.w / 2 &&
+      Math.abs(nz - kingpinFactory.at[1]) < kingpinFactory.d / 2) return true;
   const B = WORLD_BOUNDS;
   if (B && Number.isFinite(B.minX) && B.maxX > B.minX) {
     if (nx < B.minX + 1 || nx > B.maxX - 1 || nz < B.minZ + 1 || nz > B.maxZ - 1) return true;
@@ -2484,8 +2491,7 @@ export function damageNpc(n, a, y) {
 export const tmpV = new THREE.Vector3();
 let netCopSeq = 0, netPcarSeq = 0;
 
-export function makeCop(x, z) {
-  const m = buildCopMesh(netCopSeq);
+export function makeCop(x, z, m = buildCopMesh(netCopSeq)) {
   worldRoot.add(m);
   const c = { mesh: m, x, z, hp: 60, atk: 0, shoot: Math.random(), netId: 'cop' + (netCopSeq++) };
   const refY = Math.max(terrainH(x, z) || 0, player.y || 0);
@@ -2496,12 +2502,12 @@ export function makeCop(x, z) {
   return c;
 }
 export function makeCar(x, z) {
-  const { group: g, lr, lb } = buildCopCarMesh(netPcarSeq);
+  const { group: g, lr, lb, driver } = buildCopCarMesh(netPcarSeq);
   worldRoot.add(g);
   const refY = Math.max(terrainH(x, z) || 0, player.y || 0);
   const gy = rapierGroundY(x, z, refY, () => computeSupportFloor(x, z, refY + 2.5, 1.2));
   g.position.set(x, gy + 0.02, z);
-  const car = { mesh: g, x, z, yaw: 0, sp: 0, hp: 220, lr, lb, stuck: 0, netId: 'pcar' + (netPcarSeq++) };
+  const car = { mesh: g, driver, x, z, yaw: 0, sp: 0, hp: 220, lr, lb, stuck: 0, netId: 'pcar' + (netPcarSeq++) };
   syncKinematicHull(car, 0.96, 0.65, 2.15, gy + 0.72, 0);
   AO.cars.push(car);
   return car;
@@ -2656,20 +2662,28 @@ function nearestJackableCar(maxDist) {
 }
 
 function carjackCopCar(car) {
-  if (!car) return false;
+  if (!car?.driver || hooks.isCarryingPawnItem?.()) return false;
   const cx = car.x, cz = car.z, cyaw = car.yaw;
   const cy = car.mesh.position.y;
   const sideX = Math.cos(cyaw), sideZ = -Math.sin(cyaw);
-  const ejected = makeCop(cx - sideX * 2.2, cz - sideZ * 2.2);
-  if (ejected) {
-    ejected.atk = 0.6;
-    ejected.shoot = 1.1;
-    ejected.mesh.rotation.z = 0.35;
-  }
+  const officer = car.driver;
+  officer.removeFromParent();
   spawnParticles(cx - sideX * 1.4, cy + 1.0, cz - sideZ * 1.4, 0xf8fafc, 8, 4.5);
   sfx.metalClang();
   removeCopCar(car);
   const v = buildDrivableCruiser(cx, cz, cyaw, cy);
+  v.root.add(officer);
+  officer.rotation.y = Math.PI;
+  v.driver = {
+    mesh: officer,
+    onLand(mesh) {
+      const cop = makeCop(mesh.position.x, mesh.position.z, mesh);
+      cop.atk = 0.6;
+      cop.shoot = 1.1;
+      setFaceMood(mesh.userData.face, 'angry', false);
+      pushFeed('OFFICER YANKED FROM THE CRUISER — VEHICLE COMMANDEERED', 'border-l-rose-500');
+    }
+  };
   v.gearIndex = 2;
   v.rpm = 1150;
   v.speed = 0;
@@ -2682,8 +2696,7 @@ function carjackCopCar(car) {
   }
   if (!hooks.mpIsGuest()) crime(0.5);
   hooks.mpWorldEvent({ t: 'cop_carjack', netId: car.netId, x: cx, z: cz, yaw: cyaw });
-  pushFeed('OFFICER YANKED FROM THE CRUISER — VEHICLE COMMANDEERED', 'border-l-rose-500');
-  enterVehicle(idx);
+  enterVehicle(idx, 0);
   return true;
 }
 

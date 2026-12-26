@@ -74,7 +74,6 @@
 .menu-btn,
 .menu-btn-glass,
 #start-menu button:not(.menu-btn-primary):not(.menu-btn-glass),
-#inventory-menu button:not(.menu-btn):not(.menu-btn-primary),
 #inventory-menu [data-item],
 #inventory-menu [data-weapon],
 #inventory-menu [data-slot],
@@ -100,7 +99,6 @@
 .glass-panel, .glass-panel-amber, .glass-panel-glossy, .glass-panel-glossy-amber,
 .hotbar-slot, .toast-item, .menu-btn, .menu-btn-glass, .menu-btn-primary,
 #start-menu button:not(.menu-btn-primary):not(.menu-btn-glass),
-#inventory-menu button:not(.menu-btn):not(.menu-btn-primary),
 #inventory-menu [data-item], #inventory-menu [data-weapon], #inventory-menu [data-slot] {
     border-radius: 0 !important;
 }
@@ -109,7 +107,6 @@
 .menu-btn,
 .menu-btn-glass,
 #start-menu button:not(.menu-btn-primary):not(.menu-btn-glass),
-#inventory-menu button:not(.menu-btn):not(.menu-btn-primary),
 #inventory-menu [data-item],
 #inventory-menu [data-weapon],
 #inventory-menu [data-slot],
@@ -129,7 +126,6 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .menu-btn:hover,
 .menu-btn-glass:hover,
 #start-menu button:not(.menu-btn-primary):not(.menu-btn-glass):hover,
-#inventory-menu button:not(.menu-btn):not(.menu-btn-primary):hover,
 #inventory-menu [data-item]:hover,
 #inventory-menu [data-weapon]:hover,
 #inventory-menu [data-slot]:hover,
@@ -145,7 +141,6 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .menu-btn:active,
 .menu-btn-glass:active,
 #start-menu button:not(.menu-btn-primary):not(.menu-btn-glass):active,
-#inventory-menu button:not(.menu-btn):not(.menu-btn-primary):active,
 #inventory-menu [data-item]:active,
 #inventory-menu [data-weapon]:active,
 #inventory-menu [data-slot]:active,
@@ -156,7 +151,6 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .menu-btn:focus-visible,
 .menu-btn-glass:focus-visible,
 #start-menu button:not(.menu-btn-primary):not(.menu-btn-glass):focus-visible,
-#inventory-menu button:not(.menu-btn):not(.menu-btn-primary):focus-visible,
 #inventory-menu [data-item]:focus-visible,
 #inventory-menu [data-weapon]:focus-visible,
 #inventory-menu [data-slot]:focus-visible,
@@ -168,7 +162,6 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
 .menu-btn:disabled,
 .menu-btn-glass:disabled,
 #start-menu button:not(.menu-btn-primary):not(.menu-btn-glass):disabled,
-#inventory-menu button:not(.menu-btn):not(.menu-btn-primary):disabled,
 #inventory-menu [data-item]:disabled,
 #inventory-menu [data-weapon]:disabled,
 #inventory-menu [data-slot]:disabled,
@@ -309,19 +302,7 @@ input.menu-btn::placeholder { color: rgba(232, 240, 255, 0.4); }
     background-color: rgba(245, 158, 11, 0.4);
 }
 
-/* ---- Transparent shells ----------------------------------------------------
-   The weapon wheel's panel/list are empty shells: ui.js clears their inline background and the
-   glass lives on the cards and the stats pane inside. Without this, the class-supplied
-   backdrop-filter would keep a full-size, invisible blur layer running behind them. */
-#radial-menu, #weapon-wheel-panel, #weapon-wheel-list {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    background-image: none;
-}
-
 /* ---- Menu pulse: only on modal menus (never on always-on HUD layers) ------ */
-#weapon-wheel-panel,
-#inventory-menu .glass-panel-glossy-amber,
 #pause-menu .glass-panel-glossy-amber,
 #settings-menu .glass-panel-glossy-amber,
 #map-modal .glass-panel-glossy-amber {
@@ -378,7 +359,7 @@ html[data-gfx="low"] {
     :root { --glass-bf: none; --glass-alpha: 0.9; --glass-alpha-hover: 0.95; }
 }
 @media (prefers-reduced-motion: reduce) {
-    #weapon-wheel-panel, .glass-panel-glossy-amber, .glass-panel-amber { animation: none; }
+    .glass-panel-glossy-amber, .glass-panel-amber { animation: none; }
 }
 #cutscene-skip {
     position: fixed;

@@ -1,6 +1,6 @@
 // REALISTIC_HUMANS_V1
 import * as THREE from 'three';
-import { applyCharacterLibrary } from './characterLibrary.js';
+import { applyCharacterLibrary, inkUrl } from './characterLibrary.js';
 import { addPhotoDetail } from './characterFaces.js';
 import { colorToHex, levelData } from './levelData.js';
 import { hooks } from './state.js';
@@ -463,6 +463,7 @@ class MeshAcc {
       g.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(this.sw), 4));
     }
     g.setIndex(new THREE.BufferAttribute(n > 65535 ? new Uint32Array(ix) : new Uint16Array(ix), 1));
+    if (this.ink) g.userData.ink = this.ink;
     g.computeBoundingSphere();
     return g;
   }
@@ -1070,7 +1071,7 @@ function torsoNodes(P, y0, y1, step, wfn) {
 }
 
 // cover = { torsoFrom, armFrom, legFrom, barefoot }
-function buildBodySkin(S, P, cover, lod) {
+function buildBodySkin(S, P, cover, lod, sourceSkin = null) {
   const acc = new MeshAcc(true);
   const L = LOD_CFG[lod];
 
@@ -1087,16 +1088,19 @@ function buildBodySkin(S, P, cover, lod) {
   }
   // arms
   for (const side of [-1, 1]) {
+    // The library supplies arms and hands. Keep a shoulder cap for sleeveless tops.
+    if (sourceSkin && cover.armFrom >= 0) continue;
     const dFrom = cover.armFrom;
     const nodes = [];
     for (const d of armRingList(dFrom, L.step)) {
+      if (sourceSkin && d > .09) break;
       const r = P.arm(d)[0];
       nodes.push({ p: [side * (S.shoulderX + armSlant(d)), SHOULDER_Y - d, 0], rx: r * 0.97, rz: r * 1.03, w: armWeights(side, d) });
     }
     const start = acc.count;
     tube(acc, nodes, { seg: L.seg, capStart: dFrom < -0.05, capEnd: true, capStartAt: 0 });
     acc.shade(start, acc.count, (x, y, z) => bodyAO(x, y, z) * (y < SHOULDER_Y - 0.36 ? 0.985 : 1));
-    buildHand(acc, S, side, lod);
+    if (!sourceSkin) buildHand(acc, S, side, lod);
   }
   // legs
   for (const side of [-1, 1]) {
@@ -1112,7 +1116,8 @@ function buildBodySkin(S, P, cover, lod) {
     acc.shade(start, acc.count, bodyAO);
   }
   // head (+ ears)
-  buildHead(acc, S, lod, 0);
+  if (sourceSkin) sourceSkin(acc, cover);
+  else buildHead(acc, S, lod, 0);
   return acc;
 }
 
@@ -1499,6 +1504,46 @@ function chainMaterialHook(mat, tag, compileFn) {
   mat.customProgramCacheKey = () => key;
 }
 
+// Ink is an optional layer in source UV space, independent of the face atlas.
+// A shop can switch individual designs without rebuilding the character or rig.
+let inkLibrary;
+const inkLayers = new WeakMap();
+export async function setCharacterTattoos(rig, designs = []) {
+  const root = rig.tpRig || rig;
+  const {skinMat, meta} = root.userData;
+  if (!skinMat || meta.age === 'child') return;
+  const revision = (root.userData.inkRevision || 0) + 1;
+  root.userData.inkRevision = revision;
+  let map = null;
+  if (designs.length) {
+    inkLibrary ||= fetch(inkUrl)
+      .then(r => {
+        if (!r.ok) throw new Error('Ink library unavailable');
+        return r.json();
+      }).catch(error => { inkLibrary = null; throw error; });
+    const masks = await inkLibrary;
+    if (root.userData.characterDisposed || revision !== root.userData.inkRevision) return;
+    const data = new Uint8Array(256 * 256);
+    for (const design of designs) {
+      const pixels = masks[design];
+      if (!Array.isArray(pixels)) throw new Error('Unknown tattoo '+design);
+      for (let i=0; i<pixels.length; i+=3) {
+        data[pixels[i]+256*pixels[i+1]] = pixels[i+2];
+      }
+    }
+    map = new THREE.DataTexture(data,256,256,THREE.RedFormat);
+    map.magFilter = map.minFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+  }
+  // Reuse the uniform object when Three reuses a cached shader program.
+  const layer = inkLayers.get(skinMat) || { value: null };
+  const changed = Boolean(layer.value) !== Boolean(map);
+  layer.value?.dispose();
+  layer.value = map;
+  inkLayers.set(skinMat,layer);
+  if (changed) skinMat.needsUpdate = true;
+}
+
 function skinOnBeforeCompile(shader) {
   const sample = _REV >= 152
     ? 'texture2D( map, vMapUv )'
@@ -1595,7 +1640,19 @@ function makeBodySkinMat(hex, atlas, base) {
   const map = atlas.clone();
   map.needsUpdate = false;
   m.map = map;
-  chainMaterialHook(m, 'bodySkinV2', skinOnBeforeCompile);
+  chainMaterialHook(m, 'bodySkinV3', shader => {
+    skinOnBeforeCompile(shader);
+    const layer = inkLayers.get(m);
+    if (!layer?.value) return;
+    shader.uniforms.inkMap = layer;
+    shader.vertexShader = 'attribute vec2 _ink; varying vec2 inkUv;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ninkUv = _ink;');
+    shader.fragmentShader = 'uniform sampler2D inkMap; varying vec2 inkUv;\n' +
+      shader.fragmentShader.replace('#include <roughnessmap_fragment>',
+        'diffuseColor.rgb *= mix(vec3(1.), vec3(.08,.14,.18), texture2D(inkMap,inkUv).r);\n#include <roughnessmap_fragment>');
+  });
+  const programKey = m.customProgramCacheKey();
+  m.customProgramCacheKey = () => programKey + (inkLayers.get(m)?.value ? '|ink' : '');
   map.userData = {};
   map.repeat.set(1 / FACE_FRAMES.length, 1);
   map.offset.set(0, 0);
@@ -2144,9 +2201,11 @@ function scalpShell(acc, S, o) {
       const n = headNormal(x0, y, z0);
       let t = o.thick(phi, s, y, x0);
       if (o.lump) t += o.lump * lumpN(phi, y, o.lumpF || 9) * smoothN(0, 0.3, s);
+      if (!o.top && j === M) t = 0;
       const col = o.colFn ? o.colFn(phi, s, y) : o.col;
       const sh = 0.80 + 0.20 * smoothN(0, 0.5, s);
-      row.push(acc.vert(x0 + n[0] * t, y + n[1] * t, z0 + n[2] * t, (k / N) * 2, s * 1.2, col[0] * sh, col[1] * sh, col[2] * sh));
+      const crown = !o.top && j === M;
+      row.push(acc.vert(crown ? 0 : x0 + n[0] * t, crown ? y + .008 : y + n[1] * t, crown ? 0 : z0 + n[2] * t, (k / N) * 2, s * 1.2, col[0] * sh, col[1] * sh, col[2] * sh));
     }
     ids.push(row);
     acc.seams.push([row[0], row[N]]);
@@ -2261,8 +2320,8 @@ function buildHairAcc(style, S, hairHex, bandHex, lod) {
       scalpShell(acc, S, { ...base, hl: hairlineFn(0.152, 0.134, 0.108, 0.120, 0.060, 0.030), thick: (phi, s) => 0.013 + 0.005 * s, lump: 0.0015 });
       hairCurtain(acc, S, { col: hc, yTop: 0.150, yBot: -0.30, off: 0.0125, flare: 0.006, spread: 0.014, back: 0.050, slim: 0.12, sway: 0.0, seg: Math.round(16 * hq), arc: [-0.62, Math.PI + 0.62], rings: 14, fall: (y) => 1 - 0.18 * smoothN(-0.15, -0.30, y) });
       for (const sd of [-1, 1]) {
-        const ln = [[sd * 0.082, 0.085, -0.004], [sd * 0.094, 0.01, -0.030], [sd * 0.112, -0.07, -0.050], [sd * 0.122, -0.15, -0.066], [sd * 0.124, -0.23, -0.074]];
-        const nd = ln.map((p, i) => ({ p, rx: mixN(0.030, 0.022, i / 4), rz: 0.0085, col: mulRgb(hc, 0.92 + 0.08 * (1 - i / 4)), u: [0.9, 0, sd * -0.4] }));
+        const ln = [[sd * 0.069, 0.155, -0.024], [sd * 0.082, 0.085, -0.004], [sd * 0.094, 0.01, -0.030], [sd * 0.112, -0.07, -0.050], [sd * 0.122, -0.15, -0.066], [sd * 0.124, -0.23, -0.074]];
+        const nd = ln.map((p, i) => ({ p, rx: mixN(0.021, 0.009, i / 5), rz: 0.0085, col: mulRgb(hc, 0.92 + 0.08 * (1 - i / 4)), u: [0.9, 0, sd * -0.4] }));
         tube(acc, nd, { seg: 6, sq: 2.6, ref: [1, 0, 0], capEnd: true, uvFn: (x, y, z, j, i) => [j / 6, i * 0.25] });
       }
       hairLock(acc, [[-0.030, 0.162, -0.088], [0.012, 0.166, -0.092], [0.050, 0.150, -0.086], [0.078, 0.120, -0.066]], 0.026, 0.010, 0.006, hc, { seg: 6 });
@@ -2326,6 +2385,7 @@ function makeHairMat() {
   const m = makeMat(0xffffff);
   m.flatShading = false;
   m.vertexColors = true;
+  m.side = THREE.DoubleSide;
   m.map = getHairTexture();
   m.bumpMap = getHairBumpTexture();
   m.bumpScale = 0.015;
@@ -2554,7 +2614,7 @@ export function buildCharacterRig(params = {}) {
   const gender = resolveGender(cfg);
   const bodyType = age === 'child' ? 'kid' : gender === 'f' ? 'woman' : 'man';
   const originalShape = resolveBodyShape(cfg, age);
-  const S = cfg.customPlayerModel ? originalShape : resolveBodyShape({
+  const S = resolveBodyShape({
     gender: bodyType === 'woman' ? 'female' : 'male',
     build: bodyType === 'man' ? 'athletic' : 'average'
   }, bodyType === 'kid' ? 'child' : 'adult');
@@ -2606,7 +2666,7 @@ export function buildCharacterRig(params = {}) {
   for (const c of faceSeed) faceHash = (faceHash * 31 + c.charCodeAt(0)) | 0;
   const faceVariant = (Math.abs(faceHash) % 5) - 2;
   // ---- materials (per character, so game code can tint/flash one person safely)
-  const skinMat = makeBodySkinMat(skinColor, getFaceAtlas(S.tex, irisColor, lod, cfg.customPlayerModel ? null : faceVariant), cfg.skinMat);
+  const skinMat = makeBodySkinMat(skinColor, getFaceAtlas(S.tex, irisColor, lod, faceVariant), cfg.skinMat);
   const clothMat = makeCharClothMat();
   const shoeMat = makeMat(0xffffff);
   shoeMat.vertexColors = true; shoeMat.flatShading = false;
@@ -2710,16 +2770,22 @@ export function buildCharacterRig(params = {}) {
   });
 
   const replaceWithGLB = (lv) => {
-    const slots = cfg.customPlayerModel ? [] : [
+    const street = topStyle === 'tank' && bottomStyle === 'pants' && shoeStyle === 'sneakers';
+    const slots = street ? [
+      {mesh: meshes[0], name: 'street_body'},
+      {mesh: meshes[1], name: 'street_outfit', palette: [bodyColor, accentColor]},
+      {mesh: meshes[2], name: 'street_shoes', palette: [shoeColor, soleColor]}
+    ] : [
       {mesh: meshes[0], name: ['skin',cover.armFrom,cover.legFrom,cover.barefoot].join('_')},
       {mesh: meshes[1], name: ['clothes',topStyle,bottomStyle].join('_')},
       {mesh: meshes[2], name: 'shoe_'+shoeStyle}
     ];
-    if (hairMesh && !cfg.customPlayerModel) slots.push({mesh:hairMesh,name:'hair_'+hs});
+    if (hairMesh) slots.push({mesh:hairMesh,name:'hair_'+hs});
     slots.push(...accessorySlots);
-    if (slots.length) applyCharacterLibrary(tpRig,bodyType,lv,slots,faceVariant);
+    tpRig.userData.characterReady = applyCharacterLibrary(tpRig,bodyType,lv,slots,faceVariant);
   };
   replaceWithGLB(lod);
+  if (cfg.tattoos?.length) setCharacterTattoos(tpRig,cfg.tattoos).catch(console.warn);
 
   // runtime LOD switch (see setCharacterLOD): rebuilds only what differs between tiers
   tpRig.userData.lodState = {
@@ -2762,8 +2828,8 @@ export function setCharacterLOD(rigOrGroup, lod) {
 
 export function buildPlayerRigMesh(params = {}) {
   return buildCharacterRig({
-    age: 'adult', height: 1.75, hairstyle: 'short',
-    topStyle: 'longsleeve', bottomStyle: 'pants', shoeStyle: 'sneakers',
+    age: 'adult', height: 1.75, hairstyle: 'buzz',
+    topStyle: 'tank', bottomStyle: 'pants', shoeStyle: 'sneakers',
     visible: false, lod: 'high', ...params
   });
 }
@@ -3125,7 +3191,7 @@ export function buildCopCarMesh(seq = 0) {
     driver.userData.armR.rotation.x = Math.PI / 3;
   }
   root.add(driver);
-  return { group: root, lr, lb };
+  return { group: root, lr, lb, driver };
 }
 
 export function buildDrivableCruiser(x, z, yaw, y) {
@@ -3591,6 +3657,7 @@ export function disposeCharacterRig(rigOrGroup) {
 
   geometries.forEach((g) => g.dispose());
   materials.forEach((m) => {
+    inkLayers.get(m)?.value?.dispose();
     // per-character face-atlas clones share their GPU image with the cached atlas; only the clone is released
     if (m.map && m.map.userData && m.map.userData.shared) { /* shared texture: keep */ } else if (m.map && m.userData && m.userData.faceFrame !== undefined) m.map.dispose();
     m.dispose();

@@ -1,0 +1,78 @@
+import { registerHooks } from 'node:module';
+import assert from 'node:assert/strict';
+
+registerHooks({
+  resolve(id, ctx, next) {
+    return id === 'three' ? { shortCircuit:true, url:new URL('../vendor/three.module.js',import.meta.url).href } : next(id,ctx);
+  }
+});
+const THREE = await import('three');
+const { oceanGrid, oceanDepthField } = await import('../js/water/oceanGrid.js');
+const { vehicleLevels, releaseVehicleLevels } = await import('../js/vehicleLod.js');
+const { limitAtStop, roadStops } = await import('../js/junctions.js');
+const { storeLayout } = await import('../js/storeLayout.js');
+const { pavementWear } = await import('../js/roadDetails.js');
+
+const ocean = oceanGrid();
+const pos = ocean.attributes.position;
+const side = Math.sqrt(pos.count);
+assert(Number.isInteger(side));
+assert.equal(ocean.index.count, (side-1)**2*6);
+for (let y=0; y<side; y++) for (let x=0; x<side; x++) {
+  const k=y*side+x;
+  if (x) assert(pos.getX(k)>pos.getX(k-1));
+  if (y) assert(pos.getZ(k)>pos.getZ(k-side));
+  assert.equal(pos.getY(k),0);
+}
+const field = oceanDepthField({minX:-100,maxX:100,minZ:-100,maxZ:100,surfaceY:0,bedFn:x=>-x});
+assert.equal(field.range(50,0),0);
+assert(Math.abs(field.range(-65,0)-65)<11);
+assert.equal(field.texture.image.data[40],32);
+assert.equal(field.texture.image.data[80],255);
+
+const model = new THREE.Group();
+const body = new THREE.Mesh(new THREE.SphereGeometry(1,96,64), new THREE.MeshStandardMaterial());
+body.scale.set(1,.7,2.3);
+body.userData.slot='paint';
+model.add(body);
+const paint = { paint:0xff0000, accent:0x000000 };
+const levels = vehicleLevels(model,'test',paint).geometries;
+const blue = vehicleLevels(model,'test',{...paint,paint:0x0000ff}).geometries;
+assert.equal(levels.length,2);
+assert(levels[0].index.count < body.geometry.index.count);
+assert(levels[1].index.count < levels[0].index.count);
+for (let i=0;i<levels.length;i++) {
+  const g = levels[i];
+  assert(g.boundingSphere.radius>2 && g.boundingSphere.radius<2.4);
+  assert.equal(g.attributes.position,blue[i].attributes.position);
+  assert.equal(g.attributes.color.getX(0),1);
+  assert.equal(blue[i].attributes.color.getZ(0),1);
+  assert(g.attributes.normal.array.every(Number.isFinite));
+}
+releaseVehicleLevels();
+
+const stops = roadStops({ns:{at:[-50,0,50],w:14,d:100,c:0},ew:{at:[0],w:14,d:100,c:0}});
+assert.equal(stops.length,4);
+const car = {x:-23,z:3,speed:12,yaw:Math.PI/2};
+assert(limitAtStop(car,12,.1)<12);
+car.x=-12;
+assert.equal(limitAtStop(car,12,.1),0);
+car.speed=0;
+for(let i=0;i<9;i++) assert.equal(limitAtStop(car,12,.1),0);
+assert.equal(limitAtStop(car,12,.1),12);
+car.x=38;
+assert.equal(limitAtStop(car,12,.1),0);
+car.yaw=0;
+assert.equal(limitAtStop(car,12,.1),12);
+assert(pavementWear().image.data.some(n=>n===255));
+assert.equal(pavementWear(),pavementWear());
+
+for (const [w,d] of [[36,24],[66,21],[25,16]]) {
+  const { center, halfRun, aisles, checkout, tillZ, productZ } = storeLayout(w,d);
+  assert(center+halfRun+1 < tillZ-1.6);
+  assert(center-halfRun > -d/2+3);
+  for(let i=0;i<6;i++) assert(Math.abs(productZ(i)-center)<halfRun);
+  assert(aisles.every(x=>Math.abs(x)+1<w/2));
+  assert(checkout.every((x,i)=>x>2.8 && x+1<w/2 && (!i || x-checkout[i-1]>3)));
+}
+console.log('Ocean mesh, bathymetry, vehicle levels, stop controls, pavement and stores passed');

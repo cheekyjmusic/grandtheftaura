@@ -1,3 +1,4 @@
+import { limitAtStop } from './junctions.js';
 import { REDROCK, LOS_AURA_DZ, I88, mountainRoad, roadC } from './worldPlan.js';
 import * as THREE from 'three';
 import { AO, collidesHorizontally, computeSupportFloor, gameState, hooks, npcs, player, pushFeed, terrainH } from './state.js';
@@ -5,7 +6,9 @@ import { camera, scene } from './engine.js';
 import { sfx } from './audio.js';
 import { freeGeo } from './items.js';
 import { getPlacement, querySolidBoxes } from './worldkit.js';
-import { buildNpcMeshRaw } from './npcs.js';
+import { buildNpcMeshRaw, setFaceMood } from './npcs.js';
+import { poseNpcGuard } from './npcMotion.js';
+import { startDriverPull } from './driverPull.js';
 import { bodyHalfLength, bodyHalfWidth, buildSportsCar, buildVehicle, vehicles, VEHICLE_LOD_FAR2 } from './vehicles.js';
 import { coupleTrailerToTruck } from './vehicleAssets.js';
 
@@ -1098,39 +1101,40 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   return trafficCars;
 }
 
-function ejectTrafficDriver(vehicle) {
+function ejectTrafficDriver(vehicle, anim) {
   const driver = vehicle.driver;
-  if (!driver || !vehicle.isTraffic) return;
+  if (!driver) return;
 
-  vehicle.root.updateMatrixWorld(true);
-  let exitSide = -1;
-  let exitPosition = vehicle.root.localToWorld(new THREE.Vector3(-1.55, 0.16, 0.4));
-  if (collidesHorizontally(exitPosition.x, exitPosition.z, exitPosition.y + 0.2, 1.7, 0.35)) {
-    exitSide = 1;
-    exitPosition = vehicle.root.localToWorld(new THREE.Vector3(1.55, 0.16, 0.4));
-  }
   scene.attach(driver.mesh);
-  driver.mesh.scale.setScalar(1);
-  driver.mesh.position.copy(exitPosition);
-  const exitYaw = vehicle.yaw + (exitSide * Math.PI) / 2;
-  driver.mesh.rotation.set(0, exitYaw, 0);
-  driver.x = exitPosition.x;
-  driver.y = exitPosition.y;
-  driver.z = exitPosition.z;
-  driver.yaw = exitYaw;
-  driver.ejectTimer = 0.72;
-  driver.vx = Math.sin(driver.yaw) * 4.2 + Math.sin(vehicle.yaw) * 1.5;
-  driver.vy = 3.4;
-  driver.vz = Math.cos(driver.yaw) * 4.2 + Math.cos(vehicle.yaw) * 1.5;
-  driver.timer = 8;
-  driver.ejected = true;
-  ejectedDrivers.push(driver);
+  driver.mesh.visible = true;
   vehicle.driver = null;
   vehicle.isTraffic = false;
   vehicle.speed = 0;
   vehicle.velX = 0;
   vehicle.velZ = 0;
-  pushFeed('YOU PULLED THE DRIVER OUT — TAKE THE VEHICLE!', 'border-l-rose-400');
+
+  const landing = new THREE.Vector3();
+  const width = bodyHalfWidth(vehicle);
+  const doorZ = anim ? vehicle.root.worldToLocal(anim.outsidePos.clone()).z : 0;
+  for (const along of [0.65, -0.85, 1.35, -1.65]) {
+    vehicle.root.localToWorld(landing.set(-(width + 1.08) / vehicle.carScale, 0, doorZ + along));
+    landing.y = computeSupportFloor(landing.x, landing.z, vehicle.y + 1.2, player.radius) + 0.02;
+    if (!collidesHorizontally(landing.x, landing.z, landing.y + 0.2, 1.7, 0.35)) break;
+  }
+  const pull = startDriverPull(vehicle, driver.mesh, landing, () => {
+    if (driver.onLand) {
+      driver.onLand(driver.mesh);
+      return;
+    }
+    driver.timer = 8;
+    driver.ejected = true;
+    driver.vehicle = vehicle;
+    setFaceMood(driver.mesh.userData.face, 'angry', false);
+    ejectedDrivers.push(driver);
+    if (anim) pushFeed('YOU PULLED THE DRIVER OUT — TAKE THE VEHICLE!', 'border-l-rose-400');
+  });
+  if (anim) return pull;
+  pull.finish();
 }
 
 hooks.onVehicleEnter = ejectTrafficDriver;
@@ -1730,6 +1734,8 @@ export function updateCityTraffic(dt) {
       targetSpeed = Math.min(cruiseSpeed, safeSpeed, gap / 0.95);
     }
 
+    targetSpeed = limitAtStop(vehicle, targetSpeed, stepDt);
+
     // Reverse recovery only when boxed in and unable to pass laterally
     if (blocked && vehicle._blockReason === 'world' && curSpeed < TRAFFIC_STUCK_SPEED && vehicle._laneShiftTarget === 0) {
       vehicle._stuckTimer = (vehicle._stuckTimer || 0) + stepDt;
@@ -1814,50 +1820,20 @@ export function updateCityTraffic(dt) {
       ejectedDrivers.splice(index, 1);
       continue;
     }
-    if (driver.ejectTimer > 0) {
-      driver.ejectTimer = Math.max(0, driver.ejectTimer - stepDt);
-      driver.vy -= 16 * stepDt;
-      const nx = driver.x + driver.vx * stepDt;
-      const nz = driver.z + driver.vz * stepDt;
-      if (!collidesHorizontally(nx, nz, driver.y + 0.2, 1.7, 0.32)) {
-        driver.x = nx;
-        driver.z = nz;
-      }
-      driver.y += driver.vy * stepDt;
-      const progress = 1 - driver.ejectTimer / 0.72;
-      driver.mesh.rotation.z = Math.sin(progress * Math.PI) * 0.85;
-      driver.mesh.rotation.x = -0.25 - Math.sin(progress * Math.PI) * 0.45;
-      driver.mesh.userData.armL.rotation.x = -1.8 + Math.sin(progress * 13) * 0.45;
-      driver.mesh.userData.armR.rotation.x = -1.8 - Math.sin(progress * 13) * 0.45;
-      driver.mesh.position.set(driver.x, driver.y, driver.z);
-      if (driver.ejectTimer <= 0) {
-        const th = terrainH(driver.x, driver.z);
-        const sf = computeSupportFloor(driver.x, driver.z, driver.y + 0.4, player.radius);
-        driver.y = (Number.isFinite(sf) && sf <= driver.y + 0.6 ? sf : th) + 0.02;
-        driver.vy = 0;
-        driver.mesh.rotation.set(0, driver.yaw, 0);
-        driver.mesh.userData.armL.rotation.set(0, 0, 0);
-        driver.mesh.userData.armR.rotation.set(0, 0, 0);
-      }
-      continue;
-    }
-
-    const walkNx = driver.x + Math.sin(driver.yaw) * 2.2 * stepDt;
-    const walkNz = driver.z + Math.cos(driver.yaw) * 2.2 * stepDt;
-    if (!collidesHorizontally(walkNx, walkNz, driver.y + 0.25, 1.7, 0.32, 0.45)) {
-      driver.x = walkNx;
-      driver.z = walkNz;
-    } else {
-      driver.yaw += Math.PI * 0.5;
-    }
-    const th = terrainH(driver.x, driver.z);
-    const sf = computeSupportFloor(driver.x, driver.z, driver.y + 0.45, player.radius);
-    driver.y = (Number.isFinite(sf) && sf <= driver.y + 0.6 ? sf : th) + 0.02;
-    driver.mesh.rotation.y = driver.yaw;
-    driver.mesh.position.set(driver.x, driver.y, driver.z);
-    const step = Math.sin((8 - driver.timer) * 9) * 0.45;
-    driver.mesh.userData.legL.rotation.x = step;
-    driver.mesh.userData.legR.rotation.x = -step;
+    const { mesh, vehicle } = driver;
+    const u = mesh.userData;
+    const elapsed = 8 - driver.timer;
+    const dx = vehicle.x - mesh.position.x;
+    const dz = vehicle.z - mesh.position.z;
+    mesh.rotation.y = Math.atan2(-dx, -dz);
+    poseNpcGuard(u, 1, elapsed * 8);
+    const shake = Math.max(0, Math.sin(elapsed * 6));
+    u.armR.rotation.x += 0.65 * shake;
+    u.elbowR.rotation.x -= 0.6 * shake;
+    u.torso.rotation.set(-0.14, 0.15 * Math.sin(elapsed * 6), 0);
+    u.head.rotation.y = -0.12 * Math.sin(elapsed * 8);
+    u.legL.rotation.x = 0.18;
+    u.legR.rotation.x = -0.18;
   }
 }
 

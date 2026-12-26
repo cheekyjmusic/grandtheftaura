@@ -30056,6 +30056,7 @@ class WebGLRenderer {
 			projectObject( scene, camera, 0, _this.sortObjects );
 
 			currentRenderList.finish();
+			if ( _this.filterViewDraws ) _this.filterViewDraws( scene, camera, currentRenderList );
 
 			if ( _this.sortObjects === true ) {
 

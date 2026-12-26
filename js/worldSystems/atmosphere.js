@@ -144,7 +144,7 @@ export function updateIndoorLights(night) {
     const inset = Math.min(w / 2 - Math.abs(p.x - at[0]), d / 2 - Math.abs(p.z - at[1]));
     if (inset > -1 && p.y >= y - 0.5 && p.y < y + 5) {
       setStreetExposure(1 - smooth01(0, 2.5, inset));
-      if (hooks.gridDown?.(at[0], at[1])) return;
+      if (gameState.factoryBlackout || hooks.gridDown?.(at[0], at[1])) return;
       const firstZ = at[1] - d / 2 + 4;
       const last = Math.min(4, Math.floor((d - 5) / 5));
       const t = THREE.MathUtils.clamp((p.z - firstZ) / 5, 0, last);

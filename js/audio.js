@@ -377,6 +377,27 @@ export class SoundEngine {
   wienerSplat() {
     this.tone(210, 58, 0.12, 'sawtooth', 0.13);
   }
+  explosion() {
+    if (!this.enabled) return;
+    this.tone(105, 24, 1.35, 'sine', .35);
+    if (!this.ctx || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    noise.loop = true;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(3800, t);
+    filter.frequency.exponentialRampToValueAtTime(95, t + .65);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(.32, t);
+    gain.gain.exponentialRampToValueAtTime(.001, t + 1.6);
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    noise.start(t);
+    noise.stop(t + 1.6);
+  }
   smash() {
     this.tone(165, 42, 0.24, 'sawtooth', 0.2);
     setTimeout(() => this.tone(110, 35, 0.18, 'square', 0.13), 45);

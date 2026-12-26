@@ -573,7 +573,6 @@ export function stripShopKinds(w, d, n) {
 // ============================================================================= WAREHOUSE (non-store)
 export function furnishWarehouse(parts, solids, w, d, h, seed = 0) {
   const n = Math.floor(seed * 100);
-  ceilingLights(parts, h - 0.6, w, d, Math.max(2, Math.floor(w / 9)), 2, 1.6, 3.0);
   parts.push(box({ hex: 0xe8c547 }, [0, 0.074, d / 2 - 3.2], [w - 1, 0.008, 0.18]));                         // safety line
   // pallet racks along the back wall
   const bays = Math.max(2, Math.floor((w - 6) / 3.4));
@@ -590,15 +589,59 @@ export function furnishWarehouse(parts, solids, w, d, h, seed = 0) {
     }
     solids.push({ b: [rx - 1.7, rx + 1.7, 0, 4.2, rz - 0.55, rz + 0.55], tag: 'pallet_rack', climb: false });
   }
-  // loose pallets + crates on the floor
-  for (let k = 0; k < 6; k++) {
-    const px = (hash01(n + k * 2.3) - 0.5) * (w - 10), pz2 = (hash01(n + k * 5.1) - 0.2) * (d * 0.4);
-    parts.push(box(0x8a6a44, [px, 0.12, pz2], [1.2, 0.14, 1.2]));
-    parts.push(box(0xb8935a, [px, 0.62, pz2], [1.05, 0.85, 1.05], { cast: true }));
-    solids.push({ b: [px - 0.6, px + 0.6, 0, 1.05, pz2 - 0.6, pz2 + 0.6], tag: 'crate', climb: true });
+  // Packing line, floor markings and staging along the left wall. Keep
+  // a straight path between the loading doors and rear storage.
+  const beltX = -w * .23, run = Math.max(3, d - 9), beltZ = -.4;
+  parts.push(box(0x465560, [beltX,.85,beltZ], [1.45,.31,run]));
+  for (const side of [-1,1]) {
+    parts.push(box(0xe8c547, [beltX + side * 1.12,.078,beltZ], [.095,.01,run+.6]));
+    parts.push(box(0xf59e0b, [beltX + side * .72,1.05,beltZ], [.07,.16,run]));
+    for(let z = .4; z < run; z += 2)
+      parts.push(box(0x303b45,[beltX + side*.58,.4,beltZ - run/2 + z],[.12,.76,.12]));
+  }
+  for(let z = .12; z < run; z += .24)
+    parts.push(box(0x9da9ad,[beltX,1.01,beltZ - run/2 + z],[1.32,.06,.17]));
+  solids.push({ b:[beltX-.76,beltX+.76,0,1.12,beltZ-run/2,beltZ+run/2], tag:'packing_line', climb:true });
+  const stages = Math.max(1, Math.floor(run/3));
+  for(let i=0;i<stages;i++) {
+    const z = beltZ - run/2 + (i+.5)*run/stages;
+    parts.push(box(0xc59a66,[beltX,1.34,z],[.72,.6,.9]));
+    parts.push(box(0xe7c696,[beltX,1.645,z],[.09,.015,.91]));
+    const x = -w/2 + 1.25;
+    parts.push(box(0x8a6a44,[x,.14,z],[1.38,.16,1.36]));
+    parts.push(box(0xa77846,[x,.67,z],[1.21,.9,1.16]));
+    solids.push({ b:[x-.69,x+.69,0,1.12,z-.68,z+.68], tag:'crate', climb:true });
+  }
+  // Paired machine stations, overhead services and a clear loading apron.
+  if (w >= 38 && d >= 18) {
+    const x = w*.122;
+    for (const dx of [-.85,.85]) {
+      parts.push(box(0xe29c2c,[x+dx,h-1.35,0],[.19,.32,d-.5]));
+      parts.push(box(0x7d898f,[x+dx,h-1.56,0],[.44,.12,d-.5]));
+    }
+    for(let z=-d/2+7;z<d/2-5;z+=6) {
+      parts.push(box(0x394b52,[x,.54,z],[3.3,.94,3.2]));
+      parts.push(box(0x748981,[x-1.16,1.95,z],[.91,2.0,3.14]));
+      parts.push(box(0x748981,[x+1.16,1.95,z],[.91,2.0,3.14]));
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 5; i++) {
+          parts.push(box(0x384a4c,[x+side*1.62,1.32+.1*i,z],[.026,.05,1.52]));
+        }
+        parts.push(box(0xe7b443,[x+side*1.62,2.51,z],[.026,.11,3.12]));
+      }
+      parts.push(box(0x49625e,[x,3,z],[3.32,.48,3.2]));
+      parts.push(box(0x2d3941,[x,2.52,z],[.64,.54,.72]));
+      parts.push(box(0xebb13c,[x,2.22,z],[1.25,.15,1.2]));
+      parts.push(box(0x1f2937,[x+1.13,1.92,z+1.61],[.77,.91,.2]));
+      parts.push(box(TV,[x+1.13,2.08,z+1.73],[.57,.42,.04]));
+      for (const dx of [-.15,.15]) parts.push(box(dx>0?0xde4332:0x54bf8c,[x+1.13+dx,1.68,z+1.73],[.15,.12,.06]));
+      for (const dx of [-1.92,1.92]) parts.push(box(0xe8c547,[x+dx,.079,z],[.12,.012,4]));
+      solids.push({b:[x-1.66,x+1.66,0,3.24,z-1.6,z+1.77],tag:'machine',climb:false});
+    }
+    for (const side of [-1,1]) parts.push(box(0xe8c547,[side*2.35,.079,0],[.11,.012,d-6.4]));
   }
   // forklift
-  const fx = w * 0.28, fz = d * 0.05;
+  const fx = w * 0.28, fz = Math.max(.85, d * .05);
   const f = furn(parts, solids, fx, 0.07, fz, 0.6);
   f.b(0xf59e0b, 0, 0.55, 0, 1.1, 0.7, 2.0, { cast: true });
   f.b(0x1f2937, 0, 1.45, -0.3, 1.0, 0.05, 1.0);
@@ -608,9 +651,15 @@ export function furnishWarehouse(parts, solids, w, d, h, seed = 0) {
   f.solid(-0.6, 0.6, 0, 1.2, -1.0, 1.0, 'vehicle_prop');
   // glassed site office in the back corner
   const ox = w / 2 - 4.2, oz = -d / 2 + 3.6;
-  parts.push(box(0xcfd6dd, [ox, 1.4, oz + 1.6], [6.0, 2.8, 0.12], { cast: true }));
+  parts.push(box(0xcfd6dd, [ox + .8, .6, oz + 1.6], [4.4, 1.2, .12]));
+  parts.push(box(0x354652, [ox, 2.64, oz + 1.6], [6, .32, .12]));
+  for(const dx of [-1.4,.8,3]) parts.push(box(0x354652,[ox+dx,1.85,oz+1.6],[.08,1.3,.12]));
+  parts.push(box({hex:0x88b6ce, transparent:true, opacity:.32}, [ox+.8,1.85,oz+1.6], [4.4,1.3,.05]));
+  parts.push(box(0x303945,[ox+.5,1.15,oz-.8],[.72,.5,.09]));
+  parts.push(box(0x445563,[ox+.5,.88,oz-.8],[.1,.25,.08]));
+  parts.push(box(0x303945,[ox+.5,.84,oz-.43],[.6,.04,.19]));
   parts.push(box(0xcfd6dd, [ox - 3, 1.4, oz - 0.2], [0.12, 2.8, 3.6], { cast: true }));
-  solids.push({ b: [ox - 3, ox + 3, 0, 2.8, oz + 1.54, oz + 1.66], tag: 'building_wall', climb: false });
+  solids.push({ b: [ox - 1.4, ox + 3, 0, 2.8, oz + 1.54, oz + 1.66], tag: 'building_wall', climb: false });
   solids.push({ b: [ox - 3.06, ox - 2.94, 0, 2.8, oz - 2.0, oz + 1.6], tag: 'building_wall', climb: false });
   parts.push(box(0x6b4a2f, [ox + 0.5, 0.78, oz - 0.6], [1.8, 0.07, 0.85]));
   solids.push({ b: [ox - 0.4, ox + 1.4, 0, 0.82, oz - 1.0, oz - 0.2], tag: 'furniture', climb: true });

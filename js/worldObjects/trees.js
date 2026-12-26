@@ -143,16 +143,19 @@ function seatShader(shader) {
 
 function leafShader(shader) {
   shader.uniforms.treeTime = treeTime;
-  shader.vertexShader = 'varying float vExposure; uniform float treeTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-    float phase = position.y * 1.8;
+  shader.vertexShader = 'varying float vExposure, vLeafTint; uniform float treeTime;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    float phase = 0.;
     #ifdef USE_INSTANCING
       phase += dot(instanceMatrix[3].xz,vec2(.19,.12));
     #endif
+    vLeafTint = .5 + .5*sin(phase + 1.8*sin(phase*.33));
     float outer = smoothstep(.64,1.8,length(position.xz));
     vExposure = .43 + .33*outer + .24*smoothstep(2.,4.8,position.y);
-    transformed.x += .043 * outer * uv.y * sin(1.7*treeTime + phase);`);
-  shader.fragmentShader = 'varying float vExposure;\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-    diffuseColor.rgb *= vExposure;
+    float sway = sin(treeTime*.93 + phase) * smoothstep(1.5,5.,position.y);
+    transformed.xz += vec2(.035,.018)*sway + vec2(.041,-.014)*outer*uv.y*
+      sin(2.45*treeTime + phase + position.y*1.8 + position.x);`);
+  shader.fragmentShader = 'varying float vExposure, vLeafTint;\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    diffuseColor.rgb *= vExposure * mix(vec3(.84,.93,.91), vec3(1.18,1.04,.81), vLeafTint);
     diffuseColor.a *= 1. + .58*smoothstep(14.,54.,vViewPosition.z);
     #ifdef SNOW_CAP
       diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.84,.89,.94),smoothstep(.38,.73,vMapUv.y));

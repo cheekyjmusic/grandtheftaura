@@ -1,6 +1,7 @@
 // ./water.js
 import * as THREE from 'three';
-import { airFogUniforms } from './renderDistance.js';
+import { oceanGrid, oceanDepthField } from './water/oceanGrid.js';
+import { airFogUniforms, getCurrentEffectiveRD } from './renderDistance.js';
 import { withRefractionCull } from './perfCull.js';
 import {
   camera,
@@ -33,6 +34,7 @@ import {
   BAND0_HEADING
 } from './water/spectrum.js';
 import { createWaterAtlases } from './water/atlas.js';
+import { createJetSpray } from './water/jetSpray.js';
 import { createWakeSim, WAKE_WORLD_SIZE, WAKE_MAX_IMPULSES } from './water/wakeSim.js';
 import {
   OCEAN_HIGHLIGHT,
@@ -162,7 +164,6 @@ const _boxTmp = new THREE.Box3();
 const _buoyOut = { height: 0, gx: 0, gz: 0 };
 const _savedBodyVis = [];
 const _savedNearVis = [];
-const _savedWorldChildren = [];
 
 // Near-field high-resolution water patch parameters (zero-hitch strip-shifted grid)
 const NEAR_SEGS = 80;
@@ -313,9 +314,12 @@ function ensurePrePassRTs(renderer) {
     return false;
   }
 
-  renderer.getDrawingBufferSize(_drawSize);
-  const targetW = Math.max(64, Math.floor(_drawSize.x * cfg.rtScale));
-  const targetH = Math.max(64, Math.floor(_drawSize.y * cfg.rtScale));
+  // Use a stable size across dynamic-resolution changes to avoid synchronous
+  // framebuffer validation on approach or whenever the governor steps.
+  renderer.getSize(_drawSize);
+  const scale = Math.min(cfg.rtScale, 512 / Math.max(1,_drawSize.x));
+  const targetW = Math.max(64, Math.floor(_drawSize.x * scale));
+  const targetH = Math.max(64, Math.floor(_drawSize.y * scale));
 
   if (
     refractionRT &&
@@ -469,9 +473,11 @@ export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 
   if (shoreAtten <= 0.0001) return 0;
 
   const swell = oceanSwellFactor(depth);
+  const crossSea = depth > 4 ? 0.22 * smoothstep(4, 12, depth)
+    * Math.sin(0.47 * x - 0.31 * z - 2.35 * time) : 0;
   if (spectrum?.isFFT) {
     spectrum.sampleBuoyancy(x, z, time, _buoyOut, { windBlend, invertOrbit: true });
-    return _buoyOut.height * scale * shoreAtten * swell;
+    return (_buoyOut.height * swell + crossSea) * scale * shoreAtten;
   }
 
   let h = 0;
@@ -479,7 +485,7 @@ export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 
     const w = OCEAN_WAVES[i];
     h += Math.sin((x * w.dx + z * w.dz) * w.k - time * w.spd) * w.amp * (i < 2 ? swell : 1);
   }
-  return h * scale * shoreAtten;
+  return (h + crossSea) * scale * shoreAtten;
 }
 
 // The seabed is part of the world heightfield (worldPlan), so the bed IS the terrain.
@@ -554,6 +560,9 @@ function createOceanWaterMaterial({
     uTime: { value: waterElapsed },
     uWaveScale: { value: waveScale },
     uQuality: { value: cfg.quality },
+    uOceanDepth: { value: dummyBlack },
+    uDepthTransform: { value: new THREE.Vector4(0,0,0,0) },
+    uPlanarWeight: { value: 0 },
     uUseFFT: { value: spectrum?.isFFT ? 1.0 : 0.0 },
     uWindBlend: { value: windBlend },
     uWindDir: { value: new THREE.Vector2(Math.cos(windAngle), Math.sin(windAngle)) },
@@ -598,6 +607,7 @@ function createOceanWaterMaterial({
 
     uPlayerWake: { value: _playerWakeVec.clone() },
     uPropWakes: { value: _propWakeVecs },
+    uSea: { value: isOcean ? 1 : 0 },
     uFlow: { value: new THREE.Vector4(flowDirX, flowDirZ, flowSpeed, isFlowing) },
     uBodyBounds: { value: new THREE.Vector4(minX, minZ, maxX, maxZ) },
     uNearHole: { value: new THREE.Vector4(1e9, 1e9, -1e9, -1e9) },
@@ -784,28 +794,29 @@ export function createWaterSurface({
   const effectiveSegSize = tier >= 2 ? segmentSize * 1.15 : tier === 1 ? segmentSize * 1.45 : segmentSize * 1.9;
   const width = maxX - minX;
   const depth = maxZ - minZ;
-  const useNearPatch = isOcean || (width > 180 && depth > 180);
+  const ocean = isOcean && landAware && bedFn && id === 'wat/sea_world';
+  const useNearPatch = !ocean && (isOcean || (width > 180 && depth > 180));
 
   const segX = Math.max(4, Math.min(useNearPatch ? 180 : 220, Math.ceil(width / (useNearPatch ? effectiveSegSize * 1.3 : effectiveSegSize))));
   const segZ = Math.max(4, Math.min(useNearPatch ? 120 : 120, Math.ceil(depth / (useNearPatch ? effectiveSegSize * 1.3 : effectiveSegSize))));
 
-  const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
-  geo.rotateX(-Math.PI / 2);
+  const geo = ocean ? oceanGrid() : new THREE.PlaneGeometry(width, depth, segX, segZ).rotateX(-Math.PI / 2);
 
   const cx = (minX + maxX) * 0.5;
   const cz = (minZ + maxZ) * 0.5;
-  const pos = geo.attributes.position;
-  const depths = new Float32Array(pos.count);
+  if (!ocean) {
+    const pos = geo.attributes.position;
+    const depths = new Float32Array(pos.count);
 
-  for (let i = 0; i < pos.count; i++) {
-    const wx = cx + pos.getX(i);
-    const wz = cz + pos.getZ(i);
-    const rawBed = bedFn ? bedFn(wx, wz) : bedY;
-    const localBed = Number.isFinite(rawBed) ? rawBed : bedY;
-    depths[i] = Math.max(-3.5, surfaceY - localBed);
+    for (let i = 0; i < pos.count; i++) {
+      const wx = cx + pos.getX(i);
+      const wz = cz + pos.getZ(i);
+      const rawBed = bedFn ? bedFn(wx, wz) : bedY;
+      const localBed = Number.isFinite(rawBed) ? rawBed : bedY;
+      depths[i] = Math.max(-3.5, surfaceY - localBed);
+    }
+    geo.setAttribute('aDepth', new THREE.BufferAttribute(depths, 1));
   }
-  geo.setAttribute('aDepth', new THREE.BufferAttribute(depths, 1));
-
   const { mat: baseMat, uniforms: baseUniforms } = createOceanWaterMaterial({
     shallowColor,
     deepColor,
@@ -855,6 +866,14 @@ export function createWaterSurface({
     _nearCx: NaN,
     _nearCz: NaN
   };
+
+  if (ocean) {
+    const field = body.field = oceanDepthField(body);
+    mesh.frustumCulled = false;
+    baseUniforms.uOceanDepth.value = field.texture;
+    baseUniforms.uDepthTransform.value.copy(field.transform);
+    baseUniforms.uClipBody.value = 1;
+  }
 
   if (useNearPatch) {
     body._buildPatch = () => {
@@ -1017,6 +1036,12 @@ export function syncWaterAtmosphere(elapsed = waterElapsed) {
   // Add lazy meshes before beginWorldView temporarily replaces root.children.
   // Follow the final render camera, including menu orbits and paused views.
   for (const wb of waterBodies) {
+    if (wb.field) {
+      const { x,z } = camera.position;
+      wb.mesh.position.set(Math.round(x/1.5)*1.5, wb.surfaceY, Math.round(z/1.5)*1.5);
+      wb.shoreDistance = wb.field.range(x,z);
+      wb.mesh.visible = wb.shoreDistance < getCurrentEffectiveRD()*1.15+60;
+    }
     if (wb.nearMesh || wb._buildPatch) updateNearFieldPatch(wb, camera.position.x, camera.position.z);
   }
   const camWaterY = getWaterHeightAt(camera.position.x, camera.position.z, waterElapsed);
@@ -1059,7 +1084,7 @@ function stopSurfing() {
   if (ridingBoard) ridingBoard.visible = false;
 }
 
-function exitSwimmingState() {
+export function exitSwimmingState() {
   stopSurfing();
   if (!swimState.active && !swimState.wading) return;
   swimState.active = false;
@@ -1074,7 +1099,7 @@ function exitSwimmingState() {
 }
 
 // Positive local Z is the bow. The jetty extends east from the cove pier.
-const ski = { model: null, x: 105, z: 163.8, yaw: 0, speed: 0, steer: 0 };
+export const ski = { model: null, x: 105, z: 163.8, yaw: 0, speed: 0, steer: 0 };
 export function jetPrompt() {
   if (swimState.jet) return 'EXIT JET SKI';
   if (!ski.model || gameState.inCar || player.mantle?.active) return null;
@@ -1127,12 +1152,14 @@ export function toggleJet() {
 }
 
 function skiPassable(x, z) {
+  if (hooks.blocksSki?.(x,z)) return false;
   const wb = getWaterBodyAt(x, z);
   if (!wb?.isOcean) return false;
   const bed = wb.bedFn ? wb.bedFn(x, z) : wb.bedY;
   return wb.surfaceY - bed > 0.48 && !collidesHorizontally(x, z, wb.surfaceY - 0.16, 1.65, 0.74, 0);
 }
 
+let jetSpray;
 function updateJet(dt, elapsed) {
   const dx = player.x - ski.x, dz = player.z - ski.z;
   if (swimState.jet && (!swimState.active || gameState.inCar || dx * dx + dz * dz > 36)) {
@@ -1141,6 +1168,7 @@ function updateJet(dt, elapsed) {
   }
   if (dx * dx + dz * dz > 160 * 160) {
     if (ski.model) ski.model.root.visible = false;
+    jetSpray?.update(dt, ski, 0, false);
     return;
   }
   if (!ski.model) {
@@ -1182,6 +1210,8 @@ function updateJet(dt, elapsed) {
     player.z = ski.z;
   }
   const surface = getWaterHeightAt(ski.x, ski.z, elapsed) ?? 0;
+  if (swimState.jet && ski.speed > 0.8) jetSpray ??= createJetSpray(scene);
+  jetSpray?.update(dt, ski, surface, swimState.jet);
   const bow = getWaterHeightAt(ski.x + Math.sin(ski.yaw) * 1.6, ski.z + Math.cos(ski.yaw) * 1.6, elapsed) ?? surface;
   const bank = ski.steer * Math.min(1, Math.abs(ski.speed) / 12);
   root.position.set(ski.x, surface - ski.model.waterlineOffset * ski.model.carScale, ski.z);
@@ -1312,8 +1342,9 @@ function updatePlayerSwimming(dt, elapsed) {
   const baseSpeed = riding ? (sprinting ? 17 : 12) : (sprinting ? 10.2 : 6.4);
 
   const horizPitchScale = !riding && steering3D ? Math.max(0.28, cosPitch) : 1.0;
-  const targetVx = (flatFwdX * moveForward * horizPitchScale + rightX * moveRight) * baseSpeed + wb.currentX * 0.2;
-  const targetVz = (flatFwdZ * moveForward * horizPitchScale + rightZ * moveRight) * baseSpeed + wb.currentZ * 0.2;
+  const currentGain = wb.isOcean ? 1 : 2.25;
+  const targetVx = (flatFwdX * moveForward * horizPitchScale + rightX * moveRight) * baseSpeed + wb.currentX * currentGain;
+  const targetVz = (flatFwdZ * moveForward * horizPitchScale + rightZ * moveRight) * baseSpeed + wb.currentZ * currentGain;
 
   const horizAccel = riding ? 1 - Math.exp(-dt * (inputLen ? 3.8 : 1.15)) : Math.min(1, dt * 12.0);
   swimState.vx += (targetVx - swimState.vx) * horizAccel;
@@ -1764,7 +1795,7 @@ function findNearestVisibleBody(activeCam) {
       const dx = activeCam.position.x - cx;
       const dz = activeCam.position.z - cz;
       const dy = activeCam.position.y - wb.surfaceY;
-      const dSq = dx * dx + dy * dy + dz * dz;
+      const dSq = dx * dx + dy * dy + dz * dz + (wb.shoreDistance || 0) ** 2;
       if (dSq < nearestDistSq) {
         nearestDistSq = dSq;
         nearest = wb;
@@ -1774,6 +1805,8 @@ function findNearestVisibleBody(activeCam) {
   return nearest;
 }
 
+let planarWeight = 0, refrAge = 0;
+const refrFrom = new THREE.Vector3(), refrRotation = new THREE.Quaternion();
 function bindLiveCameraAndShadowUniforms(renderer, activeCam) {
   renderer.getDrawingBufferSize(_drawSize);
   _invProj.copy(activeCam.projectionMatrixInverse);
@@ -1795,6 +1828,7 @@ function bindLiveCameraAndShadowUniforms(renderer, activeCam) {
     u.uInvProj.value.copy(_invProj);
     u.uInvView.value.copy(_invView);
 
+    u.uPlanarWeight.value = planarWeight;
     u.uUseRefraction.value = rRT ? 1.0 : 0.0;
     u.uRefractionTex.value = rRT ? rRT.texture : dummyBlack;
     u.uRefractionDepth.value = rRT?.depthTexture ? rRT.depthTexture : dummyDepth;
@@ -1839,23 +1873,20 @@ export function renderWaterPrePasses(
   if (!nearestBody) {
     refrValid = false;
     reflValid = false;
+    planarWeight = 0;
+    bindLiveCameraAndShadowUniforms(renderer, activeCam);
     return false;
   }
 
   ensureSubmodules(renderer);
-  // A tile can span hundreds of meters inland. Only pay for a second
-  // scene draw when close to an actual shoreline or over the water.
-  let shore = false;
-  if (cfg.rtScale > 0 && !waterLayerOnly && !underwaterActive &&
-      Math.abs(activeCam.position.y - nearestBody.surfaceY) < 64) {
-    const { x, z } = activeCam.position;
-    shore = Boolean(getWaterBodyAt(x, z));
-    for (let i = 0; !shore && i < 8; i++) {
-      const a = i * Math.PI / 4;
-      shore = Boolean(getWaterBodyAt(x + 42 * Math.cos(a), z + 42 * Math.sin(a)));
-    }
-  }
-  const rtsReady = shore && ensurePrePassRTs(renderer);
+  // Only local reflections need a scene capture. The same spectral surface,
+  // foam and sky run continuously, with a smooth overlap out to the horizon.
+  const pos = activeCam.position;
+  const distance = Math.hypot(nearestBody.shoreDistance ?? Math.hypot(
+    Math.max(0, nearestBody.minX-pos.x, pos.x-nearestBody.maxX),
+    Math.max(0, nearestBody.minZ-pos.z, pos.z-nearestBody.maxZ)), pos.y-nearestBody.surfaceY);
+  planarWeight = 1 - smoothstep(32, 90, distance);
+  const rtsReady = planarWeight > 0 && !waterLayerOnly && !underwaterActive && ensurePrePassRTs(renderer);
 
   if (spectrum?.isFFT) {
     spectrum.update(renderer, waterElapsed, { windBlend });
@@ -1897,12 +1928,15 @@ export function renderWaterPrePasses(
     if (wb.nearMesh) wb.nearMesh.visible = false;
   }
 
+  const reuseBed = refrValid && refrAge < 3 &&
+    refrFrom.distanceToSquared(activeCam.position) < .0004 &&
+    Math.abs(refrRotation.dot(activeCam.quaternion)) > .999999;
   refrValid = false;
   // The shader reprojects world positions using the cached mirror VP.
   // Refresh sooner on camera cuts, water-level changes and rapid rotation.
   const reuseMirror = reflValid && allowReflection && reflectionRT &&
     nearestBody.surfaceY === reflPlaneY && activeCam.position.y > reflPlaneY + 0.08 &&
-    reflectionAge < 3 && reflectedFrom.distanceToSquared(activeCam.position) < 1 &&
+    reflectionAge < (refrAge === 3 ? 4 : 3) && reflectedFrom.distanceToSquared(activeCam.position) < 1 &&
     Math.abs(reflectedRotation.dot(activeCam.quaternion)) > 0.999;
   reflValid = Boolean(reuseMirror);
   let restoreMainView = false;
@@ -1910,8 +1944,15 @@ export function renderWaterPrePasses(
   try {
     // 1. Half-res Refraction + Depth pass FIRST (lets Three.js refresh sun shadow map once)
     renderer.autoClear = true;
-    renderer.setRenderTarget(refractionRT);
-    withRefractionCull(nearestBody.surfaceY, () => renderer.render(activeScene, activeCam));
+    if (reuseBed) {
+      refrAge++;
+    } else {
+      renderer.setRenderTarget(refractionRT);
+      withRefractionCull(nearestBody.surfaceY, () => renderer.render(activeScene, activeCam));
+      refrFrom.copy(activeCam.position);
+      refrRotation.copy(activeCam.quaternion);
+      refrAge = 0;
+    }
     refrValid = true;
 
     // 2. Half-res Oblique Planar Reflection pass SECOND (shadow map frozen)
@@ -1953,30 +1994,9 @@ export function renderWaterPrePasses(
         skyGroup.updateMatrixWorld();
         skyGroup.visible = true;
 
-        const skyInsideWorld = Boolean(worldRoot && skyGroup.parent === worldRoot);
-        const prevWorldVis = worldRoot ? worldRoot.visible : true;
-        if (skyInsideWorld) {
-          _savedWorldChildren.length = worldRoot.children.length;
-          for (let i = 0; i < worldRoot.children.length; i++) {
-            const ch = worldRoot.children[i];
-            _savedWorldChildren[i] = ch.visible;
-            if (ch !== skyGroup) ch.visible = false;
-          }
-        } else if (worldRoot) {
-          worldRoot.visible = false;
-        }
-
-        try {
-          renderer.render(activeScene, reflCam);
-        } finally {
-          if (skyInsideWorld) {
-            for (let i = 0; i < worldRoot.children.length; i++) {
-              worldRoot.children[i].visible = _savedWorldChildren[i];
-            }
-          } else if (worldRoot) {
-            worldRoot.visible = prevWorldVis;
-          }
-        }
+        // This group contains only the unlit sky, sun and clouds. Rendering
+        // the entire scene here also updated all hidden world transforms.
+        renderer.render(skyGroup, reflCam);
         renderer.clearDepth();
       }
 
@@ -2014,7 +2034,7 @@ export function renderWaterPrePasses(
     }
     // Rebuild the main draw list only after restoring water visibility.
     if (restoreMainView) bwv(worldRoot, activeCam, shadowLight);
-    renderer.shadowMap.needsUpdate = prevShadowNeedsUpdate && !refrValid;
+    renderer.shadowMap.needsUpdate = prevShadowNeedsUpdate && (reuseBed || !refrValid);
     renderer.autoClear = prevAutoClear;
     renderer.setRenderTarget(prevRT);
   }
@@ -2039,6 +2059,7 @@ export async function warmupWater(renderer = engineRenderer, activeCam = camera,
   }
   syncMaterialStaticUniforms();
 
+  for (const wb of waterBodies) if (wb.field) renderer.initTexture(wb.field.texture);
   if (activeScene && activeCam && waterBodies.length > 0) {
     const sampleMesh = waterBodies.find(body => body._baseUniforms)?.mesh;
     if (!sampleMesh) return;
@@ -2055,6 +2076,8 @@ export async function warmupWater(renderer = engineRenderer, activeCam = camera,
 }
 
 export function resetWaterSystem() {
+  jetSpray?.dispose();
+  jetSpray = null;
   swimState.jet = false;
   if (ski.model) ski.model.root.visible = false;
   Object.assign(ski, { x: 105, z: 163.8, yaw: 0, speed: 0, steer: 0 });
@@ -2063,6 +2086,7 @@ export function resetWaterSystem() {
 
   for (let i = 0; i < waterBodies.length; i++) {
     const wb = waterBodies[i];
+    wb.field?.texture.dispose();
     if (wb.mesh) {
       if (wb.mesh.parent) wb.mesh.parent.remove(wb.mesh);
       if (wb.mesh.geometry) wb.mesh.geometry.dispose();

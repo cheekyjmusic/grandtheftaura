@@ -1,4 +1,4 @@
-import { mountainRoad } from './worldPlan.js';
+import { mountainRoad, EASTGATE_DRAINS } from './worldPlan.js';
 
 export const WORLD = {
   name: 'Aura County',
@@ -810,10 +810,10 @@ const L_SYSTEMS = {
   sewer: {
     width: 5.4, wallH: 4.6,
     nodes: { A: [-130, -30], B: [-40, -30], C: [20, -30], D: [48, -30], E: [150, -30],
-             F: [48, -16], G: [20, -66], H: [20, 24], I: [20, 110], J: [-4, 24] },
+             F: [48, -16], G: [20, -66], H: [20, 24], I: [20, 110], J: [-4, 24], K: EASTGATE_DRAINS[0], L: EASTGATE_DRAINS[1] },
     edges: [['A', 'B'], ['B', 'C'], ['C', 'D'], ['D', 'E'], ['D', 'F'],
-            ['C', 'G'], ['C', 'H'], ['H', 'I'], ['H', 'J']],
-    exits: ['J', 'F', 'B', 'G'],
+            ['C', 'G'], ['C', 'H'], ['H', 'I'], ['H', 'J'], ['K','L']],
+    exits: ['J', 'F', 'B', 'G', 'K', 'L'],
     autoExits: ['A', 'E', 'I']                
   },
 

@@ -1,0 +1,125 @@
+import * as THREE from 'three';
+
+// Each blocker is an inset rectangle inside a solid box. Keep only the
+// largest apparent areas so work per draw stays bounded in dense districts.
+const eye = new THREE.Vector3(), forward = new THREE.Vector3();
+const center = new THREE.Vector3(), delta = new THREE.Vector3();
+const axes = Array.from({length:3}, () => new THREE.Vector3());
+const normal = new THREE.Vector3(), sphere = new THREE.Sphere();
+const matrix = new THREE.Matrix4(), local = new THREE.Matrix4();
+const boxBounds = new THREE.Box3(), support = new THREE.Vector3();
+const cache = new WeakMap();
+const blockers = Array.from({length:8}, () => ({
+  score:0, corners:Array.from({length:4}, () => new THREE.Vector3()),
+  planes:Array.from({length:5}, () => new THREE.Plane())
+}));
+let count = 0;
+
+function consider(transform, near) {
+  center.setFromMatrixPosition(transform);
+  delta.subVectors(center, eye);
+  const distanceSq = delta.lengthSq();
+  if (distanceSq > 120 ** 2 || delta.dot(forward) <= near) return;
+  let thin = 0;
+  for (let i=0; i<3; i++) {
+    axes[i].setFromMatrixColumn(transform,i);
+    if (axes[i].lengthSq() < axes[thin].lengthSq()) thin = i;
+  }
+  const u = axes[(thin+1)%3], v = axes[(thin+2)%3];
+  normal.crossVectors(u,v);
+  const facing = Math.abs(normal.dot(delta));
+  const score = facing / (distanceSq * Math.sqrt(distanceSq));
+  if (!(score > .012) || (count === blockers.length && score <= blockers[count-1].score)) return;
+  // Never use geometry cut by the camera near plane.
+  if (delta.dot(forward) - .5 * (Math.abs(u.dot(forward)) + Math.abs(v.dot(forward)) +
+      Math.abs(axes[thin].dot(forward))) <= near + .02 || transform.determinant() <= 0) return;
+  const slot = Math.min(count, blockers.length-1);
+  const b = blockers[slot];
+  let index = slot;
+  while (index && blockers[index-1].score < score) {
+    blockers[index] = blockers[index-1];
+    index--;
+  }
+  blockers[index] = b;
+  count = Math.min(count+1, blockers.length);
+  b.score = score;
+  const corners = b.corners;
+  for (let i=0; i<4; i++) {
+    corners[i].copy(center).addScaledVector(u, i===0 || i===3 ? -.495 : .495)
+      .addScaledVector(v, i<2 ? -.495 : .495);
+  }
+  for (let i=0; i<4; i++) {
+    const p = b.planes[i].setFromCoplanarPoints(eye,corners[i],corners[(i+1)%4]);
+    if (p.distanceToPoint(center)<0) p.negate();
+  }
+  const back = b.planes[4].setFromNormalAndCoplanarPoint(normal.normalize(),center);
+  if (back.distanceToPoint(eye)>0) back.negate();
+}
+
+function collect({object:o,geometry:g,material:m,group}, near) {
+  if (!g.userData.solidUnitBox || group || g.drawRange.start || g.drawRange.count < 36 ||
+      !m.depthWrite || !m.colorWrite || m.transparent || m.opacity < 1 || m.alphaTest ||
+      m.alphaMap || m.alphaHash || m.wireframe || m.side === THREE.BackSide ||
+      m.clippingPlanes || m.displacementMap || m.stencilWrite || m.isShaderMaterial ||
+      m.transmission || m.userData.noOcclusion || o.isSkinnedMesh) return;
+  if (!o.isInstancedMesh) return consider(o.matrixWorld,near);
+  const attr = o.instanceMatrix;
+  let entry = cache.get(o);
+  if (!entry || entry.version !== attr.version || entry.attr !== attr || entry.size !== o.count) {
+    entry = {attr,version:attr.version,size:o.count,boxes:[]};
+    for (let i=0; i<o.count; i++) {
+      o.getMatrixAt(i,local);
+      let wide = 0;
+      for (let j=0; j<3; j++) if (delta.setFromMatrixColumn(local,j).lengthSq() >= 1) wide++;
+      if (wide >= 2 && local.determinant()>0) entry.boxes.push(local.clone());
+    }
+    cache.set(o,entry);
+  }
+  for (const box of entry.boxes) consider(matrix.multiplyMatrices(o.matrixWorld,box),near);
+}
+
+function hidden({object:o,geometry:g,material:m}) {
+  if (!o.isMesh || !o.frustumCulled || o.isSkinnedMesh || o.isBatchedMesh ||
+      o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
+      o.onAfterRender !== THREE.Object3D.prototype.onAfterRender ||
+      !m.depthTest || m.depthFunc !== THREE.LessEqualDepth || m.isShaderMaterial ||
+      m.displacementMap || m.stencilWrite || m.userData.noOcclusion) return false;
+  const bounds = o.boundingSphere ?? (o.isInstancedMesh ? null : g.boundingSphere);
+  if (!bounds) return false;
+  const box = o._batchBox || (g.userData.solidUnitBox && !o.isInstancedMesh && g.boundingBox);
+  if (box) boxBounds.copy(box).applyMatrix4(o.matrixWorld);
+  else sphere.copy(bounds).applyMatrix4(o.matrixWorld);
+  outer: for (let i=0; i<count; i++) {
+    const planes = blockers[i].planes;
+    for (let j=4; j>=0; j--) {
+      const plane = planes[j];
+      if (box) {
+        const {min,max} = boxBounds, n = plane.normal;
+        support.set(n.x >= 0 ? min.x : max.x, n.y >= 0 ? min.y : max.y, n.z >= 0 ? min.z : max.z);
+        if (!(plane.distanceToPoint(support) > .05)) continue outer;
+      } else if (!(plane.distanceToPoint(sphere.center) > sphere.radius + .05)) continue outer;
+    }
+    return true;
+  }
+  return false;
+}
+
+function compact(items) {
+  let kept = 0;
+  for (let i=0; i<items.length; i++) {
+    if (!hidden(items[i])) items[kept++] = items[i];
+  }
+  items.length = kept;
+}
+
+export function filterViewDraws(camera, draws) {
+  if (!camera.isPerspectiveCamera) return;
+  count = 0;
+  eye.setFromMatrixPosition(camera.matrixWorld);
+  forward.setFromMatrixColumn(camera.matrixWorld,2).negate().normalize();
+  for (const item of draws.opaque) collect(item,camera.near);
+  if (!count) return;
+  compact(draws.opaque);
+  compact(draws.transparent);
+  compact(draws.transmissive);
+}

@@ -1,3 +1,4 @@
+export const EASTGATE_DRAINS = [[380,-350],[380,-489]];
 export const LOS_AURA_DZ = 900;
 export const SEA = -0.15;                 
 export const EXTENT = Object.freeze({ minX: -2650, maxX: 4150, minZ: -2750, maxZ: 3150 });
@@ -303,22 +304,29 @@ export const hamlets = [[-460,-1250,42], [389,-900,52], [-1100,-1510,96], [370,-
 for (const [x,z,h] of hamlets) PADS.push({x,z,h,rx:54,rz:29,bl:65});
 
 // Level frontages with the change in grade centered on cross streets.
+export const frontageShifts = {
+  south: [0,-6,0,0,6],
+  west: [0,-7,5,1,9],
+  northWest: [0,13],
+  northEast: [0,-12]
+};
 const districts = [
-  [-128,128,-240,-48,[2,4,6,8,7,5,3]],
+  [-128,128,-240,-48,[2,4,6,8,7,5,3],frontageShifts.south],
   [204,472,-164,-84,[1,3,5,3,0]],
-  [-346,-226,456,64,[0,2,4,6,8,8]],
-  [-322,-50,880,84,[8,10]],
-  [178,450,880,84,[5,7]],
+  [-346,-226,456,64,[0,2,4,6,8,8],frontageShifts.west],
+  [-322,-50,880,84,[8,10],frontageShifts.northWest],
+  [178,450,880,84,[5,7],frontageShifts.northEast],
   [2180,2500,324,60,[5,3,1]]
 ];
 export function cityRise(x,z) {
   let height = 0;
-  for (const [left,right,start,pitch,levels] of districts) {
+  for (const [left,right,start,pitch,levels,shifts] of districts) {
     if (x < left-22 || x > right+22) continue;
     const t = (z-start)/pitch;
     if (t < -1.15 || t > levels.length+.15) continue;
     const i = clamp(Math.floor(t),0,levels.length-2);
-    const rise = lerp(levels[i],levels[i+1],sstep(-6,6,(t-i-.5)*Math.abs(pitch)));
+    const grade = (t-i-.5)*Math.abs(pitch) - Math.sign(pitch)*(shifts?.[i+1] || 0);
+    const rise = lerp(levels[i],levels[i+1],sstep(-6,6,grade));
     height = Math.max(height, rise * sstep(-22,0,Math.min(x-left,right-x))
       * sstep(-1.15,-.6,Math.min(t,levels.length-1-t)));
   }

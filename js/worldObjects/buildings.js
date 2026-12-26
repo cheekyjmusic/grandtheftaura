@@ -949,7 +949,7 @@ export function buildCarDealership(x, z) {
   }
 
   batcher.flush();
-  (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 105 });
+  (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 54 });
 
   solid(minX + 0.5, maxX - 0.5, y, 0.3, minZ + 0.5, maxZ - 0.5, 'dealer_floor', true);
   neon(g, 'AURA EXOTIC MOTORS', 0, 5.8, d / 2 + 0.15, '#090d14', '#f59e0b', 11, 1.5);
@@ -972,14 +972,15 @@ export function buildCarDealership(x, z) {
 }
 
 export function buildReserveBank(x, z) {
-  const w = 16.4, d = 13.6, h = 6.2, y = 0.18;
+  const w = 25, d = 21, h = 7.2, y = z > 1000 ? .28 : .18;
+  const name = z > 1000 ? 'LOS AURA RESERVE BANK' : 'SUNNYVALE RESERVE BANK';
   const marble = M(0xf8fafc, { texType: 'marble', repeatX: 5, repeatY: 3, roughness: 0.22, clearcoat: 0.85, flatShading: false });
   const granite = M(0x1e293b, { texType: 'granite', repeatX: 4, repeatY: 2, roughness: 0.25, flatShading: false });
   const gold = M(0xfbbf24, { metalness: 0.94, roughness: 0.15, clearcoat: 0.9, flatShading: false });
   const steel = M(0x94a3b8, { texType: 'brushedsteel', metalness: 0.94, roughness: 0.18, flatShading: false });
   const S = shell({
     x, z, y, w, d, h, t: 0.45, doorW: 3.2, doorH: 3.4, wallMat: marble,
-    name: 'SUNNYVALE RESERVE BANK', doorStyle: 'glass',
+    name, doorStyle: 'glass',
     side: [3.4, 2.2, 2.6], front: [2.8, 2.2, 2.6], floorMat: marble, floorT: 0.10
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
@@ -991,13 +992,13 @@ export function buildReserveBank(x, z) {
 
   B(g, w + 1.5, 0.35, d + 1.9, 0, h + 0.62, 0, gold, { cast: false });
   const colGeo = sharedGeo('bank_col', () => new THREE.CylinderGeometry(0.42, 0.48, h, 14));
-  for (const cx of [-6.6, -2.6, 2.6, 6.6]) {
+  for (const cx of [-10.6, -6.6, -2.6, 2.6, 6.6, 10.6]) {
     const col = new THREE.Mesh(colGeo, marble);
     col.position.set(cx, h / 2, d / 2 + 0.65);
     col.castShadow = true;
     g.add(col);
   }
-  neon(g, 'SUNNYVALE RESERVE BANK', 0, 5.1, d / 2 + 0.92, '#0f172a', '#fbbf24', 8.4, 1.15);
+  neon(g, name, 0, 5.5, d / 2 + 0.92, '#0f172a', '#fbbf24', 8.4, 1.15);
 
   const inn = new THREE.Group();
   inn.userData.studioName = 'Reserve Bank interior';
@@ -1009,31 +1010,71 @@ export function buildReserveBank(x, z) {
   B(inn, 6.8, 1.1, 0.08, -3.2, 1.75, -1.2, resolveMat('glassWarm'));
   solid(x - 6.8, x + 0.4, y, 1.4, z - 1.8, z - 0.6, 'bank_counter', true);
 
-  B(inn, 5.6, 3.6, 0.4, 4.8, 1.85, -d / 2 + 0.6, steel);
-  B(inn, 0.4, 3.6, 4.4, 2.2, 1.85, -d / 2 + 2.6, steel);
-  solid(x + 2.0, x + 2.4, y, 3.8, minZ + 0.4, minZ + 4.8, 'vault_wall', false);
-  const door = new THREE.Mesh(
-    sharedGeo('bank_vault_door', () => new THREE.CylinderGeometry(1.35, 1.35, 0.35, 20)),
-    steel
-  );
-  door.rotation.set(Math.PI / 2, 0, 0.7);
-  door.position.set(1.35, 1.75, -d / 2 + 4.8);
-  const wheel = new THREE.Mesh(
-    sharedGeo('bank_vault_wheel', () => new THREE.TorusGeometry(0.42, 0.05, 8, 16)),
-    gold
-  );
-  wheel.position.set(1.35, 1.75, -d / 2 + 5.0);
-  inn.add(door, wheel);
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
-    B(inn, 0.42, 0.18, 0.22, 4.2 + c * 0.52, 0.24 + r * 0.19, -d / 2 + 1.5, gold);
+  // Teller bays, lobby seating and brass queue rails leave a central aisle.
+  for (const tx of [-5.6,-3.2,-.8]) {
+    B(inn,.065,1.3,.12,tx-1.1,1.8,-1.2,gold);
+    B(inn,.53,.35,.11,tx,1.43,-1.61,granite);
+    B(inn,.23,.08,.32,tx,1.23,-1.63,steel);
+    B(inn,1.75,.06,.36,tx,1.2,-.54,gold);
+    B(inn,.075,.98,.075,tx,.59,2.15,gold);
+    B(inn,.31,.09,.31,tx,.15,2.15,granite);
   }
-
+  B(inn,4.8,.105,.05,-3.2,.98,2.15,M(0x7f1d1d));
+  solid(x-5.7,x-.7,y,y+1.1,z+2.08,z+2.22,'queue_rail',true);
+  for(const side of [-1,1]) {
+    const bx=side*9;
+    for(const bz of [2.4,5.7]) {
+      B(inn,3.6,.46,1.1,bx,.33,bz,granite);
+      B(inn,3.6,.62,.17,bx,.82,bz+.48,M(0x365268));
+      solid(x+bx-1.8,x+bx+1.8,y,y+1.1,z+bz-.55,z+bz+.55,'lobby_seat',true);
+    }
+    B(inn,6,.12,1,side*5.5,h-.28,1,WARM_GLOW());
+  }
+  // The open passage and its collision box use the same center and width.
+  const vz = -d/2+6, vx=6;
+  const partition=(cx,cz,bw,bd)=>{
+    B(inn,bw,4.4,bd,cx,2.3,cz,steel);
+    solid(x+cx-bw/2,x+cx+bw/2,y,y+4.5,z+cz-bd/2,z+cz+bd/2,'vault_wall',false);
+  };
+  partition(1.8,vz-2.9,.4,6);
+  partition(3.2,vz,2.8,.4);
+  partition(9.8,vz,4.8,.4);
+  B(inn,2.8,1.2,.4,vx,3.9,vz,steel);
+  B(inn,10.2,.35,6,7,4.55,vz-2.9,steel);
+  const gate=solid(x+vx-1.4,x+vx+1.4,y,y+3.4,z+vz-.18,z+vz+.18,'vault_door',false);
+  const door=new THREE.Group();
+  door.position.set(vx,1.71,vz);
+  inn.add(door);
+  const plate=new THREE.Mesh(sharedGeo('bank_vault_door',()=>new THREE.CylinderGeometry(1.58,1.58,.38,32)),steel);
+  plate.rotation.x=Math.PI/2;
+  const wheel=new THREE.Mesh(sharedGeo('bank_vault_wheel',()=>new THREE.TorusGeometry(.48,.055,8,24)),gold);
+  wheel.position.z=.31;
+  door.add(plate,wheel);
+  for(let i=0;i<8;i++){
+    const a=i*Math.PI/4;
+    B(door,.12,.12,.09,Math.sin(a)*1.28,Math.cos(a)*1.28,.2,granite);
+  }
+  B(door,.95,.08,.11,0,0,.28,gold);
+  B(door,.08,.95,.11,0,0,.28,gold);
+  const loot=new THREE.Group();
+  loot.position.set(vx,1.01,vz-3.6);
+  inn.add(loot);
+  B(inn,2.8,.85,1.2,vx,.53,vz-3.6,granite);
+  solid(x+vx-1.4,x+vx+1.4,y,y+1,z+vz-4.2,z+vz-3,'bank_table',true);
+  for(let r=0;r<3;r++) for(let c=0;c<4-r;c++) {
+    B(loot,.52,.19,.66,(c-1.5+r*.5)*.57,.1+r*.2,0,gold);
+  }
+  for(let i=0;i<6;i++) for(let j=0;j<4;j++) {
+    B(inn,1.4,.62,.25,3+i*1.47,.55+j*.69,-d/2+.65,steel);
+    B(inn,.22,.055,.08,3+i*1.47,.55+j*.69,-d/2+.81,gold);
+  }
   batcher.flush();
   (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 70 });
-
-  zone('SUNNYVALE RESERVE BANK', minX + 0.3, maxX - 0.3, minZ + 0.3, maxZ - 0.2);
-  mapRect(x, z, w, d, '#f8fafc', '#f59e0b', true);
-  return { object: g, boxes: S.boxes, interior: inn };
+  zone(name, minX+.3,maxX-.3,minZ+.3,maxZ-.2);
+  mapRect(x,z,w,d,'#f8fafc','#f59e0b',true);
+  return {object:g,boxes:S.boxes,interior:inn,
+    vault:{door,gate,x:x+vx,y:y+1.4,z:z+vz+.42},
+    loot:{mesh:loot,x:x+vx,y:y+1.42,z:z+vz-3.6,label:'TAKE BULLION',reward:1200}};
 }
 
 export function buildFirearmsArmory(row) {
@@ -1272,6 +1313,7 @@ export function buildHideout(row) {
   rockGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   rockGeo.computeVertexNormals();
   const rockMesh = new THREE.Mesh(rockGeo, shellMat);
+  rockMesh.name = 'Hideout shell';
   rockMesh.castShadow = true;
   rockMesh.receiveShadow = true;
   g.add(rockMesh);

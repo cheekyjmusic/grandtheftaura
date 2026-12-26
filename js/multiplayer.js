@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { AO, MAX_HOTDOG_AMMO, aura, gameState, hooks, keys, lampPosts, manholeOpen, npcs, player, pushFeed, smashableCrates, hazardBarrels, worldPickups } from './state.js';
+import { AO, aura, gameState, hooks, keys, lampPosts, manholeOpen, npcs, player, pushFeed, smashableCrates, hazardBarrels, worldPickups } from './state.js';
 import { camera, scene, worldRoot } from './engine.js';
 import { levelData } from './levelData.js';
 import { sfx } from './audio.js';
 import { applyRemoteCarSeatEvent, seatCapacity, vehicles, enterVehicle } from './vehicles.js';
 import { buildPlayerRigMesh, syncEquippedMeshes } from './player.js';
 import { buildNpcMeshRaw, buildSleepZzzGroup, buildCopMesh, buildCopCarMesh, lootFor, damageNpcBase, hurtCop, killRat, clearWantedLevel, rats, tracer } from './npcs.js';
-import { addLeftItemToBag, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
+import { addLeftItemToBag, collectPickup, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
 import { knockOverLamppostBase, restoreLamppostVisuals } from './world.js';
 import { setCharacterLOD } from './characterModels.js';
 import { setDoorOpenRemote } from './doors.js';
@@ -1396,22 +1396,6 @@ export function updateMultiplayer(dt, elapsed = performance.now() * 0.001) {
   checkPeerTimeouts(now);
 }
 
-function grantPickupRec(rec) {
-  if (!rec) return;
-  if (rec.type === 'right') {
-    if (!gameState.rightWeapons.includes(rec.id)) gameState.rightWeapons.push(rec.id);
-    gameState.activeRightWeapon = rec.id;
-    if (rec.id === 'hotdog_shooter') gameState.hotdogAmmo = MAX_HOTDOG_AMMO;
-    sfx.pickup();
-    syncEquippedMeshes();
-    pushFeed('EQUIPPED ' + rec.id.toUpperCase(), 'border-l-amber-400');
-  } else if (addLeftItemToBag(rec.id, 1)) {
-    sfx.pickup();
-    syncEquippedMeshes();
-    pushFeed('COLLECTED ' + rec.id.toUpperCase(), 'border-l-sky-400');
-  }
-  hooks.updateHUD();
-}
 function applyWorldEvent(ev) {
   const me = multiplayer.localId;
   switch (ev.t) {
@@ -1508,7 +1492,7 @@ function applyWorldEvent(ev) {
     case 'pickup_taken': {
       const rec = removePickupByNetId(ev.netId) || pendingPickups.get(ev.netId);
       pendingPickups.delete(ev.netId);
-      if (rec && ev.by === me && isGuest()) { grantPickupRec(rec); }
+      if (rec && ev.by === me && isGuest()) { collectPickup(rec); }
       break;
     }
     case 'npc_looted': {
@@ -1536,7 +1520,7 @@ function applyWorldEvent(ev) {
     }
     case 'driver_eject': {
       const v = vehicles[ev.idx];
-      if (v && v.isTraffic) hooks.onVehicleEnter(v);
+      if (v?.driver && ev.by !== multiplayer.localId) hooks.onVehicleEnter(v);
       break;
     }
     case 'car_seat_enter':
@@ -1564,7 +1548,8 @@ function applyWorldEvent(ev) {
       break;
     case 'jet_crash':
       if (ev.by !== me) {
-        if (ev.explosive !== false) spawnParticles(ev.x, ev.y, ev.z, 0xf97316, 16, 10);
+        hooks.mpJetCrash?.(ev);
+        multiplayer.remoteJetBuf = null;
         if (multiplayer.remoteJet) multiplayer.remoteJet.dead = true;
       }
       break;
@@ -1647,6 +1632,7 @@ function hostReceiveEvent(id, ev) {
       return;
     }
     case 'pickup_drop': {
+      if (ev.id === 'cash' || ev.type === 'money') return;
       const rec = spawnWorldPickup(ev.type, ev.id, ev.x, ev.y, ev.z);
       const spawnEv = { t: 'pickup_spawn', netId: rec.netId, type: ev.type, id: ev.id, x: ev.x, y: ev.y, z: ev.z, by: id };
       broadcast({ type: 'wevt', ev: spawnEv });
@@ -2266,7 +2252,6 @@ function hostData(id, data) {
           multiplayer.carOwners.set(idx, id);
           const v = vehicles[idx];
           if (v && v.isTraffic) {
-            v.isTraffic = false;
             hooks.onVehicleEnter(v);
             broadcast({ type: 'wevt', ev: { t: 'driver_eject', idx, by: id } });
             multiplayer.worldVersion++;

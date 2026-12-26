@@ -228,4 +228,12 @@ export function restorePawnState(saved) {
     else if(rec.state==='carried'&&catalog[item.type].big&&!carried)hold(item);
   }
 }
-export function pawnInventoryText() { return inventory.map(i=>catalog[i.type].name).join(', '); }
+export function pawnInventory() {
+  const goods = new Map();
+  for (const item of inventory) {
+    const entry = goods.get(item.type) ?? { id: item.type, count: 0, mesh: item.mesh ?? makeItem(item.type) };
+    entry.count++;
+    goods.set(item.type, entry);
+  }
+  return goods.values();
+}

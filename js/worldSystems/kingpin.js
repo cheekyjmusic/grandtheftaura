@@ -1,13 +1,18 @@
+import { beginBlast, playBlast, clearBlast } from './blast.js';
+import { cargoPrompt, useCargo, restoreCargo, updateCargo } from './cargo.js';
+import { missionAction, useMissionAction, talkBusiness, restoreMission, objective } from './demolition.js';
 import * as THREE from 'three';
 import { kingpinProp } from '../kingpinProps.js';
-import { camera, worldRoot } from '../engine.js';
+import { camera, canvas, worldRoot } from '../engine.js';
 import { buildCharacterRig } from '../characterModels.js';
 import { addLeftItemToBag, buildLeftItemMesh, spawnParticles, traceSolid } from '../items.js';
 import { gameState, hooks, meteorDrop, player, pushFeed } from '../state.js';
 import { sfx } from '../audio.js';
 import { STARTER_HOME } from '../worldPlan.js';
-import { kingpinFactory, kingpinMissionHouse } from '../worldGenCities.js';
+import { kingpinFactory } from '../worldGenCities.js';
 
+let sequence='', torch, menu, sets=1, choice=0, relock=false;
+const supplies=[];
 let hideout, kingpin, rig, bossPosition, stackPosition, stack, cigarette, lighter, ember, minigun, tracer;
 let entranceTime = 0, entranceFinished = false, entranceShot = '', entranceShotTime = 0, cinematicVisible = false;
 let shot, look, time = 0, lineIndex = 0;
@@ -15,8 +20,8 @@ let hostileTime = 0, shotCooldown = 0, tracerTime = 0, idleTime = 0, smokeTimer 
 let missionOutline, outlineHouse, compassTicks;
 const lines = [
   ['Dina Meto', 'Why are you here?'], ['Player', 'I need a job'],
-  ['Dina Meto', 'I got a something for you.'],
-  ['Dina Meto', 'you know the house down the building?... Blow it up.']
+  ['Dina Meto', 'I’ve got a job for you. Five sticks, on me.'],
+  ['Dina Meto', 'Equip the dynamite, aim at the boarded house in Eastgate and right-click to plant all five sticks. Move clear and press [E] to detonate.']
 ];
 const smooth = (t, a, b) => THREE.MathUtils.smoothstep(t, a, b);
 const vec = (x,y,z) => new THREE.Vector3(x,y,z);
@@ -32,6 +37,7 @@ function poseStanding(amount) {
     rig['knee'+side].rotation.set(-(1-amount)*Math.PI/2,0,0);
     rig['arm'+side].rotation.set(.42*(1-amount),0,0);
     rig['elbow'+side].rotation.set(.68*(1-amount),0,0);
+    rig['hand'+side].quaternion.identity();
   }
 }
 function aimBone(bone, child, target) {
@@ -42,12 +48,13 @@ function aimBone(bone, child, target) {
 }
 function reach(actor, side, target) {
   const arm=actor['arm'+side], elbow=actor['elbow'+side], hand=actor['hand'+side];
-  actor.tpRig.updateMatrixWorld(true);
+  actor.tpRig.updateWorldMatrix(true,true);
   const shoulder=arm.getWorldPosition(vec(0,0,0));
-  const a=elbow.position.length(), b=hand.position.length();
+  const a=shoulder.distanceTo(elbow.getWorldPosition(vec(0,0,0)));
+  const b=elbow.getWorldPosition(vec(0,0,0)).distanceTo(hand.getWorldPosition(vec(0,0,0)));
   const direction=target.clone().sub(shoulder), distance=THREE.MathUtils.clamp(direction.length(),.08,a+b-.008);
   direction.normalize();
-  const pole=vec(side==='L'?-1:1,-.45,0).applyQuaternion(actor.tpRig.quaternion);
+  const pole=vec(side==='L'?-.52:.52,-1,.18).applyQuaternion(actor.tpRig.getWorldQuaternion(new THREE.Quaternion()));
   pole.addScaledVector(direction,-pole.dot(direction)).normalize();
   const along=(a*a+distance*distance-b*b)/(2*distance);
   aimBone(arm,elbow,shoulder.clone().addScaledVector(direction,along).addScaledVector(pole,Math.sqrt(Math.max(0,a*a-along*along))));
@@ -62,11 +69,32 @@ function updateEntrance(dt) {
   entranceTime=Math.min(4.1,entranceTime+dt);
   poseStanding(smooth(entranceTime,0,1.15));
   if (entranceTime>1.15) {
-    const pocket=smooth(entranceTime,1.15,1.55), lift=smooth(entranceTime,1.55,2.3), stow=smooth(entranceTime,2.8,3.55);
-    const raised=smooth(entranceTime,1.55,2.2)*(1-smooth(entranceTime,2.7,3.15));
-    reach(rig,'L',atBoss(.29,1.18,1.02).lerp(atBoss(.21,.91,.75),pocket*(1-lift)).lerp(atBoss(.18,1.55,1.00),raised));
-    reach(rig,'R',atBoss(-.29,1.18,1.02).lerp(atBoss(-.21,.91,.75),pocket*(1-lift)).lerp(atBoss(-.16,1.46,1.0),raised));
-    if (stow > 0) reach(rig, 'L', atBoss(.29,1.18,1.02).lerp(atBoss(.21,.91,.75),stow));
+    // Both hands track a common face-relative pose. Solve once per arm
+    // after blending targets, so stowing never overwrites a raised wrist.
+    const t=entranceTime;
+    const pocket=smooth(t,1.15,1.58);
+    const lift=smooth(t,1.58,2.31);
+    const lower=smooth(t,2.78,3.53);
+    const rest=smooth(t,3.53,4.1);
+    rig.head.rotation.x=.09*lift*(1-lower);
+    kingpin.updateWorldMatrix(true,true);
+    for (const side of ['R','L']) {
+      const left=side==='L', sign=left?-1:1;
+      const start=rig['hand'+side].getWorldPosition(vec(0,0,0));
+      const hip=kingpin.localToWorld(vec(sign*.245,.89,-.105));
+      const high=rig.head.localToWorld(vec(sign*.069,left?.025:.094,left?-.245:-.193));
+      const relaxed=kingpin.localToWorld(vec(sign*.29,1.18,-.32));
+      const raised=lift*(1-lower);
+      const wrist=start.lerp(hip,pocket).lerp(high,raised)
+        .lerp(relaxed,left?rest:lower);
+      wrist.z+=.11*Math.sin(Math.PI*raised);
+      reach(rig,side,wrist);
+      const hand=rig['hand'+side];
+      const orientation=hand.parent.getWorldQuaternion(new THREE.Quaternion()).invert()
+        .multiply(kingpin.getWorldQuaternion(new THREE.Quaternion()))
+        .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-.26,0,-sign*.8)));
+      hand.quaternion.slerp(orientation,raised);
+    }
     if(cigarette)cigarette.visible=entranceTime>1.55;
     if(lighter)lighter.visible=entranceTime>1.55&&entranceTime<3.55;
     if(ember)ember.visible=entranceTime>=2.55;
@@ -142,7 +170,7 @@ function decorate(){
   for(let offset=7.4;offset<kingpinFactory.d-4;offset+=3.4){
     const side=Math.round(offset/3.4)%2===0?-1:1;
     paper(true,'',side*1.71,1.7,offset,-side*Math.PI/2);
-    const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(atBoss(-side*1.64,1.37,offset+.7));pack.rotation.set(0,-side*Math.PI/2,Math.PI/2);hideout.add(pack);}
+    const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(atBoss(-side*1.64,1.37,offset+.7));pack.rotation.set(0,-side*Math.PI/2,Math.PI/2);hideout.add(pack);supplies.push(pack);}
   }
 }
 function buildHideout(){
@@ -154,8 +182,11 @@ function buildHideout(){
   if(cigarette){cigarette.position.set(0,-.045,-.04);cigarette.rotation.z=Math.PI/2;cigarette.visible=false;rig.handR.add(cigarette);ember=new THREE.Mesh(new THREE.SphereGeometry(.0035,8,6),new THREE.MeshStandardMaterial({color:0x592818,emissive:0xe65a14,emissiveIntensity:.55}));ember.position.y=.044;ember.visible=false;cigarette.add(ember);}
   if(lighter){lighter.position.set(0,-.04,-.025);lighter.visible=false;rig.handL.add(lighter);}
   stack=new THREE.Group();stack.position.copy(stackPosition);for(let i=0;i<5;i++){const stick=buildLeftItemMesh('dynamite');stick.position.set(i<3?(i-1)*.095:(i-3.5)*.095,i<3?0:.095,0);stack.add(stick);}hideout.add(stack);
-  for(const [x,z,ry] of [[.29,-.23,.2],[-.26,-.23,-.12]]){const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(stackPosition).add(vec(x,-.04,z));pack.rotation.y=ry;hideout.add(pack);}}
+  for(const [x,z,ry] of [[.29,-.23,.2],[-.26,-.23,-.12]]){const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(stackPosition).add(vec(x,-.04,z));pack.rotation.y=ry;hideout.add(pack);supplies.push(pack);}}
   decorate();
+  torch=buildLeftItemMesh('flashlight');
+  torch.visible=false;
+  hideout.add(torch);
   // The indoor lighting pool covers the corridor without changing shader variants.
   worldRoot.add(hideout);
 }
@@ -169,7 +200,26 @@ export function prepareHideout() {
 }
 function nearby(){return bossPosition&&!gameState.inCar&&!meteorDrop.active&&Math.hypot(player.x-bossPosition.x,player.z-bossPosition.z)<2.65&&Math.abs(player.y-bossPosition.y)<1.6;}
 function outsideLair(){const [x,z]=kingpinFactory.at;return player.z>=z+kingpinFactory.d/2||player.z<=z-kingpinFactory.d/2||Math.abs(player.x-x)>kingpinFactory.w/2;}
-export function kingpinTalkPrompt(){return nearby()&&!gameState.kingpinDialogueActive&&!gameState.kingpinHostile&&entranceFinished?'TALK TO DINA METO':'';}
+export function kingpinTalkPrompt(){
+  const action=cargoPrompt() || missionAction();
+  if(action) return action;
+  if(!nearby() || gameState.kingpinDialogueActive || gameState.kingpinHostile || !entranceFinished) return '';
+  return 'TALK TO DINA METO';
+}
+hooks.restoreKingpin=save=>{
+  clearBlast();
+  finishSequence();
+  restoreMission(save);
+  restoreCargo(save.cargo);
+  entranceShot='';
+  entranceFinished=gameState.kingpinDoorOpened;
+  entranceTime=entranceFinished?4.1:0;
+  if(kingpin) {
+    resetHostile();
+    stack.position.copy(stackPosition);
+    poseStanding(entranceFinished?1:0);
+  }
+};
 function dialogue(speaker,text){el('npc-dialogue-name').textContent=speaker;el('npc-dialogue-text').textContent=text;el('npc-dialogue').style.display=text?'block':'none';}
 function cinematic(on){if(cinematicVisible===on)return;cinematicVisible=on;document.body.classList.toggle('kingpin-cinematic-active',on);el('kingpin-cinematic').style.display=on?'block':'none';}
 function showLine(){const line=lines[lineIndex];el('kingpin-cinematic-speaker').textContent=line?.[0]||'';el('kingpin-cinematic-line').textContent=line?.[1]||'';el('kingpin-cinematic-next').style.visibility=line?'visible':'hidden';}
@@ -178,8 +228,21 @@ function roomInBag(){return gameState.leftHotbar.some(slot=>!slot||slot.id==='dy
 function lockControls(){gameState.kingpinDialogueActive=true;gameState.dialogueTimer=0;hooks.releaseControls?.();gameState.isAiming=false;player.pvx=player.pvz=player.vy=0;dialogue('','');cinematic(true);}
 function beginConversation(){lockControls();player.x=bossPosition.x;player.z=bossPosition.z+1.75;player.y=bossPosition.y+.08;player.yaw=0;player.pitch=0;shot=atBoss(-2.1,1.55,1.45);look=atBoss(0,1.3,1.45);time=lineIndex=0;showLine();}
 export function tryTalkToKingpin(){
+  if(useCargo() || useMissionAction()) return true;
   if(gameState.kingpinHostile||!nearby()||gameState.inventoryOpen||gameState.mapOpen||gameState.settingsOpen)return false;
-  if(gameState.kingpinJobReceived){dialogue('Dina Meto','You have the job.');gameState.dialogueTimer=3;return true;}
+  if(gameState.kingpinJobReceived){
+    switch(gameState.kingpinStage){
+      case 'report': startSequence('message',talkBusiness()); break;
+      case 'briefing': startSequence('factory'); break;
+      case 'delivery':
+        gameState.kingpinStage='delivered';
+        startSequence('message','That’s the missing shipment. The factory’s back in business.');
+        break;
+      case 'delivered': startSequence('message','We’re all stocked up. Good work.'); break;
+      default: openBusiness();
+    }
+    return true;
+  }
   if(!roomInBag()){pushFeed('MAKE ROOM IN YOUR INVENTORY TO ACCEPT THE JOB','border-l-amber-400');return true;}
   gameState.kingpinDoorOpened=true;if(entranceFinished)beginConversation();return true;
 }
@@ -217,8 +280,28 @@ function updateHostile(dt){
 hooks.kingpinTarget=()=>{if(!kingpin||!hideout.visible||gameState.kingpinDialogueActive)return null;const p=kingpin.position;return {kingpin:true,name:'Dina Meto',spawned:true,asleep:false,x:p.x,y:p.y,z:p.z};};
 hooks.provokeKingpin=()=>{if(!kingpin||gameState.kingpinDialogueActive||gameState.kingpinHostile||outsideLair())return;gameState.kingpinHostile=true;hostileTime=shotCooldown=0;tossOrigin=null;pushFeed('DINA METO IS HOSTILE','border-l-rose-500');};
 export function updateKingpin(dt,actor){
+  updateCargo(dt);
+  if(sequence==='blast'){
+    if(playBlast(dt,actor,posePlayer,walkPose)) return true;
+    finishSequence();
+    return false;
+  }
   if(!kingpinFactory)return false;const [x,z]=kingpinFactory.at,close=Math.hypot(player.x-x,player.z-z)<65;
   if(!hideout&&close)buildHideout();if(!hideout)return false;if(!hideout.parent)worldRoot.add(hideout);hideout.visible=close;stack.visible=!gameState.kingpinJobReceived;
+  for(const prop of supplies) prop.visible=!['briefing','intercept','search','delivery'].includes(gameState.kingpinStage);
+  if(sequence){
+    time+=dt;
+    posePlayer(actor);
+    poseStanding(1);
+    if(cigarette) cigarette.visible=false;
+    if(ember) ember.visible=false;
+    if(sequence==='factory') filmFactory(actor);
+    else {
+      camera.position.copy(atBoss(-1.45,1.64,2.25));
+      camera.lookAt(atBoss(.2,1.35,.7));
+    }
+    return true;
+  }
   if(gameState.kingpinEntrancePending&&close&&!gameState.kingpinDialogueActive)startEntrance();if(entranceShot&&gameState.kingpinDialogueActive){updateEntranceShot(dt,actor);return gameState.kingpinDialogueActive;}
   if(!gameState.kingpinDialogueActive){entranceShot='';cinematic(false);if(gameState.kingpinHostile&&outsideLair())resetHostile();if(close){if(gameState.kingpinHostile)updateHostile(dt);else{if(hostileTime>0)resetHostile();updateEntrance(dt);if(gameState.kingpinJobReceived&&entranceFinished)afterConversation(dt);}}return false;}
   time+=dt;poseStanding(1);posePlayer(actor);if(cigarette)cigarette.visible=lineIndex<lines.length;if(lighter)lighter.visible=false;
@@ -227,27 +310,46 @@ export function updateKingpin(dt,actor){
   if(lineIndex===1){face.set(player.x,player.y+1.52,player.z);view.copy(atBoss(-1.3,1.58,.4));actor.armR.rotation.x=.14+.12*Math.sin(time*3);}
   else if(lineIndex===2){rig.armR.rotation.x=.18+.14*Math.sin(time*3);rig.elbowR.rotation.x=.35;}
   else if(lineIndex===3){const blend=smooth(time,0,1.15);face.lerp(stackPosition,blend);view.lerp(stackPosition.clone().add(vec(-.7,.65,1.2)),blend);}
-  else if(lineIndex===lines.length){view.copy(atBoss(-2.1,1.65,1.65));face.copy(atBoss(.35,1.25,1.35));if(handoff(actor)){if(addLeftItemToBag('dynamite',5)){gameState.kingpinJobReceived=true;idleTime=smokeTimer=0;stack.visible=false;sfx.pickup();pushFeed('RECEIVED 5 STICKS OF DYNAMITE','border-l-amber-400');hooks.syncEquippedMeshes();hooks.updateHUD();}stack.position.copy(stackPosition);poseStanding(1);cinematic(false);gameState.kingpinDialogueActive=false;return false;}}
+  else if(lineIndex===lines.length){view.copy(atBoss(-2.1,1.65,1.65));face.copy(atBoss(.35,1.25,1.35));if(handoff(actor)){if(addLeftItemToBag('dynamite',5)){gameState.kingpinJobReceived=true;gameState.kingpinStage='house';gameState.kingpinPlanted=0;idleTime=smokeTimer=0;stack.visible=false;sfx.pickup();pushFeed('RECEIVED 5 STICKS OF DYNAMITE','border-l-amber-400');hooks.syncEquippedMeshes();hooks.updateHUD();}stack.position.copy(stackPosition);poseStanding(1);cinematic(false);gameState.kingpinDialogueActive=false;return false;}}
   shot.lerp(view,1-Math.exp(-dt*4));look.lerp(face,1-Math.exp(-dt*5));camera.position.copy(shot);camera.lookAt(look);return true;
 }
 
 function createMissionOutline(row){
-  const w=row.w/2+.17,d=row.d/2+.17,h=row.floors*3,points=[];const edge=(a,b)=>points.push(...a,...b),corners=[[-w,-d],[w,-d],[w,d],[-w,d]];
+  const w=(row.half ?? row.w/2)+.17,d=(row.half ?? row.d/2)+.17,h=row.peak ?? row.floors*3,points=[];const edge=(a,b)=>points.push(...a,...b),corners=[[-w,-d],[w,-d],[w,d],[-w,d]];
+  if(row.half) {
+    for(let i=0;i<4;i++) {
+      const [x,z]=corners[i], [bx,bz]=corners[(i+1)%4];
+      edge([x,.1,z],[bx,.1,bz]);
+      edge([x,.1,z],[0,h+.2,0]);
+    }
+  } else {
   for(let i=0;i<4;i++){const [ax,az]=corners[i],[bx,bz]=corners[(i+1)%4];edge([ax,.15,az],[bx,.15,bz]);edge([ax,h,az],[bx,h,bz]);edge([ax,.15,az],[ax,h,az]);}
   if(row.variant==='hip'){for(const [x,z] of corners)edge([x,h,z],[0,h+2.4,0]);}
   else if(row.variant==='flat'){for(let i=0;i<4;i++){const [ax,az]=corners[i],[bx,bz]=corners[(i+1)%4];edge([ax,h+.4,az],[bx,h+.4,bz]);}}
   else{for(const z of [-d,d]){edge([-w,h,z],[0,h+2.5,z]);edge([w,h,z],[0,h+2.5,z]);}edge([0,h+2.5,-d],[0,h+2.5,d]);}
+  }
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
-  const outline=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0xffcc77,transparent:true,opacity:.65,depthWrite:false}));outline.position.set(row.at[0],row.y,row.at[1]);outline.rotation.y=row.ry||0;outline.renderOrder=4;worldRoot.add(outline);return outline;
+  const outline=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color:0xffcc77,transparent:true,opacity:.65,depthWrite:false}));outline.position.set(row.at[0],row.y ?? row.baseY,row.at[1]);outline.rotation.y=row.ry||0;outline.renderOrder=4;worldRoot.add(outline);return outline;
 }
 const compassDirection = new THREE.Vector3();
+const directions = ['N','NE','E','SE','S','SW','W','NW'];
+const wrap = angle => ((angle % 360) + 360) % 360;
+function labelText(element,text) {
+  if (element.textContent !== text) element.textContent = text;
+}
 export function updateMissionNavigation(){
   const headingEl=el('mission-compass-heading'),tape=el('mission-compass-tape'),marker=el('mission-compass-marker');if(!headingEl||!tape||!marker)return;
   if(!compassTicks || !compassTicks[0].isConnected){tape.replaceChildren();compassTicks=null;}
   if(!compassTicks)compassTicks=Array.from({length:13},()=>{const tick=document.createElement('span');tick.style.cssText='position:absolute;top:0;transform:translateX(-50%);font-size:10px;color:#ddd;white-space:nowrap';tape.appendChild(tick);return tick;});
   camera.getWorldDirection(compassDirection);
-  const wrap=angle=>((angle%360)+360)%360, heading=wrap(Math.atan2(compassDirection.x,-compassDirection.z)*180/Math.PI), directions=['N','NE','E','SE','S','SW','W','NW'];headingEl.textContent=`${directions[Math.round(heading/45)%8]} ${Math.round(heading)%360}\u00B0`;
-  const center=Math.round(heading/15)*15;compassTicks.forEach((tick,i)=>{const bearing=center+(i-6)*15,angle=wrap(bearing);tick.style.left=`${50+(bearing-heading)/1.8}%`;tick.textContent=angle%45===0?directions[angle/45]:'|';});
+  const heading = wrap(Math.atan2(compassDirection.x,-compassDirection.z)*180/Math.PI);
+  labelText(headingEl,directions[Math.round(heading/45)%8]+' '+Math.round(heading)%360+'°');
+  const center=Math.round(heading/15)*15;
+  compassTicks.forEach((tick,i)=>{
+    const bearing=center+(i-6)*15, angle=wrap(bearing);
+    tick.style.left=(50+(bearing-heading)/1.8)+'%';
+    labelText(tick,angle%45===0?directions[angle/45]:'|');
+  });
   const home=el('home-compass-marker');
   if(home){
     const dx=STARTER_HOME.x-player.x,dz=STARTER_HOME.z-player.z;
@@ -257,8 +359,146 @@ export function updateMissionNavigation(){
     home.lastElementChild.textContent=delta>90?'\u25B6':'';
     home.title=`Cardboard house - ${Math.round(Math.hypot(dx,dz))} m`;
   }
-  const active=Boolean(gameState.kingpinJobReceived&&kingpinMissionHouse);marker.hidden=!active;
-  if(active){const dx=kingpinMissionHouse.at[0]-player.x,dz=kingpinMissionHouse.at[1]-player.z,bearing=wrap(Math.atan2(dx,-dz)*180/Math.PI),delta=((bearing-heading+540)%360)-180;marker.style.left=`${THREE.MathUtils.clamp(50+delta/1.8,10,90)}%`;marker.textContent=`${delta< -75?'\u25C0':delta>75?'\u25B6':'\u25C6'} ${Math.round(Math.hypot(dx,dz))} m`;
-    if(outlineHouse!==kingpinMissionHouse){if(missionOutline){missionOutline.removeFromParent();missionOutline.geometry.dispose();missionOutline.material.dispose();}outlineHouse=kingpinMissionHouse;missionOutline=createMissionOutline(outlineHouse);}if(!missionOutline.parent)worldRoot.add(missionOutline);}
-  if(missionOutline)missionOutline.visible=active;
+  const goal=objective();
+  marker.hidden=!goal;
+  if(missionOutline) missionOutline.visible=false;
+  if(!goal) return;
+  const {row,label}=goal;
+  const dx=row.at[0]-player.x,dz=row.at[1]-player.z;
+  const bearing=wrap(Math.atan2(dx,-dz)*180/Math.PI),delta=((bearing-heading+540)%360)-180;
+  marker.style.left=THREE.MathUtils.clamp(50+delta/1.8,10,90)+'%';
+  labelText(marker,(delta< -75?'◀':delta>75?'▶':'◆')+' '+label+' · '+Math.round(Math.hypot(dx,dz))+' m');
+  if(row===kingpinFactory || goal.point) return;
+  if(outlineHouse!==row) {
+    if(missionOutline) {
+      missionOutline.removeFromParent();
+      missionOutline.geometry.dispose();
+      missionOutline.material.dispose();
+    }
+    outlineHouse=row;
+    missionOutline=createMissionOutline(row);
+  }
+  if(!missionOutline.parent) worldRoot.add(missionOutline);
+  missionOutline.visible=true;
+}
+
+function caption(text,advance=false){
+  el('kingpin-cinematic-speaker').textContent=text?'Dina Meto':'';
+  el('kingpin-cinematic-line').textContent=text;
+  el('kingpin-cinematic-next').style.visibility=advance?'visible':'hidden';
+}
+function startSequence(name,text=''){
+  lockControls();
+  time=0;
+  sequence=name;
+  caption(text,name==='message');
+}
+function finishSequence(){
+  if(!sequence) return;
+  sequence='';
+  gameState.kingpinDialogueActive=false;
+  if(gameState.factoryBlackout){
+    gameState.factoryBlackout=false;
+    hooks.factoryFlashlight?.();
+  }
+  if(torch) torch.visible=false;
+  if(menu) menu.hidden=true;
+  if(relock) canvas.requestPointerLock?.()?.catch?.(()=>{});
+  relock=false;
+  cinematic(false);
+}
+hooks.beginDemolition=(row,detonate)=>{
+  startSequence('blast');
+  beginBlast(row,detonate);
+};
+
+function openBusiness(){
+  startSequence('shop');
+  sets=1;choice=0;
+  if(!menu){
+    menu=document.createElement('section');
+    menu.id='dina-business';
+    menu.innerHTML=`
+      <header>DINA METO <strong></strong></header>
+      <h2>Factory supplies</h2>
+      <p>5 sticks of dynamite per set · $10</p>
+      <div><button data-key="ArrowLeft" aria-label="Fewer sets">−</button>
+        <output></output><button data-key="ArrowRight" aria-label="More sets">+</button></div>
+      <button data-option="0"></button>
+      <button data-option="1">Talk to Dina</button>
+      <p role="status"></p>
+      <button data-key="Escape">Leave · Esc</button>`;
+    menu.onclick=e=>{
+      const {option,key}=e.target.dataset;
+      if(option!=null){choice=Number(option);kingpinKey('Enter');}
+      else if(key) kingpinKey(key);
+    };
+    document.body.append(menu);
+  }
+  relock=!!canvas && document.pointerLockElement===canvas;
+  if(relock) document.exitPointerLock();
+  menu.hidden=false;
+  refreshBusiness();
+}
+function refreshBusiness(message=''){
+  const cost=sets*10;
+  menu.querySelector('strong').textContent='$'+gameState.cash;
+  menu.querySelector('output').textContent=sets+(sets===1?' set':' sets')+' · '+sets*5+' sticks';
+  menu.querySelector('[data-option="0"]').textContent='Buy for $'+cost;
+  menu.querySelectorAll('[data-option]').forEach((b,i)=>b.classList.toggle('selected',choice===i));
+  menu.querySelector('[role="status"]').textContent=message || '← → Sets   ·   ↑ ↓ Choose   ·   Enter Select';
+}
+export function kingpinKey(code){
+  if(!sequence){if(code==='Space') advanceKingpinDialogue();return;}
+  if(sequence==='shop'){
+    if(['Escape','KeyE','Tab'].includes(code)){finishSequence();return;}
+    let message='';
+    if(code==='ArrowLeft') sets=Math.max(1,sets-1);
+    if(code==='ArrowRight') sets=Math.min(Math.max(1,Math.floor(gameState.cash/10)),sets+1);
+    if(code==='ArrowUp'||code==='ArrowDown') choice=1-choice;
+    if(code==='Enter'||code==='Space'){
+      message=choice?'Dina Meto · Finish the mission.':talkBusiness(sets);
+      sets=Math.min(sets,Math.max(1,Math.floor(gameState.cash/10)));
+    }
+    refreshBusiness(message);
+  } else if(code==='Space' || code==='Enter'){
+    if(sequence==='message') finishSequence();
+    else if(sequence==='factory' && time>=7){
+      gameState.kingpinStage='intercept';
+      restoreCargo();
+      finishSequence();
+    }
+  }
+}
+
+function filmFactory(actor){
+  gameState.factoryBlackout=true;
+  torch.visible=true;
+  const walk=smooth(time,1.2,5.9);
+  kingpin.position.z+=5.4*walk;
+  if(time>1.2 && time<5.9) walkPose(rig,time);
+  rig.hip.position.y=.88+.03*Math.abs(Math.sin(time*8.8));
+  const sweep=Math.sin(time*2);
+  rig.head.rotation.y=sweep*.52;
+  const target=time<2?stackPosition:atBoss(1.64*sweep,1.22+.48*Math.sin(time*3),10+walk*4);
+  const hand=kingpin.position.clone().add(vec(-.29,1.31,.47));
+  reach(rig,'R',hand);
+  torch.position.copy(rig.handR.getWorldPosition(vec(0,0,0)));
+  torch.lookAt(target);
+  torch.rotateY(Math.PI);
+  actor.tpRig.position.copy(atBoss(0,.08,16));
+  if(time<2){
+    caption('Last crate’s empty.');
+    camera.position.copy(atBoss(2.75,1.86,1.9));
+    camera.lookAt(atBoss(.92,1.2,.36));
+  } else if(time<7){
+    caption('Nothing left. We’re out of dynamite.');
+    camera.position.copy(atBoss(.91,1.68,-.6+5.4*walk));
+    camera.lookAt(atBoss(.3*sweep,1.27,6+5.4*walk));
+  } else {
+    caption('Take the jet ski to the freighter. Board at the yellow ladder, open trailer D05 with [F] and grab the dynamite with [E].',true);
+    camera.position.copy(atBoss(-.84,1.62,8.1));
+    camera.lookAt(atBoss(0,1.38,6.1));
+  }
+  hooks.factoryFlashlight?.(torch.position,target);
 }

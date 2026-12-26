@@ -1,3 +1,5 @@
+import { resetStops } from './junctions.js';
+import { addStopSigns, pavementWear } from './roadDetails.js';
 import { coverRect, coverRoad } from './groundCover.js';
 import { loadTexture, syncBrightnessBump } from './assets.js';
 import { weatherUniforms, applyWetnessShader } from './weather.js';
@@ -47,6 +49,24 @@ function pavement(kind, hex) {
           #endif
         #endif
         #include <project_vertex>`);
+      if (!stripe) {
+        shader.uniforms.uPavementWear = {value:pavementWear()};
+        shader.fragmentShader = 'uniform sampler2D uPavementWear;\n' + shader.fragmentShader.replace('#include <map_fragment>',`
+          #include <map_fragment>
+          vec2 asphaltUV = mat2(.93,.37,-.37,.93) * vWetWorldPos.xz / 14.7;
+          float fracture = texture2D(uPavementWear, asphaltUV).r;
+          fracture *= 1. - smoothstep(10., 48., length(vViewPosition));
+          diffuseColor.rgb *= 1. - .71 * fracture;
+        `).replace('#include <normal_fragment_maps>', `
+          #ifdef USE_BUMPMAP
+            // Recess the same cracks that darken the pavement, before puddle ripples.
+            vec2 crackSlope = vec2(dFdx(fracture), dFdy(fracture));
+            normal = perturbNormalArb(-vViewPosition, normal, dHdxy_fwd() - 0.85 * crackSlope, faceDirection);
+          #else
+            #include <normal_fragment_maps>
+          #endif
+        `);
+      }
       if (stripe) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
         #ifdef USE_MAP
           float aggregate = texture2D(map, vMapUv).g;
@@ -217,6 +237,19 @@ export function buildRoadGrid(row) {
     const w = isNS ? a.w : a.d, d = isNS ? a.d : a.w;
     const mat = surfaceMat({ ...row, surface: row.surface || 'asphalt' }, w, d);
     for (const c of a.at) {
+      const gaps = a.gaps?.filter(gap => gap.x === c);
+      if (gaps?.length) {
+        let start = a.c - a.d/2;
+        const segment = end => {
+          if (end > start) run({...a,at:[c],gaps:null,c:(start+end)/2,d:end-start},other,isNS);
+        };
+        for (const gap of gaps.sort((a,b) => a.from-b.from)) {
+          segment(gap.from);
+          start = gap.to;
+        }
+        segment(a.c + a.d/2);
+        continue;
+      }
       const x = isNS ? c : a.c, z = isNS ? a.c : c;
       coverRect(x,z,w,d,top);
       if (graded) {
@@ -265,6 +298,7 @@ export function buildRoadGrid(row) {
   run(row.ns, row.ew, true);
   run(row.ew, row.ns, false);
   trenchDrains(g, drains);
+  addStopSigns(g,row,height);
   if (paintTransforms.length) {
     const dashGeo = new THREE.PlaneGeometry(0.18, 2.5).rotateX(-Math.PI/2);
     const dashMat = dashColor === 0xfacc15 ? yellowLineMat() : stripeMat(dashColor);
@@ -1085,6 +1119,7 @@ export const ROAD_BUILDERS = {
 };
 
 export function resetRoads() {
+  resetStops();
   lastLoop = null;
   heightRefs.clear();
 }

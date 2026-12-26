@@ -293,11 +293,11 @@ export function extraOccupants(row, w, d, at, add) {
     // handled per-unit in extraStripStaff()
   } else if (row.prefab === 'bld_warehouse') {
     if (row.store) {
-      clerk('STORE MANAGER', w * 0.18, d * 0.5 - 2.2, { shirt: 0x7c3aed, topStyle: 'longsleeve', homeRadius: 1.6 });
-      clerk('STOCK CLERK', -w * 0.36, -d * 0.3, { homeRadius: 3.0, shirt: 0xea580c });
+      clerk('STORE MANAGER', 2.4, d * .5 - 2.2, { shirt: 0x7c3aed, topStyle: 'longsleeve', homeRadius: 1.6 });
+      clerk('STOCK CLERK', -w * .39, -d * .24, { homeRadius: 3.0, shirt: 0xea580c });
       visitor('FAMILY SHOPPER', 0, d * 0.1, 4.2);
       visitor('FAMILY KID', 0.9, d * 0.1, 3.4, { age: 'child' });
-      visitor('LATE SHOPPER', w * 0.34, -d * 0.1, 3.0, { age: 'elder' });
+      visitor('LATE SHOPPER', w * .39, -d * 0.1, 3.0, { age: 'elder' });
     } else {
       add({ name: 'FORKLIFT DRIVER', role: 'worker', homeRadius: 2.2, ...at(w * 0.28 + 1.6, d * 0.05 + 1.0), shirt: 0xf59e0b, pants: 0x374151, topStyle: 'tshirt', bottomStyle: 'cargo', shoeStyle: 'boots', hat: 'cap',
         build: 'heavy', line: pick(LINES.worker, k), barks: BARKS.dock });
