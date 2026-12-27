@@ -1,37 +1,22 @@
+import { trackTrees, clearTreeDamage } from './treeDamage.js';
 import * as THREE from 'three';
 import { buildTreeGeometry } from './treeGeometry.js';
 
 const variants = new Map(), materials = new Map();
 export const treeTime = { value: 0 };
-let bark, depth;
+let bark=null, depth;
 const atlases = new Map();
 
-function canvas(width,height) {
-  const c = document.createElement('canvas');
-  c.width = width; c.height = height;
-  return c.getContext('2d');
-}
-
-function texture(ctx) {
-  const map = new THREE.CanvasTexture(ctx.canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  return map;
-}
-
-function barkMap() {
-  const ctx = canvas(256,256), img = ctx.createImageData(256,256);
-  for (let y=0;y<256;y++) for (let x=0;x<256;x++) {
-    const u = x*Math.PI/128, v = y*Math.PI/128;
-    const phase = u + .038*Math.sin(v+3*u) + .012*Math.sin(4*v+5*u);
-    const crack = Math.pow(.5+.5*Math.cos(24*phase+Math.sin(7*u+v)),9);
-    const grain = 1 + .13*Math.cos(13*phase) + .09*Math.sin(61*phase+2*v)
-      + .055*Math.sin(109*u+17*v) - .44*crack;
-    img.data.set([143*grain,111*grain,83*grain,255],4*(256*y+x));
+export function setTreeBark(map, bump) {
+  bark = map;
+  for(const key of ['wood','birch']){
+    const m=material(key);
+    if(m.map!==map || m.bumpMap!==bump){
+      m.map=map;
+      m.bumpMap=bump;
+      m.needsUpdate=true;
+    }
   }
-  ctx.putImageData(img,0,0);
-  const map = texture(ctx);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  return map;
 }
 
 // Rasterize paired albedo and normal atlases. A single stroke is a tapered
@@ -119,7 +104,7 @@ function fitRoots(mesh, roots, heightAt) {
     mesh.getMatrixAt(i,matrix);
     for (let j=0;j<roots.length;j++) {
       point.copy(roots[j]).applyMatrix4(matrix);
-      const delta = (heightAt(point.x,point.z)-.09-point.y)/matrix.elements[5];
+      const delta = ((heightAt ? heightAt(point.x,point.z) : matrix.elements[13])-.09-point.y)/matrix.elements[5];
       const value = THREE.MathUtils.clamp(Math.round(delta*128)+2048,0,4095);
       data[i*3+(j>>1)] += value*(j%2 ? 4096 : 1);
     }
@@ -130,11 +115,12 @@ function fitRoots(mesh, roots, heightAt) {
 
 function seatShader(shader) {
   shader.vertexShader = 'attribute vec2 rootSeat;\n' + shader.vertexShader
-    .replace('#include <color_vertex>', '#ifdef USE_INSTANCING_COLOR\n vColor = vec3(1.0);\n#endif')
+    .replace('#include <color_vertex>', '#ifdef USE_INSTANCING_COLOR\n vColor = instanceColor.z < 0. ? vec3(.065,.052,.045) : vec3(1.0);\n#endif')
     .replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING_COLOR
         if (rootSeat.y > 0.) {
           float pairValue = instanceColor[int(rootSeat.x * .5)];
+          if(pairValue<0.) pairValue=-pairValue-1.;
           float code = mod(rootSeat.x,2.) > .5 ? floor(pairValue/4096.) : mod(pairValue,4096.);
           transformed.y += rootSeat.y * (code-2048.) / 128.;
         }
@@ -155,6 +141,9 @@ function leafShader(shader) {
     transformed.xz += vec2(.035,.018)*sway + vec2(.041,-.014)*outer*uv.y*
       sin(2.45*treeTime + phase + position.y*1.8 + position.x);`);
   shader.fragmentShader = 'varying float vExposure, vLeafTint;\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    #ifdef SEASONAL
+      diffuseColor.rgb = diffuse * dot(texture2D(map,vMapUv).rgb,vec3(.6,1.8,.2));
+    #endif
     diffuseColor.rgb *= vExposure * mix(vec3(.84,.93,.91), vec3(1.18,1.04,.81), vLeafTint);
     diffuseColor.a *= 1. + .58*smoothstep(14.,54.,vViewPosition.z);
     #ifdef SNOW_CAP
@@ -166,14 +155,20 @@ function leafShader(shader) {
       // directions so the underside of a crossed card cannot invert it.
       vec2 slope = texture2D(normalMap,vNormalMapUv).xy*2.-1.;
       normal = normalize(normal + mat2x3(tbn[0],tbn[1]) * (slope*normalScale) * faceDirection);
-    `).replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+    `);
+  transmit(shader);
+}
+
+export function transmit(shader) {
+  shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
     #if NUM_DIR_LIGHTS > 0
-      // Thin leaves transmit sunlight when viewed against the sun.
-      float back = max(0., -dot(normal,directionalLights[0].direction));
-      float forward = max(0., -dot(normalize(vViewPosition),directionalLights[0].direction));
+      vec3 sunDir = directionalLights[0].direction;
+      float backLight = smoothstep(-.28, .92, -dot(normal, sunDir));
+      float through = max(0., -dot(normalize(vViewPosition),sunDir));
       reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color
-        * back * (.055 + .08*pow(forward,4.)) * vec3(.88,1.,.52);
+        * (.08*backLight + .21*pow(through,5.)*(.36+.64*backLight)) * vec3(1.12,1.,.49);
     #endif`);
+
 }
 
 function material(kind) {
@@ -181,18 +176,40 @@ function material(kind) {
   const wood = kind === 'wood' || kind === 'birch';
   let m;
   if (wood) {
-    bark ??= barkMap();
+
     depth ??= new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
     depth.onBeforeCompile = seatShader;
-    m = new THREE.MeshStandardMaterial({map:bark, bumpMap:bark, bumpScale:.032, roughness:.94});
+    m = new THREE.MeshStandardMaterial({map:bark, bumpScale:.16, roughness:.89});
     if (kind === 'birch') m.color.setRGB(1.6,2.3,3);
-    m.onBeforeCompile = seatShader;
+    m.onBeforeCompile = shader=>{
+      seatShader(shader);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+        roughnessFactor = clamp(1. - .48*dot(diffuseColor.rgb,vec3(.21,.72,.07)),.68,1.);`);
+    };
+  } else if(kind==='fan'){
+    m=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.77,side:THREE.DoubleSide});
+    m.onBeforeCompile=shader=>{
+      transmit(shader);
+      shader.uniforms.treeTime=treeTime;
+      shader.vertexShader='uniform float treeTime;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+        float phase=treeTime*1.6+position.x*.9+position.z;
+        #ifdef USE_INSTANCING
+          phase+=dot(instanceMatrix[3].xz,vec2(.19,.12));
+        #endif
+        float flex=smoothstep(.5,2.4,length(position-vec3(0.,11.,0.)));
+        transformed+=flex*vec3(.084*sin(phase),.058*sin(phase*1.65),.04*cos(phase));
+      `);
+    };
   } else {
     const pine = kind === 'pine' || kind === 'snow';
     if (!atlases.has(pine)) atlases.set(pine,sprigMap(pine));
     m = new THREE.MeshStandardMaterial({...atlases.get(pine),alphaTest:.39,
       side:THREE.DoubleSide,roughness:.72,normalScale:new THREE.Vector2(.85,.85)});
     if (kind === 'snow') m.defines = {...m.defines, SNOW_CAP: 1};
+    if(typeof kind==='number'){
+      m.color.setHex(kind);
+      m.defines={...m.defines,SEASONAL:1};
+    }
     m.onBeforeCompile = leafShader;
   }
   m.userData.shared = true;
@@ -201,9 +218,11 @@ function material(kind) {
 }
 
 export function treeParts(id, width, height, heightAt, birch=false, snow=false) {
-  if (!variants.has(id)) {
+  const key=heightAt ? id : id+10;
+  if (!variants.has(key)) {
     const near = buildTreeGeometry(id), far = buildTreeGeometry(id,true);
     near.wood.fitSingle = matrix => {
+      if(!heightAt || !near.roots.length) return near.wood;
       const g = near.wood.clone();
       g.userData.shared = false;
       const offsets = near.roots.map(tip => {
@@ -217,17 +236,28 @@ export function treeParts(id, width, height, heightAt, birch=false, snow=false) 
       g.computeBoundingSphere();
       return g;
     };
-    near.wood.prepareBatch = mesh => fitRoots(mesh,near.roots,heightAt);
+    near.wood.prepareBatch = mesh => {
+      fitRoots(mesh,near.roots,heightAt);
+      trackTrees(mesh,id,true);
+    };
+    near.leaves.prepareBatch = mesh => trackTrees(mesh,id,false);
     near.wood.distant = far.wood;
     near.leaves.distant = far.leaves;
-    variants.set(id,near);
+    variants.set(key,near);
   }
-  const {wood,leaves} = variants.get(id);
+  const {wood,leaves} = variants.get(key);
   const s = [width,height,width];
   return [
     {geometry:wood,m:material(birch ? 'birch' : 'wood'),s,cast:true},
-    {geometry:leaves,m:material(snow ? 'snow' : id>=2 ? 'pine' : 'leaf'),s,cast:false,recv:false}
+    {geometry:leaves,m:material(id>=4 ? 'fan' : snow ? 'snow' : id>=2 ? 'pine' : 'leaf'),s,cast:id>=4,recv:false}
   ];
+}
+
+// Planters and level garden beds use the authored base elevation.
+export function plantTree(inst,id,x,y,z,width,height,yaw,tint){
+  const parts=treeParts(id,width,height,null);
+  if(tint!==undefined) parts[1].m=material(tint);
+  for(const part of parts) inst(part.geometry,part.m,x,y,z,...part.s,0,yaw,0,part);
 }
 
 export function disposeTrees() {
@@ -238,6 +268,6 @@ export function disposeTrees() {
   variants.clear(); materials.clear();
   for (const {map,normalMap} of atlases.values()) { map.dispose(); normalMap.dispose(); }
   atlases.clear();
-  bark?.dispose(); depth?.dispose();
+  clearTreeDamage(); depth?.dispose();
   bark = depth = null;
 }

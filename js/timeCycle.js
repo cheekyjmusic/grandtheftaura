@@ -65,27 +65,27 @@ const SKY_KEYS = [
     // Deep night keeps a cool, readable ambient fill while preserving strong contrast with daylight.
     elev: -0.35,
     top: 0x080f24, hor: 0x283550, haze: 0x394962, bg: 0x33425a,
-    sunCol: 0xb8ceff, sunInt: 0.54, hemiSky: 0x7086ad, hemiGnd: 0x34354b, hemiInt: 0.84, rim: 0.14
+    sunCol: 0xb1cbff, sunInt: 0.48, hemiSky: 0x7a93bd, hemiGnd: 0x403e51, hemiInt: 0.9, rim: 0.12
   },
   {
     elev: -0.06,
     top: 0x1a2750, hor: 0x995664, haze: 0xc47c63, bg: 0x604359,
-    sunCol: 0xfb923c, sunInt: 0.90, hemiSky: 0x6577a0, hemiGnd: 0x262a40, hemiInt: 0.66, rim: 0.32
+    sunCol: 0xffab79, sunInt: 0.62, hemiSky: 0x7789bc, hemiGnd: 0x453949, hemiInt: 0.84, rim: 0.19
   },
   {
     elev: 0.04,
-    top: 0x243b74, hor: 0xb17879, haze: 0xffb56b, bg: 0xe59868,
-    sunCol: 0xfdba74, sunInt: 1.45, hemiSky: 0x8c9dc4, hemiGnd: 0x554037, hemiInt: 0.66, rim: 0.24
+    top: 0x304e8b, hor: 0xcf8690, haze: 0xffba82, bg: 0xedac81,
+    sunCol: 0xffb575, sunInt: 1.56, hemiSky: 0x98addb, hemiGnd: 0x694d47, hemiInt: 0.77, rim: 0.24
   },
   {
     elev: 0.26,
-    top: 0x345a9e, hor: 0x9facc3, haze: 0xf4c5a0, bg: 0xe0b594,
-    sunCol: 0xffdfb3, sunInt: 2.20, hemiSky: 0xb5c9ea, hemiGnd: 0x79604d, hemiInt: 0.62, rim: 0.25
+    top: 0x335fa7, hor: 0xa6b6d1, haze: 0xffd6b1, bg: 0xe6c6ac,
+    sunCol: 0xffd8a5, sunInt: 2.30, hemiSky: 0xb1cefa, hemiGnd: 0x856555, hemiInt: 0.70, rim: 0.22
   },
   {
     elev: 0.72,
-    top: 0x2856b4, hor: 0x89b2e5, haze: 0xdceaff, bg: 0xb9d5ee,
-    sunCol: 0xfff8eb, sunInt: 2.55, hemiSky: 0xbdd9ff, hemiGnd: 0x806c53, hemiInt: 0.66, rim: 0.18
+    top: 0x2659ac, hor: 0x82b9ee, haze: 0xd0e9fc, bg: 0xb3d7f2,
+    sunCol: 0xfff8eb, sunInt: 2.55, hemiSky: 0xbdd9ff, hemiGnd: 0x806c53, hemiInt: 0.72, rim: 0.15
   }
 ];
 
@@ -390,7 +390,9 @@ export function updateTimeCycle(dt, elapsed = 0) {
     const preSunElev = Math.sin(preSolarAngle);
     const nightRamp = 1.0 - THREE.MathUtils.smoothstep(preSunElev, -0.12, 0.04);
     const speedMult = THREE.MathUtils.lerp(1.0, cycle.nightSpeedMultiplier || 1.0, nightRamp);
-    cycle.hours = (((cycle.hours + dt * cycle.timeScale * speedMult) % 24) + 24) % 24;
+    const nextHours = cycle.hours + dt * cycle.timeScale * speedMult;
+    cycle.hours = nextHours % 24;
+    if (nextHours >= 24) hooks.bankMidnight?.();
   }
 
   timeUniforms.uTimeOfDay.value = cycle.hours;
@@ -491,8 +493,8 @@ export function updateTimeCycle(dt, elapsed = 0) {
   //  - exposure eases up so ACES doesn't crush the (now brighter) night ambient
   //  - a little more image-based ambient from the sky environment
   //  - street lamps ramp up and lay down their ground light pools
-  if (renderer) renderer.toneMappingExposure = 1.15 + 0.30 * nightFactor;
-  scene.environmentIntensity = 0.45 + 0.08 * nightFactor;
+  if (renderer) renderer.toneMappingExposure = 1.06 + 0.36 * nightFactor + 0.075 * sunsetFactor;
+  scene.environmentIntensity = 0.46 + 0.06 * nightFactor;
   const nightQ = Math.round(nightFactor * 20) / 20;
   if (nightQ !== cycle.lastLampNight) {
     cycle.lastLampNight = nightQ;

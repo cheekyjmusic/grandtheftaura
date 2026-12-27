@@ -116,11 +116,11 @@ export function carPaint(color, options = {}) {
     metalness: options.metalness ?? 0.46,          // Rich color + metallic glint (0.72+ for silver/chrome)
     roughness: options.roughness ?? 0.14,          // Tight base flake lobe instead of broad satin fog
     clearcoat: options.clearcoat ?? 1.0,
-    clearcoatRoughness: options.clearcoatRoughness ?? 0.025,
+    clearcoatRoughness: options.clearcoatRoughness ?? 0.065,
     side: options.side ?? THREE.FrontSide
   });
 
-  material.customProgramCacheKey = () => 'carPaintSSR_v3';
+  material.customProgramCacheKey = () => 'carPaintSSR_v4';
 
   material.onBeforeRender = (_renderer, _scene, cam, geometry, object) => {
     if (cam !== activeCamera || visible) return;
@@ -159,13 +159,8 @@ export function carPaint(color, options = {}) {
       .replace('#include <lights_fragment_maps>', `
         #include <lights_fragment_maps>
         #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( USE_CLEARCOAT )
-          // Expand LDR cubemap sky/horizon peaks into crisp HDR reflections while keeping darks deep.
-          // Runs before SSR so real linear scene hits are not over-boosted.
-          float coatPeak = max(clearcoatRadiance.r, max(clearcoatRadiance.g, clearcoatRadiance.b));
-          clearcoatRadiance *= 1.15 + 2.25 * smoothstep(0.38, 1.25, coatPeak);
-          float radPeak = max(radiance.r, max(radiance.g, radiance.b));
-          radiance *= 1.05 + 0.95 * smoothstep(0.45, 1.35, radPeak);
-
+          // The sky probe is already HDR. Let ACES roll off the sun instead
+          // of expanding bright reflections a second time on the clear coat.
           if (carProjection.x > 0. && vViewPosition.z < ${MAX_SSR_DIST}.) {
             float carNoV = clamp(dot(geometryClearcoatNormal, geometryViewDir), 0., 1.);
             if (carNoV < .95) {

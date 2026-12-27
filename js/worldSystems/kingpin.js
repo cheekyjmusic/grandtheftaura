@@ -1,11 +1,11 @@
 import { beginBlast, playBlast, clearBlast } from './blast.js';
 import { cargoPrompt, useCargo, restoreCargo, updateCargo } from './cargo.js';
-import { missionAction, useMissionAction, talkBusiness, restoreMission, objective } from './demolition.js';
+import { giveDetonator, talkBusiness, restoreMission, objective } from './demolition.js';
 import * as THREE from 'three';
 import { kingpinProp } from '../kingpinProps.js';
 import { camera, canvas, worldRoot } from '../engine.js';
 import { buildCharacterRig } from '../characterModels.js';
-import { addLeftItemToBag, buildLeftItemMesh, spawnParticles, traceSolid } from '../items.js';
+import { addDynamite, buildDynamiteMesh, buildLeftItemMesh, spawnParticles, traceSolid } from '../items.js';
 import { gameState, hooks, meteorDrop, player, pushFeed } from '../state.js';
 import { sfx } from '../audio.js';
 import { STARTER_HOME } from '../worldPlan.js';
@@ -20,8 +20,8 @@ let hostileTime = 0, shotCooldown = 0, tracerTime = 0, idleTime = 0, smokeTimer 
 let missionOutline, outlineHouse, compassTicks;
 const lines = [
   ['Dina Meto', 'Why are you here?'], ['Player', 'I need a job'],
-  ['Dina Meto', 'I’ve got a job for you. Five sticks, on me.'],
-  ['Dina Meto', 'Equip the dynamite, aim at the boarded house in Eastgate and right-click to plant all five sticks. Move clear and press [E] to detonate.']
+  ['Dina Meto', 'I’ve got a job for you. Five sticks and a detonator. On the house.'],
+  ['Dina Meto', 'You know that boarded-up house in Eastgate? I want it gone. Plant all five sticks and get clear before you set them off.']
 ];
 const smooth = (t, a, b) => THREE.MathUtils.smoothstep(t, a, b);
 const vec = (x,y,z) => new THREE.Vector3(x,y,z);
@@ -181,7 +181,7 @@ function buildHideout(){
   cigarette=kingpinProp('cigarette');lighter=kingpinProp('lighter');
   if(cigarette){cigarette.position.set(0,-.045,-.04);cigarette.rotation.z=Math.PI/2;cigarette.visible=false;rig.handR.add(cigarette);ember=new THREE.Mesh(new THREE.SphereGeometry(.0035,8,6),new THREE.MeshStandardMaterial({color:0x592818,emissive:0xe65a14,emissiveIntensity:.55}));ember.position.y=.044;ember.visible=false;cigarette.add(ember);}
   if(lighter){lighter.position.set(0,-.04,-.025);lighter.visible=false;rig.handL.add(lighter);}
-  stack=new THREE.Group();stack.position.copy(stackPosition);for(let i=0;i<5;i++){const stick=buildLeftItemMesh('dynamite');stick.position.set(i<3?(i-1)*.095:(i-3.5)*.095,i<3?0:.095,0);stack.add(stick);}hideout.add(stack);
+  stack=new THREE.Group();stack.position.copy(stackPosition);for(let i=0;i<5;i++){const stick=buildDynamiteMesh();stick.position.set(i<3?(i-1)*.095:(i-3.5)*.095,i<3?0:.095,0);stack.add(stick);}hideout.add(stack);
   for(const [x,z,ry] of [[.29,-.23,.2],[-.26,-.23,-.12]]){const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(stackPosition).add(vec(x,-.04,z));pack.rotation.y=ry;hideout.add(pack);supplies.push(pack);}}
   decorate();
   torch=buildLeftItemMesh('flashlight');
@@ -200,10 +200,11 @@ export function prepareHideout() {
 }
 function nearby(){return bossPosition&&!gameState.inCar&&!meteorDrop.active&&Math.hypot(player.x-bossPosition.x,player.z-bossPosition.z)<2.65&&Math.abs(player.y-bossPosition.y)<1.6;}
 function outsideLair(){const [x,z]=kingpinFactory.at;return player.z>=z+kingpinFactory.d/2||player.z<=z-kingpinFactory.d/2||Math.abs(player.x-x)>kingpinFactory.w/2;}
-export function kingpinTalkPrompt(){
-  const action=cargoPrompt() || missionAction();
+export function kingpinTalkPrompt(pin){
+  const action=cargoPrompt(pin);
   if(action) return action;
   if(!nearby() || gameState.kingpinDialogueActive || gameState.kingpinHostile || !entranceFinished) return '';
+  pin?.at(bossPosition,1.95);
   return 'TALK TO DINA METO';
 }
 hooks.restoreKingpin=save=>{
@@ -224,13 +225,22 @@ function dialogue(speaker,text){el('npc-dialogue-name').textContent=speaker;el('
 function cinematic(on){if(cinematicVisible===on)return;cinematicVisible=on;document.body.classList.toggle('kingpin-cinematic-active',on);el('kingpin-cinematic').style.display=on?'block':'none';}
 function showLine(){const line=lines[lineIndex];el('kingpin-cinematic-speaker').textContent=line?.[0]||'';el('kingpin-cinematic-line').textContent=line?.[1]||'';el('kingpin-cinematic-next').style.visibility=line?'visible':'hidden';}
 export function advanceKingpinDialogue(){if(!gameState.kingpinDialogueActive||entranceShot||lineIndex>=lines.length)return;lineIndex++;time=0;showLine();}
-function roomInBag(){return gameState.leftHotbar.some(slot=>!slot||slot.id==='dynamite');}
+function roomInBag(){return gameState.leftHotbar.some(slot=>!slot||slot.id==='detonator');}
 function lockControls(){gameState.kingpinDialogueActive=true;gameState.dialogueTimer=0;hooks.releaseControls?.();gameState.isAiming=false;player.pvx=player.pvz=player.vy=0;dialogue('','');cinematic(true);}
 function beginConversation(){lockControls();player.x=bossPosition.x;player.z=bossPosition.z+1.75;player.y=bossPosition.y+.08;player.yaw=0;player.pitch=0;shot=atBoss(-2.1,1.55,1.45);look=atBoss(0,1.3,1.45);time=lineIndex=0;showLine();}
 export function tryTalkToKingpin(){
-  if(useCargo() || useMissionAction()) return true;
+  if(useCargo()) return true;
   if(gameState.kingpinHostile||!nearby()||gameState.inventoryOpen||gameState.mapOpen||gameState.settingsOpen)return false;
   if(gameState.kingpinJobReceived){
+    if(!gameState.leftHotbar.some(slot=>slot?.id==='detonator')){
+      if(!giveDetonator()) pushFeed('MAKE ROOM FOR THE DETONATOR','border-l-amber-400');
+      else {
+        hooks.syncEquippedMeshes();
+        hooks.updateHUD();
+        pushFeed('RECEIVED DETONATOR','border-l-amber-400');
+      }
+      return true;
+    }
     switch(gameState.kingpinStage){
       case 'report': startSequence('message',talkBusiness()); break;
       case 'briefing': startSequence('factory'); break;
@@ -310,7 +320,30 @@ export function updateKingpin(dt,actor){
   if(lineIndex===1){face.set(player.x,player.y+1.52,player.z);view.copy(atBoss(-1.3,1.58,.4));actor.armR.rotation.x=.14+.12*Math.sin(time*3);}
   else if(lineIndex===2){rig.armR.rotation.x=.18+.14*Math.sin(time*3);rig.elbowR.rotation.x=.35;}
   else if(lineIndex===3){const blend=smooth(time,0,1.15);face.lerp(stackPosition,blend);view.lerp(stackPosition.clone().add(vec(-.7,.65,1.2)),blend);}
-  else if(lineIndex===lines.length){view.copy(atBoss(-2.1,1.65,1.65));face.copy(atBoss(.35,1.25,1.35));if(handoff(actor)){if(addLeftItemToBag('dynamite',5)){gameState.kingpinJobReceived=true;gameState.kingpinStage='house';gameState.kingpinPlanted=0;idleTime=smokeTimer=0;stack.visible=false;sfx.pickup();pushFeed('RECEIVED 5 STICKS OF DYNAMITE','border-l-amber-400');hooks.syncEquippedMeshes();hooks.updateHUD();}stack.position.copy(stackPosition);poseStanding(1);cinematic(false);gameState.kingpinDialogueActive=false;return false;}}
+  else if(lineIndex===lines.length){
+    view.copy(atBoss(-2.1,1.65,1.65));
+    face.copy(atBoss(.35,1.25,1.35));
+    if(handoff(actor)){
+      if(giveDetonator()){
+        addDynamite(5);
+        gameState.activeRightWeapon='dynamite';
+        gameState.kingpinJobReceived=true;
+        gameState.kingpinStage='house';
+        gameState.kingpinPlanted=0;
+        idleTime=smokeTimer=0;
+        stack.visible=false;
+        sfx.pickup();
+        pushFeed('RECEIVED 5 STICKS OF DYNAMITE AND A DETONATOR','border-l-amber-400');
+        hooks.syncEquippedMeshes();
+        hooks.updateHUD();
+      }
+      stack.position.copy(stackPosition);
+      poseStanding(1);
+      cinematic(false);
+      gameState.kingpinDialogueActive=false;
+      return false;
+    }
+  }
   shot.lerp(view,1-Math.exp(-dt*4));look.lerp(face,1-Math.exp(-dt*5));camera.position.copy(shot);camera.lookAt(look);return true;
 }
 
@@ -496,7 +529,7 @@ function filmFactory(actor){
     camera.position.copy(atBoss(.91,1.68,-.6+5.4*walk));
     camera.lookAt(atBoss(.3*sweep,1.27,6+5.4*walk));
   } else {
-    caption('Take the jet ski to the freighter. Board at the yellow ladder, open trailer D05 with [F] and grab the dynamite with [E].',true);
+    caption('Take the jet ski to the freighter. Board at the yellow ladder. The dynamite’s in trailer D05.',true);
     camera.position.copy(atBoss(-.84,1.62,8.1));
     camera.lookAt(atBoss(0,1.38,6.1));
   }

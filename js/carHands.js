@@ -30,7 +30,7 @@ export function boardingCamera(v, anim, camera, seat, eyeHeight) {
   const sit = entering ? smooth(t, .27, .89) : 1 - smooth(t, .22, .72);
   const pull = entering ? smooth(doorTime, 0, .25) : 1 - smooth(t, .78, .98);
   const side = anim.sideSign;
-  eye.set(side * (1.48 + .39 * pull), 0, -.61 - .26 * pull);
+  eye.set(side * (1.48 + .39 * pull), 0, (v.model === 'ambulance' ? 1.46 : -.61) - .26 * pull);
   v.root.localToWorld(eye);
   eye.y = anim.outsidePos.y + eyeHeight - .12;
   eye.lerp(seat, sit);
@@ -71,7 +71,7 @@ export function boardingCamera(v, anim, camera, seat, eyeHeight) {
   camera.quaternion.slerpQuaternions(anim.startCamQuat, facing, turn);
 }
 
-function placeArm(arm, side, point) {
+export function placeArm(arm, side, point) {
   const pivot = arm.pivot;
   pivot.visible = point.z < -.055 && point.lengthSq() < 2.56;
   if (!pivot.visible) return;

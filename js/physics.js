@@ -974,6 +974,7 @@ export function raycastGround(x, y, z, maxDist = 4.0, excludeCollider = null) {
  * We position the body so its bottom sits at wheel/ground level (v.y).
  */
 export function computeVehicleHalfExtents(v) {
+  if (v?.model === 'ambulance') return { x: 1.18, y: 1.32, z: 3.36 };
   const safe = v || {};
   const scale = (Number.isFinite(safe.carScale) && safe.carScale > 0) ? safe.carScale : 1;
   const hw = (safe.isBicycle ? 0.16 : safe.isBus ? 1.20 : safe.isTank ? 1.62 : (safe.isSemiTruck || safe.isTrailer) ? 1.26 : safe.isMotorcycle ? 0.45 : 1.06) * scale;
@@ -986,6 +987,7 @@ export function computeVehicleHalfExtents(v) {
  * Estimate vehicle mass for physics from its type and scale.
  */
 export function estimateVehicleMass(v) {
+  if (v?.model === 'ambulance') return 3400;
   const scale = (Number.isFinite(v?.carScale) && v.carScale > 0)
     ? Math.min(Math.max(v.carScale, 0.25), 4)
     : 1;

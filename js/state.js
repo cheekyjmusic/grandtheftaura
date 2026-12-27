@@ -88,6 +88,9 @@ export function uprightFootprint(obj, halfX, halfZ, height) {
 }
 
 export const MAX_HOTDOG_AMMO = 60;
+export const ITEM_SLOTS = 8;
+export const QUICK_SLOTS = 4;
+export const WEAPON_SLOTS = 4;
 
 export const gameState = {
   screen: 'start',
@@ -115,14 +118,14 @@ export const gameState = {
   hotdogAmmo: MAX_HOTDOG_AMMO,
   grenadeAmmo: 0,
   weaponAmmo: {},
+  dynamiteCount: 0,
   rightWeapons: ['fists', 'bat'],
   activeRightWeapon: 'fists',
   leftHotbar: [
     { id: 'medkit', count: 1 },
     { id: 'flashlight', count: 1 },
     { id: 'soda', count: 1 },
-    null,
-    null
+    ...Array(ITEM_SLOTS - 3).fill(null)
   ],
   activeLeftSlot: 0,
   flashlightOn: false,

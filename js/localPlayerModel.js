@@ -24,7 +24,6 @@ export function installPlayerModel(rig, scene) {
   // attachment and strand material, moving vertices into head space once.
   hair.geometry.translate(0, -rig.tpHead.position.y, 0);
   locks.geometry = hair.geometry;
-  locks.material.roughness = 0.68;
   rig.body.geometry = skin.geometry;
   rig.body.material = rig.tpHead.material = root.userData.skinMat = skin.material;
   clothes.geometry = outfit.geometry;

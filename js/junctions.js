@@ -8,6 +8,7 @@ export function roadStops(row) {
   if (!row.ns || !row.ew) return stops;
   const { ns, ew } = row;
   for (const z of ew.at) for (const x of ns.at) {
+    if (ns.gaps?.some(g => g.x === x && z > g.from && z < g.to)) continue;
     if (Math.abs(z - ns.c) > ns.d/2 + 1 || Math.abs(x - ew.c) > ew.d/2 + 1) continue;
     for (const dir of [-1,1]) {
       const line = x - dir * (ns.w/2 + (row.cross ? 4 : 2.2));

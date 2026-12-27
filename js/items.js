@@ -12,9 +12,14 @@ import {
 import { camera, makeMat, scene, worldRoot } from './engine.js';
 import { querySolidBoxes, removeSolidBox } from './worldkit.js';
 import { sfx } from './audio.js';
-import { placeProp } from './propPlacement.js';
+import { detonatePlacedProps } from './propPlacement.js';
 
 export const RIGHT_WEAPONS = {
+  dynamite: {
+    id: 'dynamite', name: 'Dynamite', isRanged: false,
+    desc: 'Place a stick with [LMB]. Use the detonator from your left hand.',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M7 7h10M7 17h10" stroke="#252525" stroke-width="2"/></svg>'
+  },
   fists: {
     id: 'fists',
     name: 'Fists',
@@ -116,10 +121,10 @@ export const RIGHT_WEAPONS = {
 };
 
 export const LEFT_ITEMS = {
-  dynamite: {
-    id: 'dynamite', name: 'Dynamite', stat: 'MISSION ITEM', color: '#c74436',
-    desc: 'Aim at the marked site and right-click to plant. Dina sells five for $10.',
-    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M7 7h10M7 17h10" stroke="#252525" stroke-width="2"/></svg>'
+  detonator: {
+    id: 'detonator', name: 'Detonator', stat: 'DETONATE [RMB]', color: '#e5ab42',
+    desc: 'Trigger placed dynamite from a safe distance.',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="7" width="14" height="15" rx="2"/><path d="M8 2v6" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="14" r="4" fill="#c74436"/></svg>'
   },
   surfboard: {
     id: 'surfboard', name: 'High Tide Surfboard', stat: 'SURF [RMB]', color: '#22d3ee',
@@ -437,7 +442,7 @@ function buildFirearmModel(id) {
 export function buildPickupMesh(type, id) {
   const g = new THREE.Group();
   let color = 0xf59e0b;
-  let mesh = id === 'dynamite' ? buildLeftItemMesh(id) : displayItemModel(id, type === 'right' ? 1.05 : 0.48);
+  let mesh = id === 'detonator' ? buildLeftItemMesh(id) : displayItemModel(id, type === 'right' ? 1.05 : 0.48);
   if (mesh) {
     if (type === 'right') {
       color = { bat: 0xd97706, crowbar: 0xef4444, pipe: 0x94a3b8, machete: 0xcbd5e1,
@@ -893,6 +898,7 @@ export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener', fuse, w
 }
 
 export function buildRightWeaponMesh(id) {
+  if (id === 'dynamite') return buildDynamiteMesh();
   const model = itemModel(id);
   if (model) {
     const gripPitch = { bat: -.32, crowbar: -.32, pipe: -.32, machete: -.30, switchback: -.36, ak47: .015, pistol: -.04, smg: -.04, shotgun: .02 };
@@ -1002,6 +1008,15 @@ export function buySurfboard() {
   hooks.updateHUD();
 }
 
+export function buildDynamiteMesh() {
+  const model = itemModel('dynamite');
+  if (model) return model;
+  const g = new THREE.Group();
+  part(g, cylGeo(.044, .044, .23, 12), weaponMat('liDynamite', 0xb1382c), 0, 0, 0, Math.PI / 2);
+  part(g, cylGeo(.045, .045, .046, 12), weaponMat('liDynamiteLabel', 0xd7c09d), 0, 0, 0, Math.PI / 2);
+  return g;
+}
+
 export function buildLeftItemMesh(id) {
   if (id === 'surfboard') {
     const board = buildSurfboard();
@@ -1012,9 +1027,12 @@ export function buildLeftItemMesh(id) {
   const model = itemModel(id);
   if (model) return model;
   const g = new THREE.Group();
-  if (id === 'dynamite') {
-    part(g, cylGeo(.044, .044, .23, 12), weaponMat('liDynamite', 0xb1382c), 0, 0, 0, Math.PI / 2);
-    part(g, cylGeo(.045, .045, .046, 12), weaponMat('liDynamiteLabel', 0xd7c09d), 0, 0, 0, Math.PI / 2);
+  if (id === 'detonator') {
+    const casing = weaponMat('detonatorCase', 0x292e33);
+    part(g, boxGeo(.095, .15, .055), casing, 0, 0, 0);
+    part(g, cylGeo(.006, .006, .08, 8), casing, -.033, .115, 0);
+    part(g, boxGeo(.085, .045, .058), weaponMat('detonatorBand', 0xe5ab42), 0, .038, 0);
+    part(g, cylGeo(.018, .018, .015, 12), weaponMat('detonatorSwitch', 0xd63025), 0, .038, .032, Math.PI / 2);
   } else if (id === 'medkit') {
     part(g, boxGeo(0.18, 0.14, 0.09), weaponMat('liWhite', 0xf8fafc), 0, 0, 0);
     part(g, boxGeo(0.08, 0.026, 0.10), weaponMat('liRed', 0xef4444), 0, 0, 0, 0, 0, 0, false);
@@ -1866,21 +1884,50 @@ export function updateProjectileWieners(dt) {
   }
 }
 
+let treatment = null;
+
+export function stepTreatment(dt, cancel) {
+  if (!treatment) return null;
+  const use = treatment;
+  const index = gameState.leftHotbar.indexOf(use.slot);
+  if (cancel || gameState.hp <= 0 || (!use.done && (index < 0 || use.slot.count <= 0))) {
+    treatment = null;
+    return null;
+  }
+  use.time += dt;
+  if (!use.done && use.time >= 1.94) {
+    use.done = true;
+    if (gameState.hp < gameState.maxHp) consumeLeftItem(index);
+  }
+  if (use.time >= 2.55) treatment = null;
+  return treatment?.time ?? null;
+}
+
 export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
+  if (treatment) return;
+  const slot = gameState.leftHotbar[slotIndex];
+  if (slot?.id === 'medkit' && gameState.hp < gameState.maxHp && gameState.hp > 0 &&
+      !gameState.inCar) {
+    treatment = { slot, time: 0, done: false };
+    return;
+  }
+  consumeLeftItem(slotIndex);
+}
+
+function consumeLeftItem(slotIndex) {
   const slot = gameState.leftHotbar[slotIndex];
   if (!slot) return;
   const item = LEFT_ITEMS[slot.id];
   if (!item) return;
   player.leftUseTimer = 0.32;
-  if (item.id === 'dynamite') {
-    if (slotIndex !== gameState.activeLeftSlot) return;
-    if (!placeProp()) return;
-    slot.count -= 1;
-    if (slot.count <= 0) gameState.leftHotbar[slotIndex] = null;
-    sfx.uiClick();
-    hooks.syncEquippedMeshes();
-    hooks.updateHUD(true);
-    if (gameState.inventoryOpen) hooks.renderInventoryModal();
+  if (item.id === 'detonator') {
+    if (slotIndex !== gameState.activeLeftSlot || gameState.inventoryOpen) return;
+    if (hooks.detonateMission?.()) return;
+    if (detonatePlacedProps(position => {
+      hooks.bankBlast?.(position);
+      spawnParticles(position.x, position.y, position.z, 0xf97316, 24, 9);
+      spawnParticles(position.x, position.y, position.z, 0xfacc15, 12, 7);
+    })) sfx.explosion();
     return;
   }
   if (item.id === 'surfboard') {
@@ -1966,19 +2013,24 @@ export function useLeftHandItem(slotIndex = gameState.activeLeftSlot) {
   if (gameState.inventoryOpen) hooks.renderInventoryModal();
 }
 
+export function addDynamite(count) {
+  gameState.dynamiteCount += count;
+  if (!gameState.rightWeapons.includes('dynamite')) gameState.rightWeapons.push('dynamite');
+}
+
 export function addLeftItemToBag(id, qty = 1) {
   if (id === 'cash') {
     gameState.cash += 100 * qty;
     return true;
   }
   if (!Object.hasOwn(LEFT_ITEMS, id)) return false;
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < gameState.leftHotbar.length; i++) {
     if (gameState.leftHotbar[i] && gameState.leftHotbar[i].id === id) {
       gameState.leftHotbar[i].count += qty;
       return true;
     }
   }
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < gameState.leftHotbar.length; i++) {
     if (!gameState.leftHotbar[i]) {
       gameState.leftHotbar[i] = { id, count: qty };
       return true;
@@ -2007,7 +2059,7 @@ export function collectPickup({ type, id }) {
 
 export function dropLeftSlot(slotIndex) {
   const slot = gameState.leftHotbar[slotIndex];
-  if (!slot) return;
+  if (!slot || slot.id === 'detonator') return;
   const fwdX = -Math.sin(player.yaw);
   const fwdZ = -Math.cos(player.yaw);
   const dx = player.x + fwdX * 1.4, dz = player.z + fwdZ * 1.4;

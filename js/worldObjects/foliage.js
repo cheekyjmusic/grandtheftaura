@@ -1,6 +1,6 @@
-import { treeTime, disposeTrees } from './trees.js';
+import { treeTime, disposeTrees, setTreeBark, transmit } from './trees.js';
 import * as THREE from 'three';
-import { loadTexture, bumpFromBrightness, syncBrightnessBump } from '../assets.js';
+import { loadTexture, bumpFromBrightness } from '../assets.js';
 import { onGraphicsTier } from '../engine.js';
 import { gameState } from '../state.js';
 import { defineMaterial } from '../worldkit.js';
@@ -301,14 +301,15 @@ function refreshBarkRelief(tier, force) {
   barkDepthU.value = high ? 1 : 0;
   for (const m of [barkM, birchM]) {
     if (!m || !m.map) continue;
-    if (!high) { syncBrightnessBump(m); continue; }            
+
     const img = m.map.image;
     const stamp = m === barkM ? _barkImgA : _barkImgB;
     if (!img || (!force && stamp === img && m.bumpMap)) continue;
     const b = bumpFromBrightness(m.map);
     if (!b) continue;
     m.bumpMap = b;
-    m.bumpScale = 0.62;                                        
+    setTreeBark(m.map,b);
+    m.bumpScale = 0.16;
     m.roughness = 0.95;
     m.needsUpdate = true;
     if (m === barkM) _barkImgA = img; else _barkImgB = img;
@@ -365,6 +366,11 @@ export function registerFoliage() {
     applyFoliageShader(pineBoughM, true, false);
     applyFoliageShader(pineBoughDarkM, true, false);
     applyFoliageShader(pineSnowM, true, true);
+    setTreeBark(barkTex,null);
+    for(const m of [leafM,foliageDarkM,pineBoughM,pineBoughDarkM,pineSnowM]){
+      const compile=m.onBeforeCompile;
+      m.onBeforeCompile=shader=>{ compile.call(m,shader); transmit(shader); };
+    }
     applyBarkRelief(barkM);
     applyBarkRelief(birchM);
     if (!barkTierHooked) {

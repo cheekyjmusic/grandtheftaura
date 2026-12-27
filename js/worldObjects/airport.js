@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { aura, enterableZones, mapShapes } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
-import { UNIT_BOX, addSolidBox, flushInstances, makeBox, rngFor, xform } from '../worldkit.js';
+import { UNIT_BOX, addSolidBox, inst, flushInstances, makeBox, rngFor, xform } from '../worldkit.js';
 import { neon } from './shell.js';
-import { leafMaterial } from './foliage.js';
+import { plantTree } from './trees.js';
 
 const ownedMats = [];
 const own = (m) => { m.userData.shared = true; ownedMats.push(m); return m; };
@@ -89,47 +89,6 @@ function makeAirportTex(w, h, drawFn) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
-}
-
-function makePalmCrownGeo(fronds = 10, len = 3.2) {
-  const pos = [];
-  const uv = [];
-  const idx = [];
-  const segs = 4;
-  for (let f = 0; f < fronds; f++) {
-    const ang = (f / fronds) * Math.PI * 2 + (f % 2) * 0.14;
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-    const px = -sa, pz = ca;
-    const archH = f % 2 === 0 ? 1.25 : 0.85;
-    const droop = f % 2 === 0 ? 1.65 : 2.15;
-    const baseV = pos.length / 3;
-    for (let s = 0; s <= segs; s++) {
-      const t = s / segs;
-      const r = t * len;
-      const y = Math.sin(t * Math.PI * 0.78) * archH - t * t * droop + 0.15;
-      const hw = Math.sin(Math.min(1, t * 1.05) * Math.PI) * 0.44 + (s === 0 ? 0.08 : 0.02);
-      const cx = ca * r, cz = sa * r;
-      pos.push(cx - px * hw, y - 0.10, cz - pz * hw);
-      uv.push(0, t);
-      pos.push(cx, y + 0.07, cz);
-      uv.push(0.5, t);
-      pos.push(cx + px * hw, y - 0.10, cz + pz * hw);
-      uv.push(1, t);
-    }
-    for (let s = 0; s < segs; s++) {
-      const o = baseV + s * 3;
-      const n = o + 3;
-      // Front and back faces so fronds read full from above and street level
-      idx.push(o, n, o + 1, o + 1, n, n + 1, o + 1, n + 1, o + 2, o + 2, n + 1, n + 2);
-      idx.push(o, o + 1, n, o + 1, n + 1, n, o + 1, o + 2, n + 1, o + 2, n + 2, n + 1);
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return geo;
 }
 
 export function makeDeparturesBoard(cfg = {}, seed = 'lax/board') {
@@ -308,10 +267,6 @@ export function buildAirportTerminal(row) {
     map: tex, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity, roughness: 0.36
   }));
   const decalMat      = (tex) => own(new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-  const palmCrownGeo  = makePalmCrownGeo(10, 3.2);
-  const foliageMat    = leafMaterial();
-  const barkMat       = own(makeMat(0x78350f, { roughness: 0.92 }));
-
   const roadMarkT = [], zebraT = [];
 
   IB(g, 16.0, 0.04, 312.0, -16.0, -0.02, 0, asphaltMat, { recv: true, name: 'LAX World Way West' });
@@ -440,22 +395,17 @@ export function buildAirportTerminal(row) {
 
   // Multi-frond California palm trees in raised stone planters
   const palmRng = rngFor('lax/palms');
-  const palmTrunkT = [], palmCrownT = [], planterRingT = [], planterSoilT = [];
+  const planterRingT = [], planterSoilT = [];
   for (let z = -120; z <= 120; z += 24) {
     for (const px of [-6.5, 31.0]) {
       const h = 8.4 + palmRng() * 2.2;
-      const leanX = (palmRng() - 0.5) * 0.08;
-      const leanZ = (palmRng() - 0.5) * 0.08;
       xform(planterRingT, px, 0.42, z, 1.5, 0.48, 1.5);
       xform(planterSoilT, px, 0.62, z, 1.28, 0.12, 1.28);
-      xform(palmTrunkT, px + leanX * h * 0.5, 0.4 + h * 0.5, z + leanZ * h * 0.5, 0.42, h, 0.42, leanZ, 0, -leanX);
-      xform(palmCrownT, px + leanX * h, 0.4 + h, z + leanZ * h, 1.05, 1.05, 1.05, 0, palmRng() * Math.PI * 2, 0);
+      plantTree(inst,4,TX+px,Y+.64,TZ+z,.97,h/11,palmRng()*Math.PI*2);
     }
   }
   flushInstances(g, new THREE.CylinderGeometry(1, 1.06, 1, 10), planterStone, planterRingT, { cast: true, recv: true });
   flushInstances(g, new THREE.CylinderGeometry(1, 1, 1, 10), planterSoil, planterSoilT, { recv: true });
-  flushInstances(g, new THREE.CylinderGeometry(0.28, 0.52, 1, 8), barkMat, palmTrunkT, { cast: true });
-  flushInstances(g, palmCrownGeo, foliageMat, palmCrownT, { cast: true });
 
   // Roadway cobra-head streetlights
   for (let z = -132; z <= 132; z += 36) {
@@ -979,12 +929,10 @@ export function buildAirportTerminal(row) {
     }
   }
   // Indoor stainless planters, hydration stations & 3-stream sorting bins
-  const inPalmT = [], inTrunkT = [];
   for (const pz of [-78.0, -18.0, 18.0, 78.0]) {
     I(1.8, 0.72, 1.8, 93.8, 0.46, pz, ribMat, { recv: true });
     I(1.5, 0.12, 1.5, 93.8, 0.80, pz, planterSoil);
-    xform(inTrunkT, 93.8, 2.25, pz, 0.22, 2.9, 0.22);
-    xform(inPalmT, 93.8, 3.65, pz, 0.48, 0.48, 0.48, 0, pz * 0.2, 0);
+    plantTree(inst,5,TX+93.8,Y+.84,TZ+pz,.42,.26,pz*.2);
     // 3-stream waste/recycle/compost station
     I(0.55, 0.92, 0.55, 94.0, 0.56, pz + 3.0, aluDark);
     I(0.55, 0.92, 0.55, 94.0, 0.56, pz + 3.6, liveryBlue);
@@ -993,8 +941,6 @@ export function buildAirportTerminal(row) {
     I(0.45, 1.45, 0.65, 93.2, 0.82, pz - 2.8, chromeMat);
     I(0.12, 0.22, 0.36, 93.46, 1.15, pz - 2.8, cyanGlow);
   }
-  flushInstances(inn, new THREE.CylinderGeometry(0.18, 0.28, 1, 8), barkMat, inTrunkT, { cast: true });
-  flushInstances(inn, palmCrownGeo, foliageMat, inPalmT, { cast: true });
 
   // Concourse wayfinding strip guiding passengers between gates
   for (const gz of [-90, -30, 30, 90]) {

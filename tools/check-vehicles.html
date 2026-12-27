@@ -29,14 +29,15 @@ try {
     const rubber = tire.material;
     V.popVehicleTire(car, 0);
     check(tire.material !== rubber && car.poppedTires.has(0), 'Puncture');
-    V.damageVehicle(car, 18, new T.Vector3(0, .41, 2.28));
+    // Car resistance scales impacts by .85. Glass breaks above 30 effective damage.
+    V.damageVehicle(car, 38, new T.Vector3(0, .41, 2.28));
     check(car.hp < car.maxHp && !unchanged(body), 'Dent');
     check(unchanged(find(other,'paint')), 'Damage leaked to another vehicle');
     check(!find(car,'glass').visible && find(other,'glass').visible, 'Window break');
     V.repairVehicle(car);
     check(unchanged(body) && find(car,'glass').visible && tire.material === rubber, 'Repair');
-    V.damageVehicle(car, 29, new T.Vector3(.1,.75,1.75));
-    V.damageVehicle(car, 28, new T.Vector3(-1,.6,0));
+    V.damageVehicle(car, 52, new T.Vector3(.1,.75,1.75));
+    V.damageVehicle(car, 50, new T.Vector3(-1,.6,0));
     check(!car.hoodPart && !car.doorLeftPivot && car.doorRightPivot && car._looseVehicleParts.length === 2, 'Detachment');
     check(!!car.lr === !!opts.isPolice && !!car.lb === !!opts.isPolice, 'Police lights');
     report.textContent += 'PASS car damage ' + JSON.stringify(opts) + '\n';
@@ -49,6 +50,25 @@ try {
   ]) {
     const v = factory(options);
     check(v.wheelSpinners.length === count, 'Wheel count');
+    if (v.isSupercar) {
+      const scale = v.carScale;
+      v.root.updateMatrixWorld(true);
+      const bounds = new T.Box3();
+      v.chassis.traverseVisible(o => {
+        if (o.isMesh) bounds.expandByObject(o, true);
+      });
+      const size = bounds.getSize(new T.Vector3()).divideScalar(scale);
+      check(size.z > 4.5 && size.z < 5.1 && size.x > 2 && size.x < 2.5 && size.y < 1.4, 'Apex GT dimensions');
+      check(v.steeringPivot && v.trunkPivot && v.headlightL && v.headlightR && v.flameL && v.flameR, 'Apex GT animation anchors');
+      for (const [i, spin] of v.wheelSpinners.entries()) {
+        const pivot = v.wheelPivots[i];
+        check(spin.parent === pivot && pivot.position.z * (i < 2 ? 1 : -1) > 1.2, 'Apex GT axle order');
+        spin.rotation.x = Math.PI / 2;
+        const tire = new T.Box3().setFromObject(spin.children[0], true);
+        check(Math.abs(tire.min.y - v.root.position.y) < .015 * scale, 'Apex GT tire contact');
+        spin.rotation.x = 0;
+      }
+    }
     let triangles = 0, displays = 0;
     v.root.traverse(o => {
       if (!o.isMesh) return;

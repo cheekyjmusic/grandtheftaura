@@ -1,3 +1,4 @@
+import { plantTree } from './trees.js';
 // =============================================================================
 // jpHillTown.js — Japanese Hill Town Prefab Builders
 //
@@ -699,20 +700,10 @@ export function japanese_garden(row, k) {
     }
   }
 
-  // Maple tree (front left)
-  const mapleMat = k.resolveMat('mapleLeaf');
-  const mapleTrunk = k.resolveMat('bark');
-  k.makeBox(g, 0.4, 2.5, 0.4, -w/2 + 2.5, 1.25, -d/2 + 3, mapleTrunk, { cast: true });
-  for (let i = 0; i < 4; i++) {
-    k.makeMesh(g, new k.THREE.SphereGeometry(1.2 - i * 0.2, 8, 6), mapleMat, -w/2 + 2.5, 3.0 + i * 0.5, -d/2 + 3, { cast: true });
-  }
-
-  // Cherry tree (front right)
-  const cherryMat = k.resolveMat('cherryLeaf');
-  const cherryTrunk = k.resolveMat('bark');
-  k.makeBox(g, 0.35, 2.2, 0.35, w/2 - 2.5, 1.1, -d/2 + 3, cherryTrunk, { cast: true });
-  for (let i = 0; i < 3; i++) {
-    k.makeMesh(g, new k.THREE.SphereGeometry(1.0 - i * 0.15, 8, 6), cherryMat, w/2 - 2.5, 2.8 + i * 0.4, -d/2 + 3, { cast: true });
+  for(const side of [-1,1]){
+    const pos=g.localToWorld(new k.THREE.Vector3(side*(w/2-2.5),0,-d/2+3));
+    const tint=k.resolveMat(side<0?'mapleLeaf':'cherryLeaf').color.getHex();
+    plantTree(k.inst,side<0?1:0,pos.x,pos.y,pos.z,.76,.91,ry,tint);
   }
 
   // Stone lanterns
@@ -853,27 +844,8 @@ export function prop_cherry(row, k) {
   k.parent.add(g);
 
   const scale = s;
-  const trunkMat = k.resolveMat('bark');
   const leafMat = k.resolveMat(variant === 'autumn' ? 'cherryLeafDark' : 'cherryLeaf');
-
-  // Trunk
-  k.makeBox(g, 0.4 * scale, 2.0 * scale, 0.4 * scale, 0, 1.0 * scale, 0, trunkMat, { cast: true });
-  // Main branches
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    const len = 1.5 * scale;
-    k.makeBox(g, 0.15 * scale, 0.15 * scale, len, Math.cos(a) * len/2, 2.2 * scale, Math.sin(a) * len/2, trunkMat, { cast: true, r: [0, a, -0.3] });
-  }
-  // Canopy clusters
-  const canopyColor = variant === 'autumn' ? 0xff8fa3 : 0xffb7c5;
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const r = 1.8 * scale;
-    const h = 3.0 * scale + k.rng() * 0.5 * scale;
-    k.makeMesh(g, new k.THREE.SphereGeometry(1.2 * scale, 8, 6), leafMat, Math.cos(a) * r, h, Math.sin(a) * r, { cast: true });
-  }
-  // Top cluster
-  k.makeMesh(g, new k.THREE.SphereGeometry(1.5 * scale, 8, 6), leafMat, 0, 4.0 * scale, 0, { cast: true });
+  plantTree(k.inst,0,x,baseY,z,1.35*scale,1.11*scale,ry,leafMat.color.getHex());
 
   // Falling petals (visual particles - represented as small planes)
   if (variant === 'spring') {
@@ -904,25 +876,8 @@ export function prop_maple(row, k) {
   k.parent.add(g);
 
   const scale = s;
-  const trunkMat = k.resolveMat('bark');
   const leafMat = k.resolveMat(variant === 'spring' ? 'mapleLeaf' : 'mapleLeafAutumn');
-
-  // Trunk (often multi-trunk for maple)
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    k.makeBox(g, 0.25 * scale, 1.8 * scale, 0.25 * scale, Math.cos(a) * 0.2 * scale, 0.9 * scale, Math.sin(a) * 0.2 * scale, trunkMat, { cast: true });
-  }
-  // Canopy - layered
-  for (let layer = 0; layer < 3; layer++) {
-    const h = 2.2 * scale + layer * 0.8 * scale;
-    const r = 1.5 * scale - layer * 0.2 * scale;
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + layer * 0.2;
-      k.makeMesh(g, new k.THREE.SphereGeometry(r, 8, 6), leafMat, Math.cos(a) * r * 0.7, h, Math.sin(a) * r * 0.7, { cast: true });
-    }
-  }
-  // Top
-  k.makeMesh(g, new k.THREE.SphereGeometry(1.2 * scale, 8, 6), leafMat, 0, 4.2 * scale, 0, { cast: true });
+  plantTree(k.inst,1,x,baseY,z,1.18*scale,0.95*scale,ry,leafMat.color.getHex());
 
   const boxes = [
     k.addSolidBox(x - 0.4 * scale, x + 0.4 * scale, baseY, baseY + 2.0 * scale, z - 0.4 * scale, z + 0.4 * scale, 'maple_trunk', false),
@@ -942,23 +897,8 @@ export function prop_gingko(row, k) {
   k.parent.add(g);
 
   const scale = s;
-  const trunkMat = k.resolveMat('bark');
   const leafMat = k.resolveMat('gingkoLeaf');
-
-  // Straight trunk
-  k.makeBox(g, 0.5 * scale, 3.0 * scale, 0.5 * scale, 0, 1.5 * scale, 0, trunkMat, { cast: true });
-  // Distinctive fan-shaped canopy (more conical)
-  for (let layer = 0; layer < 4; layer++) {
-    const h = 2.5 * scale + layer * 1.0 * scale;
-    const r = 1.0 * scale + layer * 0.4 * scale;
-    const count = 4 + layer * 2;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2;
-      k.makeMesh(g, new k.THREE.ConeGeometry(0.6 * scale, 0.8 * scale, 6), leafMat, Math.cos(a) * r * 0.5, h, Math.sin(a) * r * 0.5, { cast: true, r: [-Math.PI/2, 0, 0] });
-    }
-  }
-  // Top cone
-  k.makeMesh(g, new k.THREE.ConeGeometry(1.2 * scale, 1.5 * scale, 8), leafMat, 0, 6.0 * scale, 0, { cast: true, r: [-Math.PI/2, 0, 0] });
+  plantTree(k.inst,0,x,baseY,z,0.9*scale,1.38*scale,ry,leafMat.color.getHex());
 
   // Fallen leaves on ground (autumn)
   if (variant === 'autumn') {
@@ -988,32 +928,8 @@ export function prop_zelkova(row, k) {
   k.parent.add(g);
 
   const scale = s;
-  const trunkMat = k.resolveMat('bark');
   const leafMat = k.resolveMat('zelkovaLeaf');
-
-  // Majestic trunk with buttress roots
-  k.makeBox(g, 0.7 * scale, 2.5 * scale, 0.7 * scale, 0, 1.25 * scale, 0, trunkMat, { cast: true });
-  // Buttress roots
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
-    k.makeBox(g, 0.15 * scale, 0.15 * scale, 1.2 * scale, Math.cos(a) * 0.8 * scale, 0.1, Math.sin(a) * 0.8 * scale, trunkMat, { cast: true, r: [0, a, 0] });
-  }
-  // Broad spreading canopy (vase-shaped)
-  for (let layer = 0; layer < 5; layer++) {
-    const h = 2.5 * scale + layer * 0.7 * scale;
-    const r = 1.2 * scale + layer * 0.5 * scale;
-    const count = 6 + layer * 2;
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2;
-      k.makeMesh(g, new k.THREE.SphereGeometry(0.7 * scale, 8, 6), leafMat, Math.cos(a) * r * 0.6, h, Math.sin(a) * r * 0.6, { cast: true });
-    }
-  }
-  // Upper canopy
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    k.makeMesh(g, new k.THREE.SphereGeometry(1.0 * scale, 8, 6), leafMat, Math.cos(a) * 2.5 * scale, 5.5 * scale, Math.sin(a) * 2.5 * scale, { cast: true });
-  }
-  k.makeMesh(g, new k.THREE.SphereGeometry(1.5 * scale, 8, 6), leafMat, 0, 6.0 * scale, 0, { cast: true });
+  plantTree(k.inst,1,x,baseY,z,1.65*scale,1.5*scale,ry,leafMat.color.getHex());
 
   const boxes = [
     k.addSolidBox(x - 0.8 * scale, x + 0.8 * scale, baseY, baseY + 3.0 * scale, z - 0.8 * scale, z + 0.8 * scale, 'zelkova_trunk', false),

@@ -310,6 +310,27 @@ export const frontageShifts = {
   northWest: [0,13],
   northEast: [0,-12]
 };
+// Local Los Aura coordinates. The western terraces rise across the streets
+// so the driveways and the college grounds sit on level terrain.
+export const palmHeights = {
+  xs: [-626, -530, -434, -338],
+  zs: [424, 534, 644, 744, 1006, 1116],
+  width: 24
+};
+
+function palmHeightsGrade(x, z, ground) {
+  const { xs, zs } = palmHeights;
+  const edge = Math.max(xs[0] - x, zs[0] - z, z - zs[5]);
+  if (edge > 124 || x > -320) return ground;
+  const rise = (value, street) => sstep(street - 10, street + 10, value);
+  const west = 2 * (1 - rise(x, xs[1])) + 2 * (1 - rise(x, xs[2]));
+  const south = west + 3 * rise(z, zs[1]) + 3 * rise(z, zs[2]);
+  const campus = lerp(south, 8, rise(z, zs[3]));
+  const grade = lerp(campus, 10 + west * .5, rise(z, zs[4]));
+  const eastEdge = lerp(-338, -320, sstep(744, 794, z));
+  const blend = (1 - sstep(14, 124, edge)) * (1 - sstep(eastEdge - 14, eastEdge, x));
+  return lerp(ground, .18 + grade, blend);
+}
 const districts = [
   [-128,128,-240,-48,[2,4,6,8,7,5,3],frontageShifts.south],
   [204,472,-164,-84,[1,3,5,3,0]],
@@ -577,7 +598,7 @@ function localPlanHeight(x, z, north) {
       if (blend > 0) out = lerp(out, site.h, blend);
     }
   }
-  return out;
+  return north ? palmHeightsGrade(x, z, out) : out;
 }
 
 export function riverBedY(z) {

@@ -50,7 +50,15 @@ for(const r of Object.values(PLAN.channels))
   for(let z=r.start;z<=r.end;z++)rect(r.x(z),z,r.width*1.55,5,[63,159,173]);
 const street=[72,75,73],road=[192,180,146];
 for(const r of world.ROADS){
-  if(r.ns)for(const x of r.ns.at)rect(x,r.ns.c,r.ns.w,r.ns.d,street);
+  if(r.ns)for(const x of r.ns.at){
+    let start=r.ns.c-r.ns.d/2;
+    const end=r.ns.c+r.ns.d/2;
+    for(const gap of r.ns.gaps?.filter(g=>g.x===x) || []){
+      if(gap.from>start)rect(x,(start+gap.from)/2,r.ns.w,gap.from-start,street);
+      start=gap.to;
+    }
+    if(end>start)rect(x,(start+end)/2,r.ns.w,end-start,street);
+  }
   if(r.ew)for(const z of r.ew.at)rect(r.ew.c,z,r.ew.d,r.ew.w,street);
   if(r.pts)line(r.pts,road,2*r.halfW);
   if(r.at)rect(...r.at,r.w,r.d,street);
@@ -61,8 +69,16 @@ for(const r of world.PLACEMENTS){
     rect(...r.at,r.w-2,r.d-2,[100,160,119]);
     continue;
   }
-  if(!r.prefab.startsWith('bld_') && !['tower','estate_house','kominka','machiya','house_walkin','runway','tokyo_hangar','train_station','airstrip_terminal'].includes(r.prefab))continue;
   const [x,z]=r.at;
+  if(r.prefab==='college_track'){
+    for(let dz=-88;dz<=88;dz+=3){
+      const arc=Math.max(0,Math.abs(dz)-42.195);
+      rect(x,z+dz,2*Math.sqrt(46.26**2-arc**2),4,[181,74,46]);
+      if(arc<36.5)rect(x,z+dz,2*Math.sqrt(36.5**2-arc**2),4,[89,140,64]);
+    }
+    continue;
+  }
+  if(!r.prefab.startsWith('bld_') && !['palm_house','college_hall','tower','estate_house','kominka','machiya','house_walkin','runway','tokyo_hangar','train_station','airstrip_terminal'].includes(r.prefab))continue;
   if(r.prefab==='estate_house'){
     rect(x,z,36,24,[185,129,101]);
     rect(x,z-17,16,6,[69,177,189]);

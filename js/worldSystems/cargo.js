@@ -194,8 +194,9 @@ function nearbyTrailer(){
     Math.sign(d)*(player.z-z)>.25 && Math.sign(d)*(player.z-z)<5.5);
 }
 
-export function trailerPrompt(){
+export function trailerPrompt(pin){
   const trailer=nearbyTrailer();
+  if(trailer && !opened.has(trailer.id)) pin?.at({x:X+trailer.x,y:deck,z:z+Math.sign(trailer.d)*2});
   return trailer && !opened.has(trailer.id) ? 'OPEN '+trailer.id : '';
 }
 
@@ -206,12 +207,13 @@ export function openTrailer(){
   return true;
 }
 
-export function cargoPrompt(){
+export function cargoPrompt(pin){
   if(!active() || g.inCar || meteorDrop.active || g.kingpinDialogueActive || g.mapOpen || g.settingsOpen || g.inventoryOpen) return '';
-  if(swimState.jet && ladder()) return 'BOARD FREIGHTER';
+  if(swimState.jet && ladder()) { pin?.at({x:X+(player.x<X?-9:9),y:SEA,z}); return 'BOARD FREIGHTER'; }
   if(!aboard()) return '';
-  if(Math.abs(player.x-X-side*7)<2 && Math.abs(player.z-z)<2.4) return 'RETURN TO JET SKI';
+  if(Math.abs(player.x-X-side*7)<2 && Math.abs(player.z-z)<2.4) { pin?.at({x:X+side*8,y:deck,z}); return 'RETURN TO JET SKI'; }
   const trailer=nearbyTrailer();
+  if(trailer) pin?.at({x:X+trailer.x,y:deck,z:z+trailer.d});
   if(trailer?.progress===1 && Math.abs(player.z-z)>2.4)
     return trailer.id==='D05'?'TAKE DYNAMITE':'INSPECT '+trailer.id;
   return '';

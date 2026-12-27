@@ -311,54 +311,17 @@ export function updateSkyAnchor() {
   if (dirty) camera.updateProjectionMatrix();
 }
 
-const prevCamQuat = new THREE.Quaternion();
-const curCamQuat = new THREE.Quaternion();
-let turnSpeedSmooth = 0;
-let motionBlurOverlayEl = null;
-let lastBlurOpacity = '';
 let cachedFlareEl = null;
 let cachedFlareGhosts = null;
 let cachedFlareSource = null;
 let lastFlareOpacity = '';
 let lastFlareKey = '';
 
-const BASE_FOV = 72;
 const GHOST_POSITIONS = [0.42, 0.78, 1.18];
 
 export function updateSunLensFlare() {
   updateSkyAnchor();
   camera.updateMatrixWorld();
-
-  camera.getWorldQuaternion(curCamQuat);
-  const angleDiff = prevCamQuat.angleTo(curCamQuat);
-  prevCamQuat.copy(curCamQuat);
-  const rawTurnSpeed = Math.min(1.0, angleDiff * 16.0);
-  turnSpeedSmooth += (rawTurnSpeed - turnSpeedSmooth) * 0.18;
-
-  const targetFov = BASE_FOV + turnSpeedSmooth * 6.5;
-  if (Math.abs(camera.fov - targetFov) > 0.05) {
-    camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 0.15);
-    camera.updateProjectionMatrix();
-  }
-
-  if (!motionBlurOverlayEl && typeof document !== 'undefined') {
-    motionBlurOverlayEl = document.getElementById('ps3-motion-blur');
-    if (!motionBlurOverlayEl) {
-      motionBlurOverlayEl = document.createElement('div');
-      motionBlurOverlayEl.id = 'ps3-motion-blur';
-      motionBlurOverlayEl.style.cssText =
-        'position:fixed;inset:0;pointer-events:none;z-index:1;opacity:0;will-change:opacity;' +
-        'background:radial-gradient(circle, transparent 44%, rgba(10,8,6,0.48) 78%, rgba(5,4,3,0.78) 100%);';
-      document.body.appendChild(motionBlurOverlayEl);
-    }
-  }
-  if (motionBlurOverlayEl) {
-    const blurOpacity = turnSpeedSmooth < 0.005 ? '0' : Math.min(0.85, turnSpeedSmooth * 1.25).toFixed(2);
-    if (blurOpacity !== lastBlurOpacity) {
-      motionBlurOverlayEl.style.opacity = blurOpacity;
-      lastBlurOpacity = blurOpacity;
-    }
-  }
 
   if (!cachedFlareEl || !cachedFlareEl.isConnected) {
     cachedFlareEl = typeof document !== 'undefined' ? document.getElementById('sun-lens-flare') : null;
@@ -1338,7 +1301,8 @@ export function pruneGraphicsRegistries() {
 export function makeMat(hex, opts = {}) {
   const fin = (v, fb) => (Number.isFinite(v) ? v : fb);
   const usePhysical = opts.clearcoat !== undefined || opts.isCarMetal;
-  const metalness = fin(opts.metalness, opts.isCarMetal ? 0.75 : 0.06);
+  const metalness = fin(opts.metalness, opts.isCarMetal ? 0.75 :
+    (opts.texType === 'metal' || opts.texType === 'diamondplate' ? 0.72 : 0));
   const defaultRoughness = fin(opts.roughness, opts.isCarMetal ? 0.35 : (metalness > 0.4 ? 0.45 : 0.72));
   const emissiveVal = opts.emissive ?? 0x000000;
   const defaultEmissiveIntensity = fin(opts.emissiveIntensity, emissiveVal ? 2.5 : 0);
@@ -1450,8 +1414,8 @@ export function makeSharedMat(hex, opts = {}) {
 
 export const realWindowGlassMat = new THREE.MeshPhysicalMaterial({
   color: 0xbae6fd,
-  roughness: 0.07,
-  metalness: 0.15,
+  roughness: 0.115,
+  metalness: 0.0,
   transparent: true,
   opacity: 0.34,
   clearcoat: 1.0,
@@ -1710,10 +1674,11 @@ function tuneEnvironmentReflections() {
   if (chunk.includes('surfaceReflection')) return;
   THREE.ShaderChunk.lights_fragment_maps = chunk + `
     #if defined(STANDARD) && defined(USE_ENVMAP) && defined(RE_IndirectSpecular)
-      float surfaceReflection = mix(1.45, 0.22, smoothstep(0.24, 0.89, material.roughness));
-      radiance *= mix(surfaceReflection, 1.4, metalnessFactor);
+      float polish = 1.0 - smoothstep(0.18, 0.84, material.roughness);
+      float surfaceReflection = mix(0.16, 1.22, polish);
+      radiance *= mix(surfaceReflection, 0.88 + 0.54 * polish, metalnessFactor);
       #ifdef USE_CLEARCOAT
-        clearcoatRadiance *= 1.35;
+        clearcoatRadiance *= 1.16;
       #endif
     #endif
   `;

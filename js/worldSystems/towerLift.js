@@ -445,10 +445,11 @@ export function install() {
   }
 
   const prevHint = aura.ahHint;
-  aura.ahHint = () => {
+  aura.ahHint = pin => {
     const ctx = findPlayerContext();
     if (ctx) {
       const { lift, inside, padIdx } = ctx;
+      pin?.at(lift.pads[padIdx]);
       if (!inside) {
         if (lift.targetIdx === padIdx && lift.state !== 'idle') {
           return 'ELEVATOR ARRIVING...';
@@ -472,7 +473,7 @@ export function install() {
       }
       return opts.join('   ');
     }
-    return prevHint ? prevHint() : '';
+    return prevHint ? prevHint(pin) : '';
   };
 
   startLoop();

@@ -314,7 +314,10 @@ function range() {
     { id: 'sc/mt2_pines_e', prefab: 'prop_pine', tall: true, bounds: [310, -1860, 1530, -635], count: 6300, tries: 29000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
     { id: 'sc/mt2_snow', prefab: 'prop_pine', tall: true, snow: true, bounds: [-830, -1660, 1530, -590], count: 1800, tries: 23000, s: [0.7, 1.6], yScale: [0.9, 1.3], filter: { hMin: 104, hMax: 195, slopeMax: 1.15, groveMin: 0.24, avoid } },
     { id: 'sc/mt2_rocks', prefab: 'prop_boulder', bounds: [-830, -1660, 1530, -590], count: 650, tries: 11000, s: [0.6, 2.8], yScale: [0.7, 0.7], filter: { slopeMin: 0.28, avoid } },
-    { id: 'sc/lx_heights', prefab: 'prop_pine', tall: true, bounds: [-1060, 710, 905, 1990], count: 2200, tries: 14000, s: [0.7, 1.6], filter: { hMin: 6, hMax: 150, slopeMax: 1.0, groveMin: 0.3, avoid: [{ bounds: [-340, 930, 880, 1010], r: 0 }] } },
+    { id: 'sc/lx_heights', prefab: 'prop_pine', tall: true, bounds: [-1060, 710, 905, 1990], count: 2200, tries: 14000, s: [0.7, 1.6], filter: { hMin: 6, hMax: 150, slopeMax: 1.0, groveMin: 0.3, avoid: [
+      { bounds: [-340, 930, 880, 1010], r: 0 },
+      { bounds: [-638, 412, -312, 1128], r: 5 }
+    ] } },
     { id: 'sc/west_coast_pines', prefab: 'prop_pine', tall: true, bounds: [-1420, -430, -850, 340], count: 1400, tries: 9000, s: [0.8, 1.8], filter: { hMin: 12, hMax: 105, slopeMax: 1.05, groveMin: 0.34, avoid } }
   ];
 }

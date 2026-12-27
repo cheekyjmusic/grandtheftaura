@@ -22,6 +22,7 @@ import { registerDoor } from '../doors.js';
 import { UNIT_BOX, flushInstances, addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
 import { maxTerrainOver } from '../worldTerrain.js';
 import { makeSlicer } from '../yield.js';
+import { airUniforms, skyRadiance } from '../renderDistance.js';
 
 export const hexStr = (c) => '#' + new THREE.Color(c).getHexString();
 
@@ -175,9 +176,34 @@ export function shell(o) {
   }
   solid(minX, maxX, y, y + h, minZ, minZ + t, tag, false);
 
+  // Only the pane disappears on impact. Keep masonry and mullions indexed.
+  function glazedWall(side, fixed, start, end, left, right, count) {
+    const piece=(a,b,low,high,depth,mat,kind=tag)=>{
+      const mid=(a+b)/2, span=b-a;
+      const cx=side?fixed:mid, cz=side?mid:fixed;
+      const bw=side?depth:span, bd=side?span:depth;
+      makeBox(g,bw,high-low,bd,cx,(high+low)/2,cz,mat);
+      solid(x+cx-bw/2,x+cx+bw/2,y+low,y+high,z+cz-bd/2,z+cz+bd/2,kind,false);
+    };
+    piece(start,left,0,h,t,wallMat);
+    piece(right,end,0,h,t,wallMat);
+    piece(left,right,4.35,h,t,wallMat);
+    piece(left,right,0,.1,t,wallMat);
+    const step=(right-left)/count;
+    for(let i=0;i<count;i++){
+      const a=left+i*step;
+      piece(a,a+.1,.1,4.35,t,o.glazing.frame);
+      piece(a+.1,a+step,.1,4.35,.09,o.glazing.glass,'window_glass');
+    }
+  }
+
   // --- sides --------------------------------------------------------------
   for (const s of [-1, 1]) {
     const sx = s * (w / 2 - t / 2);
+    if(o.glazing){
+      glazedWall(true,sx,-d/2+t,d/2-t,.7,d/2-1.6,5);
+      continue;
+    }
     if (side) {
       const sg = new THREE.Group();
       sg.position.set(sx, 0, 0);
@@ -197,6 +223,10 @@ export function shell(o) {
     : front;
   for (const s of [-1, 1]) {
     const px = s * (doorW / 2 + segW / 2);
+    if(o.glazing){
+      glazedWall(false,fz,px-segW/2,px+segW/2,px-segW/2+1.5,px+segW/2-1.5,4);
+      continue;
+    }
     if (frontSpec) {
       const fg = new THREE.Group();
       fg.position.set(px, 0, fz);
@@ -245,151 +275,79 @@ export function wallMat(hex, repeatX = 4, repeatY = 2) {
 // PART 2 — GRAPHICS & LIGHTING OVERLAY (zero / low FPS cost)
 // =============================================================================
 
-/**
- * Procedural sky environment map via PMREMGenerator.
- * A tiny gradient dome (horizon → zenith, warm ground bounce, sun disc) is
- * rendered ONCE per significant time-of-day shift — never per frame. The
- * resulting PMREM texture is assigned to scene.environment so cars, aircraft,
- * glass, brushed steel and water reflect the sky instead of black.
- */
+// The environment has only broad lobes. Draw the live sky once into a
+// panorama, then reuse both targets on refresh. fromScene() in r170 always
+// allocates a new 256px/face capture and renders six views.
 export function makeSkyEnvironment(renderer, scene) {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  const uniforms = {
-    horizon: { value: new THREE.Color(0xb8d4ea) },
-    zenith: { value: new THREE.Color(0x3f74c9) },
-    ground: { value: new THREE.Color(0x8a7a5c) },
-    sunDir: { value: new THREE.Vector3(0.45, 0.72, 0.3).normalize() },
-    sunTint: { value: new THREE.Color(0xfff2cf) },
-    sunStrength: { value: 1.0 },
-    time: { value: 0.0 }
-  };
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    depthWrite: false,
-    uniforms,
+  const panorama = new THREE.WebGLRenderTarget(512, 256, {
+    type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false
+  });
+  const ground = new THREE.Color();
+  const groundTint = new THREE.Color(0x776a5c);
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    depthTest: false, depthWrite: false, toneMapped: false,
+    uniforms: { ...airUniforms, ground: { value: ground } },
     vertexShader: `
-      varying vec3 vDir;
+      varying vec2 coord;
       void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        coord = uv;
+        gl_Position = vec4(position.xy, 0.0, 1.0);
       }
     `,
     fragmentShader: `
-      varying vec3 vDir;
-      uniform vec3 horizon;
-      uniform vec3 zenith;
+      varying vec2 coord;
       uniform vec3 ground;
-      uniform vec3 sunDir;
-      uniform vec3 sunTint;
-      uniform float sunStrength;
-      uniform float time;
+      ${skyRadiance}
       void main() {
-        vec3 d = normalize(vDir);
-        float h = d.y;
-        
-        // Subtle atmospheric scattering
-        float hClamped = clamp(h, 0.0, 1.0);
-        vec3 sky = mix(horizon, zenith, pow(hClamped, 0.55));
-        
-        // Ground reflection with subtle color variation
-        vec3 gnd = mix(horizon * 0.85, ground, clamp(-h * 2.0, 0.0, 1.0));
-        vec3 col = h >= 0.0 ? sky : gnd;
-        
-        // Sun disk with softer falloff
-        float s = clamp(dot(d, normalize(sunDir)), 0.0, 1.0);
-        float sunDisk = pow(s, 400.0) * 5.0;
-        float sunGlow = pow(s, 18.0) * 0.35;
-        col += sunTint * sunStrength * (sunDisk + sunGlow);
-        
-        // Subtle horizon glow (atmospheric scattering)
-        float horizonGlow = pow(1.0 - hClamped, 3.0) * 0.15;
-        col += mix(horizon, sunTint * 0.5, 0.3) * horizonGlow;
-        
-        // Very subtle vignette toward edges
-        float vignette = 1.0 - 0.03 * (1.0 - abs(d.y));
-        col *= vignette;
-        
-        gl_FragColor = vec4(col, 1.0);
+        vec2 a = (coord - 0.5) * vec2(6.2831853, 3.14159265);
+        vec3 d = vec3(cos(a.x) * cos(a.y), sin(a.y), sin(a.x) * cos(a.y));
+        vec3 sky = skyRadiance(d);
+        // The direct light supplies the sharp highlight. Keep a wider,
+        // cloud-attenuated glow in glossy surfaces without a second hard sun.
+        sky += uAirGlow * (3.2 * pow(clamp(dot(d, uAirSun), 0.0, 1.0), 240.0));
+        gl_FragColor = vec4(mix(sky, ground, smoothstep(0.0, 0.42, -d.y)), 1.0);
       }
     `
-  });
-  // Low-poly capture dome: the PMREMGenerator renders this scene into its cubemap,
-  // so keeping the source geometry tiny keeps each (now rare) capture cheap.
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(60, 16, 10), mat);
-  envScene.add(dome);
-  let rt = null;
-
-  // --- Refresh governor (fixes recurring PMREM hitches) ----------------------
-  // The old caller regenerated a full PMREM every ~2.5s whenever the sky colour
-  // drifted > 0.05 — i.e. forever under a continuous day/night cycle. The gate
-  // now lives here so a refresh runs at most once per REFRESH_INTERVAL, only
-  // when the horizon colour has actually shifted by DRIFT_THRESHOLD, and never
-  // at night or while the player is under(). One capture is a few ms (logged).
-  const REFRESH_INTERVAL = 18000; // ms between captures (was ~2500)
-  const DRIFT_THRESHOLD = 0.12;   // quantised horizon drift (was ~0.05)
-  const NIGHT_LIMIT = -0.02;      // sunDir.y below this => night, skip capture
-  const _lastHorizon = new THREE.Color();
-  const blueSky = new THREE.Color(0x2c5fae), groundTint = new THREE.Color(0x72685c);
-  let _lastRefresh = -Infinity;
-  let _hasRefreshed = false;
-
-  function refresh({ horizon, zenith, sunDir, sunTint, sunStrength = 1 } = {}) {
+  }));
+  quad.frustumCulled = false;
+  let rt = null, lastRefresh = -Infinity;
+  const lastHorizon = new THREE.Color(), lastSun = new THREE.Vector3();
+  function refresh() {
+    if (rt && under()) return;
     const now = performance.now();
-
-    // Night skip: sun below the horizon => no meaningful sky to capture.
-    if (sunDir && sunDir.y < NIGHT_LIMIT) return false;
-    // Underground / sewer skip: the sky env is invisible and unused there.
-    if (typeof under === 'function' && under()) return false;
-
-    // Quantised drift gate: only recapture when the horizon colour moved enough
-    // (and the minimum interval elapsed). First capture always runs.
-    if (_hasRefreshed) {
-      let drift = 0;
-      if (horizon && horizon.isColor) {
-        drift = Math.abs(horizon.r - _lastHorizon.r)
-              + Math.abs(horizon.g - _lastHorizon.g)
-              + Math.abs(horizon.b - _lastHorizon.b);
-      }
-      if (drift < DRIFT_THRESHOLD || now - _lastRefresh < REFRESH_INTERVAL) return false;
+    const horizon = airUniforms.uAirColor.value, sun = airUniforms.uAirSun.value;
+    const drift = Math.abs(horizon.r - lastHorizon.r) + Math.abs(horizon.g - lastHorizon.g)
+                + Math.abs(horizon.b - lastHorizon.b);
+    const moved = lastSun.distanceToSquared(sun);
+    // Re-capture after time jumps, and follow the sun even at constant noon colour.
+    if (rt && drift < 0.8 && moved < 0.5 && (now - lastRefresh < 12000 ||
+        (drift < 0.10 && (airUniforms.uAirDay.value < 0.05 || moved < 0.0225)))) return;
+    const daylight = THREE.MathUtils.smoothstep(horizon.r + horizon.g + horizon.b, 0.06, 0.8);
+    ground.copy(groundTint).multiplyScalar(0.10 + 0.90 * daylight);
+    const previous = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(panorama);
+      renderer.render(quad, camera);
+    } finally {
+      renderer.setRenderTarget(previous);
     }
-
-    if (horizon && horizon.isColor) {
-      uniforms.horizon.value.copy(horizon);
-      // Keep the ground darker than the sky so curved paint reads clearly.
-      const daylight = THREE.MathUtils.smoothstep(horizon.r + horizon.g + horizon.b, 0.06, 0.8);
-      uniforms.zenith.value.copy(zenith || blueSky);
-      uniforms.ground.value.copy(groundTint).multiplyScalar(0.12 + 0.88 * daylight);
-      _lastHorizon.copy(horizon);
-    }
-    if (sunDir) uniforms.sunDir.value.copy(sunDir).normalize();
-    if (sunTint && sunTint.isColor) uniforms.sunTint.value.copy(sunTint);
-    uniforms.sunStrength.value = Number.isFinite(sunStrength) ? sunStrength : 1;
-    uniforms.time.value = now * 0.001;
-
-    const t0 = performance.now();
-    const old = rt;
-    rt = pmrem.fromScene(envScene, 0.035);
+    rt = pmrem.fromEquirectangular(panorama.texture, rt);
     scene.environment = rt.texture;
-    if (old) old.dispose();
-    const cost = performance.now() - t0;
-
-    _lastRefresh = now;
-    _hasRefreshed = true;
-    if (typeof console !== 'undefined' && console.debug) {
-      console.debug(`[perf] PMREM sky refresh ${cost.toFixed(2)}ms`);
-    }
-    return true;
+    lastRefresh = now;
+    lastSun.copy(sun);
+    lastHorizon.copy(horizon);
   }
 
   function dispose() {
-    if (rt) { rt.dispose(); rt = null; }
+    if (scene.environment === rt?.texture) scene.environment = null;
+    rt?.dispose();
     pmrem.dispose();
-    dome.geometry.dispose();
-    mat.dispose();
-    scene.environment = null;
+    panorama.dispose();
+    quad.geometry.dispose();
+    quad.material.dispose();
   }
-
   return { refresh, dispose };
 }
 

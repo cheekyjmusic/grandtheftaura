@@ -38,7 +38,6 @@ button, input, select, textarea {
 /* All in-game overlays hidden by default until explicitly activated */
 #hud,
 #ammo-hud-card,
-#sniper-scope,
 #npc-dialogue,
 #pause-menu,
 #settings-menu,
@@ -92,9 +91,22 @@ button, input, select, textarea {
     overflow: hidden;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
 }
-#hud-hp-bar, #hud-stam-bar { height: 100%; }
-#hud-hp-bar { background: #ef4444; }
-#hud-stam-bar { background: #22c55e; }
+#hud-hp-bar { --vital: #ef4444; --glint: #ff7069; }
+#hud-stam-bar { --vital: #22c55e; --glint: #56db83; }
+#hud-hp-bar, #hud-stam-bar {
+    height: 100%;
+    background: linear-gradient(105deg, var(--vital) 25%, var(--glint) 50%, var(--vital) 75%);
+    background-size: 240% 100%;
+    animation: vital-glint 6s ease-in-out infinite alternate;
+    transition-property: width;
+}
+@keyframes vital-glint {
+    from { background-position: 0% 50%; }
+    to { background-position: 100% 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #hud-hp-bar, #hud-stam-bar { animation: none; }
+}
 #hud-hp-card, #hud-stam-card { width: 100%; }
 #top-status-row > * {
     border: 0;
@@ -149,23 +161,189 @@ button, input, select, textarea {
         filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.65));
     }
 
-    .hotbar-slot.active {
-        border-color: #96c8ff;
-        border-left: 3px solid #96c8ff;
-        border-bottom: 3px solid #f3f4f6;
-        background: rgba(22, 30, 46, 0.75);
-        transform: translateY(-2px);
-        box-shadow: 
-            inset 0 1px 0 rgba(255, 255, 255, 0.15),
-            inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-            0 6px 28px rgba(0, 0, 0, 0.6),
-            0 0 0 1px rgba(150, 200, 255, 0.2),
-            0 0 24px rgba(150, 200, 255, 0.15);
-    }
+/* Inventory and quick slots */
+#hotbar-container, .inventory-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: clamp(4px, 1vw, 10px);
+}
+#hotbar-container {
+    width: min(90vw, 390px, 65vh);
+    grid-template-columns: repeat(4, minmax(0, 1fr)) 1px minmax(0, 1fr);
+    gap: 5px;
+}
+#hotbar-container::before {
+    content: '';
+    grid-column: 5;
+    grid-row: 1;
+    margin-block: 10%;
+    background: #cbd5e1aa;
+}
+#inv-left-grid, #inv-right-list {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#inv-next-weapons {
+    float: right;
+    color: #ffca61;
+}
+.inventory-slot {
+    position: relative;
+    aspect-ratio: 1;
+    min-width: 0;
+    background: linear-gradient(145deg, #253144dc, #101621ed);
+    border: 1px solid #899bb44d;
+    box-shadow: 0 3px 10px #0005, inset 0 1px 0 #ffffff13;
+    color: white;
+    transition: border-color .12s, transform .12s;
+}
+.inventory-slot[data-model=""] { background: #0c1320a6; }
+.inventory-slot:hover:not(:disabled) { border-color: #c0d8f6; }
+.inventory-slot[aria-pressed="true"] {
+    border-color: #ffc54d;
+    background: radial-gradient(ellipse at bottom, #6a481a, #22232b 80%);
+    box-shadow: inset 0 -3px #ffbc38, 0 3px 12px #0006;
+}
+#hotbar-container .inventory-slot[aria-pressed="true"] { transform: translateY(-4px); }
+#hotbar-container .inventory-slot img { inset: 9%; width: 82%; height: 82%; }
+#hotbar-container .inventory-slot:last-child { border-color: #ffca61; }
+.inventory-slot img, #weapon-wheel img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    filter: drop-shadow(0 3px 3px #0009);
+}
+.inventory-slot kbd, .inventory-slot span {
+    position: absolute;
+    font: bold clamp(10px, 1.5vw, 13px) 'Chakra Petch', sans-serif;
+    text-shadow: 0 1px 3px black, 0 0 4px black;
+    pointer-events: none;
+}
+.inventory-slot kbd { left: 7%; top: 4%; color: #cbd5e1; }
+.inventory-slot[aria-pressed="true"] kbd { color: #ffcd66; }
+.inventory-slot span { right: 7%; bottom: 5%; }
+#inventory-menu, #radial-menu {
+    position: fixed;
+    inset: 0;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+}
+#inventory-menu {
+    z-index: 40;
+    background: #02061088;
+    backdrop-filter: blur(6px);
+}
+.inventory-panel {
+    width: min(94vw, 680px);
+    max-height: 92vh;
+    overflow: auto;
+    padding: clamp(12px, 3vw, 28px);
+    background: linear-gradient(125deg, #1d2838f5, #0c111bf7);
+    border: 1px solid #a1b8d44d;
+    border-top: 3px solid #ffc04a;
+    box-shadow: 0 20px 75px #0009;
+    font-family: 'Chakra Petch', sans-serif;
+}
+.inventory-panel header, #inv-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.inventory-panel header {
+    padding-bottom: 14px;
+    border-bottom: 1px solid #ffffff26;
+}
+.inventory-panel h2 {
+    font-size: clamp(18px, 4vw, 28px);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+}
+#inv-balance { margin-left: auto; color: #75e7ab; font-weight: 700; }
+.inventory-panel h3 {
+    margin: 18px 0 8px;
+    color: #bac8da;
+    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .14em;
+}
+#inv-actions { margin-top: 12px; justify-content: flex-end; }
+#inv-actions button, #btn-inv-close {
+    padding: 6px 15px;
+    background: #ffffff08;
+    border: 1px solid #ffffff33;
+    font-weight: 700;
+    font-size: 13px;
+    text-transform: uppercase;
+}
+#btn-inv-close kbd { color: #ffca61; margin-left: 5px; }
+#inv-actions button:disabled { opacity: .4; cursor: default; }
+#inv-actions button:hover:not(:disabled), #btn-inv-close:hover { background: #ffffff20; }
+#inv-actions #btn-inv-use { color: #88f1b7; }
+#inv-actions #btn-inv-drop { color: #ff9292; }
+@media (max-height: 580px) {
+    .inventory-panel { width: min(94vw, 90vh); padding: 12px; }
+    .inventory-panel h3 { margin: 8px 0 4px; }
+    .inventory-panel header { padding-bottom: 6px; }
+    #inv-actions { margin-top: 6px; }
+}
+
+/* Four radial sectors, clockwise from the top */
+#radial-menu {
+    z-index: 35;
+    background: radial-gradient(circle, #05091455, #05091488);
+}
+#weapon-wheel {
+    position: relative;
+    width: min(80vmin, 480px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    filter: drop-shadow(0 8px 16px #0008);
+}
+#weapon-wheel button {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    border-radius: 50%;
+    clip-path: polygon(0 0, 100% 0, 50% 50%);
+    pointer-events: auto;
+}
+#weapon-wheel button::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    mask: radial-gradient(circle closest-side, transparent 24%, black 24.5%);
+    background: radial-gradient(circle closest-side, #131b29ee 24%, #202c3dde 96%, #94a3b8aa 97%);
+}
+#weapon-wheel button:disabled { opacity: .65; cursor: default; }
+#weapon-wheel button[aria-pressed="true"]::before {
+    background: radial-gradient(circle closest-side, #523719 24%, #9d6924 94%, #ffca60 95%);
+}
+#weapon-wheel button:nth-child(2) { transform: rotate(90deg); }
+#weapon-wheel button:nth-child(3) { transform: rotate(180deg); }
+#weapon-wheel button:nth-child(4) { transform: rotate(270deg); }
+#weapon-wheel img { width: 36%; height: 36%; inset: 1% 32% auto; }
+#weapon-wheel button:nth-child(2) img { transform: rotate(-90deg); }
+#weapon-wheel button:nth-child(3) img { transform: rotate(-180deg); }
+#weapon-wheel button:nth-child(4) img { transform: rotate(-270deg); }
+#weapon-wheel::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    pointer-events: none;
+    background: repeating-conic-gradient(from 44.6deg, #090e18 0deg 0.8deg, transparent 0.8deg 90deg);
+    mask: radial-gradient(circle closest-side, transparent 24%, black 24.5%);
+}
 
 /* ---- Minimap & Prompt Boxes ---- */
 #minimap-box,
-#radial-menu > div,
 #npc-dialogue,
 #interact-prompt,
 #mantle-prompt,
@@ -269,3 +447,50 @@ html, body, #game-canvas {
     }
 }
 
+
+#wet-lens {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+#wet-lens:empty:not(.immersed) { display: none; }
+#wet-lens.immersed {
+    background: radial-gradient(ellipse, #38cfff0a 30%, #00304c99),
+                linear-gradient(#8bfaff33, transparent 40%, #001b363d);
+}
+#action-prompts > div {
+    position: absolute;
+    left: 0;
+    top: 0;
+    max-width: 94vw;
+    white-space: normal;
+    width: max-content;
+    transition: none;
+}
+#wet-lens i::before {
+    content: "";
+    position: absolute;
+    bottom: 75%;
+    left: 39%;
+    width: 22%;
+    height: 240%;
+    border-radius: 60%;
+    background: linear-gradient(transparent, #c4edff44);
+}
+#wet-lens i {
+    position: absolute;
+    aspect-ratio: 1;
+    border-radius: 55% 45% 50% 50% / 65% 60% 40% 35%;
+    background: radial-gradient(ellipse at 32% 24%, #fff, transparent 19%),
+                radial-gradient(circle at 50% 34%, transparent 36%, #0a263d66 55%, #d9faffbb 70%, transparent);
+    box-shadow: inset 1px 1px 2px #06293777, 0 2px 3px #00172255;
+    animation: lens-run cubic-bezier(.42,0,.72,.45) both;
+}
+@keyframes lens-run {
+    0% { transform: scale(.8); }
+    25% { transform: translate(2px, 3vh) scaleY(1.25); }
+    65% { opacity: .9; }
+    100% { transform: translate(var(--drift), 105vh) scale(.7, 2); opacity: 0; }
+}

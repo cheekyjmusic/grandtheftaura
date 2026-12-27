@@ -1624,9 +1624,11 @@ function hairOnBeforeCompile(shader) {
       '  float _band = pow(sqrt(max(0.0, 1.0 - _tdv * _tdv)), 10.0);',
       '  float _rim = pow(1.0 - _ndv, 3.0);',
       '  float _envL = clamp(dot(reflectedLight.indirectDiffuse + reflectedLight.directDiffuse, vec3(0.333)) * 1.6, 0.0, 1.0);',
-      '  vec3 _hairSheen = mix(diffuseColor.rgb, vec3(1.0, 0.96, 0.90), 0.42);',
-      '  reflectedLight.directSpecular += _hairSheen * _band * _strandVar * 0.24 * _envL;',
-      '  reflectedLight.indirectSpecular += diffuseColor.rgb * _rim * 0.16 * _envL;',
+      '  reflectedLight.directSpecular *= 0.32;',
+      '  reflectedLight.indirectSpecular *= 0.24;',
+      '  vec3 _hairSheen = mix(diffuseColor.rgb, vec3(1.0, 0.96, 0.90), 0.14);',
+      '  reflectedLight.directSpecular += _hairSheen * _band * _strandVar * 0.12 * _envL;',
+      '  reflectedLight.indirectSpecular += diffuseColor.rgb * _rim * 0.09 * _envL;',
       '}'
     ].join('\n'));
 }
@@ -2382,16 +2384,14 @@ function getHairGeo(style, S, hairHex, bandHex, lod) {
 }
 
 function makeHairMat() {
-  const m = makeMat(0xffffff);
-  m.flatShading = false;
+  // Keep the strand bump, but exclude hair from the outdoor wet-surface shader.
+  const m = makeMat(0xffffff, { characterSurface: true, flatShading: false, roughness: 0.82, metalness: 0 });
   m.vertexColors = true;
   m.side = THREE.DoubleSide;
   m.map = getHairTexture();
   m.bumpMap = getHairBumpTexture();
   m.bumpScale = 0.015;
-  m.roughness = 0.44;
-  m.metalness = 0.0;
-  chainMaterialHook(m, 'charHairV2', hairOnBeforeCompile);
+  chainMaterialHook(m, 'charHairV3', hairOnBeforeCompile);
   m.needsUpdate = true;
   return m;
 }
@@ -3032,7 +3032,9 @@ export function createFirstPersonArm(side, options = {}) {
       const ao = 0.85 + 0.15 * smoothN(0, 0.22, t) - 0.07 * Math.max(0, Math.sin(t * 26)) * smoothN(0.35, 0.8, t);
       nodes.push({ p: [0, 0, z], rx: r + fold + cuffLip, rz: (r + fold + cuffLip) * 0.96, col: [ao, ao, ao] });
     }
-    tube(sa, nodes, { seg: 18, ref: [1, 0, 0], uvScale: 3 });
+    // Continue behind the lower screen edge even during raised-hand poses.
+    nodes.unshift({ ...nodes[0], p: [0, 0, 0.24] });
+    tube(sa, nodes, { seg: 18, ref: [1, 0, 0], uvScale: 3, capStart: true, capEnd: true });
   }
   // Use the baked shading in the arm geometry even with player-supplied materials.
   skinMat.vertexColors = sleeveMat.vertexColors = true;
@@ -3053,7 +3055,7 @@ export function createFirstPersonArm(side, options = {}) {
       const ao = 0.84 + 0.16 * smoothN(0, 0.18, t);
       nodes.push({ p: [0, 0, -forearmLen * t], rx: r * mixN(1.04, 1.12, t), rz: r * mixN(0.95, 0.84, t), col: [ao, ao * 0.985, ao * 0.97] });
     }
-    tube(fa, nodes, { seg: 16, ref: [1, 0, 0], capEnd: true });
+    tube(fa, nodes, { seg: 16, ref: [1, 0, 0], capStart: true, capEnd: true });
   }
   const forearm = new THREE.Mesh(fa.build(), skinMat);
   forearm.castShadow = true;
@@ -3099,7 +3101,7 @@ export function createFirstPersonArm(side, options = {}) {
 }
 
 export function addHair(head, w, h, d, dir = -1, style = 'short', hex = 0x1c1917) {
-  const m = makeSharedMat(hex);
+  const m = makeSharedMat(hex, { characterSurface: true, roughness: 0.9, metalness: 0 });
   const put = (sx, sy, sz, x, y, z) => {
     const b = boxMesh(sx, sy, sz, m);
     b.position.set(x, y, z);

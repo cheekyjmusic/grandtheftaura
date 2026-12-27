@@ -356,8 +356,7 @@ function doorKickDir(d) {
   return fwdDot <= 0 ? 1 : -1;
 }
 
-export function doorPromptText() {
-  const d = getNearestDoor();
+export function doorPromptText(d = getNearestDoor()) {
   if (!d) return null;
   if (d.locked) return 'LOCKED DOOR';
   if (d.open) return 'CLOSE DOOR';

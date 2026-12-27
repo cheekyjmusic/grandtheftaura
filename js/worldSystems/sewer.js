@@ -155,8 +155,19 @@ export function buildSewer(row = {}) {
     const c = new THREE.Mesh(cvG, coverM());
     c.position.set(m[0], street(...m), m[1]);
     c.userData.studioName = 'Manhole cover';
-    const grille=kingpinProp('drain_grille');
-    if(grille) c.add(grille);
+    const cover = kingpinProp('manhole');
+    if (cover) {
+      // The scan is a flat square with transparent corners. Keep the cylinder
+      // as its solid underside and the centered pivot for the blast animation.
+      cover.scale.setScalar(1.92); // 0.8 m square, 1.5 m visible diameter
+      cover.position.y = 0.034;
+      cover.traverse(mesh => {
+        if (!mesh.isMesh) return;
+        mesh.material.transparent = false;
+        mesh.material.alphaTest = 0.5;
+      });
+      c.add(cover);
+    }
     root.add(c);
     manholeCovers.push(c);
     manholeOpen.push(false);

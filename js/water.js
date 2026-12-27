@@ -34,6 +34,8 @@ import {
   BAND0_HEADING
 } from './water/spectrum.js';
 import { createWaterAtlases } from './water/atlas.js';
+import { createSunShafts } from './water/sunShafts.js';
+import { syncWetLens, resetWetLens } from './water/wetLens.js';
 import { createJetSpray } from './water/jetSpray.js';
 import { createWakeSim, WAKE_WORLD_SIZE, WAKE_MAX_IMPULSES } from './water/wakeSim.js';
 import {
@@ -83,7 +85,7 @@ let waterElapsed = 0;
 let savedSurfaceFog = null;
 let savedSurfaceBg = null;
 let savedSkyVisible = null;
-let underwaterActive = false;
+let underwaterActive = false, shafts;
 let forcedQuality = null;
 let windAngle = BAND0_HEADING;
 let windBlend = 0.0;
@@ -980,18 +982,7 @@ function setUnderwaterFogState(active) {
   }
 }
 
-function updateUnderwaterAtmosphere(dt, elapsed) {
-  const camWaterY = getWaterHeightAt(camera.position.x, camera.position.z, elapsed);
-  const cameraUnderwater = camWaterY !== null && camera.position.y < camWaterY - 0.04;
-
-  if (cameraUnderwater) {
-    underwaterActive = true;
-    setUnderwaterFogState(true);
-  } else if (underwaterActive) {
-    underwaterActive = false;
-    setUnderwaterFogState(false);
-  }
-
+function updateSwimBubbles(dt) {
   if (swimState.submerged && Math.random() < dt * 7) {
     spawnParticles(
       player.x + (Math.random() - 0.5) * 0.5,
@@ -1046,6 +1037,7 @@ export function syncWaterAtmosphere(elapsed = waterElapsed) {
   }
   const camWaterY = getWaterHeightAt(camera.position.x, camera.position.z, waterElapsed);
   const cameraUnderwater = camWaterY !== null && camera.position.y < camWaterY - 0.04;
+  syncWetLens(cameraUnderwater);
 
   if (cameraUnderwater) {
     underwaterActive = true;
@@ -1062,6 +1054,8 @@ export function syncWaterAtmosphere(elapsed = waterElapsed) {
     _sunColorVec.copy(sunLight.color).multiplyScalar(sInt);
   }
 
+  if (cameraUnderwater) shafts ??= createSunShafts(scene, _sunDirVec);
+  shafts?.update(camera, cameraUnderwater ? camWaterY : null, elapsed, sunLight?.intensity ?? 1);
   pushFogUniformsToShaders();
   const wx = Math.cos(windAngle);
   const wz = Math.sin(windAngle);
@@ -1132,6 +1126,7 @@ export function toggleJet() {
     swimState.jet = false;
     exitSwimmingState();
     ski.speed = ski.steer = 0;
+    ski.turbo = false;
     player.x = x;
     player.z = z;
     player.y = docked ? 0.55 : (getWaterHeightAt(x, z) ?? 0) - 0.83;
@@ -1159,7 +1154,12 @@ function skiPassable(x, z) {
   return wb.surfaceY - bed > 0.48 && !collidesHorizontally(x, z, wb.surfaceY - 0.16, 1.65, 0.74, 0);
 }
 
-let jetSpray;
+let jetSpray, jetFrame = -1;
+export function advanceJet(dt, elapsed) {
+  if (jetFrame === elapsed) return;
+  jetFrame = elapsed;
+  updateJet(Math.min(.1, dt), elapsed);
+}
 function updateJet(dt, elapsed) {
   const dx = player.x - ski.x, dz = player.z - ski.z;
   if (swimState.jet && (!swimState.active || gameState.inCar || dx * dx + dz * dz > 36)) {
@@ -1178,11 +1178,12 @@ function updateJet(dt, elapsed) {
   const { root, steeringPivot, jetNozzlePivot } = ski.model;
   root.visible = true;
   if (swimState.jet) {
-    const throttle = Number(!!(keys.KeyW || keys.ArrowUp)) - Number(!!(keys.KeyS || keys.ArrowDown));
+    ski.turbo = !!(keys.ShiftLeft || keys.ShiftRight) && !keys.KeyS && !keys.ArrowDown;
+    const throttle = Number(!!(ski.turbo || keys.KeyW || keys.ArrowUp)) - Number(!!(keys.KeyS || keys.ArrowDown));
     const input = Number(!!(keys.KeyA || keys.ArrowLeft)) - Number(!!(keys.KeyD || keys.ArrowRight));
     const h = Math.min(dt, 0.06);
     ski.steer += (input - ski.steer) * (1 - Math.exp(-8 * h));
-    ski.speed += (throttle * (throttle < 0 && ski.speed > 0 ? 19 : 12)
+    ski.speed += (throttle * (throttle < 0 && ski.speed > 0 ? 19 : ski.turbo ? 29 : 12)
       - ski.speed * (0.32 + 0.009 * Math.abs(ski.speed) + (throttle ? 0 : 0.42))) * h;
     ski.speed = Math.max(-5, ski.speed);
     const turn = ski.steer * Math.tanh(ski.speed * 0.32) * h * 1.65;
@@ -1209,15 +1210,22 @@ function updateJet(dt, elapsed) {
     player.x = ski.x;
     player.z = ski.z;
   }
-  const surface = getWaterHeightAt(ski.x, ski.z, elapsed) ?? 0;
+  const wave = getWaterHeightAt(ski.x, ski.z, elapsed) ?? 0;
+  // Filter short chop equally for the hull, rider and camera at planing speed.
+  const surface = ski.speed > 5 && ski.heave != null
+    ? THREE.MathUtils.lerp(ski.heave, wave, 1 - Math.exp(-18 * dt)) : wave;
+  ski.heave = surface;
   if (swimState.jet && ski.speed > 0.8) jetSpray ??= createJetSpray(scene);
-  jetSpray?.update(dt, ski, surface, swimState.jet);
   const bow = getWaterHeightAt(ski.x + Math.sin(ski.yaw) * 1.6, ski.z + Math.cos(ski.yaw) * 1.6, elapsed) ?? surface;
   const bank = ski.steer * Math.min(1, Math.abs(ski.speed) / 12);
   root.position.set(ski.x, surface - ski.model.waterlineOffset * ski.model.carScale, ski.z);
-  root.rotation.set((surface - bow) / 1.6 - Math.abs(ski.speed) * 0.004, ski.yaw, -bank * 0.27, 'YXZ');
+  const response = 1 - Math.exp(-14 * dt);
+  const pitch = (wave - bow) / 1.6 - Math.min(.105, Math.abs(ski.speed) * .004);
+  root.rotation.set(THREE.MathUtils.lerp(root.rotation.x, pitch, response), ski.yaw,
+    THREE.MathUtils.lerp(root.rotation.z, -bank * .27, response), 'YXZ');
   steeringPivot.rotation.y = ski.steer * 0.5;
   jetNozzlePivot.rotation.y = -ski.steer * 0.32;
+  jetSpray?.update(dt, ski, surface, swimState.jet);
   if (swimState.jet) {
     player.y = swimState.y = surface - 0.08;
     player.peakAirY = player.y;
@@ -1702,9 +1710,9 @@ export function updateWater(dt, elapsed) {
   const camX = camera.position.x;
   const camZ = camera.position.z;
 
-  updateJet(safeDt, elapsed);
+  advanceJet(safeDt, elapsed);
   if (!swimState.jet) updatePlayerSwimming(safeDt, elapsed);
-  updateUnderwaterAtmosphere(safeDt, elapsed);
+  updateSwimBubbles(safeDt);
 
   collectWakeActors();
   pendingWakeDt = Math.min(0.1, pendingWakeDt + safeDt);
@@ -1886,6 +1894,16 @@ export function renderWaterPrePasses(
     Math.max(0, nearestBody.minX-pos.x, pos.x-nearestBody.maxX),
     Math.max(0, nearestBody.minZ-pos.z, pos.z-nearestBody.maxZ)), pos.y-nearestBody.surfaceY);
   planarWeight = 1 - smoothstep(32, 90, distance);
+  // The shader fades the bed out at 95m and the planar mirror at 130m.
+  // Keep the spectral surface running for distant water. A second visible
+  // body may share these captures even when the ocean itself is behind us.
+  if (planarWeight > 0 && nearestBody.field &&
+      !nearestBody.field.visibleNear(_frustum, pos.x, pos.z, 130)) {
+    const otherWater = waterBodies.some(body => body !== nearestBody &&
+      (body.mesh?.visible || body.nearMesh?.visible) && body.worldBox &&
+      body.worldBox.distanceToPoint(pos) <= 135 && _frustum.intersectsBox(body.worldBox));
+    if (!otherWater) planarWeight = 0;
+  }
   const rtsReady = planarWeight > 0 && !waterLayerOnly && !underwaterActive && ensurePrePassRTs(renderer);
 
   if (spectrum?.isFFT) {
@@ -2076,6 +2094,12 @@ export async function warmupWater(renderer = engineRenderer, activeCam = camera,
 }
 
 export function resetWaterSystem() {
+  jetFrame = -1;
+  ski.heave = null;
+  ski.turbo = false;
+  shafts?.dispose();
+  shafts = null;
+  resetWetLens();
   jetSpray?.dispose();
   jetSpray = null;
   swimState.jet = false;

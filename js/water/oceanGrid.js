@@ -53,12 +53,30 @@ export function oceanDepthField(body) {
       }
     }
   }
+  const tile = new THREE.Box3();
   const texture = new THREE.DataTexture(data,w,h,THREE.RedFormat);
   texture.minFilter=texture.magFilter=THREE.LinearFilter;
   texture.needsUpdate=true;
   return {
     texture,
     transform:new THREE.Vector4(minX-dx*.5,minZ-dz*.5,1/(dx*w),1/(dz*h)),
+    // The world ocean spans the entire map, even behind the camera. Only
+    // capture planar detail when a wet tile can reach the visible footprint.
+    // Pad for bilinear depth sampling, vertex spacing and wave displacement.
+    visibleNear(frustum, x, z, range) {
+      const sx = dx*4, sz = dz*4, pad = 12;
+      const left = Math.max(0, Math.floor((x-range-pad-minX)/sx));
+      const right = Math.min(pitch-1, Math.floor((x+range+pad-minX)/sx));
+      const top = Math.max(0, Math.floor((z-range-pad-minZ)/sz));
+      const bottom = Math.min(rows-1, Math.floor((z+range+pad-minZ)/sz));
+      for (let j=top; j<=bottom; j++) for (let i=left; i<=right; i++) {
+        if (distance[j*pitch+i] !== 0) continue;
+        tile.min.set(minX+i*sx-pad, surfaceY-4, minZ+j*sz-pad);
+        tile.max.set(minX+(i+1)*sx+pad, surfaceY+4, minZ+(j+1)*sz+pad);
+        if (frustum.intersectsBox(tile)) return true;
+      }
+      return false;
+    },
     range(x,z) {
       const u=THREE.MathUtils.clamp((x-minX)/(dx*4)-.375,0,pitch-1);
       const v=THREE.MathUtils.clamp((z-minZ)/(dz*4)-.375,0,rows-1);

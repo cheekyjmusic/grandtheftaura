@@ -60,20 +60,29 @@ export function createPlume(jet) {
                     (1.0 - age) * 0.46);
       #else
         bool smoke = id < 14.0;
+        bool ember = id >= 50.0;
         float age = fract(clockTime * (smoke ? 0.43 : 1.55 + seed) + seed);
         vec2 offset = radial * (0.08 + 0.23 * seed);
-        if (smoke) {
+        if (ember) {
+          age = fract(clockTime * (0.72 + seed * 0.5) + seed);
+          offset += age * vec2(0.25 + 0.16 * sin(phase + age * 7.0), -0.14);
+          center = vec3(offset.x, 0.28 + age * (1.1 + seed), offset.y);
+          extent = vec2(0.026, 0.068) * (1.0 - 0.65 * age);
+          tint = vec4(4.0, 0.88, 0.065, 1.0 - age);
+        } else if (smoke) {
           offset += vec2(0.42, -0.25) * age + sin(phase + age * 5.0) * age * 0.19;
           center = vec3(offset.x, 0.4 + age * 1.95, offset.y);
           extent = vec2(0.35 + age * 0.95);
           tint = vec4(vec3(0.115, 0.105, 0.095), 0.2 * sin(age * 3.14159));
         } else {
-          offset *= 1.0 - 0.55 * age;
-          offset.x += 0.07 * age * sin(phase + age * 9.0);
-          center = vec3(offset.x, age * (0.42 + seed * 0.51), offset.y);
-          extent = vec2(0.29, 0.48) * (1.0 - 0.72 * age);
-          tint = vec4(mix(vec3(3.4, 1.4, 0.16), vec3(1.8, 0.09, 0.008), age),
-                      (1.0 - age) * 0.85);
+          float curl = sin(clockTime * 9.0 - age * 5.0 + floor(seed * 3.0));
+          offset *= 1.0 - 0.68 * age;
+          offset += age * vec2(0.13 + 0.11 * curl, -0.08 + 0.06 * sin(phase + age * 8.0));
+          center = vec3(offset.x, age * (0.52 + seed * 0.58 + 0.09 * curl), offset.y);
+          extent = vec2(0.31 * (1.0 - 0.82 * age), 0.51 * (1.0 - 0.54 * age));
+          vec3 heat = mix(vec3(4.2, 2.6, 0.72), vec3(3.0, 0.48, 0.018), smoothstep(0.0, 0.48, age));
+          heat = mix(heat, vec3(0.92, 0.035, 0.004), smoothstep(0.4, 1.0, age));
+          tint = vec4(heat, (1.0 - age * age) * 0.74);
         }
       #endif
     }`, { clockTime: { value: 0 }, power: { value: 0 }, blue: { value: 0 } });
@@ -129,6 +138,7 @@ export function createBurstPool(parent) {
       p.aspect = spark ? 2.6 : drop || fire ? 1.45 : 1;
       p.softness = smoke || fire ? 0 : 0.49;
       p.smoke = smoke;
+      p.fire = fire;
     }
   }
 
@@ -149,7 +159,11 @@ export function createBurstPool(parent) {
       const a = data.array;
       a[offset] = p.x; a[offset + 1] = p.y; a[offset + 2] = p.z;
       a[offset + 3] = p.size * (p.smoke ? 3 - 2 * fade : 0.35 + fade);
-      p.color.toArray(a, offset + 4);
+      if (p.fire) {
+        a[offset + 4] = 0.9 + 2.8 * fade;
+        a[offset + 5] = 0.04 + 1.85 * fade * fade;
+        a[offset + 6] = 0.32 * fade * fade * fade;
+      } else p.color.toArray(a, offset + 4);
       a[offset + 7] = p.smoke ? 0.26 * fade : Math.min(1, fade * 2);
       a[offset + 8] = p.aspect;
       a[offset + 9] = p.softness;

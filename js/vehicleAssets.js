@@ -1,5 +1,6 @@
 import { vehicleLevels } from './vehicleLod.js';
 import * as THREE from 'three';
+import { createPlume } from './particles.js';
 import { carPaint } from './carPaint.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
@@ -72,7 +73,7 @@ async function loadTemplate(id) {
 }
 
 const fleet = new Map(await Promise.all([
-  'coupe', 'mustang', 'sedan', 'supercar', 'bus', 'tractor', 'daycab', 'trailer', 'motorcycle', 'jetski'
+  'coupe', 'mustang', 'sedan', 'traffic', 'supercar', 'bus', 'tractor', 'daycab', 'trailer', 'motorcycle', 'jetski'
 ].map(loadTemplate)));
 
 const finishes = new Map();
@@ -115,6 +116,19 @@ function spawn(id, cfg, defaultScale, body = 0xdc2626, accent = 0xf8fafc) {
     if (slot === 'glass') parts.windowMaterial = o.material;
     if (Object.hasOwn(colors, slot)) o.material = finish(slot, colors[slot]);
   });
+  if (id === 'supercar' || id === 'mustang') {
+    for (const side of ['flameL', 'flameR']) {
+      const anchor = parts[side];
+      const plume = createPlume(true);
+      plume.name = side;
+      plume.position.copy(anchor.position);
+      plume.scale.setScalar(0.34);
+      plume.material.blending = THREE.AdditiveBlending;
+      anchor.parent.add(plume);
+      anchor.removeFromParent();
+      parts[side] = plume;
+    }
+  }
   if (parts.isTrailer) {
     if (cfg.hasReeferUnit === false) parts.reefer.removeFromParent();
     if (cfg.hasAeroSkirts === false) parts.skirts.removeFromParent();
@@ -139,6 +153,7 @@ function spawn(id, cfg, defaultScale, body = 0xdc2626, accent = 0xf8fafc) {
 }
 
 export function buildSportsCarMesh(cfg = {}) {
+  if (cfg.model === 'traffic') return spawn('traffic', cfg, DEFAULT_SCALE);
   if (cfg.model === 'mustang') return spawn('mustang', cfg, DEFAULT_SCALE);
   return spawn(cfg.isSupercar ? 'supercar' : cfg.isCoupe === false ? 'sedan' : 'coupe', cfg, DEFAULT_SCALE);
 }

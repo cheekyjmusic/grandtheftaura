@@ -1,5 +1,7 @@
-import { placeInterior } from '../interiorModels.js';
+import { loadTexture, syncBrightnessBump } from '../assets.js';
+import { placeInterior, interiorParts } from '../interiorModels.js';
 import * as THREE from 'three';
+import { updateLodBranch } from '../perfCull.js';
 import { aura, aviationBeacons, enterableZones, mapShapes, registerBuildingLod } from '../state.js';
 import { makeMat, regHigh, worldRoot } from '../engine.js';
 import {
@@ -972,16 +974,22 @@ export function buildCarDealership(x, z) {
 }
 
 export function buildReserveBank(x, z) {
-  const w = 25, d = 21, h = 7.2, y = z > 1000 ? .28 : .18;
-  const name = z > 1000 ? 'LOS AURA RESERVE BANK' : 'SUNNYVALE RESERVE BANK';
+  const w = 35, d = 35, h = 3 * 25 * 21 * 7.2 / (w*d), y = z > 0 ? .28 : .18;
+  const name = z > 0 ? 'LOS AURA RESERVE BANK' : 'SUNNYVALE RESERVE BANK';
   const marble = M(0xf8fafc, { texType: 'marble', repeatX: 5, repeatY: 3, roughness: 0.22, clearcoat: 0.85, flatShading: false });
   const granite = M(0x1e293b, { texType: 'granite', repeatX: 4, repeatY: 2, roughness: 0.25, flatShading: false });
   const gold = M(0xfbbf24, { metalness: 0.94, roughness: 0.15, clearcoat: 0.9, flatShading: false });
   const steel = M(0x94a3b8, { texType: 'brushedsteel', metalness: 0.94, roughness: 0.18, flatShading: false });
+  const brick=M(0xffefe0,{texType:'brick',wallDetail:true,roughness:.82});
+  const floor=M(0xffffff,{roughness:.21,clearcoat:.86,flatShading:false});
+  floor.map=loadTexture('assets/textures/marble.png',{repeatX:9,repeatY:9});
+  syncBrightnessBump(floor);
+  const glass=M(0x9edcf6,{glass:true,transparent:true,opacity:.26,roughness:.09,depthWrite:false});
+  glass.userData.buildingWindow=true;
   const S = shell({
-    x, z, y, w, d, h, t: 0.45, doorW: 3.2, doorH: 3.4, wallMat: marble,
+    x, z, y, w, d, h, t: 0.45, doorW: 3.2, doorH: 3.4, wallMat: brick,
     name, doorStyle: 'glass',
-    side: [3.4, 2.2, 2.6], front: [2.8, 2.2, 2.6], floorMat: marble, floorT: 0.10
+    glazing:{glass,frame:granite}, floorMat: floor, floorT: 0.10
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
   flatRoof(S, marble, { over: 1.2, thick: 0.48 });
@@ -1005,46 +1013,98 @@ export function buildReserveBank(x, z) {
   inn.visible = false;
   g.add(inn);
 
-  B(inn, 7.2, 1.05, 1.1, -3.2, 0.58, -1.2, marble);
-  B(inn, 7.4, 0.12, 1.25, -3.2, 1.15, -1.2, granite);
-  B(inn, 6.8, 1.1, 0.08, -3.2, 1.75, -1.2, resolveMat('glassWarm'));
-  solid(x - 6.8, x + 0.4, y, 1.4, z - 1.8, z - 0.6, 'bank_counter', true);
-
-  // Teller bays, lobby seating and brass queue rails leave a central aisle.
-  for (const tx of [-5.6,-3.2,-.8]) {
-    B(inn,.065,1.3,.12,tx-1.1,1.8,-1.2,gold);
-    B(inn,.53,.35,.11,tx,1.43,-1.61,granite);
-    B(inn,.23,.08,.32,tx,1.23,-1.63,steel);
-    B(inn,1.75,.06,.36,tx,1.2,-.54,gold);
-    B(inn,.075,.98,.075,tx,.59,2.15,gold);
-    B(inn,.31,.09,.31,tx,.15,2.15,granite);
-  }
-  B(inn,4.8,.105,.05,-3.2,.98,2.15,M(0x7f1d1d));
-  solid(x-5.7,x-.7,y,y+1.1,z+2.08,z+2.22,'queue_rail',true);
-  for(const side of [-1,1]) {
-    const bx=side*9;
-    for(const bz of [2.4,5.7]) {
-      B(inn,3.6,.46,1.1,bx,.33,bz,granite);
-      B(inn,3.6,.62,.17,bx,.82,bz+.48,M(0x365268));
-      solid(x+bx-1.8,x+bx+1.8,y,y+1.1,z+bz-.55,z+bz+.55,'lobby_seat',true);
-    }
-    B(inn,6,.12,1,side*5.5,h-.28,1,WARM_GLOW());
-  }
-  // The open passage and its collision box use the same center and width.
-  const vz = -d/2+6, vx=6;
-  const partition=(cx,cz,bw,bd)=>{
-    B(inn,bw,4.4,bd,cx,2.3,cz,steel);
-    solid(x+cx-bw/2,x+cx+bw/2,y,y+4.5,z+cz-bd/2,z+cz+bd/2,'vault_wall',false);
+  const teal=M(0x22617b), light=M(0xf6fbff,{emissive:0xe1f4ff,emissiveIntensity:1.6});
+  const block=(cx,cz,bw,bd,height,mat,tag='bank_fixture')=>{
+    B(inn,bw,height,bd,cx,.1+height/2,cz,mat);
+    solid(x+cx-bw/2,x+cx+bw/2,y,y+.1+height,z+cz-bd/2,z+cz+bd/2,tag,false);
   };
-  partition(1.8,vz-2.9,.4,6);
-  partition(3.2,vz,2.8,.4);
-  partition(9.8,vz,4.8,.4);
-  B(inn,2.8,1.2,.4,vx,3.9,vz,steel);
-  B(inn,10.2,.35,6,7,4.55,vz-2.9,steel);
+  for(const cx of [-14,14]) for(const cz of [1,15])
+    placeInterior(inn,'plant',[cx,.11,cz],0,[1.3,1.3,1.3]);
+  for(const cz of [4,9,14]){
+    placeInterior(inn,'desk',[-11,.11,cz],Math.PI/2);
+    placeInterior(inn,'chair',[-12.3,.11,cz],Math.PI/2);
+  }
+  for(const cx of [-3,1]){
+    placeInterior(inn,'sofa',[cx,.11,.55],0,[1.2,1,1],0x20536a);
+    placeInterior(inn,'coffee_table',[cx,.11,2.1]);
+  }
+  // Stone tiles, recessed ceiling bays and downlights.
+  B(inn,34.2,.2,34.2,0,5,0,M(0x929da6));
+  solid(minX,maxX,y+4.9,y+5.1,minZ,maxZ,'bank_ceiling',false);
+  for(let i=-16;i<=16;i+=2) {
+    B(inn,.018,.005,34,i,.102,0,steel);
+    B(inn,34,.005,.018,0,.102,i,steel);
+    B(inn,34,.18,.22,0,4.8,i,marble);
+    B(inn,28,.04,.07,0,4.74,i+.12,light);
+    for(let j=-15;j<=15;j+=3) B(inn,.23,.04,.23,j,4.88,i+1,light);
+  }
+  for(const cx of [-5,5]) for(const cz of [4,12]) {
+    block(cx,cz,1.2,1.2,4.8,marble);
+    B(inn,1.27,.18,1.27,cx,.2,cz,granite);
+  }
+  block(-8,8,.95,15,1,marble);
+  B(inn,1.26,.1,15,-8,1.14,8,granite);
+  B(inn,.06,3.4,15,-8,3.17,8,M(0x8db5cf,{transparent:true,opacity:.35,depthWrite:false}));
+  for(let i=0;i<6;i++){
+    const cz=1.75+i*2.5;
+    B(inn,.14,3.7,.09,-8,3,cz-1.25,granite);
+    B(inn,.15,.47,.72,-8.38,1.47,cz,granite);
+    B(inn,.78,.08,1.4,-7.6,1.23,cz,steel);
+    for(const [cx,dir,mat] of [[-6.7,1,granite],[11,1,teal],[12,-1,teal]]){
+      for(const dz of (cx<0?[0]:[-.49,.49])){
+        B(inn,.84,.15,.88,cx,.58,cz+dz,mat);
+        B(inn,.14,.84,.88,cx+dir*.36,1,cz+dz,mat);
+        for(const k of [-1,1]) B(inn,.64,.44,.06,cx,.32,cz+dz+k*.33,steel);
+      }
+      solid(x+cx-.42,x+cx+.42,y,y+1.44,z+cz-.94,z+cz+.94,'lobby_seat',true);
+    }
+  }
+  block(5,1,4,1.2,1,M(0x774632));
+  B(inn,4.2,.09,1.4,5,1.14,1,granite);
+  neon(inn,'RESERVE BANK',-3,2.9,-.77,'#172737','#f4da91',8,1.2);
+  // Cross corridor with two staggered openings.
+  const vx=-10,vz=-9;
+  for(const [cx,cz,width] of [[10,-1,3], [vx,vz,2.8]]){
+    const left=cx-width/2,right=cx+width/2;
+    block((left-17.1)/2,cz,left+17.1,.4,4.8,brick,'vault_wall');
+    block((right+17.1)/2,cz,17.1-right,.4,4.8,brick,'vault_wall');
+    B(inn,width,1.5,.4,cx,4.15,cz,steel);
+    solid(x+left,x+right,y+3.4,y+4.9,z+cz-.2,z+cz+.2,'vault_header',false);
+  }
+  for(const cx of [8.25,11.75]) block(cx,.8,.32,3.6,4.8,brick,'security_wall');
+  const panel=new THREE.Group();
+  inn.add(panel);
+  panel.position.set(10,0,-1);
+  B(panel,3,3.3,.34,0,1.75,0,steel);
+  B(panel,.12,.66,.15,-1,1.5,.23,granite);
+  neon(inn,'SECURITY',10,3.98,-.77,'#182634','#ffffff',3,.66);
+  const security={door:panel,gate:solid(x+8.5,x+11.5,y,y+3.4,z-1.2,z-.8,'security_door',false),
+    x:x+10,y:y+1.4,z:z-1};
+  const lasers=[],red=M(0xff1834,{emissive:0xff0011,emissiveIntensity:3});
+  // Crossed pairs alternate which wall has a clear walking lane.
+  for(const [cx,side] of [[6,1],[2,-1],[-2,1],[-6,-1]]){
+    for(const sign of [-1,1]){
+      const start=new THREE.Vector3(cx-sign*.84,sign>0?.32:2.25,-5+side*3.75);
+      const end=new THREE.Vector3(cx+sign*.61,sign>0?1.95:.35,-5-side*1.42);
+      const beam=makeBox(inn,.052,.052,start.distanceTo(end),0,0,0,red);
+      beam.position.lerpVectors(start,end,.5);
+      beam.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),end.clone().sub(start).normalize());
+      for(const p of [start,end]) B(inn,.15,.15,.15,p.x,p.y,p.z,steel);
+      B(inn,.08, end.y-.1,.08,end.x,(end.y+.1)/2,end.z,granite);
+      const offset=new THREE.Vector3(x,y,z);
+      lasers.push({a:start.add(offset),b:end.add(offset)});
+    }
+  }
+  const shutter=new THREE.Group();
+  g.add(shutter);
+  shutter.visible=false;
+  for(let i=0;i<17;i++) B(shutter,3.2,.198,.16,0,.1+i*.2,d/2-.7,steel);
+  const lockdown={door:shutter,x,z,y};
   const gate=solid(x+vx-1.4,x+vx+1.4,y,y+3.4,z+vz-.18,z+vz+.18,'vault_door',false);
   const door=new THREE.Group();
   door.position.set(vx,1.71,vz);
   inn.add(door);
+  B(door,2.8,3.3,.3,0,0,0,granite);
   const plate=new THREE.Mesh(sharedGeo('bank_vault_door',()=>new THREE.CylinderGeometry(1.58,1.58,.38,32)),steel);
   plate.rotation.x=Math.PI/2;
   const wheel=new THREE.Mesh(sharedGeo('bank_vault_wheel',()=>new THREE.TorusGeometry(.48,.055,8,24)),gold);
@@ -1065,16 +1125,16 @@ export function buildReserveBank(x, z) {
     B(loot,.52,.19,.66,(c-1.5+r*.5)*.57,.1+r*.2,0,gold);
   }
   for(let i=0;i<6;i++) for(let j=0;j<4;j++) {
-    B(inn,1.4,.62,.25,3+i*1.47,.55+j*.69,-d/2+.65,steel);
-    B(inn,.22,.055,.08,3+i*1.47,.55+j*.69,-d/2+.81,gold);
+    B(inn,1.4,.62,.25,-15+i*1.47,.55+j*.69,-d/2+.65,steel);
+    B(inn,.22,.055,.08,-15+i*1.47,.55+j*.69,-d/2+.81,gold);
   }
   batcher.flush();
   (aura.culls || (aura.culls = [])).push({ g: inn, x, z, r: 70 });
   zone(name, minX+.3,maxX-.3,minZ+.3,maxZ-.2);
   mapRect(x,z,w,d,'#f8fafc','#f59e0b',true);
   return {object:g,boxes:S.boxes,interior:inn,
-    vault:{door,gate,x:x+vx,y:y+1.4,z:z+vz+.42},
-    loot:{mesh:loot,x:x+vx,y:y+1.42,z:z+vz-3.6,label:'TAKE BULLION',reward:1200}};
+    vault:{door,gate,security,lockdown,lasers,x:x+vx,y:y+1.4,z:z+vz+.42},
+    loot:{mesh:loot,x:x+vx,y:y+1.42,z:z+vz-3.6,label:'TAKE CASH + GOLD'}};
 }
 
 export function buildFirearmsArmory(row) {
@@ -1519,7 +1579,22 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
   worldRoot.add(g);
   const boxes = suite.boxes;
   const batch = makeBoxBatcher();
-  const box = (...args) => batch.add(g, ...args);
+  // Static apartment furniture repeats on every floor. Share geometry and
+  // draw all repetitions of each material in a single building-local batch.
+  const apartments = new THREE.Group(), rooftop = new THREE.Group();
+  g.add(apartments, rooftop);
+  const furniture = new Map();
+  function furnish(kind, p, ry, scale, color) {
+    const parts = interiorParts(kind, color);
+    if (!parts) return false;
+    for (const part of parts) {
+      if (!furniture.has(part)) furniture.set(part, []);
+      xform(furniture.get(part), ...p, ...scale, 0, ry, 0);
+    }
+    return true;
+  }
+  let section = g;
+  const box = (...args) => batch.add(section, ...args);
   const solid = (bw, bh, bd, cx, cy, cz, mat, tag = 'wall', model = null) => {
     if (!model) box(bw, bh, bd, cx, cy, cz, mat, { cast: mat === stone, recv: true });
     boxes.push(addSolidBox(x+cx-bw/2, x+cx+bw/2, y+cy-bh/2, y+cy+bh/2,
@@ -1548,6 +1623,10 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
       box(0.32, 0.26, d, side*half, top-0.13, 0, stone);
     }
     box(w+0.6, 0.26, 0.9, 0, top-0.13, 9.18, stone);
+    // Keep the partition in the masonry batch so it casts shadows even
+    // when the furnishings are hidden from this camera.
+    solid(0.18, 3.36, 5.6, 2, base+1.68, -6, stone);
+    section = apartments;
     // Thin treads allow headroom below the flight. Each 20 cm rise is
     // below the character controller's step limit in both directions.
     for (let i = 0; i < 18; i++) {
@@ -1557,27 +1636,32 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
     }
     box(0.11, 0.1, Math.hypot(9,3.6), -half+3.12, base+2.8, 0, trim, { rx: Math.atan(0.4) });
     // Lounge, kitchen, sleeping alcove and recessed lighting.
-    solid(0.18, 3.36, 5.6, 2, base+1.68, -6, stone);
-    const modelCounter = placeInterior(g, "counter", [-2,base,-8.1], 0, [5/.6,1,.9/.62], accent);
+    const modelCounter = furnish("counter", [-2,base,-8.1], 0, [5/.6,1,.9/.62], accent);
     solid(5, 0.9, 0.9, -2, base+0.45, -8.1, trim, 'counter', modelCounter);
     if (!modelCounter) box(5.1, 0.1, 1, -2, base+0.95, -8.1, stone);
-    const modelBed = placeInterior(g, "bed", [5.5,base,-6], -Math.PI/2, [2.6/1.62,.8,3.6/2.1], 0xe7d5ba);
+    const modelBed = furnish("bed", [5.5,base,-6], -Math.PI/2, [2.6/1.62,.8,3.6/2.1], 0xe7d5ba);
     solid(3.6, 0.52, 2.6, 5.5, base+0.26, -6, upholstery, 'bed', modelBed);
     if (!modelBed) box(1, 0.2, 2.4, 6.7, base+0.61, -6, stone);
-    const modelSofa = placeInterior(g, "sofa", [3,base,1], 0, [4/2.1,1.1,1.3/.92], 0xe7d5ba);
+    const modelSofa = furnish("sofa", [3,base,1], 0, [4/2.1,1.1,1.3/.92], 0xe7d5ba);
     solid(4, 0.5, 1.3, 3, base+0.25, 1, upholstery, 'sofa', modelSofa);
     if (!modelSofa) box(4, 0.55, 0.32, 3, base+0.76, 0.5, trim);
-    solid(2.4, 0.4, 1.1, 3, base+0.2, 3, wood, 'table', placeInterior(g, 'coffee_table', [3,base,3], 0, [2.4,.4/.42,2]));
-    if (!placeInterior(g, 'rug', [3,base,2.5], 0, [5.6,1,4.8], accent)) box(5.6, 0.04, 4.8, 3, base+0.02, 2.5, trim);
+    solid(2.4, 0.4, 1.1, 3, base+0.2, 3, wood, 'table', furnish('coffee_table', [3,base,3], 0, [2.4,.4/.42,2]));
+    if (!furnish('rug', [3,base,2.5], 0, [5.6,1,4.8], accent)) box(5.6, 0.04, 4.8, 3, base+0.02, 2.5, trim);
     box(4, 0.06, 0.22, 0, top-0.28, 3, light);
     box(3, 0.06, 0.22, -3, top-0.28, -4, light);
+    section = g;
   }
   // Furnish the setback suite as well as the lower apartments.
-  const suiteBed = placeInterior(g, 'bed', [3.8,h,-3.6], 0, [3.6/1.62,.8,2.6/2.1], accent);
+  for (const [part, transforms] of furniture) {
+    flushInstances(apartments, part.geometry, part.material, transforms, { recv: true });
+  }
+  section = rooftop;
+  const suiteBed = placeInterior(rooftop, 'bed', [3.8,h,-3.6], 0, [3.6/1.62,.8,2.6/2.1], accent);
   solid(3.6, 0.5, 2.6, 3.8, h+0.25, -3.6, upholstery, 'bed', suiteBed);
   if (!suiteBed) box(3.6, 0.12, 1.2, 3.8, h+0.56, -3, trim);
-  solid(2.8, 0.75, 0.9, -4, h+0.375, -4.9, wood, 'desk', placeInterior(g, 'desk', [-4,h,-4.9], 0, [2,1,.9/.7]));
+  solid(2.8, 0.75, 0.9, -4, h+0.375, -4.9, wood, 'desk', placeInterior(rooftop, 'desk', [-4,h,-4.9], 0, [2,1,.9/.7]));
   box(3, 0.08, 0.2, 0, h+3.52, -2, light);
+  section = g;
   for (const side of [-1, 1]) {
     box(0.5, h, 5, side*w/2, h/2, -3, trim);
     for (let j = 0; j < 5; j++)
@@ -1592,43 +1676,28 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
   zone(name + ' RESIDENCES', x-half, x+half, z-9, z+9);
   mapRect(x, z, w, d, '#70bbbf', '#fef3d6', true);
   g.attach(suite.g);
-  // Stream the furnished shell only within walking distance. Static collision
-  // stays registered so crossings never depend on the streaming budget.
-  const proxy = new THREE.Group();
-  proxy.position.copy(g.position);
-  proxy.userData.studioSelectable = false;
-  worldRoot.add(proxy);
-  // Retain the silhouette and the actual window rhythm. Three opaque
-  // instance batches replace all stairs, furnishings and transparent panes.
-  const facade = M(0x426a75, { roughness: 0.19, metalness: 0.38, envMapIntensity: 1.45 });
-  facade.userData.authoredPBR = true;
-  const band = M(0xfff4df, { roughness: 0.84 });
-  const frame = M(accent, { roughness: 0.42, metalness: 0.28 });
-  const masonry = (bw, bh, bd, cx, cy, cz) =>
-    batch.add(proxy, bw, bh, bd, cx, cy, cz, band, { cast: true, recv: true });
-  const detail = (bw, bh, bd, cx, cy, cz) =>
-    batch.add(proxy, bw, bh, bd, cx, cy, cz, frame, { recv: true });
-  masonry(w, h, d - 0.4, 0, h/2, -0.2);
-  masonry(w-7, 3.6, 9, 0, h+1.8, -2);
-  masonry(w-5, 0.36, 11, 0, h+3.78, -2);
-  batch.add(proxy, w-10, 2.5, 0.1, 0, h+1.85, 2.51, facade, { recv: true });
-  for (let i = 0; i < floors; i++) {
-    const base = i * 3.6;
-    batch.add(proxy, w-0.6, 2.78, 0.18, 0, base+1.99, 8.8, facade, { recv: true });
-    masonry(w+0.6, 0.26, d+0.63, 0, base+3.47, 0.315);
-    masonry(w, 0.62, 0.4, 0, base+0.31, 8.8);
-  }
-  detail(0.13, h, 0.32, 0, h/2, 8.86);
-  for (const side of [-1, 1]) {
-    detail(0.5, h, 5, side*half, h/2, -3);
-    masonry(0.3, h, 0.4, side*(half-0.15), h/2, 8.8);
-    for (let u = 2.6; u < half; u += 2.6) detail(0.13, h, 0.32, side*u, h/2, 8.86);
-    for (let j = 0; j < 5; j++) detail(0.24, h, 0.65, side*(half-1-j*0.55), h/2, 9);
-    detail(0.18, 3, 0.42, side*1.65, 1.5, 9);
-  }
-  detail(8, 0.24, 3, 0, 3.15, 10);
-  batch.flush();
-  registerBuildingLod(x, z, g, 50, 62, proxy);
+  // The facade, transparent windows, slabs, terrace and suite shell stay
+  // attached at every distance. Only openings in opaque walls admit a view.
+  const room = (group, min, max, openings) => {
+    group.updateMatrixWorld = updateLodBranch;
+    const bounds = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
+    return { group, bounds, openings, casts: group.children.some(child => child.castShadow) };
+  };
+  const opening = (axis, sign, min, max) => ({
+    axis, sign, bounds: new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max))
+  });
+  const sw = suite.w / 2;
+  g._rooms = [
+    room(apartments, [-half, 0, -9], [half, h, 9], [
+      opening('z', 1, [-half, 0, 8.7], [half, h, 9]),
+      opening('y', 1, [-half, h-0.25, -4.5], [-half+3.2, h, 4.5])
+    ]),
+    room(rooftop, [-sw, h, -6.5], [sw, h+3.6, 2.5], [
+      opening('z', 1, [-sw, h, 2.1], [sw, h+3.6, 2.5]),
+      opening('x', -1, [-sw, h+0.75, -4], [-sw+0.4, h+2.85, 0]),
+      opening('x', 1, [sw-0.4, h+0.75, -4], [sw, h+2.85, 0])
+    ])
+  ];
   return { object: g, boxes };
 }
 

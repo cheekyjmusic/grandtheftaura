@@ -77,7 +77,7 @@ function target() {
   let best = null;
   const consider = (kind, x, z, range, data) => {
     const d2 = dist2(player.x, player.z, x, z);
-    if (d2 < range * range && Math.abs(player.y - A.baseY) < 2.4 && (!best || d2 < best.d2)) best = { kind, d2, data };
+    if (d2 < range * range && Math.abs(player.y - A.baseY) < 2.4 && (!best || d2 < best.d2)) best = { kind, d2, data, x, z, y: A.baseY };
   };
   const s = A.spec;
   if (!A.searched && s.dumpster) consider('dumpster', s.dumpster.at[0], s.dumpster.at[1], 3.0, null);
@@ -86,8 +86,9 @@ function target() {
   return best;
 }
 
-function hintText() {
+function hintText(pin) {
   const t = target();
+  if (t) pin?.at(t);
   if (!t) return '';
   if (t.kind === 'dumpster') return '[E] SEARCH DUMPSTER';
   if (t.kind === 'ammo') return `[E] BUY 60 SAUSAGES — $${A.spec.ammo.price}`;
@@ -221,7 +222,7 @@ export function install({ spec }) {
   bindKey();
   // CHAIN onto whatever estates installed.
   const prevHint = aura.ahHint, prevF = aura.ahF;
-  aura.ahHint = () => hintText() || (prevHint ? prevHint() : '');
+  aura.ahHint = pin => hintText(pin) || (prevHint ? prevHint(pin) : '');
   aura.ahF = () => { if (smash()) return; if (prevF) prevF(); };
 }
 

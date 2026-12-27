@@ -63,8 +63,8 @@ export const WETNESS_PROFILES = {
   earth:         { darken: 0.44, wetRough: 0.44, puddleScale: 0.55 },
 
   // Waxy vegetation (minimal darkening, glossy water film)
-  grass:         { darken: 0.84, wetRough: 0.28, puddleScale: 0.0 },
-  foliage:       { darken: 0.86, wetRough: 0.26, puddleScale: 0.0 },
+  grass:         { darken: 0.84, wetRough: 0.57, puddleScale: 0.0 },
+  foliage:       { darken: 0.86, wetRough: 0.42, puddleScale: 0.0 },
 
   // Organic / fibrous building materials (heavy soak darkening, soft sheen)
   wood:          { darken: 0.48, wetRough: 0.42, puddleScale: 0.25 },
@@ -78,7 +78,7 @@ export const WETNESS_PROFILES = {
   shoji:         { darken: 0.62, wetRough: 0.45, puddleScale: 0.0 },
   fabric:        { darken: 0.46, wetRough: 0.62, puddleScale: 0.0 },
   bamboo:        { darken: 0.72, wetRough: 0.24, puddleScale: 0.0 },
-  rubber:        { darken: 0.68, wetRough: 0.22, puddleScale: 0.4 },
+  rubber:        { darken: 0.68, wetRough: 0.48, puddleScale: 0.12 },
 
   // Polished stone & ceramic (subtle darkening, very slick)
   marble:        { darken: 0.78, wetRough: 0.08, puddleScale: 0.7 },

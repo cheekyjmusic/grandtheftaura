@@ -29,6 +29,17 @@ assert.equal(field.range(50,0),0);
 assert(Math.abs(field.range(-65,0)-65)<11);
 assert.equal(field.texture.image.data[40],32);
 assert.equal(field.texture.image.data[80],255);
+const coast = new THREE.PerspectiveCamera(65, 1.6, .1, 500);
+coast.position.set(-50, 2, 0);
+function seesWater(x) {
+  coast.lookAt(x,2,0);
+  coast.updateMatrixWorld();
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(
+    new THREE.Matrix4().multiplyMatrices(coast.projectionMatrix,coast.matrixWorldInverse));
+  return field.visibleNear(frustum, -50, 0, 130);
+}
+assert(seesWater(50));
+assert(!seesWater(-100));
 
 const model = new THREE.Group();
 const body = new THREE.Mesh(new THREE.SphereGeometry(1,96,64), new THREE.MeshStandardMaterial());

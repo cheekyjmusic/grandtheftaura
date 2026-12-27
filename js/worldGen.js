@@ -105,7 +105,11 @@ function moveLosAura(row) {
   const isNorth = /^(la|lax|wb|bw|nf)\/|^rd\/(la_|wb_|lax_|nuclear_|boardwalk|i88_exit)|^sc\/lx_/.test(row.id);
   if (!isNorth) return row;
   const moved = moveDistrict(row,{dx:0,dz});
-  if (row.prefab === 'road_grid') { moved.ns = {...row.ns,c:row.ns.c+dz}; moved.ew = {...row.ew,at:row.ew.at.map(z=>z+dz)}; }
+  if (row.prefab === 'road_grid') {
+    if (row.ns) moved.ns = {...row.ns,c:row.ns.c+dz,
+      gaps:row.ns.gaps?.map(g=>({...g,from:g.from+dz,to:g.to+dz}))};
+    if (row.ew) moved.ew = {...row.ew,at:row.ew.at.map(z=>z+dz)};
+  }
   if (row.dash && row.dash.axis !== 'x' && row.id !== 'rd/nuclear_access') moved.dash={...row.dash,from:row.dash.from+dz,to:row.dash.to+dz};
   if (row.zebra) moved.zebra=row.zebra.map(z=>z+dz);
   if (row.id === 'lax/terminal') {

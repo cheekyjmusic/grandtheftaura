@@ -1,3 +1,4 @@
+import { markVehicleHit, clearBulletMarks } from './vehicleImpacts.js';
 import { breakVehicleWindows, resetGlass, shootVehicleWindow } from './glass.js';
 import { updateLodBranch } from './perfCull.js';
 import * as THREE from 'three';
@@ -260,6 +261,7 @@ function wheelHalfX(v) {
   return (v.isTank ? 1.55 : 0.98) * (v.carScale || DEFAULT_SCALE);
 }
 function wheelHalfZ(v) {
+  if (v?.model === 'ambulance') return 2.075;
   if (v.isBus) return 2.80 * (v.carScale || BUS_DEFAULT_SCALE);
   if (v.isSemiTruck) return 3.35 * (v.carScale || TRUCK_DEFAULT_SCALE);
   if (v.isTrailer) return 5.55 * (v.carScale || TRAILER_DEFAULT_SCALE);
@@ -268,13 +270,23 @@ function wheelHalfZ(v) {
   return (v.isTank ? 2.05 : 1.38) * (v.carScale || DEFAULT_SCALE);
 }
 function wheelRadius(v) { return v.wheelRadius || 0.38; }
+function updateBackfire(plume, remaining, time) {
+  if (!plume) return;
+  plume.visible = remaining > 0;
+  if (!plume.visible) return;
+  const u = plume.material.uniforms;
+  u.clockTime.value = time;
+  u.power.value = Math.min(1, remaining * 10) * (0.84 + 0.16 * Math.sin(time * 93));
+}
+
 function chaseDistance(v) {
   if (v.isBicycle) return 4.6 * (v.carScale || 1);
-  return 11.4 * (v.carScale || DEFAULT_SCALE) * (v.isBus ? 1.45 : v.isSemiTruck || v.isTrailer ? 1.7 : v.isMotorcycle ? 0.85 : 1);
+  return 10.2 * (v.carScale || DEFAULT_SCALE) * (v.isBus ? 1.45 : v.isSemiTruck || v.isTrailer ? 1.7 : v.isMotorcycle ? 0.85 : 1);
 }
 function chaseLookHeight(v) { return v.isBus ? 1.70 : (v.isSemiTruck ? 2.30 : v.isMotorcycle ? 1.10 : 0.95); }
 
 function footprintLayout(v) {
+  if (v?.model === 'ambulance') return { d: 2.18, r: 1.18, offsets: [1, .33, -.33, -1] };
   const scale = footprintScale(v);
   if (v.isBus) return { d: 2.35 * scale, r: 1.18 * scale, offsets: [1.35, 0.45, -0.45, -1.35] };
   if (v.isSemiTruck || v.isTrailer) {
@@ -287,6 +299,7 @@ function footprintLayout(v) {
 }
 
 function roofTopLocal(v) {
+  if (v?.model === 'ambulance') return 2.64;
   if (v.isBus) return 3.05;
   if (v.isSemiTruck) return 3.60;
   if (v.isTrailer) return 3.94;
@@ -297,11 +310,13 @@ function roofTopLocal(v) {
 }
 function roofHeight(v) { return roofTopLocal(v) * (v.carScale || DEFAULT_SCALE); }
 export function bodyHalfWidth(v) {
+  if (v?.model === 'ambulance') return 1.18;
   const s = v.carScale || DEFAULT_SCALE;
   if (v.isMotorcycle) return 0.45 * s;
   return (v.isBus ? 1.20 : v.isTank ? 1.62 : (v.isSemiTruck || v.isTrailer) ? 1.26 : 1.06) * s;
 }
 export function bodyHalfLength(v) {
+  if (v?.model === 'ambulance') return 3.36;
   const s = v.carScale || DEFAULT_SCALE;
   if (v.isMotorcycle) return 1.10 * s;
   return (v.isBus ? 4.40 : v.isTank ? 2.90 : v.isSemiTruck ? 4.20 : v.isTrailer ? 6.30 : 2.30) * s;
@@ -635,6 +650,7 @@ export function igniteVehicle(v, shortFuse = false) {
 
 export function explodeVehicle(v) {
   if (!v || v.destroyed) return;
+  clearBulletMarks(v);
   v.destroyed = true;
   if (v.isTraffic || v.trafficRoute) v.wreckLifetime = 2.5;
   v.onFire = false;
@@ -818,29 +834,32 @@ function hitVehicleWithProjectile(x0, y0, z0, x1, y1, z1, damage, maxT = 1) {
     // The body collider projects past sloped windshields. Continue to the actual glass.
     const direction = new THREE.Vector3(x1-x0,y1-y0,z1-z0);
     const length = direction.length();
-    const limit = Math.min(length * maxT, length * closest.t + bodyHalfLength(closest.v) + .5);
-    shootVehicleWindow(closest.v,new THREE.Vector3(x0,y0,z0),direction.normalize(),limit);
+    const limit = Math.min(maxT < 1 ? length * maxT : Infinity, length * closest.t + bodyHalfLength(closest.v) + .5);
+    const origin = new THREE.Vector3(x0,y0,z0);
+    direction.normalize();
+    const surface = markVehicleHit(closest.v, origin, direction, limit);
+    shootVehicleWindow(closest.v, origin, direction, surface == null ? limit : surface + .005);
   }
   if (hooks.mpIsGuest?.()) return true;
   if (closest.wheel >= 0) popVehicleTire(closest.v, closest.wheel, contact);
-  damageVehicle(closest.v, closest.wheel >= 0 ? damage * 0.5 : damage,
-    y > closest.v.y + 0.78 ? contact : null, null, false);
+  // Gunfire reduces health without applying a collision impulse to the mesh.
+  damageVehicle(closest.v, closest.wheel >= 0 ? damage * 0.5 : damage);
   return true;
 }
 
 hooks.hitVehicleWithProjectile = hitVehicleWithProjectile;
 
-export function damageVehicle(v, amount, worldContact = null, worldInwardNormal = null, crashGlass = true) {
+export function damageVehicle(v, amount, worldContact = null, worldInwardNormal = null) {
   if (!v || v.destroyed || !Number.isFinite(amount) || amount <= 0) return;
 
   const resistance = v.isTank ? 0.30 : v.isSemiTruck ? 0.50 : v.isTrailer ? 0.70 : v.isBus ? 0.55 : v.isMotorcycle ? 0.92 : 0.85;
   const dmg = amount * resistance;
   v.hp = Math.max(0, (v.hp ?? v.maxHp) - dmg);
 
-  if (worldContact && (!crashGlass || dmg > 8)) {
-    const severity = crashGlass ? Math.min(1.2, (dmg - 8) / 44) : Math.min(1.5, Math.max(0.15, dmg / 26));
+  if (worldContact && dmg > 8) {
+    const severity = Math.min(1.2, (dmg - 8) / 44);
     deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity);
-    if (crashGlass && severity > 0.5) {
+    if (severity > 0.5) {
       breakVehicleGlass(v, worldContact);
     }
   }
@@ -871,6 +890,7 @@ export function repairVehicle(v) {
   }
   v.poppedTires?.clear();
   if (v.fireGroup) v.fireGroup.visible = false;
+  clearBulletMarks(v);
   resetGlass(v);
   if (v.chassis) {
     v.chassis.traverse((obj) => {
@@ -1037,6 +1057,7 @@ function stepVehicleSinking(v, dt, w) {
 }
 
 export function seatCapacity(v) {
+  if (v?.model === 'ambulance') return 2;
   if (!v) return 0;
   if (v.isTrailer) return 0;
   if (v.isBus) return BUS_SEAT_COUNT;
@@ -1059,6 +1080,7 @@ const _eaAnchor = new THREE.Vector3(), _eaSeatW = new THREE.Vector3(), _eaFloorW
   _eaUp = new THREE.Vector3(0, 1, 0), _eaMat = new THREE.Matrix4(), _eaQuat = new THREE.Quaternion();
 
 function seatLocalPos(v, seatIndex, out = _seatTmp) {
+  if (v?.model === 'ambulance') return out.set(seatIndex ? .46 : -.46, 1.64, 1.58);
   if (v.isBus) {
     const a = BUS_SEAT_ANCHORS[Math.max(0, Math.min(BUS_SEAT_ANCHORS.length - 1, seatIndex))];
     return out.set(a[0], a[1], a[2]);
@@ -1090,6 +1112,7 @@ function seatSideSign(seatIndex, v = null) {
 }
 
 function nearestEntrySeat(v) {
+  if (v.model === 'ambulance' && !v.occupants.length) return 0;
   if (v.isPolice && v.driver) return 0;
   const local = v.root.worldToLocal(new THREE.Vector3(player.x, player.y, player.z));
   let best = -1;
@@ -1298,6 +1321,16 @@ function destroyVehicleBody(v) {
   }
 }
 
+export function registerAmbulance(parts, x, z, yaw) {
+  const y = getVehicleSupportY(x, z, 1.2, .9) + .02;
+  parts.root.position.set(x, y, z);
+  parts.root.rotation.y = yaw;
+  parts.cameraYaw = yaw + Math.PI;
+  parts.lastCameraYaw = yaw;
+  worldRoot.add(parts.root);
+  return createVehicleRecord({ name: 'AMBULANCE', model: 'ambulance', x, z, yaw }, parts, y);
+}
+
 export function buildSportsCar(cfg) {
   const wantsBus = cfg && (cfg.isBus === true || cfg.type === 'bus' || /\b(bus|coach)\b/i.test(cfg.name || ''));
   if (wantsBus) return buildBus(cfg);
@@ -1437,6 +1470,7 @@ export function buildVehicle(cfg = {}) {
 
 export function resetVehicles() {
   for (const v of vehicles) {
+    clearBulletMarks(v);
     resetGlass(v);
     if (v.entryAnim) disposeEntryProxy(v.entryAnim);
     if (v.chassis) {
@@ -1798,6 +1832,7 @@ export function enterVehicle(idx, requestedSeat = null) {
       return;
     }
   }
+  if (v.model === 'ambulance') v.claimed = true;
   v.occupants.push({ id: me, seat, local: true });
   v.localSeat = seat;
   gameState.isPassenger = !takingDriverSeat;
@@ -1816,7 +1851,7 @@ export function enterVehicle(idx, requestedSeat = null) {
     v.doorAutoCloseTimer = 0;
   }
 
-  const doorZ = v.isBus ? (seat === 0 ? 3.45 : 3.55) : v.isMotorcycle ? 0 : (seat >= 2 ? -0.8 : 0.05);
+  const doorZ = v.model === 'ambulance' ? 1.54 : v.isBus ? (seat === 0 ? 3.45 : 3.55) : v.isMotorcycle ? 0 : (seat >= 2 ? -0.8 : 0.05);
   const doorwayLocal = new THREE.Vector3(sideSign * (v.isBus ? 1.62 : v.isMotorcycle ? 0.3 : 1.48), 0.05, doorZ);
   const outsideWorld = v.root.localToWorld(doorwayLocal);
   outsideWorld.y = computeSupportFloor(outsideWorld.x, outsideWorld.z, v.y + 1.2, player.radius);
@@ -1929,7 +1964,7 @@ export function exitCurrentCar(silent = false) {
   }
 
   const seatWorld = v.root.localToWorld(seatLocalPos(v, seat, new THREE.Vector3()).setY(0.25));
-  const doorZ = v.isBus ? (seat === 0 ? 3.45 : 3.55) : v.isMotorcycle ? 0 : (seat >= 2 ? -0.8 : 0.05);
+  const doorZ = v.model === 'ambulance' ? 1.54 : v.isBus ? (seat === 0 ? 3.45 : 3.55) : v.isMotorcycle ? 0 : (seat >= 2 ? -0.8 : 0.05);
   const doorLocal = new THREE.Vector3(sideSign * (v.isBus ? 1.62 : v.isMotorcycle ? 0.3 : 1.48), 0.05, doorZ);
   const doorWorld = v.root.localToWorld(doorLocal);
   doorWorld.y = computeSupportFloor(doorWorld.x, doorWorld.z, doorWorld.y + 0.5, player.radius);
@@ -2589,7 +2624,7 @@ function stepPassengerRiding(v, dt, elapsed) {
       v.cameraYaw += yawDelta * followBlend;
       v.cameraPitch += (0.25 - v.cameraPitch) * followBlend;
     }
-    const aerialDist = chaseDistance(v) + Math.min(5.0, Math.abs(v.speed) * 0.085);
+    const aerialDist = chaseDistance(v) + Math.min(2.4, Math.abs(v.speed) * 0.04);
     const horizontalDist = aerialDist * Math.cos(v.cameraPitch);
     const camX = v.x + Math.sin(v.cameraYaw) * horizontalDist;
     const camZ = v.z + Math.cos(v.cameraYaw) * horizontalDist;
@@ -2678,24 +2713,23 @@ export function stepVehicleDriving(dt, elapsed) {
   const steerMul = tune('steerMultiplier') * (v.isBus ? 0.66 : 1);
   const gripMulData = tune('gripMultiplier');
 
+  const previousGear = v.gearIndex;
   if (!v.isBicycle) updateAutomaticGear(v, throttleInput ? direction : 0, driveEnabled, dt);
   const gIdx = v.gearIndex;
   const prevSpeed = v.speed;
 
-  if (v.flameTimer > 0 && !water.active && !v.destroyed) {
-    v.flameTimer -= dt;
-    const flOn = v.flameTimer > 0 && Math.sin(elapsed * 65) > -0.35;
-    if (v.flameL) v.flameL.visible = flOn;
-    if (v.flameR) v.flameR.visible = flOn;
-    if (flOn) {
-      const s = 0.8 + Math.random() * 0.65;
-      if (v.flameL) v.flameL.scale.set(1, 1, s);
-      if (v.flameR) v.flameR.scale.set(1, 1, s);
-    }
-  } else {
-    v.flameTimer = water.active ? 0 : v.flameTimer;
-    if (v.flameL) v.flameL.visible = false;
-    if (v.flameR) v.flameR.visible = false;
+  if (v.isSupercar || v.model === 'mustang') {
+    const accelerating = throttleInput && direction > 0;
+    const shifted = gIdx !== previousGear && gIdx >= 2 && previousGear >= 2;
+    const lifted = v._onGas && !accelerating;
+    if (!driveEnabled || engineDead || animLock) v.flameTimer = 0;
+    else if (v.speed > 10 && (shifted || lifted || (keys.KeyK && !v._flameKey))) {
+      v.flameTimer = shifted ? 0.21 : 0.15;
+    } else v.flameTimer = Math.max(0, v.flameTimer - dt);
+    v._onGas = accelerating;
+    v._flameKey = keys.KeyK;
+    updateBackfire(v.flameL, v.flameTimer, elapsed);
+    updateBackfire(v.flameR, v.flameTimer, elapsed + 0.065);
   }
 
   let onLimiter = false;
@@ -3174,7 +3208,7 @@ export function stepVehicleDriving(dt, elapsed) {
       v.cameraYaw += yawDelta * followBlend;
       v.cameraPitch += (0.25 - v.cameraPitch) * followBlend;
     }
-    const aerialDist = chaseDistance(v) + Math.min(5.0, Math.abs(v.speed) * 0.085);
+    const aerialDist = chaseDistance(v) + Math.min(2.4, Math.abs(v.speed) * 0.04);
     const horizontalDist = aerialDist * Math.cos(v.cameraPitch);
     const camX = v.x + Math.sin(v.cameraYaw) * horizontalDist;
     const camZ = v.z + Math.cos(v.cameraYaw) * horizontalDist;
@@ -3308,7 +3342,9 @@ function updateVehicleLod(v, activeHere) {
   const range = tier === 'high' ? 35 : tier === 'low' ? 18 : VEHICLE_LOD_FULL_DISTANCE;
   const size = Math.max(.78, Math.min(1.8, bodyHalfLength(v)/3.1));
   const zoom = Math.max(.85, Math.min(2, camera.projectionMatrix.elements[5]/1.43));
-  const near = range*size*zoom + (v._detailLevel===0 ? VEHICLE_LOD_HYSTERESIS : 0);
+  // Keep dense traffic on the shared single-draw mesh outside close range.
+  const nearRange = v.model === 'traffic' ? range * .58 : range;
+  const near = nearRange*size*zoom + (v._detailLevel===0 ? VEHICLE_LOD_HYSTERESIS : 0);
   const far = range*size*zoom*3.1 + (v._detailLevel<2 ? 10 : 0);
   const full = activeHere || v.entryAnim || d2<near*near || !v._lodProxy || v.destroyed;
   const level = !activeHere && !v.entryAnim && d2>=VEHICLE_LOD_FAR2 ? 3 : full ? 0 : d2<far*far ? 1 : 2;

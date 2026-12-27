@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { placeArm } from './carHands.js';
 
 const down = new THREE.Vector3(0, -1, 0);
 const forward = new THREE.Vector3(0, 0, -1);
@@ -6,9 +7,32 @@ const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
 const d = new THREE.Vector3(), pole = new THREE.Vector3(), target = new THREE.Vector3();
 const q = new THREE.Quaternion();
 
+const axis = new THREE.Vector3(), localDirection = new THREE.Vector3();
+const bendJet = new THREE.Vector3(), palm = new THREE.Vector3();
+
+export function poseJetHands(model, rig, camera, fpLeft, fpRight) {
+  if (!rig) camera.updateMatrixWorld(true);
+  for (let side = -1; side <= 1; side += 2) {
+    // Grip centers in the steering pivot's local space, including its sweep.
+    model.steeringPivot.localToWorld(target.set(-side * .31, .101, -.137));
+    if (!rig) {
+      placeArm(side < 0 ? fpLeft : fpRight, side, camera.worldToLocal(target));
+      continue;
+    }
+    const arm = side < 0 ? rig.tpArmL : rig.tpArmR;
+    const elbow = side < 0 ? rig.tpElbowL : rig.tpElbowR;
+    const hand = side < 0 ? rig.tpHandL : rig.tpHandR;
+    palm.copy(hand.position);
+    palm.y -= .065;
+    const reach = palm.length();
+    bendJet.set(-side, -.8, -.3).transformDirection(model.root.matrixWorld);
+    solveLimb(arm, elbow, palm.normalize(), reach, target, bendJet);
+  }
+}
+
 function aimBone(bone, localAxis, worldDirection) {
   bone.parent.getWorldQuaternion(q).invert();
-  const localDirection = worldDirection.clone().applyQuaternion(q).normalize();
+  localDirection.copy(worldDirection).applyQuaternion(q).normalize();
   bone.quaternion.setFromUnitVectors(localAxis, localDirection);
   bone.updateWorldMatrix(false, true);
 }
@@ -30,7 +54,7 @@ export function solveLimb(upper, lower, lowerAxis, length2, goal, bend) {
   const along = (length1 * length1 - l2 * l2 + distance * distance) / (2 * distance);
   const height = Math.sqrt(Math.max(0, length1 * length1 - along * along));
   c.copy(d).multiplyScalar(along).addScaledVector(pole, height);
-  aimBone(upper, lower.position.clone().normalize(), c);
+  aimBone(upper, axis.copy(lower.position).normalize(), c);
   lower.getWorldPosition(b);
   c.subVectors(goal, b);
   aimBone(lower, lowerAxis, c);

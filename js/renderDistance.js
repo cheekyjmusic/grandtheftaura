@@ -179,6 +179,20 @@ function eligible(mat) {
   return true;
 }
 
+// Display-linear trim immediately after Three's ACES Filmic curve, before sRGB.
+// Share it between direct rendering and the HDR output pass.
+export const filmicGrade = `
+  vec3 gradeFilmic(vec3 c) {
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float shade = 1.0 - smoothstep(0.0, 0.18, l);
+    float light = smoothstep(0.45, 1.0, l);
+    c = mix(vec3(l), c, 1.025 - 0.33 * shade - 0.09 * light);
+    c += shade * (vec3(0.003, 0.004, 0.006) + 0.24 * l);
+    c += light * (1.0 - l) * vec3(0.026, 0.009, -0.014);
+    return clamp(c, 0.0, 1.0);
+  }
+`;
+
 function patchShader(shader, mat) {
   if (!shader || !eligible(mat)) return;
   if (shader.uniforms && shader.uniforms.uRDFade) return;
@@ -192,7 +206,7 @@ function patchShader(shader, mat) {
     .replace('#include <common>', '#include <common>\nvarying vec3 vAirDelta;')
     .replace('#include <project_vertex>', GLSL_VERT_AIR);
 
-  fs = fs.replace('#include <common>', '#include <common>\n' + GLSL_FRAG_FUNCS + airFog);
+  fs = fs.replace('#include <common>', '#include <common>\n' + GLSL_FRAG_FUNCS + airFog + filmicGrade);
   if (USE_DITHER_DISCARD) {
     if (fs.includes('#include <clipping_planes_fragment>')) {
       fs = fs.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + GLSL_FRAG_DISCARD);
@@ -209,10 +223,7 @@ function patchShader(shader, mat) {
   fs = fs.replace('#include <tonemapping_fragment>', `
     #include <tonemapping_fragment>
     #ifdef TONE_MAPPING
-      float rdLum = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-      float rdDark = 1.0 - smoothstep(0.0, 0.16, rdLum);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(rdLum), 0.48 * rdDark)
-        + rdDark * (0.005 + 0.32 * rdLum);
+      gl_FragColor.rgb = gradeFilmic(gl_FragColor.rgb);
     #endif`);
   shader.vertexShader = vs;
   shader.fragmentShader = fs;

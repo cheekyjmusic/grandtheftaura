@@ -5,25 +5,29 @@ import assert from 'node:assert/strict';
 // Run the real placement, collision, loot and alarm paths without the WebGL renderer.
 const items=fs.readFileSync('js/items.js','utf8');
 const stubs={
-  'assets.js':'import {Texture} from "three"; export const loadTexture=()=>new Texture(),onTextureUpgrade=()=>{},syncBrightnessBump=()=>{}',
+  'assets.js':'import {Texture} from "three"; export const setBrightnessBumpEnabled=()=>{},detailSurface=()=>{},loadTexture=()=>new Texture(),onTextureUpgrade=()=>{},syncBrightnessBump=()=>{}',
   'levelData.js':'export const colorToHex=n=>n,terrainHeightOffset=()=>0',
-  'engine.js':"import {Group,MeshStandardMaterial} from 'three';export const worldRoot=new Group(),invalidateShadows=()=>{},makeMat=color=>new MeshStandardMaterial({color})",
+  'engine.js':"import {Group,MeshStandardMaterial,PerspectiveCamera} from 'three';export const regHigh=()=>{},realWindowGlassMat=new MeshStandardMaterial(),camera=new PerspectiveCamera(),worldRoot=new Group(),invalidateShadows=()=>{},makeMat=color=>new MeshStandardMaterial({color})",
   'weather.js':'export const applyWetnessShader=()=>{}',
-  'doors.js':'export const registerDoors=()=>{},resetDoors=()=>{},setMissionDoorPresent=()=>{}',
-  'audio.js':'export const sfx={pickup(){},uiClick(){},smash(){}}',
-  'propPlacement.js':'export const clearPlacedProps=()=>{}',
-  'items.js':"import {gameState} from './state.js';import {Group} from 'three';export const buildLeftItemMesh=()=>new Group();"+
-    items.slice(items.indexOf('export function addLeftItemToBag'),items.indexOf('export function dropLeftSlot'))+
+  'doors.js':'export const registerDoor=()=>{},registerDoors=()=>{},resetDoors=()=>{},setMissionDoorPresent=()=>{}',
+  'audio.js':'export const sfx={explosion(){},pickup(){},uiClick(){},smash(){}}',
+  'itemModels.js':"import {Mesh,BoxGeometry} from 'three'; export const itemModel=()=>new Mesh(new BoxGeometry(.08,.23,.08))",
+  'items.js':"import {sfx} from './audio.js';import {gameState,player,hooks} from './state.js';import {Group} from 'three';import {detonatePlacedProps} from './propPlacement.js';export const buildDynamiteMesh=()=>new Group();"+
+    items.slice(items.indexOf('export const LEFT_ITEMS'),items.indexOf('  surfboard: {'))+"};"+
+    items.slice(items.indexOf('let treatment = null'),items.indexOf('export function dropLeftSlot'))+
     "import {querySolidBoxes} from './worldkit.js'; export const spawnParticles=()=>{};"+
     items.slice(items.indexOf('export function traceSolid'),items.indexOf('const glassOrigin')),
   'water.js':'export const createWaterSurface=()=>{}',
-  'worldTerrain.js':'export const resolveRowXZ=r=>({x:r.at[0],z:r.at[1]})',
+  'worldTerrain.js':'export const maxTerrainOver=()=>0,resolveRowXZ=r=>({x:r.at[0],z:r.at[1]})',
   'foliage.js':"import {MeshStandardMaterial} from 'three';export const plantSpray=()=>{},barkMaterial=()=>new MeshStandardMaterial(),leafMaterial=barkMaterial,foliageDarkMaterial=barkMaterial",
-  'shell.js':'export const neon=()=>{}',
+
+  'vehicleAssets.js':'export const buildSportsCarMesh=()=>{},buildMotorcycleMesh=()=>{}',
+  'shell.js':fs.readFileSync('js/worldObjects/shell.js','utf8').replace('export function neon(parent','export function neon(){} function skipSign(parent'),
   'wallDetail.js':'export const applyWallDetail=()=>{}'
 };
 registerHooks({
   resolve(id,ctx,next){
+    if(id.startsWith('three/addons/')) return {shortCircuit:true,url:new URL('../vendor/'+id.slice(13),import.meta.url).href};
     return id==='three'?{shortCircuit:true,url:new URL('../vendor/three.module.js',import.meta.url).href}:next(id,ctx);
   },
   load(url,ctx,next){
@@ -35,6 +39,14 @@ globalThis.document={getElementById:()=>null};
 const {player,gameState,aura,AO,hooks}=await import('../js/state.js');
 const {allPlacements}=await import('../js/worldkit.js');
 const {PLACEMENTS,SYSTEMS,ROADS}=await import('../js/worldData.js');
+// Load the same interior and police GLBs used by the browser.
+globalThis.window=globalThis.self=globalThis;
+globalThis.ProgressEvent=class {};
+const originalFetch=globalThis.fetch;
+globalThis.fetch=async request=>new Response(await fs.promises.readFile(new URL(request.url)));
+await Promise.all([import('../js/interiorModels.js'),import('../js/kingpinProps.js')]);
+globalThis.fetch=originalFetch;
+delete globalThis.window;
 const {buildEstateHouse}=await import('../js/worldObjects/estates.js');
 const security=await import('../js/worldSystems/estates.js');
 Object.assign(hooks,{mpIsGuest:()=>false,mpWorldEvent(){},updateHUD(){},syncEquippedMeshes(){}});
@@ -94,42 +106,142 @@ for(const row of PLACEMENTS.filter(r=>r.prefab==='tower'&&r.noScale)){
 console.log('Tokyo and Westside tower placement, lobbies and upper floors passed');
 
 
-// Use a minimal shell to exercise the same vault and collision state as a
-// rendered bank. The browser checks use the full Sunnyvale placement.
+// Build the real bank without canvas signs or a WebGL renderer.
 const {addSolidBox,querySolidBoxes}=await import('../js/worldkit.js');
-const gate=addSolidBox(5,7,0,3,-5,-4,'vault_door',false);
-const vault={x:6,y:1.4,z:-4,gate,door:new Group()};
-const loot={x:6,y:1.42,z:-8,label:'TAKE BULLION',mesh:new Group(),reward:1200};
-allPlacements().set('sv/bank',{data:{vault,loot}});
+const {buildReserveBank,BUILDING_BUILDERS}=await import('../js/worldObjects/buildings.js');
+const {worldRoot}=await import('../js/engine.js');
+const {buildingLods}=await import('../js/state.js');
+const {beginWorldView,endWorldView}=await import('../js/perfCull.js');
+const {PerspectiveCamera}=await import('three');
+const viewCamera=new PerspectiveCamera(65,1.6,.1,400);
+const lodCount=buildingLods.length;
+const condos=PLACEMENTS.filter(r=>r.prefab==='penthouse');
+assert.equal(condos.length,10);
+for (const row of condos) {
+  const {object,boxes}=BUILDING_BUILDERS.penthouse(row);
+  const [apartments,suite]=object._rooms.map(r=>r.group);
+  const h=row.floors*3.6;
+  const stairs=boxes.filter(b=>b.tag==='stair');
+  assert.equal(stairs.length,18*row.floors);
+  assert(apartments.children.some(m=>m.geometry.userData.shared && m.count===row.floors));
+  function view(x,y,z,tx,ty,tz,lower,upper) {
+    viewCamera.position.set(x,y,z).add(object.position);
+    viewCamera.lookAt(tx+object.position.x,ty+object.position.y,tz+object.position.z);
+    beginWorldView(worldRoot,viewCamera,null);
+    try {
+      assert(worldRoot.children.includes(object) && object.visible);
+      assert.equal(apartments.visible,lower);
+      assert.equal(suite.visible,upper);
+      assert(querySolidBoxes(stairs[0].minX,stairs[0].maxX,stairs[0].minZ,stairs[0].maxZ).includes(stairs[0]));
+    } finally { endWorldView(worldRoot); }
+    assert(apartments.visible && suite.visible);
+  }
+  view(0,3,130,0,5,0,true,true);
+  view(0,3,-130,0,5,0,false,false);
+  view(0,1,0,0,1,-5,true,false);
+  view(row.w, h-1.5,-2,0,h+1.5,-2,false,true);
+  view(-row.w/2+1.5,h+1,0,-row.w/2+1.5,h,0,true,false);
+  view(0,h+1,-2,0,h+1,-5,false,true);
+}
+assert.equal(buildingLods.length,lodCount);
+console.log('Sunnyvale facades, windows, rooftop stairs, furniture batches and collision passed');
+
+const bank=buildReserveBank(0,-96);
+const {vault,loot}=bank;
+const {gate}=vault;
+const indexed=b=>querySolidBoxes(b.minX,b.maxX,b.minZ,b.maxZ).includes(b);
+allPlacements().set('sv/bank',{data:bank});
 security.install({spec:SYSTEMS.estates});
-Object.assign(player,{x:6,y:.2,z:-3});
+Object.assign(player,{x:vault.security.x,y:.2,z:vault.security.z+1});
 Object.assign(gameState,{hp:100,inCar:false,cash:0,introActive:false});
-assert.match(aura.ahHint(),/BANK HEIST/);
+assert.match(aura.ahHint(),/STEEL DOOR/);
 aura.ahF();
-security.update(2);
-player.x=14;
-security.update(2);
+assert(vault.security.open && !indexed(vault.security.gate));
+AO.heat=0;
+let dispatches=0;
+hooks.dispatchBankPolice=()=>dispatches++;
+// Walk between crossed pairs, changing lanes halfway between emitters.
+const route=[[10,-2],[10,-7.6],[4,-7.6],[4,-2.4],[0,-2.4],
+  [0,-7.6],[-4,-7.6],[-4,-2.4],[-10,-2.4],[-10,-7.5]];
+for(let i=1;i<route.length;i++){
+  const [x,z]=route[i-1], [tx,tz]=route[i];
+  for(let step=0;step<=60;step++){
+    player.x=x+(tx-x)*step/60;
+    player.z=-96+z+(tz-z)*step/60;
+    security.update(.016);
+    assert.equal(AO.heat,0);
+  }
+}
+assert.equal(dispatches,0);
+assert.equal(vault.lasers.length,8);
+const laser=vault.lasers[0];
+const mid=laser.a.clone().lerp(laser.b,.5);
+Object.assign(player,{x:mid.x,z:mid.z});
+
+security.update(.016);
+assert.equal(AO.heat,5);
+security.update(.016);
+assert.equal(dispatches,1);
+assert.equal(vault.lockdown.air.length,2);
+for(const heli of vault.lockdown.air) assert(heli.parent && heli.getObjectByName('Rotor').rotation.y!==0);
+assert(indexed(vault.lockdown.gate) && vault.lockdown.door.visible);
+const {indexWindows,hitWindow}=await import('../js/glass.js');
+const {Vector3}=await import('three');
+indexWindows(bank.object,[]);
+const panes=bank.boxes.filter(b=>b.tag==='window_glass');
+assert.equal(panes.length,18);
+for(const pane of [panes[0],panes[6],panes[11],panes[16]]){
+  const center=new Vector3((pane.minX+pane.maxX)/2,1.6,(pane.minZ+pane.maxZ)/2);
+  const dir=pane.maxX-pane.minX<.2 ? new Vector3(Math.sign(center.x),0,0) : new Vector3(0,0,1);
+  assert(indexed(pane));
+  assert(Number.isFinite(hitWindow(center.clone().addScaledVector(dir,-2),dir,3)));
+  assert(!indexed(pane));
+  const obstacles=querySolidBoxes(center.x-.35,center.x+.35,center.z-.35,center.z+.35);
+  assert(!obstacles.some(b=>b.maxY>.4 && b.minY<2 &&
+    b.minX<center.x+.35 && b.maxX>center.x-.35 && b.minZ<center.z+.35 && b.maxZ>center.z-.35));
+}
+assert.equal(panes.filter(indexed).length,14);
+Object.assign(player,{x:vault.x,z:vault.z+1});
+aura.ahF();
+security.update(4);
+hooks.bankBlast({x:vault.x+3,y:1,z:vault.z});
 assert(!vault.open);
-player.x=6;
+const {placeProp}=await import('../js/propPlacement.js');
+const {addDynamite,useLeftHandItem}=await import('../js/items.js');
+const {camera}=await import('../js/engine.js');
+Object.assign(gameState,{screen:'playing',activeRightWeapon:'dynamite',thirdPerson:0,
+  leftHotbar:[{id:'detonator'}],activeLeftSlot:0,inventoryOpen:false});
+addDynamite(1);
+camera.position.set(player.x,1.45,player.z);
+camera.lookAt(player.x,1.45,gate.maxZ);
+assert(placeProp());
+assert.equal(gameState.dynamiteCount,0);
+assert(!vault.open);
+useLeftHandItem();
+assert(vault.open && !indexed(gate));
+player.z=loot.z+1.5;
 aura.ahF();
-security.update(3.1);
-assert(vault.open && !querySolidBoxes(5,7,-5,-4).includes(gate));
-player.z=-6.5;
-aura.ahF();
-assert.equal(gameState.cash,1200);
+const reward=vault.loot.reward;
+assert(reward>=100 && reward<=1000);
+assert.equal(gameState.cash,reward);
 const save=hooks.saveHeists();
 hooks.restoreHeists({});
-assert(!vault.open && loot.mesh.visible && querySolidBoxes(5,7,-5,-4).includes(gate));
+assert(!vault.open && loot.mesh.visible && indexed(gate));
 hooks.restoreHeists(save);
 aura.ahF();
 assert(vault.open && !loot.mesh.visible);
-assert.equal(gameState.cash,1200);
+assert.equal(gameState.cash,reward);
+hooks.bankMidnight();
+security.update(.1);
+assert(vault.open && loot.mesh.visible);
 player.x+=95;
 AO.heat=0;
 security.update(.1);
 security.update(.1);
-assert.equal(gameState.cash,1500);
-console.log('Bank interruption, escape bonus and restoration passed');
+assert(!vault.open && !vault.security.open);
+assert(!indexed(vault.lockdown.gate) && !vault.lockdown.door.visible);
+assert.equal(gameState.cash,reward+300);
+console.log('Bank laser route, lockdown, glass escape, blast, refill, escape bonus and restoration passed');
 
 const mission=await import('../js/worldSystems/demolition.js');
 const {kingpinMissionHouse:house}=await import('../js/worldGenCities.js');
@@ -137,27 +249,47 @@ const pyramid=PLACEMENTS.find(r=>r.id==='rr/hideout');
 assert(house?.kingpinTarget && house.selectable && pyramid?.half);
 for (const row of [house,pyramid]) {
   const [x,z]=row.at;
-  const box=addSolidBox(x-1,x+1,0,2,z-1,z+1,'test_wall',false);
+  const wall=x-(row.half||row.w/2);
+  const y=row.y??row.baseY;
+  const box=addSolidBox(wall,wall+1,y,y+3,z-1,z+1,'test_wall',false);
   allPlacements().set(row.id,{row,object:new Group(),boxes:[box]});
 }
-Object.assign(gameState,{cash:0,kingpinJobReceived:true,leftHotbar:[{id:'dynamite',count:5},null,null,null,null]});
+Object.assign(gameState,{screen:'playing',cash:0,kingpinJobReceived:true,leftHotbar:[null,null],thirdPerson:0});
+assert(mission.giveDetonator());
+addDynamite(5);
 mission.restoreMission({});
 assert.equal(gameState.kingpinStage,'house');
 function finishSite(row) {
   const [x,z]=row.at;
   Object.assign(player,{x:x-(row.half||row.w/2)-1,z,y:row.y??row.baseY});
+  gameState.activeRightWeapon='fists';
+  assert(!placeProp());
+  gameState.activeRightWeapon='dynamite';
+  assert.equal(hooks.missionPrompt().key,'LMB');
+  useLeftHandItem();
+  assert.equal(gameState.dynamiteCount,5);
+  camera.rotation.y=-Math.PI/2;
   for (let i=0;i<5;i++) {
-    assert(mission.useMissionAction());
-    if (i===2) mission.restoreMission({kingpinStage:gameState.kingpinStage,kingpinPlanted:3});
+    camera.position.set(player.x,player.y+1,z+i*.2);
+    assert(placeProp());
+    assert(!placeProp());
+    if (i===2) mission.restoreMission({...gameState});
   }
-  assert.equal(gameState.leftHotbar[0],null);
-  assert(!mission.useMissionAction());
+  assert.equal(gameState.dynamiteCount,0);
+  assert(!gameState.rightWeapons.includes('dynamite'));
+  assert(!hooks.detonateMission());
   player.x-=12;
-  assert(mission.useMissionAction());
+  gameState.activeLeftSlot=1;
+  useLeftHandItem();
+  assert.equal(gameState.kingpinPlanted,5);
+  gameState.activeLeftSlot=0;
+  assert.equal(hooks.missionPrompt().key,'RMB');
+  useLeftHandItem();
+  assert.equal(gameState.leftHotbar[0].id,'detonator');
   const rec=allPlacements().get(row.id);
   assert(!rec.object.visible && rec.rubble.visible);
-  assert(!querySolidBoxes(x-1,x+1,z-1,z+1).includes(rec.boxes[0]));
-  assert(!mission.useMissionAction());
+  assert(!querySolidBoxes(rec.boxes[0].minX,rec.boxes[0].maxX,z-1,z+1).includes(rec.boxes[0]));
+  assert(!hooks.detonateMission());
 }
 finishSite(house);
 assert.equal(gameState.kingpinStage,'report');
@@ -165,11 +297,11 @@ mission.talkBusiness();
 assert.equal(gameState.kingpinStage,'pyramid');
 gameState.cash=9;
 mission.talkBusiness();
-assert.equal(gameState.leftHotbar[0],null);
+assert.equal(gameState.dynamiteCount,0);
 gameState.cash=10;
 mission.talkBusiness();
 assert.equal(gameState.cash,0);
-assert.equal(gameState.leftHotbar[0].count,5);
+assert.equal(gameState.dynamiteCount,5);
 finishSite(pyramid);
 assert.equal(gameState.kingpinStage,'briefing');
 mission.restoreMission({kingpinStage:'complete'});
@@ -181,7 +313,7 @@ for(const count of [-2, 0, .5, 5]) mission.talkBusiness(count);
 assert.equal(gameState.cash,40);
 mission.talkBusiness(3);
 assert.equal(gameState.cash,10);
-assert.equal(gameState.leftHotbar[0].count,15);
+assert.equal(gameState.dynamiteCount,15);
 mission.restoreMission({kingpinStage:'house'});
 assert(allPlacements().get(pyramid.id).object.visible && allPlacements().get(house.id).object.visible);
 console.log('Dina objectives, supplies, charge counts and restoration passed');

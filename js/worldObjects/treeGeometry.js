@@ -11,6 +11,7 @@ function buffer() {
       positions.push(...p); normals.push(...n); uv.push(u,v); root.push(id,weight);
       return positions.length / 3 - 1;
     },
+    triangle(a,b,c) { indices.push(a,b,c); },
     quad(a,b,c,d) { indices.push(a,b,c,b,d,c); },
     finish(wood) {
       const g = new THREE.BufferGeometry();
@@ -45,11 +46,69 @@ export function buildTreeGeometry(variant, distant = false) {
       for (let j=0; j<=sides; j++) {
         const a = tau*j/sides;
         const n = axis.clone().multiplyScalar(Math.cos(a)).addScaledVector(across,Math.sin(a));
-        const k = wood.vertex(p.clone().addScaledVector(n,radii[i]), n, j/sides, length*.72,
+        const flute = 1 + (root<0 && sides>=9 ? .047*Math.sin(3*a+variant+.25*length)+.032*Math.cos(5*a-length*.34) : 0);
+        const k = wood.vertex(p.clone().addScaledVector(n,radii[i]*flute), n, j/sides, length*.18,
           Math.max(0,root), root < 0 ? 0 : (i/(path.length-1)) ** 1.4);
         if (i && j) wood.quad(k-sides-2,k-sides-1,k-1,k);
       }
     });
+  }
+  if (variant >= 4) {
+    // Washingtonia fan palm. Flared foot, ring scars and a swollen crown.
+    const path=[], radii=[], colors=[];
+    const rings=distant?12:54;
+    for(let i=0;i<=rings;i++){
+      const t=i/rings;
+      path.push(radial(variant*3,.42*t*t,-.18+11.18*t));
+      radii.push(.196+.18*Math.exp(-24*t)+.09*t**14+(i%2)*.013);
+    }
+    tube(path,radii,distant?6:12);
+    const trunkGeo=wood.finish(true);
+    trunkGeo.computeVertexNormals();
+    const origin=path[rings];
+    // Spiral of folded fans, from upright new growth to a dry hanging skirt.
+    for(let i=0;i<26;i++){
+      const yaw=i*2.39996, dry=i>=20;
+      const pitch=1.46-i*.12+random()*.16;
+      const axis=radial(yaw,Math.cos(pitch),Math.sin(pitch));
+      const side=radial(yaw+Math.PI/2,1,0);
+      const up=side.clone().cross(axis);
+      const tint=new THREE.Color(dry?0x987043:i<7?0x97af48:0x598439).multiplyScalar(.75+random()*.45);
+      const hub=origin.clone().addScaledVector(axis,.9+random()*.28);
+      hub.y-=i*.015;
+      function point(p,gain){
+        colors.push(tint.r*gain,tint.g*gain,tint.b*gain);
+        return leaves.vertex(p,up,0,0);
+      }
+      const a=point(origin.clone().addScaledVector(side,-.048),.65);
+      point(origin.clone().addScaledVector(side,.048),.65);
+      point(hub.clone().addScaledVector(side,-.033),1);
+      point(hub.clone().addScaledVector(side,.033),1);
+      leaves.quad(a,a+1,a+2,a+3);
+      const ribs=distant?8:22;
+      const base=point(hub,.8);
+      for(let j=0;j<ribs;j++){
+        const len=(dry?1.14:1.34)*(.8+random()*.25);
+        const sag=(dry?1:.38)+random()*.27;
+        for(const edge of [j,j+1]){
+          const angle=(edge/ribs-.5)*2.47;
+          const ray=axis.clone().multiplyScalar(Math.cos(angle)).addScaledVector(side,Math.sin(angle));
+          const mid=hub.clone().addScaledVector(ray,.64).addScaledVector(up,edge%2?.065:0);
+          mid.y-=dry?.19:.07;
+          point(mid,edge%2?1.15:.85);
+          const tip=hub.clone().addScaledVector(ray,len).addScaledVector(side,(j+.5-edge)*.046);
+          tip.y-=sag;
+          point(tip,1.13);
+        }
+        const k=base+1+j*4;
+        leaves.triangle(base,k+2,k);
+        leaves.quad(k,k+2,k+1,k+3);
+      }
+    }
+    const fans=leaves.finish(false);
+    fans.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+    fans.computeVertexNormals();
+    return {wood:trunkGeo,leaves:fans,roots};
   }
   const top = pine ? 5.65 : 4.25;
   const trunk = [new V(0,-.32,0), new V(0,.09,0), new V(.018,.52,0)];

@@ -62,11 +62,14 @@ export function addStopSigns(group,row,height) {
   if (!row.id?.startsWith('rd/') || typeof document === 'undefined') return;
   const stops=roadStops(row);
   if (!stops.length) return;
-  const steel = new THREE.MeshStandardMaterial({color:0x81898e,roughness:.6});
+  const steel = new THREE.MeshStandardMaterial({color:0xb5bdc2,roughness:.36,metalness:.82});
+  // Enamel keeps the lettering legible outside the highlight.
+  const enamel = new THREE.MeshStandardMaterial({map:signFace(),alphaTest:.45,roughness:.27,metalness:.32});
+  enamel.userData.noBump = enamel.userData.authoredPBR = true;
   const posts=new THREE.InstancedMesh(new THREE.CylinderGeometry(.038,.055,2.38,6),steel,stops.length);
   const panels=new THREE.InstancedMesh(new THREE.CircleGeometry(.56,8,Math.PI/8),steel,stops.length);
   const fronts=new THREE.InstancedMesh(new THREE.PlaneGeometry(1.04,1.04),
-    new THREE.MeshBasicMaterial({map:signFace(),alphaTest:.45}),stops.length);
+    enamel,stops.length);
   const bars=new THREE.InstancedMesh(new THREE.PlaneGeometry(.4,1).rotateX(-Math.PI/2),
     new THREE.MeshStandardMaterial({color:0xe5e1cd,polygonOffset:true,polygonOffsetFactor:-2}),stops.length);
   const m=new THREE.Matrix4();

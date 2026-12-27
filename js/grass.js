@@ -994,8 +994,9 @@ function* chunkGenerator(cx, cz, far=false) {
   return mesh;
 }
 
-function adoptChunk(key, mesh) {
-  chunkMap.set(key, mesh);
+function adoptChunk(chunk, mesh) {
+  const { key, cx, cz, far } = chunk;
+  chunkMap.set(key, { cx, cz, far, mesh });
   if (mesh) {
     worldRoot.add(mesh);
     if (mesh.userData.flowerMesh) worldRoot.add(mesh.userData.flowerMesh);
@@ -1003,14 +1004,21 @@ function adoptChunk(key, mesh) {
   }
 }
 
+// Process a bounded slice of the cache per frame. A flight or teleport
+// can leave hundreds of GPU buffers outside the retention radius at once.
+let eviction = null;
 function evictFarChunks(ccx, ccz) {
-  for (const [key, mesh] of chunkMap) {
-    const [cx, cz, far] = key.split(',').map(Number);
+  let released = 0;
+  for (let scanned = 0; scanned < 32 && released < 4; scanned++) {
+    const next = eviction.next();
+    if (next.done) { eviction = null; break; }
+    const { value: [key, {cx, cz, far, mesh}] } = next;
     const scale = far ? FAR_SCALE : 1;
     const dx = cx-Math.floor(ccx/scale), dz = cz-Math.floor(ccz/scale);
     if (Math.abs(dx) <= EVICT_RADIUS_CHUNKS && Math.abs(dz) <= EVICT_RADIUS_CHUNKS) continue;
     chunkMap.delete(key);
     if (!mesh) continue;
+    released++;
     const i = grassChunks.indexOf(mesh);
     if (i >= 0) grassChunks.splice(i, 1);
     const fm = mesh.userData.flowerMesh;
@@ -1041,7 +1049,7 @@ function streamGrass(budgetMs) {
       const radius = BUILD_RADIUS_CHUNKS + (far ? 1 : 0);
       for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
         const cx=Math.floor(ccx/scale)+dx, cz=Math.floor(ccz/scale)+dz;
-        const key = [cx,cz,Number(far)].join(',');
+        const key = (cx * 65536 + cz) * 2 + Number(far);
         if(chunkMap.has(key) || key===_pending?.key) continue;
         const priority = (dx*dx+dz*dz)*scale*scale + (far ? 3 : 0);
         queue.push({cx,cz,far,key,priority});
@@ -1053,14 +1061,14 @@ function streamGrass(budgetMs) {
     if (!_pending) {
       if (!queue.length) return true;
       const {cx,cz,far,key} = queue.pop();
-      _pending = {key,gen:chunkGenerator(cx,cz,far)};
+      _pending = {key,cx,cz,far,gen:chunkGenerator(cx,cz,far)};
     }
     let r;
     do {
       r = _pending.gen.next();
       if (r.done) break;
     } while (performance.now() - t0 < budgetMs);
-    if (r.done) { adoptChunk(_pending.key, r.value); _pending = null; }
+    if (r.done) { adoptChunk(_pending, r.value); _pending = null; }
     if (performance.now() - t0 >= budgetMs) return false;
   }
 }
@@ -1086,6 +1094,7 @@ function prepareGrass() {
   indexRoads();
   disposeGrassChunks();
   chunkMap.clear();
+  eviction = null;
   queueCell = streamedCell = null;
   _pending = null;
   buildObstacleBuckets();
@@ -1138,10 +1147,11 @@ export function updateGrass(elapsed) {
   const viewX0 = camera ? camera.position.x : player.x, viewZ0 = camera ? camera.position.z : player.z;
   const cell = Math.floor(viewX0/CHUNK_SIZE)*65536 + Math.floor(viewZ0/CHUNK_SIZE);
   if (_pending || cell !== streamedCell) streamedCell = streamGrass(.85) ? cell : null;
-  if (now - (updateGrass._evictAt || 0) > 2000) {
+  if (!eviction && now - (updateGrass._evictAt || 0) > 2000) {
     updateGrass._evictAt = now;
-    evictFarChunks(Math.floor(viewX0 / CHUNK_SIZE), Math.floor(viewZ0 / CHUNK_SIZE));
+    eviction = chunkMap.entries();
   }
+  if (eviction) evictFarChunks(Math.floor(viewX0 / CHUNK_SIZE), Math.floor(viewZ0 / CHUNK_SIZE));
   if (grassChunks.length === 0) return;
 
   let visibleCount = 0;

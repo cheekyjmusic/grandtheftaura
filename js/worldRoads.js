@@ -227,7 +227,7 @@ export function buildRoadGrid(row) {
 
   const boxes = [];
   const top = num(row.top, 0.08), thick = num(row.thick, 0.08);
-  const graded = /^rd\/(sv_grid|eg_grid|la_west|la_nsub[12]|jx_north)$/.test(row.id);
+  const graded = row.graded || /^rd\/(sv_grid|eg_grid|la_west|la_nsub[12]|jx_north)$/.test(row.id);
   const height = graded ? (x,z) => worldGround(x,z) + .085 : () => top;
   const cross = row.cross;
   const solid = row.solid !== false;
@@ -278,19 +278,22 @@ export function buildRoadGrid(row) {
         const side = drains.length % 2 ? 1 : -1;
         const edge = c + side * (a.w / 2 - 0.38);
         drains.push(isNS ? [edge,height(edge,p)+0.009,p,true] : [p,height(p,edge)+0.009,edge,false]);
-        if (isNS && a.at.indexOf(c) % 2 === 0) utility.push([verge,p]);
+        if (!row.boulevard && isNS && a.at.indexOf(c) % 2 === 0) utility.push([verge,p]);
       }
       distributionLine(g, utility, true, height);
       const dash = row.dash ?? { span: a.d / 2 - 4, step: 8 };
       if (dash) {
         for (let t = -dash.span; t <= dash.span; t += dash.step) {
           const p = a.c + t;
-          if (other && other.at.some((o) => Math.abs(p - o) < 7.5)) continue;
-          const mark = new THREE.Matrix4().makeRotationY(isNS ? 0 : Math.PI/2);
-          const mx = isNS ? c : p, mz = isNS ? p : c;
-          const tilt = Math.atan2(height(mx,mz-1)-height(mx,mz+1),2);
-          mark.premultiply(new THREE.Matrix4().makeRotationX(tilt));
-          paintTransforms.push(mark.setPosition(mx,height(mx,mz)+.014,mz));
+          if (other && other.at.some((o) => Math.abs(p - o) < other.w / 2 + 1.5)) continue;
+          for (const offset of row.boulevard && a.w >= 24 ? [-6.8, 6.8] : [0]) {
+            const mx = isNS ? c + offset : p, mz = isNS ? p : c + offset;
+            const dx = isNS ? 0 : 1, dz = isNS ? 1 : 0;
+            const tilt = Math.atan2(height(mx-dx,mz-dz)-height(mx+dx,mz+dz),2);
+            const stripe = new THREE.Matrix4().makeRotationY(isNS ? 0 : Math.PI/2);
+            stripe.multiply(new THREE.Matrix4().makeRotationX(tilt));
+            paintTransforms.push(stripe.setPosition(mx,height(mx,mz)+.014,mz));
+          }
         }
       }
     }
@@ -301,7 +304,7 @@ export function buildRoadGrid(row) {
   addStopSigns(g,row,height);
   if (paintTransforms.length) {
     const dashGeo = new THREE.PlaneGeometry(0.18, 2.5).rotateX(-Math.PI/2);
-    const dashMat = dashColor === 0xfacc15 ? yellowLineMat() : stripeMat(dashColor);
+    const dashMat = row.boulevard ? whiteLineMat() : dashColor === 0xfacc15 ? yellowLineMat() : stripeMat(dashColor);
     const marks = new THREE.InstancedMesh(dashGeo, dashMat, paintTransforms.length);
     paintTransforms.forEach((matrix,i) => marks.setMatrixAt(i,matrix));
     marks.receiveShadow = true;

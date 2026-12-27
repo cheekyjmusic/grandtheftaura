@@ -13,24 +13,10 @@ import {
 } from '../state.js';
 import { towerMetrics, towerFloorY } from './towers.js';
 import './cityKit.js';
+import './palmHeights.js';
 import './streetLife.js';
 import { treeParts } from './trees.js';
 import { registerFoliage } from './foliage.js';
-import { gameState } from '../state.js';
-const HI_FOLIAGE = () => gameState?.settings?.graphics === 'high';
-
-function treeLimb(from, to, width, material = 'bark') {
-  const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
-  const length = Math.hypot(dx, dy, dz);
-  return {
-    g: HI_FOLIAGE() ? 'htrunk' : 'cyl', m: material,
-    p: [(from[0] + to[0]) * 0.5, (from[1] + to[1]) * 0.5, (from[2] + to[2]) * 0.5],
-    s: [width, length, width],
-    r: [Math.atan2(dz, dy), 0, Math.atan2(-dx, Math.hypot(dy, dz))],
-    cast: true
-  };
-}
-
 import { groundYForProp } from '../worldTerrain.js';
 import { makeSlicer } from '../yield.js';
 import { JP_HARBOR_BUILDERS } from './jpHarbor.js';
@@ -542,54 +528,13 @@ prop_pine: {
 prop_palm: {
   kind: 'prop', validate: false, params: ['at', 's'], footprint: [0.7, 0.7],
   build(ctx) {
-    const lean = (ctx.rng() - 0.5) * 0.4;
-    const tx = -Math.sin(lean) * 2.5;
-    if (HI_FOLIAGE()) {
-      const topX = tx + 0.60 * Math.cos(lean), topY = 2.5 + Math.cos(lean) * 2.5;
-      const fr = [];
-      const n = 10;
-      for (let i = 0; i < n; i++) {
-        const yaw = (i / n) * Math.PI * 2 + ctx.rng() * 0.3;
-        const len = 3.1 + ctx.rng() * 0.9;
-        fr.push({ g: 'hfrond', m: 'palmFrond', p: [topX, topY - 0.05, 0.0], s: [len, len, len * (0.9 + ctx.rng() * 0.2)],
-          r: [0, -yaw, 0.10 + ctx.rng() * 0.45 - (i % 2 ? 0.25 : 0)], cast: i % 2 === 0 });
-      }
-      return {
-        parts: [
-          { g: 'hpalmtrunk', m: 'bark', p: [0, 2.5, 0], s: [0.46, 5.0, 0.46], r: [0, 0, lean], cast: true },
-          { g: 'hcanopy', m: 'bark', p: [topX, topY + 0.05, 0], s: [0.55, 0.50, 0.55] },
-          ...fr
-        ],
-        solids: [{ b: [-0.35, 0.35, 0, 4.0, -0.35, 0.35], tag: 'tree', climb: false }]
-      };
-    }
-    // [PATCHED: prop-palm-v5]
-    const topX = -Math.sin(lean) * 5.0;
-    const topY = Math.cos(lean) * 5.0;
-    const fronds = [];
-    const n = 6;
-    for (let i = 0; i < n; i++) {
-      const yaw = (i / n) * Math.PI * 2 + (ctx.rng() - 0.5) * 0.25;
-      const lift = (i % 2 ? 0.20 : 0.40) + (ctx.rng() - 0.5) * 0.12;
-      const len = 1.65 + ctx.rng() * 0.30;
-      const midX = topX + Math.cos(yaw) * len * 0.9;
-      const midZ = Math.sin(yaw) * len * 0.9;
-      const midY = topY + Math.sin(lift) * len * 0.65;
-      fronds.push(
-        { g: 'box', m: i % 3 ? 'leaf' : 'foliageDark', p: [topX + Math.cos(yaw) * len * 0.46, topY + Math.sin(lift) * len * 0.32, Math.sin(yaw) * len * 0.46], s: [len, 0.06, 0.56], r: [0, -yaw, lift], cast: i % 2 === 0 },
-        { g: 'box', m: 'leaf', p: [midX + Math.cos(yaw) * len * 0.46, midY - 0.36, midZ + Math.sin(yaw) * len * 0.46], s: [len * 0.95, 0.05, 0.46], r: [0, -yaw, -0.58], cast: false }
-      );
-    }
+    const h = .84 + ctx.rng()*.36;
     return {
-      parts: [
-        treeLimb([0, -0.05, 0], [topX, topY, 0], 0.40),
-        ...fronds
-      ],
-      solids: [{ b: [-0.35, 0.35, 0, 4.0, -0.35, 0.35], tag: 'tree', climb: false }]
+      parts: treeParts(4 + Number(ctx.rng()>.5), .87+ctx.rng()*.24, h, groundYForProp),
+      solids: [{b:[-.34,.34,0,11*h,-.34,.34],tag:'tree',climb:false}]
     };
   }
 },
-// [PATCHED: prop-kapok-v8]
 prop_kapok: {
   kind: 'prop', validate: false, params: ['at', 's', 'baseY'], footprint: [3.0, 3.0],
   build(ctx) {
@@ -946,7 +891,7 @@ export function registerLegacyBuilders(B = {}) {
   reg('surf_shop', B.surf_shop, { footprint: [16, 10], params: ['at', 'w', 'd'] });
   reg('shop_pawn', (r) => B.shop_pawn(r.at[0], r.at[1]), { footprint: [22, 18], params: ['at'] });
   reg('shop_hotdog', (r) => B.shop_hotdog(r.at[0], r.at[1]), { footprint: [11.4, 9.6], params: ['at'] });
-  reg('shop_bank',   (r) => B.shop_bank(r.at[0], r.at[1]),   { footprint: [25, 21], params: ['at'] });
+  reg('shop_bank',   (r) => B.shop_bank(r.at[0], r.at[1]),   { footprint: [35, 35], params: ['at'] });
   reg('shop_dealer', (r) => B.shop_dealer(r.at[0], r.at[1]), { footprint: [15.6, 12.6], params: ['at'] });
   reg('shop_armory', (r) => B.shop_armory(r), { footprint: [20, 22], params: ['at', 'w', 'd', 'h', 'baseY', 'ammo'] });
 

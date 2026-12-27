@@ -1,5 +1,5 @@
 import { updatePawn } from './pawn.js';
-import { prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
+import { prepareAmbulanceFleet, prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
 import { STARTER_HOME } from './worldPlan.js';
 import { prepareHideout } from './worldSystems/kingpin.js';
 import './renderDistance.js';
@@ -23,7 +23,7 @@ import { gameState, player, sewerLights, biomeAt, meteorDrop } from './state.js'
 import { buildWorldAsync } from './world.js';
 import { initGrassAsync, updateGrass, collectGrassPrograms } from './grass.js';
 import { buildSewerRats, prewarmWildlife, prepareNearbyRigs } from './npcs.js';
-import { syncEquippedMeshes, applyLevelParams, tpRig, fpRoot } from './player.js';
+import { projectActionPrompts, syncEquippedMeshes, applyLevelParams, tpRig, fpRoot } from './player.js';
 import { updateMissionNavigation } from './worldSystems/kingpin.js';
 import { installStreet, updateStreet } from './afterHours.js';
 import { initInput } from './input.js';
@@ -34,10 +34,10 @@ import { updatePropPlacement } from './propPlacement.js';
 import { updateBathroomMirror, showBathroomMirror, hideBathroomMirror } from './bathroomMirrors.js';
 import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
-import { initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
+import { getJetState, initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist } from './perfCull.js';
 import { filterViewDraws } from './occlusion.js';
-import { airUniforms, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
+import { airUniforms, filmicGrade, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { nextFrame, yieldToMain, makeSlicer } from './yield.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
@@ -279,12 +279,9 @@ let fxaaPass = null;
 let vignettePass = null;
 let skyEnv = null;
 let envTimer = 0;
-let envReady = false;
-const envLast = new THREE.Color();
 const FAR_GROUND_MIN = 520;           
 let _skyFlagTick = 0;
 const _sizeV = new THREE.Vector2();
-const _sunDir = new THREE.Vector3();
 
 function configureRendererAndLighting() {
   if (sunLight) sunLight.castShadow = true;
@@ -422,12 +419,20 @@ function buildGradedOutputPass() {
   fs = fs.replace('uniform sampler2D tDiffuse;', `uniform sampler2D tDiffuse;
     uniform highp sampler2D uSceneDepth;
     uniform vec4 uDepthParams;
-    uniform vec2 uPixel;
+    uniform vec2 uPixel, uFocal;
+    uniform vec3 uTurn, uTravel;
+    uniform bool uMoving;
     // Opposite horizon samples cancel the slope of a flat surface. Limit
     // occlusion to nearby geometry so silhouettes don't darken distant sky.
     float viewDepth(vec2 uv) {
       float z = texture2D(uSceneDepth, uv).x;
       return uDepthParams.x / (1.0 - z * uDepthParams.y);
+    }
+    // Reject samples across silhouettes, including near hands and cockpit trim.
+    vec4 motionTap(vec2 uv, float z, float weight) {
+      float gap = abs(viewDepth(uv) - z);
+      weight *= 1.0 - smoothstep(0.08, 0.24, gap / z);
+      return vec4(texture2D(tDiffuse, uv).rgb, 1.0) * weight;
     }
     float horizon(float dz, float width) {
       return dz * inversesqrt(width * width + dz * dz) *
@@ -438,8 +443,7 @@ function buildGradedOutputPass() {
       float b = z - viewDepth(uv - offset);
       return max(0.0, horizon(a, width) + horizon(b, width) - 0.09);
     }
-    float contactAO(vec2 uv) {
-      float z = viewDepth(uv);
+    float contactAO(vec2 uv, float z) {
       if (z > 42.0) return 1.0;
       float metres = z * uDepthParams.z;
       float r = clamp(0.18 / metres, 1.5, 9.0);
@@ -457,14 +461,34 @@ function buildGradedOutputPass() {
     uniform float uAltitude;
     uniform float uVigInt;
     uniform float uVigSm;
-    uniform float uSat;
-    uniform float uContrast;
+    ${filmicGrade}
     uniform float uGrain;
     float sanChan(float x) { return (x >= 0.0 && x <= 10.0) ? x : (x > 10.0 ? 10.0 : 0.22); }
     float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }`);
   fs = fs.replace(a, `vec4 src = texture2D( tDiffuse, vUv );
       vec3 hdr = vec3(sanChan(src.r), sanChan(src.g), sanChan(src.b));
-      hdr *= mix(contactAO(vUv), 1.0, smoothstep(0.9, 2.0, max(hdr.r, max(hdr.g, hdr.b))));
+      float sceneZ = viewDepth(vUv);
+      if (uMoving) {
+        // Project camera velocity onto the image plane, protecting the subject.
+        vec2 ray = (vUv - 0.5) / uFocal;
+        vec3 delta = cross(uTurn, vec3(ray, -1.0)) + uTravel / sceneZ;
+        vec2 streak = (delta.xy + ray * delta.z) * uFocal;
+        streak *= smoothstep(0.85, 2.8, sceneZ) * smoothstep(0.09, 0.42, length(vUv - 0.5));
+        float pixels = length(streak / uPixel);
+        if (pixels > 1.0) {
+          float limit = clamp(0.014 / uPixel.y, 7.0, 15.0);
+          vec2 stepUV = streak * (0.25 * min(1.0, limit / pixels));
+          vec4 taps = vec4(hdr, 1.0);
+          taps += motionTap(vUv + stepUV, sceneZ, 0.85) + motionTap(vUv - stepUV, sceneZ, 0.85);
+          if (pixels > 4.0) {
+            float w = 0.52 * smoothstep(4.0, 7.0, pixels);
+            taps += motionTap(vUv + 2.0 * stepUV, sceneZ, w) + motionTap(vUv - 2.0 * stepUV, sceneZ, w);
+          }
+          vec3 filtered = taps.rgb / taps.a;
+          hdr = mix(hdr, vec3(sanChan(filtered.r),sanChan(filtered.g),sanChan(filtered.b)), smoothstep(1.0, 3.0, pixels));
+        }
+      }
+      hdr *= mix(contactAO(vUv, sceneZ), 1.0, smoothstep(0.9, 2.0, max(hdr.r, max(hdr.g, hdr.b))));
       {
         vec2 cc = vUv - 0.5;
         float dd = length(cc * 2.0);
@@ -474,16 +498,7 @@ function buildGradedOutputPass() {
         hdr = mix(hdr, vec3(0.015, 0.02, 0.045), altMix);
       }
       gl_FragColor = vec4(hdr, 1.0);`);
-  fs = fs.replace(b, `{
-        vec3 c = max(gl_FragColor.rgb, 0.0);
-        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        float shade = 1.0 - smoothstep(0.0, 0.16, l);
-        c = mix(vec3(l), c, uSat * (1.0 - 0.48 * shade));
-        c = (c - 0.18) * mix(uContrast, 1.0, shade) + 0.18;
-        c += shade * (vec3(0.0045, 0.005, 0.006) + 0.32 * l);
-        c += vec3(0.0050, 0.0020, -0.0030) * smoothstep(0.35, 1.0, l);         // warm highlights
-        gl_FragColor.rgb = c;
-      }
+  fs = fs.replace(b, `gl_FragColor.rgb = gradeFilmic(gl_FragColor.rgb);
       ${b}`);
   fs = fs.replace(/(\t*)\}\`?\s*$/, '$1}');
   const endIdx = fs.lastIndexOf('}');
@@ -493,8 +508,10 @@ function buildGradedOutputPass() {
   Object.assign(pass.uniforms, {
     uSceneDepth: { value: null }, uDepthParams: { value: new THREE.Vector4() },
     uPixel: { value: new THREE.Vector2() },
+    uTurn: { value: new THREE.Vector3() }, uTravel: { value: new THREE.Vector3() },
+    uFocal: { value: new THREE.Vector2() }, uMoving: { value: false },
     uAltitude: { value: 0 }, uVigInt: { value: 0.18 }, uVigSm: { value: 0.45 },
-    uSat: { value: 1.0 }, uContrast: { value: 1.0 }, uGrain: { value: 1.2 }
+    uGrain: { value: 0.85 }
   });
   m.needsUpdate = true;
   return pass;
@@ -505,14 +522,12 @@ function applyComposerTier(tier) {
   if (!outputPassRef) { composer._tier = tier; return; }
   const high = tier === 'high';
   const u = outputPassRef.uniforms;
-  u.uSat.value = high ? .96 : .94;
-  u.uContrast.value = high ? 1.045 : 1.02;
-  u.uVigInt.value = high ? 0.22 : 0.18;
+  u.uVigInt.value = high ? 0.16 : 0.14;
   if (bloomPass) {
     const hdr = composer.renderTarget2.texture.type === THREE.HalfFloatType;
-    bloomPass.strength = hdr ? (high ? .16 : .12) : .21;
+    bloomPass.strength = hdr ? (high ? .14 : .11) : .17;
     bloomPass.radius = high ? 0.62 : 0.5;
-    bloomPass.threshold = hdr ? 1.12 : 0.86;
+    bloomPass.threshold = hdr ? 1.24 : 0.89;
   }
   if (fxaaPass) fxaaPass.enabled = true;
   composer._tier = tier;
@@ -522,6 +537,45 @@ function alignSceneTarget() {
   // Render scene + bloom in linear HDR, then grade into the smaller RGBA8
   // target for FXAA. Keep the targets aligned even if a pass is disabled.
   if (composer && composer.readBuffer !== composer.renderTarget2) composer.swapBuffers();
+}
+
+const lastRotation = new THREE.Quaternion();
+const localRotation = new THREE.Quaternion();
+const lastPosition = new THREE.Vector3();
+let motionView = null;
+let lastThirdPerson;
+
+function updateMotion(dt, flying) {
+  const u = outputPassRef?.uniforms;
+  if (!u?.uTurn) return;
+  const jet = flying && getJetState();
+  const car = gameState.inCar && vehicles[gameState.activeCarIndex];
+  const view = jet ? (jet.cameraMode ? 'cockpit' : 'flight') : car || 'foot';
+  const turn = u.uTurn.value, travel = u.uTravel.value;
+  const projection = camera.projectionMatrix.elements;
+  u.uFocal.value.set(projection[0] * 0.5, projection[5] * 0.5);
+  localRotation.copy(camera.quaternion).invert();
+  travel.subVectors(camera.position, lastPosition).applyQuaternion(localRotation);
+  localRotation.multiply(lastRotation);
+  const active = gameState.screen === 'playing' && gameState.settings.graphics !== 'low';
+  if (active && motionView === view && lastThirdPerson === gameState.thirdPerson && dt > 0 && dt < 0.12 &&
+      Math.abs(localRotation.w) > 0.96 && travel.length() < 2 + dt * 430) {
+    // Fixed shutter duration keeps blur independent of display refresh.
+    turn.set(localRotation.x, localRotation.y, localRotation.z)
+      .multiplyScalar(-Math.sign(localRotation.w) * 0.006 / dt).clampLength(0, 0.010);
+    const speed = Math.abs(jet ? jet.speed : car ? car.speed : 0);
+    const shutter = jet ? 0.002 + 0.002 * THREE.MathUtils.smoothstep(speed, 145, 345)
+      : 0.002 + 0.008 * THREE.MathUtils.smoothstep(speed, 8, 70);
+    travel.multiplyScalar(shutter / dt).clampLength(0, (speed + 9) * shutter);
+  } else {
+    turn.setScalar(0);
+    travel.setScalar(0);
+  }
+  u.uMoving.value = turn.lengthSq() > 1e-8 || travel.lengthSq() > 1e-6;
+  lastThirdPerson = gameState.thirdPerson;
+  motionView = active ? view : null;
+  lastPosition.copy(camera.position);
+  lastRotation.copy(camera.quaternion);
 }
 
 function renderComposerAligned() {
@@ -611,15 +665,16 @@ function adaptResolution(now) {
   let raw = now - dynLastNow;
   dynLastNow = now;
   if (raw <= 0) return;
-  if (raw > 250) {
-    dynSlowFrames = (dynSlowFrames || 0) + 1;
-    if (dynSlowFrames < 3) return;
-    raw = 250;
+  // A single streaming hitch must not trigger another hitch resizing every
+  // post target. Count sustained slow frames, but bound their EMA contribution.
+  if (raw > 40) {
+    if (++dynSlowFrames < 3) return;
+    raw = 40;
   } else {
     dynSlowFrames = 0;
   }
   dynEma += (raw - dynEma) * 0.05;
-  if (dynEma > 18 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
+  if (dynEma > 19 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
     if (now - dynLastUp < 12000) dynUpWait = Math.min(60000, dynUpWait * 2);
     dynLevel++;
     setDynamicResolution(DYN_STEPS[dynLevel]);
@@ -662,39 +717,6 @@ function syncComposerSize() {
       composer._w = -1;
       applyComposerTier(composer._tier || 'high');
       syncComposerSize();
-    }
-  }
-}
-
-function updateSunDirection() {
-  if (sunLight && sunLight.target) {
-    _sunDir.subVectors(sunLight.position, sunLight.target.position);
-  } else {
-    _sunDir.set(0, 0, 0);
-  }
-  if (_sunDir.lengthSq() < 1e-6) _sunDir.set(78, 130, 52);
-  _sunDir.normalize();
-}
-
-function updateEnvironment(dt) {
-  envTimer += dt;
-  if (envTimer < 2.5) return;
-  envTimer = 0;
-  if (AT?.on) return;
-  const bg = (scene.background && scene.background.isColor) ? scene.background : AT?.bg;
-  if (!bg || !bg.isColor) return;
-  if (skyEnv) {
-    const drift = Math.abs(bg.r - envLast.r) + Math.abs(bg.g - envLast.g) + Math.abs(bg.b - envLast.b);
-    if (!envReady || drift > 0.05) {
-      updateSunDirection();
-      const refreshed = skyEnv.refresh({
-        horizon: bg,
-        zenith: airUniforms.uAirTop.value,
-        sunDir: _sunDir,
-        sunTint: sunLight ? sunLight.color : undefined,
-        sunStrength: sunLight?.intensity || 1.45
-      });
-      if (refreshed) { envLast.copy(bg); envReady = true; }
     }
   }
 }
@@ -947,7 +969,6 @@ function animate(now) {
   if (gameState.screen === 'start') {
     if (!orbitStart) orbitStart = elapsed;
     positionMenuCamera(elapsed - orbitStart);
-    updateEnvironment(dt);
   } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
     stepPhysics(dt);
     updateAircraft(dt, elapsed);
@@ -969,7 +990,6 @@ function animate(now) {
     }
     updateRemotePlayers(dt);
     sendMultiplayerState(performance.now());
-    updateEnvironment(dt);
     flushMaterials(scene,refreshMaterials);
   }
   sfx.updateMusic();
@@ -981,6 +1001,7 @@ function animate(now) {
   if (!meteorDrop.active) updateGrass(elapsed);
   updateSunLensFlare();
   const flyingNow = isAircraftFlying();
+  updateMotion(rawDt, flyingNow);
   if (gameState.settings?.renderDistance !== undefined) {
     setRenderDistance(gameState.settings.renderDistance);
   }
@@ -1012,7 +1033,13 @@ function animate(now) {
       scene.fog.color.copy(airUniforms.uAirHorizon.value);
     }
   }
+  envTimer += dt;
+  if (envTimer >= 2.5 && !AT.on) {
+    envTimer = 0;
+    skyEnv?.refresh();
+  }
   syncWaterAtmosphere(elapsed);
+  if (gameState.screen === 'playing') projectActionPrompts();
   airUniforms.uAirOutdoor.value = skyGroup.visible && !AT.on ? 1 : 0;
   if (scene.fog) airUniforms.uAirColor.value.copy(scene.fog.color);
   if (vignettePass) {
@@ -1208,7 +1235,7 @@ async function boot() {
   await updateLoadingProgress(82, 'Preparing aircraft');
   buildSewerRats();
   prewarmWildlife();
-  prewarmAmbulance();
+  await prepareAmbulanceFleet();
   prepareHideout();
   await updateLoadingProgress(83, 'Warming up game systems');
   await updateLoadingProgress(84, 'Preparing game systems');
@@ -1235,20 +1262,7 @@ async function boot() {
   updateTimeCycle(0, 0);
   updateSunPosition(null);
   skyEnv = makeSkyEnvironment(renderer, scene);
-  scene.environmentIntensity = 0.45;
-  {
-    const bg0 = scene.background?.isColor ? scene.background : AT.bg;
-    updateSunDirection();
-    skyEnv.refresh({
-      horizon: bg0,
-      zenith: airUniforms.uAirTop.value,
-      sunDir: _sunDir,
-      sunTint: sunLight ? sunLight.color : undefined,
-      sunStrength: sunLight?.intensity || 1.45
-    });
-    envLast.copy(bg0);
-    envReady = true;
-  }
+  skyEnv.refresh();
   await yieldToMain();
   await lastTextures;
   await applySurfacePBRDetailAsync(scene, { allowMaps: true, onProgress: (done, total) => updateLoadingProgress(91 + Math.round((done / Math.max(total, 1)) * 4), 'Tuning surface materials') });

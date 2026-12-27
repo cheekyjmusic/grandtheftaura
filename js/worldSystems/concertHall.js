@@ -22,7 +22,12 @@ function nearest() {
 export function install() {
   trophies = getPlacement('la/concert')?.data?.trophies || [];
   const prevHint = aura.ahHint, prevF = aura.ahF;
-  aura.ahHint = () => (nearest() ? '[F] READ PLAQUE' : (prevHint ? prevHint() : ''));
+  aura.ahHint = pin => {
+    const plaque = nearest();
+    if (!plaque) return prevHint?.(pin) || '';
+    pin?.at(plaque);
+    return '[F] READ PLAQUE';
+  };
   aura.ahF = () => {
     const t = nearest();
     if (t) {

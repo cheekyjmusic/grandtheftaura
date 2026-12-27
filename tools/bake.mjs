@@ -1,12 +1,12 @@
 // Optional. Run from the project root with Node 22 after editing worldPlan.js.
 // Build the same mathematical surface without initializing WebGL or gameplay.
 import fs from 'node:fs';
-import PLAN,{EXTENT,vnoise,LOS_AURA_DZ} from '../js/worldPlan.js';
+import PLAN,{EXTENT,vnoise,LOS_AURA_DZ,EASTGATE_DRAINS} from '../js/worldPlan.js';
 import {PlaneGeometry} from '../vendor/three.module.js';
 const state=fs.readFileSync('js/state.js','utf8').replace(/^import .*$/gm,'').replace(/^export /gm,'');
 const gen=fs.readFileSync('js/worldGen.js','utf8');
 const tiles=Function('PLAN','EXTENT','LOS_AURA_DZ',gen.slice(gen.indexOf('const r1 ='),gen.indexOf('function seaRows()'))+';return terrainTiles()');
-Function('PLAN','vnoise','LOS_AURA_DZ',state)(PLAN,vnoise,LOS_AURA_DZ);
+Function('PLAN','vnoise','LOS_AURA_DZ','EASTGATE_DRAINS',state)(PLAN,vnoise,LOS_AURA_DZ,EASTGATE_DRAINS);
 const rows=new Map();
 for(const r of tiles(PLAN,EXTENT,LOS_AURA_DZ))rows.set([r.id,...r.seg,...r.at,r.w,r.d].join('|'),r);
 let offset=0;

@@ -34,6 +34,20 @@ window.addEventListener('contextmenu', (e) => {
   }
 });
 
+window.addEventListener('mousedown', e => {
+  if (!gameState.weaponWheelOpen) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.button === 2) hooks.hideWeaponWheel();
+}, true);
+
+window.addEventListener('click', e => {
+  if (!gameState.weaponWheelOpen) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  hooks.confirmWeaponWheel(e.target.closest?.('#weapon-wheel button'));
+}, true);
+
 canvas.addEventListener('mousedown', (e) => {
   if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
@@ -67,6 +81,7 @@ canvas.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mousemove', (e) => {
+  if (gameState.weaponWheelOpen) return hooks.aimWeaponWheel(e);
   if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
 
@@ -93,6 +108,14 @@ window.addEventListener('wheel', (e) => {
 }, { passive: true });
 
 window.addEventListener('keydown', (e) => {
+  if (gameState.weaponWheelOpen) {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (e.code === 'KeyQ') hooks.cycleRightWeapon(1);
+    else if (e.code === 'Enter' || e.code === 'NumpadEnter') hooks.confirmWeaponWheel();
+    else if (e.code === 'Escape' || e.code === 'Tab') hooks.hideWeaponWheel();
+    return;
+  }
   if (e.code === 'Space' && gameState.introActive && !e.repeat) setWakeupSkipHeld(true);
   if (gameState.kingpinDialogueActive) {
     e.preventDefault();
@@ -199,7 +222,7 @@ window.addEventListener('keydown', (e) => {
     hooks.updateHUD();
     savePrefs({ thirdPerson: gameState.thirdPerson });
   } else if (code === 'KeyQ') {
-    hooks.cycleRightWeapon(1);
+    if (!e.repeat) hooks.showWeaponWheel();
   } else if (code === 'KeyT') {
     if (!e.repeat && !gameState.inCar && !meteorDrop.active && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
       gameState.isAiming = !gameState.isAiming;
@@ -292,7 +315,9 @@ window.addEventListener('keydown', (e) => {
         }
       }
     }
-  } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(code)) {
+  } else if (code === 'Digit5') {
+    if (!e.repeat) hooks.showWeaponWheel();
+  } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(code)) {
     gameState.activeLeftSlot = Number(code.replace('Digit', '')) - 1;
     syncEquippedMeshes();
     hooks.updateHUD();
@@ -312,5 +337,8 @@ hooks.releaseControls=()=>{
   inputState.isDraggingLook = false;
   inputState.isPrimaryFireHeld = false;
 };
-window.addEventListener('blur',hooks.releaseControls);
+window.addEventListener('blur', () => {
+  hooks.releaseControls();
+  hooks.hideWeaponWheel?.();
+});
 }

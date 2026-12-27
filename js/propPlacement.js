@@ -3,6 +3,7 @@ import { camera, worldRoot } from './engine.js';
 import { gameState, player, driveableRamps, terrainH, hooks, meteorDrop } from './state.js';
 import { querySolidBoxes } from './worldkit.js';
 import { itemModel } from './itemModels.js';
+import { buildDynamiteMesh } from './items.js';
 
 // Static mesh placement. The model's longest axis becomes its local Y axis.
 const range = 4;
@@ -16,15 +17,15 @@ const side = new THREE.Vector3();
 const basis = new THREE.Matrix4();
 const pose = new THREE.Quaternion();
 const position = new THREE.Vector3();
-const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x85d4ff, transparent: true, opacity: .95, depthWrite: false });
-const ghostMaterial = new THREE.MeshBasicMaterial({ color: 0x329cff, transparent: true, opacity: .22, depthWrite: false });
+const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x85d4ff, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
+const ghostMaterial = new THREE.MeshBasicMaterial({ color: 0x329cff, transparent: true, opacity: .42, depthTest: false, depthWrite: false });
 const shellRay = new THREE.Raycaster();
 let template, preview, valid = false, depth = 0;
 const placed = [];
 
 function prepare() {
   if (template) return true;
-  const model = itemModel('dynamite');
+  const model = itemModel('dynamite') ?? buildDynamiteMesh();
   if (!model) return false;
   const bounds = new THREE.Box3().setFromObject(model);
   const size = bounds.getSize(new THREE.Vector3());
@@ -49,6 +50,9 @@ function prepare() {
   for (const mesh of meshes) {
     mesh.material = ghostMaterial;
     const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 25), edgeMaterial);
+    mesh.userData.noDetailCull = lines.userData.noDetailCull = true;
+    mesh.renderOrder = 1000;
+    lines.renderOrder = 1001;
     mesh.add(lines);
     mesh.castShadow = mesh.receiveShadow = false;
   }
@@ -135,10 +139,10 @@ function surfaceHit(site) {
 
 export function updatePropPlacement() {
   valid = false;
-  const slot = gameState.leftHotbar[gameState.activeLeftSlot];
   if (gameState.screen !== 'playing' || gameState.inCar || gameState.inventoryOpen ||
-      gameState.mapOpen || gameState.settingsOpen || meteorDrop.active ||
-      gameState.kingpinDialogueActive || slot?.id !== 'dynamite' || !slot.count || !prepare()) {
+      gameState.mapOpen || gameState.settingsOpen || gameState.weaponWheelOpen || meteorDrop.active ||
+      gameState.kingpinDialogueActive || gameState.activeRightWeapon !== 'dynamite' ||
+      gameState.dynamiteCount <= 0 || !prepare()) {
     if (preview) preview.visible = false;
     return;
   }
@@ -176,11 +180,23 @@ export function createPlacedStick(position, pose) {
 export function placeProp() {
   updatePropPlacement();
   if (!valid) return false;
-  const slot = gameState.leftHotbar[gameState.activeLeftSlot];
-  if (!slot || slot.count <= 0) return false;
   const mesh = createPlacedStick(position, pose);
   if (!hooks.plantMissionItem?.(mesh)) placed.push(mesh);
+  gameState.dynamiteCount--;
+  if (!gameState.dynamiteCount) {
+    gameState.rightWeapons = gameState.rightWeapons.filter(id => id !== 'dynamite');
+    gameState.activeRightWeapon = gameState.rightWeapons[0] || 'fists';
+    hooks.syncEquippedMeshes();
+  }
+  hooks.updateHUD(true);
   preview.visible = false;
+  return true;
+}
+
+export function detonatePlacedProps(explode) {
+  if (!placed.length) return false;
+  for (const mesh of placed) explode(mesh.position);
+  clearPlacedProps();
   return true;
 }
 

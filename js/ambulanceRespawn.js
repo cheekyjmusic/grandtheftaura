@@ -1,3 +1,6 @@
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { ambulanceParts, ambulanceTemplate } from './ambulanceRig.js';
+import { registerAmbulance, vehicles } from './vehicles.js';
 import * as THREE from 'three';
 import { buildCharacterRig } from './characterModels.js';
 import { worldRoot } from './engine.js';
@@ -12,7 +15,24 @@ const stopX = HOME.x + 12;
 const laneX = 380;
 let ambulance;
 
-function buildAmbulance() {
+let template;
+let responder;
+let cinematic;
+
+export async function prepareAmbulanceFleet() {
+  try {
+    const { scene } = await new GLTFLoader().loadAsync('assets/models/vehicles/ambulance.glb');
+    template = ambulanceTemplate(scene);
+  } catch (error) {
+    console.warn('Using backup ambulance', error);
+  }
+  // West row of ah/hospital_parking. Leave the access road unobstructed.
+  for (const z of [52, 58]) registerAmbulance(makeParts(), -133, z, Math.PI / 2);
+  prewarmAmbulance();
+}
+
+function makeParts() {
+  if (template) return ambulanceParts(template);
   const root = new THREE.Group();
   root.name = 'Aura General Hospital ambulance';
   const white = new THREE.MeshStandardMaterial({ color: 0xf2f5f6, roughness: .36 });
@@ -81,6 +101,17 @@ function buildAmbulance() {
     root.add(wheel);
     wheels.push(wheel);
   }
+  const chassis = new THREE.Group();
+  for (const child of [...root.children]) if (!wheels.includes(child)) chassis.add(child);
+  root.add(chassis);
+  const wheelPivots = [wheels[1], wheels[3], wheels[0], wheels[2]];
+  return { root, chassis, doors, light, blue, wheelPivots, wheelSpinners: wheelPivots,
+    carScale: 1, wheelRadius: .43, cameraSeat: new THREE.Vector3(-.46,1.64,1.58) };
+}
+
+function buildAmbulance() {
+  const parts = makeParts();
+  const { root } = parts;
   const doctors = [
     buildCharacterRig({ outfit: 'doctor', height: 1.72, skinColor: 0x98705a, hairstyle: 'short', lod: 'high' }),
     buildCharacterRig({ outfit: 'doctor', height: 1.66, skinColor: 0xe0ae87, hairstyle: 'short', hairColor: 0x563824, lod: 'high' })
@@ -90,7 +121,7 @@ function buildAmbulance() {
   // different lighting program for every material when that count changes.
   const cabinLight = new THREE.PointLight(0xe2f4ff, 0, 4);
   worldRoot.add(cabinLight);
-  return { root, doors, wheels, doctors, light, blue, cabinLight, route: null, flashTime: 0, responding: false };
+  return { ...parts, doctors, cabinLight, route: null, flashTime: 0, responding: false };
 }
 
 function floor(x, z) {
@@ -98,26 +129,29 @@ function floor(x, z) {
 }
 
 function place(x, z, yaw) {
-  ambulance.root.position.set(x, floor(x, z), z);
+  const y = floor(x, z);
+  if (ambulance.route && responder) Object.assign(responder.vehicle, { x, y, z, yaw });
+  ambulance.root.position.set(x, y, z);
   ambulance.root.rotation.y = yaw;
   ambulance.root.updateMatrix();
-  ambulance.cabinLight.position.set(0, 2.5, -.6).applyMatrix4(ambulance.root.matrix);
+  ambulance.cabinLight.position.set(0, template ? 2.21 : 2.5, -.6).applyMatrix4(ambulance.root.matrix);
 }
 
 export function removeAmbulance() {
   if (!ambulance) return;
-  ambulance.root.removeFromParent();
+  if (!responder || ambulance !== responder) ambulance.root.removeFromParent();
   ambulance.cabinLight.intensity = 0;
   ambulance.route = null;
 }
 
 export function prewarmAmbulance() {
-  if (!ambulance) ambulance = buildAmbulance();
-  return ambulance.root;
+  if (!cinematic) cinematic = buildAmbulance();
+  return cinematic.root;
 }
 
 export function startAmbulance() {
   prewarmAmbulance();
+  ambulance = cinematic;
   ambulance.route = null;
   ambulance.cabinLight.intensity = 7;
   ambulance.flashTime = 0;
@@ -135,13 +169,13 @@ function setDoors(open) {
 }
 
 function spin(distance) {
-  for (const wheel of ambulance.wheels) wheel.rotation.x += distance / .43;
+  for (const wheel of ambulance.wheelSpinners) wheel.rotation.x += distance / ambulance.wheelRadius;
 }
 
 export function poseDoctors(waking, kick = 0) {
   ambulance.doctors.forEach((doctor, index) => {
     const side = index ? 1 : -1;
-    doctor.rig.position.set(side * (waking ? .71 : .58), .78, waking ? -.7 : -2.06);
+    doctor.rig.position.set(side * (waking ? .71 : .58), template ? .55 : .78, waking ? -.7 : -2.06);
     doctor.rig.rotation.y = waking ? side * Math.PI / 2 : 0;
     doctor.torso.rotation.x = waking ? -.36 : -.06 - kick * .3;
     doctor.head.rotation.x = waking ? -.35 : -.1;
@@ -172,18 +206,38 @@ export function departAmbulance() {
   setDoors(0);
   ambulance.doctors.forEach(doctor => { doctor.rig.visible = false; });
   ambulance.cabinLight.intensity = 0;
+  cinematic.root.removeFromParent();
+  // Re-dispatch an unclaimed unit. A stolen ambulance stays where the player left it.
+  const previous = responder?.vehicle;
+  if (!previous || !vehicles.includes(previous) || previous.destroyed || previous.entryAnim ||
+      previous.occupants.length || previous.claimed || previous.onFire) {
+    const parts = makeParts();
+    const vehicle = registerAmbulance(parts, stopX, dropZ, Math.PI / 2);
+    responder = { ...parts, vehicle, cabinLight: cinematic.cabinLight };
+  }
+  ambulance = responder;
+  ambulance.responding = true;
+  ambulance.flashTime = cinematic.flashTime;
   const hospital = aura.hospitalAmbulance;
   const hx = hospital?.x ?? -150;
   const hz = hospital?.z ?? 24;
-  // Approach the hospital from its emergency entrance on the south-facing side.
-  const streetZ = Math.ceil((hz - 24) / 48) * 48 + 24;
+  // Approach the hospital from its emergency entrance on the north-facing side.
+  const streetZ = Math.floor((hz - 24) / 48) * 48 + 24;
   const streetX = [-120, -72, -24, 24, 72, 120].filter(x => Math.abs(x - hx) >= 26)
     .sort((a, b) => Math.abs(a - hx) - Math.abs(b - hx))[0];
   ambulance.route = [[laneX, dropZ], [laneX, -122], [212, -122], [212, -96], [120, -96], [streetX, -96], [streetX, streetZ], [hx, streetZ], [hx, hz]];
+  place(stopX, dropZ, Math.PI / 2);
 }
 
 export function updateAmbulance(dt) {
   if (!ambulance || ambulance.root.parent !== worldRoot) return;
+  if (ambulance === responder) {
+    const v = responder.vehicle;
+    if (v.entryAnim || v.occupants.length || v.destroyed || v.onFire) {
+      v.claimed = true;
+      ambulance.route = [];
+    }
+  }
   if (ambulance.responding) {
     ambulance.flashTime += dt;
     const redOn = Math.floor(ambulance.flashTime * 5) % 2 === 0;
@@ -197,12 +251,13 @@ export function updateAmbulance(dt) {
     ambulance.responding = false;
     ambulance.light.emissiveIntensity = .15;
     ambulance.blue.emissiveIntensity = 0;
+    ambulance = null;
     return;
   }
   const { x, z } = ambulance.root.position;
   const dx = target[0] - x, dz = target[1] - z;
   const distance = Math.hypot(dx, dz);
-  const speed = ambulance.route.length === 9 ? 7 : 15;
+  const speed = ambulance.route.length === 9 ? 3.5 : 15;
   const move = Math.min(distance, speed * dt);
   if (distance > .001) {
     const yaw = Math.atan2(dx, dz);

@@ -1,76 +1,86 @@
 import * as THREE from 'three';
 
-// One draw call. Droplets stay in world space as the stern turns away.
+// One static batch of curved sheets. The narrow outer strips break up into
+// streaks while the center stays connected to the pump at every frame rate.
 export function createJetSpray(scene) {
-  const count = 192;
-  const xyz = new Float32Array(count * 3);
-  const velocity = new Float32Array(count * 3);
-  const life = new Float32Array(count);
-  const geometry = new THREE.BufferGeometry();
-  const position = new THREE.BufferAttribute(xyz, 3).setUsage(THREE.DynamicDrawUsage);
-  geometry.setAttribute('position', position);
+  const geometry = new THREE.PlaneGeometry(1, 1, 1, 28);
+  const strips = 52;
+  const batch = new THREE.InstancedBufferGeometry().copy(geometry);
+  const seeds = new Float32Array(strips * 3);
+  for (let i = 0; i < strips; i++) {
+    seeds[3*i] = i / strips;
+    seeds[3*i+1] = Math.random();
+    seeds[3*i+2] = Math.random();
+  }
+  batch.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds, 3));
+  batch.instanceCount = strips;
+  const uniforms = { time: {value: 0}, power: {value: 0} };
   const material = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
+    uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     vertexShader: `
+      attribute vec3 seed;
+      uniform float time, power;
+      varying vec4 flow;
+      varying float visibility;
       void main() {
-        vec4 p = modelViewMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * p;
-        gl_PointSize = clamp(82.0 / max(0.1, -p.z), 1.0, 26.0);
+        float t = uv.y;
+        float core = 1.0 - step(.23, seed.x);
+        float mist = step(.72, seed.x);
+        float spread = mix(.12, 1.15, seed.x) + mist * 1.4;
+        float angle = seed.x * 39.27;
+        float height = (.45 + 1.75 * power) *
+          mix(.48 + .67 * seed.z, .89 + .16 * seed.z, core) * (1. - .69 * mist);
+        float range = (3. + 4.2 * power) * (.69 + .50 * seed.y + .1 * core);
+        float phase = t * 21. - time * 25. + angle;
+        vec3 p = vec3((seed.y - .5) * spread * t * 2.,
+          height * 4. * t * (1. - t), -range * t);
+        p.x += sin(phase) * t * (.017 + .045 * seed.x);
+        p.y += cos(phase * 1.4) * .055 * t;
+        float width = mix(.024 + .072 * seed.z, .135, core) * (.45 + 2.2 * t);
+        p.xy += vec2(cos(angle), sin(angle)) * width * position.x * 2.;
+        flow = vec4(uv, seed.x, seed.z);
+        vec4 view = modelViewMatrix * vec4(p, 1.);
+        visibility = smoothstep(.18, .95, -view.z);
+        gl_Position = projectionMatrix * view;
       }`,
     fragmentShader: `
+      uniform float time, power;
+      varying vec4 flow;
+      varying float visibility;
       void main() {
-        vec2 d = gl_PointCoord * 2.0 - 1.0;
-        gl_FragColor = vec4(0.78, 0.94, 1.0, 0.72 * (1.0 - smoothstep(0.05, 1.0, dot(d,d))));
+        float t = flow.y;
+        float edge = 1. - abs(flow.x * 2. - 1.);
+        float phase = (t - time * .94) * (76. + 105. * flow.w) + flow.z * 150.;
+        phase += sin(flow.x * 18. + phase * .24) * 1.8;
+        float ripple = .5 + .32 * sin(phase) + .18 * sin(phase * 2.39);
+        float gaps = mix(.13, 1., smoothstep(.32, .65, ripple));
+        float breakup = smoothstep(.06, .62, t + flow.z * .52);
+        float alpha = visibility * edge * mix(.74, gaps, breakup) * (1. - smoothstep(.74, 1., t));
+        vec3 col = mix(vec3(.12,.53,.68), vec3(.93,.99,1.), .32 + .68 * ripple);
+        gl_FragColor = vec4(col, alpha * smoothstep(0., .18, power));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
   });
-  const points = new THREE.Points(geometry, material);
-  points.frustumCulled = false;
-  points.visible = false;
-  points.renderOrder = 50;
-  scene.add(points);
-  let live = 0, budget = 0;
+  material.forceSinglePass = true;
+  const plume = new THREE.Mesh(batch, material);
+  plume.frustumCulled = false;
+  plume.visible = false;
+  plume.renderOrder = 50;
+  scene.add(plume);
   return {
     update(dt, ski, surface, riding) {
-      const power = riding ? Math.min(1, Math.max(0, (ski.speed - 0.8) / 16)) : 0;
-      if (!power && !live) return;
-      for (let i = live - 1; i >= 0; i--) {
-        const j = i * 3;
-        life[i] -= dt;
-        if (life[i] <= 0) {
-          life[i] = life[--live];
-          xyz.copyWithin(j, live * 3, live * 3 + 3);
-          velocity.copyWithin(j, live * 3, live * 3 + 3);
-          continue;
-        }
-        velocity[j+1] -= 12 * dt;
-        for (let k = j; k < j + 3; k++) xyz[k] += velocity[k] * dt;
-      }
-      budget += power * dt * 300;
-      const sx = Math.sin(ski.yaw), sz = Math.cos(ski.yaw);
-      while (budget >= 1 && live < count) {
-        budget--;
-        const j = live * 3;
-        const side = (Math.random() - 0.5) * 2;
-        const out = side * (1 + 3 * power);
-        const back = 1 + Math.random() * 5 * power;
-        xyz[j] = ski.x - sx * 1.48 + sz * side * 0.32;
-        xyz[j+1] = surface + 0.12;
-        xyz[j+2] = ski.z - sz * 1.48 - sx * side * 0.32;
-        velocity[j] = sz * out - sx * back;
-        velocity[j+1] = 0.9 + power * (1 + 2.8 * Math.random());
-        velocity[j+2] = -sx * out - sz * back;
-        life[live++] = velocity[j+1] / 6;
-      }
-      budget %= 1;
-      points.visible = live > 0;
-      geometry.setDrawRange(0, live);
-      position.needsUpdate = true;
+      plume.visible = riding && ski.speed > .8;
+      if (!plume.visible) return;
+      uniforms.time.value = (uniforms.time.value + dt) % 4096;
+      uniforms.power.value = Math.min(1.35, ski.speed / 21);
+      ski.model.jetNozzlePivot.localToWorld(plume.position.set(0, 0, -.202));
+      plume.position.y = Math.max(surface + .015, plume.position.y);
+      plume.rotation.y = ski.yaw - ski.steer * .32;
     },
     dispose() {
-      scene.remove(points);
-      geometry.dispose();
+      scene.remove(plume);
+      batch.dispose();
       material.dispose();
     }
   };

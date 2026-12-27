@@ -1,3 +1,7 @@
+import { hitTree, blastTrees, updateTreeDamage } from './worldObjects/treeDamage.js';
+import { removeSolidBox } from './worldkit.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { rigFighter } from './fighterRig.js';
 import { createPlume } from './particles.js';
 import { blastWindows, hitWindow } from './glass.js';
 import * as THREE from 'three';
@@ -64,7 +68,7 @@ function removeAircraftRapierBody(ac) {
   ac._rapierRb = null;
   ac._rapierCol = null;
 }
-import { camera, canvas, fxFlashLight, scene, worldRoot, makeMat } from './engine.js';
+import { camera, canvas, fxFlashLight, invalidateShadows, scene, worldRoot, makeMat } from './engine.js';
 import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
 import { createNeonSign } from './world.js';
@@ -664,7 +668,7 @@ const effects = [];
 const debris = [];
 const beaconMeshes = [];
 
-const isUiBlocked = () => !!(gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen);
+const isUiBlocked = () => !!(gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen);
 
 function clearJetKeys() {
   for (const k in keysJet) keysJet[k] = false;
@@ -2600,6 +2604,63 @@ function buildJet() {
   ];
   jet.userData.flameBlades = bladesList;
   scene.add(jet);
+
+  // Keep the procedural jet flyable during loading and on asset failure.
+  const root = jet;
+  new GLTFLoader().load('assets/models/vehicles/fighter.glb', ({ scene: model }) => {
+    if (jet !== root) {
+      disposeObjectTree(model);
+      return;
+    }
+    const rig = rigFighter(model);
+    const data = root.userData;
+    const retained = new Set([rack, bombMount, cockpitGroup, ...data.exhausts, ...data.muzzle]);
+    const old = new THREE.Group();
+    for (const child of [...root.children]) {
+      if (!retained.has(child)) old.add(child);
+    }
+    disposeObjectTree(old);
+    root.add(model);
+    data.fighter = rig;
+    data.wingParts = rig.wings;
+    data.can = rig.canopy;
+    data.cockpitInterior = cockpitGroup;
+    cockpitGroup.visible = false;
+    cockpitGroup.scale.set(0.7, 0.82, 0.85);
+    cockpitGroup.position.set(0, 0.13, 0.96);
+    delete data.gear;
+    delete data.flapHinges;
+    data.pilotGlass = rig.canopy.clone();
+    data.pilotGlass.material = rig.canopy.material.clone();
+    data.pilotGlass.material.opacity = 0.14;
+    data.pilotGlass.visible = false;
+    model.add(data.pilotGlass);
+
+    const paint = rig.hull.material;
+    data.fighterTextures = new Set([paint.map, paint.normalMap, paint.roughnessMap, paint.metalnessMap]);
+    paint.envMap = localEnv;
+    const glass = rig.canopy.material;
+    glass.envMap = localEnv;
+    data.paintMats = [
+      snapshotMat(paint, true, data.paintMats[0].gold),
+      snapshotMat(glass, false, data.paintMats.at(-1).gold)
+    ];
+    for (const [i, plume] of data.exhausts.entries()) {
+      const side = i ? 1 : -1;
+      plume.position.set(side * 0.408, 0.445, -6.53);
+      plume.scale.set(0.72, 0.72, 1);
+      const glow = new THREE.Mesh(new THREE.CircleGeometry(0.19, 18), abGlowMat);
+      glow.position.set(side * 0.408, 0.445, -6.17);
+      root.add(glow);
+      const light = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), basic(side > 0 ? 0xff2626 : 0x22c55e));
+      light.position.set(side * 5.2, 0.43, -2.64);
+      root.add(light);
+      rig.wings[side].push(light);
+    }
+    rack.position.y = -0.58;
+    bombMount.position.y = -0.94;
+    setJetGold(goldJetActive, false, false);
+  }, undefined, error => console.warn('Using fallback strike jet', error));
 }
 
 function buildBoeing() {
@@ -3404,8 +3465,6 @@ export function boardJet() {
     gameState.inCar = true;
     gameState.activeCarIndex = -2;
     clearParachute();
-    const crosshair = hudEls.crosshair || document.getElementById('crosshair');
-    if (crosshair) crosshair.style.display = 'none';
     pushFeed('BOARDED AS A PASSENGER — PRESS [F] TO EXIT / EJECT', 'border-l-sky-400');
     return true;
   }
@@ -3426,7 +3485,6 @@ export function boardJet() {
 
   sfx.unlock(); startEngineAudio();
   const hud = hudEls.root || document.getElementById('jet-hud'); if (hud) hud.style.display = 'block';
-  const crosshair = hudEls.crosshair || document.getElementById('crosshair'); if (crosshair) crosshair.style.display = 'none';
   pushFeed(`${targetAc.specs.name} READY — W/S THROTTLE, MOUSE DOWN = PITCH UP, A/D ROLL`, 'border-l-sky-400');
   if (targetAc.id === 'jet') hooks.mpWorldEvent({ t: 'jet_board' });
   return true;
@@ -3472,7 +3530,6 @@ export function endJetFlight() {
   clearJetKeys();
   gunTimerInternal = 0;
   const hud = hudEls.root || document.getElementById('jet-hud'); if (hud) hud.style.display = 'none';
-  const crosshair = hudEls.crosshair || document.getElementById('crosshair'); if (crosshair) crosshair.style.display = '';
   camera.up.set(0, 1, 0); camera.rotation.z = 0; camera.fov = 72; camera.near = 0.14; camera.far = 760; camera.updateProjectionMatrix();
   for (const ac of aircraftFleet) {
     if (ac.mesh?.userData?.can) ac.mesh.userData.can.visible = true;
@@ -3587,8 +3644,6 @@ export function leaveJet() {
     camera.near = 0.14;
     camera.far = 760;
     camera.updateProjectionMatrix();
-    const crosshair = hudEls.crosshair || document.getElementById('crosshair');
-    if (crosshair) crosshair.style.display = '';
     return;
   }
   const ac = activeAircraft || aircraftFleet[0];
@@ -3870,6 +3925,12 @@ function getTracer() {
 }
 
 let gunTimerInternal = 0;
+function weaponHit(origin,dir,range){
+  const solid=rayHit(origin,dir,range,true);
+  return hitTree(origin,dir,solid,scene,worldBoxes,
+    distance=>hitWindow(origin,dir,Math.min(distance,solid<range?solid+.3:range)));
+}
+
 function fireCannon(dt) {
   if (!jetState.specs.hasWeapons) return;
   gunTimerInternal -= dt;
@@ -3882,8 +3943,7 @@ function fireCannon(dt) {
     _vDir.x += (Math.random() - 0.5) * 0.008;
     _vDir.y += (Math.random() - 0.5) * 0.008;
     _vDir.normalize();
-    const solid = rayHit(_vOrigin, _vDir, 900, true);
-    const distance = Math.min(solid, hitWindow(_vOrigin,_vDir,solid+.3));
+    const distance = weaponHit(_vOrigin,_vDir,900);
     _vStart.copy(_vOrigin).addScaledVector(_vDir, Math.min(14, distance));
     _vEnd.copy(_vOrigin).addScaledVector(_vDir, Math.min(distance, 170));
     const tr = getTracer();
@@ -4290,7 +4350,7 @@ export function fireMissile() {
     scene.remove(oldest.mesh);
   }
 
-  _vMissileOffset.set(missileSide * 6.25, -0.15, 2.8).applyQuaternion(jetState.q).add(jetState.pos);
+  _vMissileOffset.set(missileSide * (jet.userData.fighter ? 3.46 : 6.25), -0.15, jet.userData.fighter ? 0.4 : 2.8).applyQuaternion(jetState.q).add(jetState.pos);
   const pos = _vMissileOffset.clone();
   const dir = Z_FORWARD.clone().applyQuaternion(jetState.q).normalize();
   const speed = Math.max(280, jetState.speed + 240);
@@ -4319,8 +4379,7 @@ function updateMissiles(dt) {
     }
     const stepDist = m.speed * dt;
     if (stepDist > 0) {
-      const solid = rayHit(m.pos, m.dir, stepDist, true);
-      const hit = Math.min(solid, hitWindow(m.pos,m.dir,solid < stepDist ? solid+.3 : stepDist));
+      const hit = weaponHit(m.pos,m.dir,stepDist);
       if (hit < stepDist) {
         _vMissileImpact.copy(m.pos).addScaledVector(m.dir, hit);
         const impactPos = _vMissileImpact.clone();
@@ -4605,10 +4664,11 @@ function spawnJetSmokePuff(hovering) {
   smokeCursor = (smokeCursor + 1) % SMOKE_POOL_SIZE;
   if (smokeLife[i] <= 0) smokeActiveCount++;
   smokeNozzleSide = -smokeNozzleSide;
+  const outlet = jet.userData.exhausts[0].position;
   _smokeOffset.set(
-    smokeNozzleSide * 0.72 + (Math.random() - 0.5) * 0.35,
-    -0.05 + (Math.random() - 0.5) * 0.25,
-    -8.8
+    smokeNozzleSide * Math.abs(outlet.x) + (Math.random() - 0.5) * 0.35,
+    outlet.y + (Math.random() - 0.5) * 0.25,
+    outlet.z - 1.35
   ).applyQuaternion(jetState.q);
   smokePx[i] = jetState.pos.x + _smokeOffset.x;
   smokePy[i] = jetState.pos.y + _smokeOffset.y;
@@ -4746,6 +4806,8 @@ function updateBombs(dt) {
         bombs.splice(i, 1);
         try {
           blastWindows(impactPos,NUKE_RADIUS);
+          blastTrees(impactPos,NUKE_RADIUS,worldBoxes,removeSolidBox);
+          Physics.markWorldSolidsDirty();
           if (authority) {
             detonateBomb(impactPos);
           } else {
@@ -5034,13 +5096,15 @@ function jetUpdate(dt) {
   const movement = jetState.pos.clone().sub(previous);
   const nose = [_vForward.clone().multiplyScalar(sp.halfLength)];
   const body = [-0.8, -0.4, 0, 0.4, 0.8].map(t => _vForward.clone().multiplyScalar(t * sp.halfLength));
-  const span = sp.id === 'jet' ? 6.2 : 14.6;
+  const fighter = ac.mesh.userData.fighter;
+  const span = fighter ? 5.21 : sp.id === 'jet' ? 6.2 : 14.6;
   const wings = [-1, 1].map(side => ({ side, points: [] }));
   for (const wing of wings) {
     if (ac.missingWings.has(wing.side)) continue;
     for (let x = 1.6; x <= span; x += 0.65) {
       const sweep = (x - 1.6) / (span - 1.6);
-      for (const z of [3.8 - sweep * 7.6, -2.5 - sweep * 2]) {
+      const edges = fighter ? [1.6 - sweep * 2.8, -3.48 + sweep * 0.2] : [3.8 - sweep * 7.6, -2.5 - sweep * 2];
+      for (const z of edges) {
         wing.points.push(_vLeft.clone().multiplyScalar(wing.side * x).addScaledVector(_vForward, z));
       }
     }
@@ -5093,7 +5157,6 @@ function buildHUD() {
   hudEls.style = style;
   hudEls.warn = document.getElementById('jh-warn');
   hudEls.help = document.getElementById('jh-help');
-  hudEls.crosshair = document.getElementById('crosshair');
 }
 
 function jetCamera(dt) {
@@ -5104,7 +5167,7 @@ function jetCamera(dt) {
   _vCamFwd.copy(Z_FORWARD).applyQuaternion(jetState.q);
 
   if (jetState.cameraMode) {
-    const [cx, cy, cz] = sp.cockpitOffset;
+    const [cx, cy, cz] = sp.id === 'jet' && jet.userData.fighter ? [0, 1.33, 3.03] : sp.cockpitOffset;
     _vCamPos.set(cx, cy, cz).applyQuaternion(jetState.q).add(jetState.pos);
   } else {
     _vCamOffset.copy(Z_FORWARD).applyQuaternion(q);
@@ -5127,7 +5190,7 @@ function jetCamera(dt) {
   );
   camera.lookAt(_vLookTarget);
   const fovRef = jetState.type === 'jet' ? 315 : 210;
-  const targetFov = 70 + (jetState.speed / fovRef) * 15 + (jetState.afterburner ? 4 : 0);
+  const targetFov = 70 + Math.min(1.16, jetState.speed / fovRef) * 18 + (jetState.afterburner ? 4 : 0);
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
   camera.near = jetState.cameraMode ? 0.2 : 0.4;
   camera.far = 1800;
@@ -5156,7 +5219,7 @@ function syncAircraftVisuals(ac, elapsed) {
   const pos = isFlown ? jetState.pos : ac.pos;
   const q = isFlown ? jetState.q : ac.q;
   const ground = isFlown ? jetState.ground : ac.ground;
-  const agl = isFlown ? (jetState.agl || 99) : 0;
+  const agl = isFlown ? (jetState.agl ?? 99) : 0;
   const speed = isFlown ? jetState.speed : (ac.bailout ? ac.bailout.velocity.length() : 0);
   const throttle = isFlown ? jetState.throttle : 0;
   const ab = isFlown ? jetState.afterburner : false;
@@ -5168,7 +5231,13 @@ function syncAircraftVisuals(ac, elapsed) {
   ac.mesh.position.copy(pos);
   ac.mesh.quaternion.copy(q);
   syncAircraftRapierBody(ac, pos, q, ac.dead <= 0 && ac.mesh.visible);
-  if (ac.mesh.userData.gear) ac.mesh.userData.gear.visible = ground || (agl < 16 && speed < 95);
+  const down = ground || (agl < 16 && speed < 95);
+  const fighter = ac.mesh.userData.fighter;
+  if (fighter) {
+    fighter.update(elapsed, down, throttle, ab, isFlown ? jetState.rollRate : 0,
+      isFlown ? jetState.yawRate : 0, isFlown ? jetState.pitchRate : 0);
+    fighter.interior.visible = !(isFlown && jetState.cameraMode);
+  } else if (ac.mesh.userData.gear) ac.mesh.userData.gear.visible = down;
   if (ac.mesh.userData.bomb) ac.mesh.userData.bomb.visible = nukes > 0;
   if (ac.mesh.userData.can) ac.mesh.userData.can.visible = !(isFlown && jetState.cameraMode);
   if (ac.mesh.userData.pilotGlass) {
@@ -5226,10 +5295,11 @@ function jetVisuals(elapsed) {
   }
 }
 
-export function getAircraftInteractionHint() {
+export function getAircraftInteractionHint(pin) {
   if (jetPassenger) return '[F] EXIT AIRCRAFT';
   if (jetState.flying) return '';
   const nearest = findNearestBoardableAircraft();
+  if (nearest) pin?.at(nearest.pos, 1);
   if (nearest) return `[F] BOARD ${nearest.specs.name}`;
   return '';
 }
@@ -5263,7 +5333,7 @@ export function initAircraft() {
   jetVisuals(0);
 
   previousAhHint = aura.ahHint;
-  aura.ahHint = () => getAircraftInteractionHint() || (previousAhHint ? previousAhHint() : '');
+  aura.ahHint = pin => getAircraftInteractionHint(pin) || (previousAhHint ? previousAhHint(pin) : '');
   hooks.drawAircraftMapOverlay = drawAircraftMapOverlay;
   hooks.setAircraftScreen = setAircraftScreen;
   hooks.releaseAircraftForRespawn = () => {
@@ -5405,6 +5475,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
 
   updateBombs(dt);
   updateMissiles(dt);
+  if(updateTreeDamage(dt)) invalidateShadows();
   updateNukeEffects(dt);
   updateGoldFlash(dt);
   updateJetSmoke(dt, jetState.flying && jetState.type === 'jet');
@@ -5526,6 +5597,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
       hooks.mpWorldEvent({
         t: 'jet_xform', x: jetState.pos.x, y: jetState.pos.y, z: jetState.pos.z,
         qx: jetState.q.x, qy: jetState.q.y, qz: jetState.q.z, qw: jetState.q.w,
+        roll: jetState.rollRate, yaw: jetState.yawRate, pitch: jetState.pitchRate, agl: jetState.agl,
         speed: jetState.speed, throttle: jetState.throttle, ground: jetState.ground, dead: jetState.dead > 0, nukes: jetState.nukes, ab: jetState.afterburner, gold: goldJetActive
       });
     }
@@ -5566,9 +5638,16 @@ export function applyRemoteJet(d) {
   jet.position.copy(strikeAc.pos);
   jet.quaternion.copy(strikeAc.q);
   syncAircraftRapierBody(strikeAc, strikeAc.pos, strikeAc.q, true);
-  jet.userData.gear.visible = d.ground || (d.y < 60 && d.speed < 95);
+  const down = d.ground || ((d.agl == null ? d.y < 60 : d.agl < 16) && d.speed < 95);
+  const fighter = jet.userData.fighter;
+  if (fighter) {
+    fighter.update(performance.now() * 0.001, down, d.throttle || 0, d.ab, d.roll, d.yaw, d.pitch);
+    fighter.interior.visible = true;
+    jet.userData.cockpitInterior.visible = false;
+  } else jet.userData.gear.visible = down;
   jet.userData.bomb.visible = (d.nukes ?? 0) > 0;
   if (jet.userData.can) jet.userData.can.visible = true;
+  if (jet.userData.pilotGlass) jet.userData.pilotGlass.visible = false;
   if (typeof d.gold === 'boolean' && d.gold !== goldJetActive) setJetGold(d.gold, false);
   updateAircraftFlame(strikeAc, d.throttle || 0, !!d.ab, true, performance.now() * 0.001);
   for (const m of jet.userData.muzzle) m.visible = false;
@@ -5584,6 +5663,8 @@ export function jetDigest() {
   return { owner: hooks.mpLocalId(), flying: isJetActive, dead,
     x: pos.x, y: pos.y, z: pos.z,
     qx: q.x, qy: q.y, qz: q.z, qw: q.w,
+    roll: isJetActive ? jetState.rollRate : 0, yaw: isJetActive ? jetState.yawRate : 0,
+    pitch: isJetActive ? jetState.pitchRate : 0, agl: isJetActive ? jetState.agl : 0,
     speed: isJetActive ? jetState.speed : 0,
     throttle: isJetActive ? jetState.throttle : 0,
     ground: isJetActive ? jetState.ground : (strikeAc ? strikeAc.ground : true),
@@ -5680,6 +5761,7 @@ export function disposeAircraft() {
 
   for (const ac of aircraftFleet) removeAircraftRapierBody(ac);
   disposeObjectTree(bunker);
+  for (const texture of jet?.userData.fighterTextures ?? []) texture?.dispose();
   disposeObjectTree(jet);
   disposeObjectTree(boeing);
   disposeObjectTree(chute);

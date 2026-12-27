@@ -1,11 +1,12 @@
+import { plantTree } from './trees.js';
 import { placeInterior } from '../interiorModels.js';
 import * as THREE from 'three';
 import { aura, enterableZones, hillsH } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
-import { addSolidBox, footprintClear, makeBox, rngFor } from '../worldkit.js';
+import { addSolidBox, inst, footprintClear, makeBox, rngFor } from '../worldkit.js';
 import { resolveRowXZ } from '../worldTerrain.js';
 import { createWaterSurface } from '../water.js';
-import { barkMaterial, foliageDarkMaterial, leafMaterial } from './foliage.js';
+import { foliageDarkMaterial, leafMaterial } from './foliage.js';
 import { neon } from './shell.js';
 
 const matCache = new Map(), ownedMats = [];
@@ -128,7 +129,6 @@ export function buildEstateHouse(row) {
   }
   mansionBuilt = true;
 
-  const barkMat = barkMaterial();
   const leafMat = leafMaterial();
   const hedgeMat = foliageDarkMaterial();
 
@@ -244,15 +244,8 @@ export function buildEstateHouse(row) {
     return mesh;
   };
   const Tree = (p, lx, lz, scale = 1, cypress = false) => {
-    if (cypress) {
-      Cyl(p, barkMat, lx, 0.75 * scale, lz, 0.14 * scale, 0.22 * scale, 1.5 * scale, 7);
-      Cyl(p, hedgeMat, lx, 3.4 * scale, lz, 0.14 * scale, 0.82 * scale, 4.5 * scale, 10);
-      Cyl(p, leafMat, lx, 3.6 * scale, lz, 0.1 * scale, 0.68 * scale, 3.8 * scale, 10);
-    } else {
-      Cyl(p, barkMat, lx, 1.35 * scale, lz, 0.22 * scale, 0.36 * scale, 2.7 * scale, 8);
-      CanopyBlob(p, hedgeMat, lx, 3.25 * scale, lz, 2.25 * scale, 1.35 * scale, 2.25 * scale);
-      CanopyBlob(p, leafMat, lx, 4.15 * scale, lz, 1.85 * scale, 1.35 * scale, 1.85 * scale);
-    }
+    plantTree(inst,cypress?2:0,p.position.x+lx,Y,p.position.z+lz,
+      scale*(cypress?.5:1.12),scale*(cypress?1:1.12),lx+lz);
   };
 
   const stucco=row.stucco ? em(row.stucco) : K.wall;

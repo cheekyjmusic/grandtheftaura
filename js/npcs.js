@@ -2491,6 +2491,14 @@ export function damageNpc(n, a, y) {
 export const tmpV = new THREE.Vector3();
 let netCopSeq = 0, netPcarSeq = 0;
 
+hooks.dispatchBankPolice=(x,z)=>{
+  for(const side of [-1,1]){
+    makeCop(x+side*4,z+20);
+    makeCop(x+side*20,z+9);
+    makeCar(x+side*9,z+24);
+  }
+};
+
 export function makeCop(x, z, m = buildCopMesh(netCopSeq)) {
   worldRoot.add(m);
   const c = { mesh: m, x, z, hp: 60, atk: 0, shoot: Math.random(), netId: 'cop' + (netCopSeq++) };
@@ -2628,24 +2636,6 @@ export function updateWantedHud(t) {
   }
 }
 
-let _promptEl = null, _keyEl = null, _textEl = null;
-let _lastPromptText = '', _lastPromptShown = null;
-function jackPrompt(active, text) {
-  if (!_promptEl || !_promptEl.isConnected) {
-    _promptEl = document.getElementById('interact-prompt');
-    _keyEl = document.getElementById('interact-key');
-    _textEl = document.getElementById('interact-text');
-  }
-  if (!_promptEl) return;
-  if (active) {
-    if (_lastPromptShown !== true) { _promptEl.classList.remove('hidden'); _lastPromptShown = true; }
-    if (_keyEl && _keyEl.textContent !== 'F') _keyEl.textContent = 'F';
-    if (_textEl && _lastPromptText !== text) { _textEl.textContent = text; _lastPromptText = text; }
-  } else {
-    _lastPromptShown = null;
-    _lastPromptText = '';
-  }
-}
 function nearestJackableCar(maxDist) {
   if (gameState.inCar || meteorDrop.active || under()) return null;
   if (gameState.screen !== 'playing') return null;
@@ -2730,7 +2720,7 @@ export function copFrame(dt, t) {
   if (hooks.mpIsGuest()) {
     hooks.mpGuestCopFrame(dt, t);
     updateWantedHud(t);
-    jackPrompt(false);
+    gameState.jackTarget = null;
     return;
   }
 
@@ -2962,7 +2952,7 @@ export function copFrame(dt, t) {
   }
 
   const jack = nearestJackableCar(3.4);
-  jackPrompt(Boolean(jack), 'PULL OFFICER OUT & TAKE CRUISER');
+  gameState.jackTarget = jack;
 
   updateWantedHud(t);
 }

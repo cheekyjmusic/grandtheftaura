@@ -145,7 +145,7 @@ export function updateStreet(dt,use=false){
   if(!root?.parent)installStreet();
   const hud=document.getElementById('street-card'),pin=document.getElementById('job-marker');
   const near=distance(0,0)<83 && p.y>-3 && p.y<32;
-  const hidden=g.screen!=='playing'||g.mapOpen||g.inventoryOpen||g.settingsOpen||meteorDrop.active||climb.on||p.y>3||p.y<-.7;
+  const hidden=g.screen!=='playing'||g.mapOpen||g.weaponWheelOpen||g.inventoryOpen||g.settingsOpen||meteorDrop.active||climb.on||p.y>3||p.y<-.7;
   const rows=current(),guest=hooks.mpIsGuest();
 
   for(let i=0;i<3;i++){
@@ -179,7 +179,7 @@ export function updateStreet(dt,use=false){
   beacons[0].material.color.set(!active(b)||sync?mint:amber);
   beacons[1].material.color.set(b.phase===1?0x462524:mint);
   if(hidden){g.streetAction=null;hud.hidden=pin.hidden=true;return;}
-  let title='',line='',to=null;
+  let title='',line='',to=null, source=null;
   const live=rows.findIndex(active), atShop=distance(-13.4,15.1)<2.95;
   if(live>=0){
     const j=rows[live];
@@ -196,6 +196,7 @@ export function updateStreet(dt,use=false){
   }else{
     const i=locations.findIndex(pos=>distance(...pos)<3.4);
     if(i>=0){
+      source=locations[i];
       const j=rows[i]; title=titles[i]+(j.phase||j.paid?'':'   /   $'+awards[i]);
       line=j.phase===3?outcomes[i]:j.phase===4?'Shift ended · try again soon':(guest?'Host · ':'[Z]  ')+intro[i];
       if(!j.phase&&!guest&&use)advance(i,j);
@@ -207,6 +208,10 @@ export function updateStreet(dt,use=false){
   }
   hud.hidden=!title||g.inCar;
   g.streetAction = !hud.hidden && line.startsWith('[Z]') ? line.slice(3).trim() : null;
+  if(g.streetAction){
+    const [x,z]=to || source || [-13.4,15.1];
+    g.streetTarget={x,z};
+  }
   if(!hud.hidden){put(hud.firstElementChild,title);put(hud.lastElementChild,line);}
   if(to&&!g.inCar)marker(...to,distance(...to));else pin.hidden=true;
 }

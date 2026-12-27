@@ -4,11 +4,12 @@ import * as THREE from 'three';
 import PLAN_FULL, { EXTENT as PLAN_EXT, LOS_AURA_DZ } from './worldPlan.js';
 import { revealAllCells, restoreCulling } from './worldStream.js';
 import { withoutDetailCull } from './perfCull.js';
-import { AO, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, roadC, sausageRefillZones, under } from './state.js';
+import { AO, ITEM_SLOTS, QUICK_SLOTS, WEAPON_SLOTS, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, roadC, sausageRefillZones, under } from './state.js';
 import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
 import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
 import { sfx } from './audio.js';
-import { addLeftItemToBag, LEFT_ITEMS, RIGHT_WEAPONS, buildLeftItemMesh, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
+import { addDynamite, addLeftItemToBag, LEFT_ITEMS, RIGHT_WEAPONS, buildLeftItemMesh, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
+import { giveDetonator } from './worldSystems/demolition.js';
 import { exitCurrentCar, vehicles, saveBicycleState, restoreBicycleState } from './vehicles.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
 import { fpRight, fpLeft, syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding, starterSpawn, startWakeup } from './player.js';
@@ -1110,7 +1111,7 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
       // Avoid a synchronous full-world render/readback when the stock
       // capture is missing. The existing vector map remains interactive.
       image.onerror=()=>{_snapshotScheduled=false;useShapeMap=true;};
-      image.src=new URL('../assets/relief.png?v=mountain-pass',import.meta.url).href;
+      image.src=new URL('../assets/relief.png?v=palm-heights',import.meta.url).href;
       return;
     }
   }
@@ -1131,39 +1132,6 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
     }
   }, delayMs);
 }
-
-export function triggerHitmarker(isKill = false) {
-  let hm = getEl('crosshair-hitmarker');
-  if (!hm) {
-    const ch = getEl('crosshair');
-    if (ch) {
-      hm = document.createElement('div');
-      hm.id = 'crosshair-hitmarker';
-      hm.style.cssText = 'position:absolute;inset:-10px;pointer-events:none;display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity 0.04s ease-out, transform 0.04s ease-out;';
-      hm.innerHTML = `
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" style="filter: drop-shadow(0 0 4px rgba(0,0,0,0.8));">
-          <line x1="5" y1="5" x2="10" y2="10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-          <line x1="23" y1="5" x2="18" y2="10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-          <line x1="5" y1="23" x2="10" y2="18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-          <line x1="23" y1="23" x2="18" y2="18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-        </svg>
-      `;
-      ch.appendChild(hm);
-      _elCache.set('crosshair-hitmarker', hm);
-    }
-  }
-  if (hm) {
-    hm.style.color = isKill ? '#ef4444' : '#ffffff';
-    hm.style.opacity = '1';
-    hm.style.transform = 'scale(1.25)';
-    clearTimeout(hm._t);
-    hm._t = setTimeout(() => {
-      hm.style.opacity = '0';
-      hm.style.transform = 'scale(1.0)';
-    }, 140);
-  }
-}
-hooks.triggerHitmarker = triggerHitmarker;
 
 let lastCashVal = null;
 function checkCashDelta() {
@@ -1244,60 +1212,125 @@ function showDistrictBanner(zoneName) {
   }, 2500);
 }
 
-let hotbarEls = null;
-function buildHotbar() {
-  const hb = getEl('hotbar-container');
-  if (!hb) return;
-  hb.innerHTML = '';
-  hotbarEls = [];
-  for (let i = 0; i < 5; i++) {
-    const div = document.createElement('div');
-    div.className = 'hotbar-slot w-14 h-14 p-1.5 flex flex-col justify-between cursor-pointer';
-    div.innerHTML = `
-      <div class="flex justify-between items-center text-[9px] font-tactical font-bold leading-none">
-        <span data-num class="text-slate-400">${i + 1}</span>
-        <span data-count class="text-slate-300"></span>
-      </div>
-      <div data-icon class="flex items-center justify-center my-auto"></div>
-      <div data-name class="text-[8px] font-tactical uppercase text-center truncate text-slate-200 leading-none"></div>
-    `;
-    div.onclick = () => { gameState.activeLeftSlot = i; syncEquippedMeshes(); updateHUD(true); };
-    div.oncontextmenu = event => {
-      event.preventDefault();
-      if (gameState.screen !== 'playing' || gameState.inCar || meteorDrop.active || !gameState.leftHotbar[i]) return;
-      gameState.activeLeftSlot = i;
-      useLeftHandItem(i);
-    };
-    hb.appendChild(div);
-    hotbarEls.push({
-      root: div,
-      num: div.querySelector('[data-num]'),
-      count: div.querySelector('[data-count]'),
-      icon: div.querySelector('[data-icon]'),
-      name: div.querySelector('[data-name]'),
-      active: null
-    });
+// Render each model once, then reuse the transparent thumbnail across all three menus.
+const thumbnails = new Map();
+let previewRenderer, previewScene, previewCamera;
+
+function previewModel(id) {
+  if (id === 'fists') {
+    const pair = new THREE.Group();
+    for (const arm of [fpLeft, fpRight]) {
+      const fist = arm.fist.clone();
+      const side = arm === fpLeft ? -1 : 1;
+      fist.position.set(side * 0.055, side * 0.01, 0);
+      fist.rotation.set(0.6, Math.PI - side * 0.42, side * 0.32, 'ZYX');
+      pair.add(fist);
+    }
+    return pair;
   }
+  return RIGHT_WEAPONS[id] ? buildRightWeaponMesh(id) : buildLeftItemMesh(id);
 }
 
-function updateHotbar() {
-  if (!hotbarEls) buildHotbar();
-  if (!hotbarEls) return;
-  for (let i = 0; i < 5; i++) {
-    const slot = gameState.leftHotbar[i];
-    const item = slot ? LEFT_ITEMS[slot.id] : null;
-    const active = i === gameState.activeLeftSlot;
-    const el = hotbarEls[i];
-    if (el.active !== active) {
-      el.active = active;
-      el.root.classList.toggle('active', active);
+function thumbnail(id, source) {
+  if (thumbnails.has(id)) return thumbnails.get(id);
+  if (!previewRenderer) {
+    previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+    previewRenderer.setSize(256, 256);
+    previewScene = new THREE.Scene();
+    previewCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    previewCamera.position.z = 4;
+    const key = new THREE.DirectionalLight(0xfff4df, 3.5);
+    key.position.set(-3, 5, 4);
+    const rim = new THREE.DirectionalLight(0xb9e4ff, 4);
+    rim.position.set(3, 2, -4);
+    previewScene.add(new THREE.HemisphereLight(0xffffff, 0xb0c5e8, 2.4), key, rim);
+  }
+
+  const model = source ? source.clone() : previewModel(id);
+  model.visible = true;
+  model.rotation.set(0, 0, 0);
+  model.position.set(0, 0, 0);
+  const bounds = new THREE.Box3().setFromObject(model, true);
+  const size = bounds.getSize(new THREE.Vector3());
+  model.position.sub(bounds.getCenter(new THREE.Vector3()));
+  const pivot = new THREE.Group();
+  pivot.add(model);
+  if (id === 'surfboard') {
+    pivot.rotation.set(0.82, 0.7, -0.2, 'ZYX');
+  } else if (id !== 'fists') {
+    // Face the broad side toward the camera before tilting long models diagonally.
+    const vertical = size.y > size.x && size.y > size.z;
+    const deep = size.z > size.x && size.z > size.y;
+    const long = Math.max(size.x, size.y, size.z) > 2 * Math.min(size.x, size.y, size.z);
+    const yaw = deep || id === 'machete' ? 1.26 : -0.42;
+    const pitch = size.y < Math.min(size.x, size.z) * 0.5 ? 0.95 : 0.24;
+    const tilt = long ? (vertical ? -0.66 : 0.32) : 0;
+    pivot.rotation.set(pitch, yaw, tilt, 'ZYX');
+  }
+  bounds.setFromObject(pivot, true);
+  bounds.getSize(size);
+  pivot.scale.setScalar(1.65 / Math.max(size.x, size.y, size.z));
+  pivot.position.copy(bounds.getCenter(new THREE.Vector3())).multiplyScalar(-pivot.scale.x);
+  previewScene.add(pivot);
+  previewRenderer.render(previewScene, previewCamera);
+  previewScene.remove(pivot);
+
+  const image = previewRenderer.domElement.toDataURL('image/png');
+  thumbnails.set(id, image);
+  return image;
+}
+
+function setPreview(slot, id, source) {
+  if (slot.classList.contains('inventory-slot') && (id === 'dynamite' || slot.dataset.model === 'dynamite')) {
+    let count = slot.querySelector('span');
+    if (!count) count = slot.appendChild(document.createElement('span'));
+    setText(count, id === 'dynamite' ? '×' + gameState.dynamiteCount : '');
+  }
+  if (slot.dataset.model === id) return;
+  const image = slot.querySelector('img');
+  if (id) image.src = thumbnail(id, source);
+  else image.removeAttribute('src');
+  image.hidden = !id;
+  slot.dataset.model = id;
+}
+
+function selectLeftSlot(index) {
+  gameState.activeLeftSlot = index;
+  syncEquippedMeshes();
+  updateHUD(true);
+  if (gameState.inventoryOpen) updateInventorySlots();
+}
+
+function buildSlot(index) {
+  const slot = document.createElement('button');
+  slot.className = 'inventory-slot';
+  slot.innerHTML = '<img alt="" hidden>';
+  if (index !== undefined) {
+    if (index < QUICK_SLOTS) slot.innerHTML += '<kbd>' + (index + 1) + '</kbd>';
+    slot.innerHTML += '<span></span>';
+    slot.onclick = () => selectLeftSlot(index);
+    slot.oncontextmenu = event => {
+      event.preventDefault();
+      if (gameState.inCar || meteorDrop.active || !gameState.leftHotbar[index]) return;
+      selectLeftSlot(index);
+      useLeftHandItem(index);
+    };
+  }
+  return slot;
+}
+
+function updateLeftSlots(container, count) {
+  for (let i = 0; i < count; i++) {
+    const item = gameState.leftHotbar[i];
+    let slot = container.children[i];
+    if (!slot) {
+      slot = buildSlot(i);
+      container.appendChild(slot);
     }
-    setClass(el.num, active ? 'text-sky-300' : 'text-slate-400');
-    setText(el.count, slot && slot.count > 1 ? 'x' + slot.count : '');
-    setSvgIcon(el.icon, item ? item.svg : '<span class="text-[10px]">-</span>');
-    const color = item ? item.color : '#475569';
-    if (el.icon.__c !== color) { el.icon.__c = color; el.icon.style.color = color; }
-    setText(el.name, item ? item.name.split(' ')[0] : 'EMPTY');
+    setPreview(slot, item?.id ?? '');
+    setAttr(slot, 'aria-label', LEFT_ITEMS[item?.id]?.name ?? 'Empty slot ' + (i + 1));
+    setAttr(slot, 'aria-pressed', String(i === gameState.activeLeftSlot));
+    setText(slot.lastElementChild, item?.count > 1 ? '×' + item.count : '');
   }
 }
 
@@ -1307,14 +1340,16 @@ export function updateHUD(force) {
   hudClock = hn;
   _hudForce = Boolean(force);
 
-  if (weaponWheelOpen && gameState.wheelTimer <= 0) {
+  if (gameState.weaponWheelOpen && (gameState.inCar || meteorDrop.active || gameState.kingpinDialogueActive)) {
     hideWeaponWheel();
   }
 
   checkCashDelta();
   checkZoneChange();
 
-  setText(getEl('hud-cash'), Math.floor(gameState.cash).toLocaleString());
+  const balance = Math.floor(gameState.cash).toLocaleString();
+  setText(getEl('hud-cash'), balance);
+  setText(getEl('inv-balance'), '$' + balance);
   setText(getEl('hud-zone'), gameState.zoneName);
   setText(getEl('hud-pov'), gameState.inCar
     ? (gameState.thirdPerson ? 'AERIAL 3RD' : 'DRIVER CAB')
@@ -1362,532 +1397,133 @@ export function updateHUD(force) {
   }
 
   setDisp(getEl('onfoot-hotbar'), gameState.inCar ? 'none' : 'block');
-  const isScoped = gameState.isAiming && gameState.activeRightWeapon === 'hotdog_shooter' && !gameState.inCar;
-  setDisp(getEl('sniper-scope'), isScoped ? 'flex' : 'none');
-  setDisp(getEl('crosshair'), isScoped ? 'none' : 'flex');
-
-  if (!gameState.inCar) updateHotbar();
+  if (!gameState.inCar) {
+    const bar = getEl('hotbar-container');
+    updateLeftSlots(bar, QUICK_SLOTS);
+    let weapon = bar.children[QUICK_SLOTS];
+    if (!weapon) {
+      weapon = buildSlot();
+      weapon.innerHTML += '<kbd>5</kbd>';
+      weapon.onclick = showWeaponWheel;
+      bar.appendChild(weapon);
+    }
+    const id = gameState.activeRightWeapon;
+    setPreview(weapon, id);
+    setAttr(weapon, 'aria-label', RIGHT_WEAPONS[id].name);
+    setAttr(weapon, 'aria-expanded', String(gameState.weaponWheelOpen));
+  }
   _hudForce = false;
 }
 
-function getOwnedWeaponsList() {
-  const owned = Array.isArray(gameState.rightWeapons)
-    ? gameState.rightWeapons.map((id) => RIGHT_WEAPONS[id]).filter(Boolean)
-    : [];
-  if (owned.length > 0) return owned;
-  return RIGHT_WEAPONS.fists ? [RIGHT_WEAPONS.fists] : Object.values(RIGHT_WEAPONS).slice(0, 1);
-}
-
-let weaponPreviewRenderer = null;
-let weaponPreviewScene = null;
-let weaponPreviewCamera = null;
-let weaponPreviewCanvas = null;
-let weaponPreviewMesh = null;
-let weaponPreviewId = null;
-function ensureWeaponPreview() {
-  if (weaponPreviewRenderer) return;
-  weaponPreviewCanvas = document.createElement('canvas');
-  weaponPreviewCanvas.className = 'weapon-3d-preview';
-  weaponPreviewCanvas.width = 480;
-  weaponPreviewCanvas.height = 160;
-  weaponPreviewCanvas.style.cssText = 'display:block;width:100%;height:100%;min-height:110px;pointer-events:none';
-  weaponPreviewRenderer = new THREE.WebGLRenderer({ canvas: weaponPreviewCanvas, alpha: true, antialias: true });
-  weaponPreviewRenderer.setPixelRatio(1);
-  weaponPreviewRenderer.setSize(480, 160, false);
-  weaponPreviewRenderer.setClearColor(0x000000, 0);
-  weaponPreviewRenderer.outputColorSpace = THREE.SRGBColorSpace;
-  weaponPreviewScene = new THREE.Scene();
-  weaponPreviewScene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 2.1));
-  const key = new THREE.DirectionalLight(0xffffff, 3.2);
-  key.position.set(2.5, 3.5, 4);
-  weaponPreviewScene.add(key);
-  const rim = new THREE.DirectionalLight(0xfbbf24, 1.8);
-  rim.position.set(-3, 1, -2);
-  weaponPreviewScene.add(rim);
-  weaponPreviewCamera = new THREE.PerspectiveCamera(28, 3, 0.1, 30);
-  weaponPreviewCamera.position.set(0.1, 0.12, 4.4);
-  weaponPreviewCamera.lookAt(0, 0, 0);
-}
-
-function renderWeaponPreview(weapon, container, nameElement = null) {
-  if (!container) return;
-  ensureWeaponPreview();
-  if (weaponPreviewCanvas.parentElement !== container) container.appendChild(weaponPreviewCanvas);
-  if (nameElement) nameElement.textContent = weapon?.name || '';
-  const id = weapon?.id || '';
-  if (id !== weaponPreviewId) {
-    if (weaponPreviewMesh) weaponPreviewScene.remove(weaponPreviewMesh);
-    weaponPreviewMesh = weapon ? buildRightWeaponMesh(id) : null;
-    weaponPreviewId = id;
-    if (weaponPreviewMesh) {
-      const bounds = new THREE.Box3().setFromObject(weaponPreviewMesh);
-      if (!bounds.isEmpty()) {
-        const center = bounds.getCenter(new THREE.Vector3());
-        const size = bounds.getSize(new THREE.Vector3());
-        weaponPreviewMesh.position.sub(center);
-        weaponPreviewMesh.scale.multiplyScalar(2.2 / Math.max(size.x, size.y, size.z, 0.1));
-      }
-      weaponPreviewMesh.rotation.y += 0.62;
-      weaponPreviewMesh.rotation.x += 0.12;
-      weaponPreviewScene.add(weaponPreviewMesh);
-    }
-  }
-  weaponPreviewRenderer.render(weaponPreviewScene, weaponPreviewCamera);
-}
-
-function updateWeaponWheelPreview(w) {
-  const statsEl = getEl('weapon-wheel-stats');
-  if (!statsEl || !w) return;
-  statsEl.style.cssText = 'margin-top:10px;width:100%;height:150px;box-sizing:border-box;overflow:hidden;padding:5px 14px;background:rgba(15,23,42,.30);backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 28px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;';
-  renderWeaponPreview(w, statsEl);
-}
-
-function getSlotVisualStyles(position) {
-  const isMiddle = position === 'middle';
-  const isTop = position === 'top';
-  const isBottom = position === 'bottom';
-
-  const mask = isTop
-    ? 'linear-gradient(to bottom, transparent 28%, rgba(0,0,0,0.45) 62%, #000 100%)'
-    : isBottom
-      ? 'linear-gradient(to top, transparent 28%, rgba(0,0,0,0.45) 62%, #000 100%)'
-      : 'none';
-
-  return {
-    background: isMiddle ? 'rgba(15, 23, 42, 0.44)' : 'rgba(15, 23, 42, 0.26)',
-    backdropFilter: isMiddle ? 'blur(14px) saturate(140%)' : 'blur(10px) saturate(140%)',
-    border: isMiddle ? '1px solid rgba(251, 191, 36, 0.55)' : '1px solid rgba(255, 255, 255, 0.14)',
-    borderLeft: isMiddle ? '3px solid #f59e0b' : '1px solid rgba(255, 255, 255, 0.14)',
-    boxShadow: isMiddle
-      ? '0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18)'
-      : 'inset 0 1px 0 rgba(255, 255, 255, 0.08)',
-    opacity: isMiddle ? '1' : '0.82',
-    transform: isMiddle ? 'scale(1)' : 'scale(0.97)',
-    mask
-  };
-}
-
-function applySlotVisualStyles(el, position) {
-  const s = getSlotVisualStyles(position);
-  el.style.background = s.background;
-  el.style.backdropFilter = s.backdropFilter;
-  el.style.webkitBackdropFilter = s.backdropFilter;
-  el.style.border = s.border;
-  el.style.borderLeft = s.borderLeft;
-  el.style.boxShadow = s.boxShadow;
-  el.style.opacity = s.opacity;
-  el.style.transform = s.transform;
-  el.style.webkitMaskImage = s.mask;
-  el.style.maskImage = s.mask;
-}
-
-function createWeaponSlotCard(w, position, targetIndex) {
-  if (!w) {
-    const spacer = document.createElement('div');
-    spacer.style.cssText = `height:${WHEEL_CARD_H}px;width:100%;flex-shrink:0;visibility:hidden;pointer-events:none;box-sizing:border-box;`;
-    return spacer;
-  }
-
-  const card = document.createElement('button');
-  card.type = 'button';
-  card.className = 'weapon-wheel-item flex items-center gap-3.5 px-3.5 text-left cursor-pointer';
-  card.style.cssText = `
-    width: 100%;
-    height: ${WHEEL_CARD_H}px;
-    box-sizing: border-box;
-    flex-shrink: 0;
-    border-radius: 0;
-    transition: transform 0.19s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.19s ease, background-color 0.19s ease, border-color 0.19s ease, box-shadow 0.19s ease;
-  `;
-  applySlotVisualStyles(card, position);
-
-  card.innerHTML = `
-    <div style="flex:1;min-width:0;overflow:hidden;display:flex;align-items:center;">
-      <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="font-display text-base uppercase text-white tracking-wide">${w.name}</div>
-    </div>
-  `;
-
-  card.onclick = () => {
-    const ownedWeapons = getOwnedWeaponsList();
-    const count = ownedWeapons.length;
-    let clickDir = 0;
-    if (count === 2) {
-      clickDir = targetIndex > weaponWheelSelectedIndex ? 1 : targetIndex < weaponWheelSelectedIndex ? -1 : 0;
-    } else if (count >= 3 && targetIndex !== weaponWheelSelectedIndex) {
-      clickDir = targetIndex === (weaponWheelSelectedIndex + 1) % count ? 1 : -1;
-    }
-    selectAndEquipWheelIndex(targetIndex, clickDir);
-  };
-
-  return card;
-}
-
-function getWindowSlotsForIndex(ownedWeapons, idx) {
-  const count = ownedWeapons.length;
-  if (count === 1) {
-    return [
-      { weapon: null, index: 0 },
-      { weapon: ownedWeapons[0], index: 0 },
-      { weapon: null, index: 0 }
-    ];
-  }
-  if (count === 2) {
-    if (idx === 0) {
-      return [
-        { weapon: null, index: 0 },
-        { weapon: ownedWeapons[0], index: 0 },
-        { weapon: ownedWeapons[1], index: 1 }
-      ];
-    }
-    return [
-      { weapon: ownedWeapons[0], index: 0 },
-      { weapon: ownedWeapons[1], index: 1 },
-      { weapon: null, index: 1 }
-    ];
-  }
-  const prevIdx = (idx - 1 + count) % count;
-  const nextIdx = (idx + 1) % count;
-  return [
-    { weapon: ownedWeapons[prevIdx], index: prevIdx },
-    { weapon: ownedWeapons[idx], index: idx },
-    { weapon: ownedWeapons[nextIdx], index: nextIdx }
-  ];
-}
-
-function renderWeaponWheelSlots(dir = 0, prevIndex = null) {
-  const list = getEl('weapon-wheel-list');
-  if (!list) return;
-
-  const ownedWeapons = getOwnedWeaponsList();
-  const count = ownedWeapons.length;
-  weaponWheelSelectedIndex = Math.max(0, Math.min(count - 1, weaponWheelSelectedIndex));
-
-  const newSlots = getWindowSlotsForIndex(ownedWeapons, weaponWheelSelectedIndex);
-
-  list.style.cssText = `
-    display: block;
-    width: 100%;
-    height: ${WHEEL_VIEW_H}px;
-    box-sizing: border-box;
-    overflow: hidden;
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    padding: 0;
-    margin: 0;
-  `;
-
-  list.innerHTML = '';
-  const track = document.createElement('div');
-  track.style.cssText = `
-    display: flex;
-    flex-direction: column;
-    gap: ${WHEEL_GAP}px;
-    width: 100%;
-    will-change: transform;
-  `;
-
-  const canAnimate = dir !== 0 && count > 1 && prevIndex !== null && prevIndex !== weaponWheelSelectedIndex;
-
-  if (canAnimate && dir > 0) {
-    const oldSlots = getWindowSlotsForIndex(ownedWeapons, prevIndex);
-    const outgoingTop = createWeaponSlotCard(oldSlots[0].weapon, 'top', oldSlots[0].index);
-    const newTopCard = createWeaponSlotCard(newSlots[0].weapon, 'middle', newSlots[0].index);
-    const newMidCard = createWeaponSlotCard(newSlots[1].weapon, 'bottom', newSlots[1].index);
-    const newBotCard = createWeaponSlotCard(newSlots[2].weapon, 'bottom', newSlots[2].index);
-
-    track.style.transform = `translateY(${WHEEL_REST_Y}px)`;
-    track.appendChild(outgoingTop);
-    track.appendChild(newTopCard);
-    track.appendChild(newMidCard);
-    track.appendChild(newBotCard);
-    list.appendChild(track);
-
-    void track.offsetHeight;
-    requestAnimationFrame(() => {
-      track.style.transition = 'transform 0.19s cubic-bezier(0.22, 1, 0.36, 1)';
-      track.style.transform = `translateY(${WHEEL_REST_Y - WHEEL_STEP}px)`;
-      if (newSlots[0].weapon) applySlotVisualStyles(newTopCard, 'top');
-      if (newSlots[1].weapon) applySlotVisualStyles(newMidCard, 'middle');
-    });
-  } else if (canAnimate && dir < 0) {
-    const oldSlots = getWindowSlotsForIndex(ownedWeapons, prevIndex);
-    const newTopCard = createWeaponSlotCard(newSlots[0].weapon, 'top', newSlots[0].index);
-    const newMidCard = createWeaponSlotCard(newSlots[1].weapon, 'top', newSlots[1].index);
-    const newBotCard = createWeaponSlotCard(newSlots[2].weapon, 'middle', newSlots[2].index);
-    const outgoingBot = createWeaponSlotCard(oldSlots[2].weapon, 'bottom', oldSlots[2].index);
-
-    track.style.transform = `translateY(${WHEEL_REST_Y - WHEEL_STEP}px)`;
-    track.appendChild(newTopCard);
-    track.appendChild(newMidCard);
-    track.appendChild(newBotCard);
-    track.appendChild(outgoingBot);
-    list.appendChild(track);
-
-    void track.offsetHeight;
-    requestAnimationFrame(() => {
-      track.style.transition = 'transform 0.19s cubic-bezier(0.22, 1, 0.36, 1)';
-      track.style.transform = `translateY(${WHEEL_REST_Y}px)`;
-      if (newSlots[1].weapon) applySlotVisualStyles(newMidCard, 'middle');
-      if (newSlots[2].weapon) applySlotVisualStyles(newBotCard, 'bottom');
-    });
-  } else {
-    track.style.transform = `translateY(${WHEEL_REST_Y}px)`;
-    track.appendChild(createWeaponSlotCard(newSlots[0].weapon, 'top', newSlots[0].index));
-    track.appendChild(createWeaponSlotCard(newSlots[1].weapon, 'middle', newSlots[1].index));
-    track.appendChild(createWeaponSlotCard(newSlots[2].weapon, 'bottom', newSlots[2].index));
-    list.appendChild(track);
-  }
-
-  const selectedWeapon = ownedWeapons[weaponWheelSelectedIndex];
-  updateWeaponWheelCenter(selectedWeapon);
-  updateWeaponWheelPreview(selectedWeapon);
-}
-
-function selectAndEquipWheelIndex(nextIndex, dir = 0) {
-  const ownedWeapons = getOwnedWeaponsList();
-  const count = ownedWeapons.length;
-  if (count === 0) return;
-
-  const prevIndex = weaponWheelSelectedIndex;
-  weaponWheelSelectedIndex = Math.max(0, Math.min(count - 1, nextIndex));
-  const w = ownedWeapons[weaponWheelSelectedIndex];
-  if (w) {
-    gameState.activeRightWeapon = w.id;
-    if (!w.isRanged) gameState.isAiming = false;
-    syncEquippedMeshes();
-    updateHUD(true);
-  }
+function equipWeapon(id) {
+  gameState.activeRightWeapon = id;
+  if (!RIGHT_WEAPONS[id].isRanged) gameState.isAiming = false;
   sfx.uiClick();
-  gameState.wheelTimer = 1.65;
-  renderWeaponWheelSlots(dir, prevIndex);
+  syncEquippedMeshes();
+  updateHUD(true);
 }
 
-function stepWeaponWheel(dir = 1, { isQPress = false } = {}) {
-  const ownedWeapons = getOwnedWeaponsList();
-  const count = ownedWeapons.length;
-  if (count <= 1) {
-    gameState.wheelTimer = 1.65;
-    renderWeaponWheelSlots(0, null);
-    return;
-  }
+let wheelWeapons = [];
+let wheelSlots = [];
+let wheelSelection = 0;
+let wheelX = 0, wheelY = 0;
 
-  let nextIdx;
-  let actualDir = dir > 0 ? 1 : -1;
-  if (count === 2) {
-    if (isQPress) {
-      nextIdx = weaponWheelSelectedIndex === 0 ? 1 : 0;
-      actualDir = nextIdx > weaponWheelSelectedIndex ? 1 : -1;
-    } else {
-      nextIdx = Math.max(0, Math.min(1, weaponWheelSelectedIndex + actualDir));
-      if (nextIdx === weaponWheelSelectedIndex) {
-        gameState.wheelTimer = 1.65;
-        return;
-      }
-    }
-  } else {
-    nextIdx = (weaponWheelSelectedIndex + actualDir + count) % count;
+function highlightWeapon(index) {
+  const slots = getEl('weapon-wheel').children;
+  if (slots[index].disabled) return;
+  wheelSelection = index;
+  for (let i = 0; i < slots.length; i++) {
+    slots[i].setAttribute('aria-pressed', String(i === index));
   }
-
-  selectAndEquipWheelIndex(nextIdx, actualDir);
 }
 
-function onWeaponWheelScroll(e) {
-  if (!weaponWheelOpen) return;
-  const wheel = getEl('radial-menu');
-  if (!wheel || wheel.style.display === 'none') {
-    hideWeaponWheel();
-    return;
+export function showWeaponWheel() {
+  if (gameState.weaponWheelOpen || gameState.inCar || meteorDrop.active) return;
+  wheelWeapons = gameState.rightWeapons.filter(id => Object.hasOwn(RIGHT_WEAPONS, id));
+  if (!wheelWeapons.length) return;
+  hooks.releaseControls?.();
+  gameState.weaponWheelOpen = true;
+  const wheelIndex = Math.max(0, wheelWeapons.indexOf(gameState.activeRightWeapon));
+  wheelX = wheelY = 0;
+  const slots = getEl('weapon-wheel').children;
+  // Put the second starter weapon opposite fists, then fill clockwise.
+  wheelSlots = wheelWeapons.length === 2 ? [0, 2]
+    : wheelWeapons.slice(0, WEAPON_SLOTS).map((_, i) => i);
+  const offset = Math.floor(wheelIndex / WEAPON_SLOTS) * WEAPON_SLOTS;
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    if (!slot.querySelector('img')) slot.innerHTML = '<img alt="" hidden>';
+    const index = wheelSlots.indexOf(i);
+    const id = index < 0 ? null : wheelWeapons[(offset + index) % wheelWeapons.length];
+    slot.disabled = !id;
+    setAttr(slot, 'aria-label', RIGHT_WEAPONS[id]?.name ?? 'Empty slot');
+    setPreview(slot, id ?? '');
   }
-  e.preventDefault();
-  if (Math.abs(e.deltaY) < 2) return;
-  stepWeaponWheel(e.deltaY > 0 ? 1 : -1, { isQPress: false });
-}
-
-export function showWeaponWheel({ captureMovementKeys = true, dir = 0, prevIndex = null } = {}) {
-  const wheel = getEl('radial-menu');
-  const list = getEl('weapon-wheel-list');
-  const panel = getEl('weapon-wheel-panel');
-  const backdrop = getEl('weapon-wheel-backdrop');
-  const closeBtn = getEl('weapon-wheel-close');
-  const centerName = getEl('wheel-center-name');
-  if (!wheel || !list || !panel) return;
-
-  if (weaponWheelHideTimer) {
-    clearTimeout(weaponWheelHideTimer);
-    weaponWheelHideTimer = null;
-  }
-
-  const wasAlreadyOpen = weaponWheelOpen;
-  weaponWheelOpen = true;
-  weaponWheelCaptureMovement = captureMovementKeys;
-
-  const ownedWeapons = getOwnedWeaponsList();
-  const activeIndex = ownedWeapons.findIndex((w) => w.id === gameState.activeRightWeapon);
-  weaponWheelSelectedIndex = activeIndex >= 0 ? activeIndex : 0;
-
-  if (backdrop) {
-    backdrop.style.display = 'none';
-    backdrop.style.opacity = '0';
-  }
-  if (closeBtn) closeBtn.style.display = 'none';
-  if (centerName) centerName.style.display = 'none';
-
-  panel.style.cssText = `
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    width: 356px;
-    max-width: 92vw;
-    box-sizing: border-box;
-    background: transparent;
-    border: none;
-    box-shadow: none;
-    padding: 0;
-    opacity: ${wasAlreadyOpen ? '1' : '0'};
-    transform: scale(${wasAlreadyOpen ? '1' : '0.96'});
-    transition: opacity 0.16s ease-out, transform 0.16s ease-out;
-  `;
-
-  wheel.style.display = 'flex';
-  wheel.style.flexDirection = 'column';
-  wheel.style.alignItems = 'center';
-  wheel.style.justifyContent = 'flex-start';
-  wheel.style.background = 'transparent';
-  wheel.style.border = 'none';
-  wheel.style.boxShadow = 'none';
-  wheel.style.pointerEvents = 'auto';
-
-  renderWeaponWheelSlots(dir, prevIndex);
-
-  if (!wasAlreadyOpen) {
-    requestAnimationFrame(() => {
-      panel.style.opacity = '1';
-      panel.style.transform = 'scale(1)';
-    });
-  }
-
-  wheel.removeEventListener('wheel', onWeaponWheelScroll);
-  wheel.addEventListener('wheel', onWeaponWheelScroll, { passive: false });
-
-  document.removeEventListener('keydown', onWeaponWheelKeydown);
-  document.addEventListener('keydown', onWeaponWheelKeydown);
-  gameState.wheelTimer = 1.65;
-}
-
-function updateWeaponWheelCenter(w) {
-  const nameEl = getEl('wheel-center-name');
-  if (nameEl && w) nameEl.textContent = w.name;
-}
-
-function onWeaponWheelKeydown(e) {
-  if (!weaponWheelOpen) return;
-  const wheel = getEl('radial-menu');
-  if (!wheel || wheel.style.display === 'none') {
-    hideWeaponWheel();
-    return;
-  }
-
-  if (e.key === 'q' || e.key === 'Q') {
-    e.preventDefault();
-    const now = performance.now();
-    if (now - lastWeaponCycleAt < 40) return;
-    lastWeaponCycleAt = now;
-    stepWeaponWheel(1, { isQPress: true });
-    return;
-  }
-
-  const isMoveNext = e.key === 'ArrowDown' || (weaponWheelCaptureMovement && (e.key === 's' || e.key === 'S'));
-  const isMovePrev = e.key === 'ArrowUp' || (weaponWheelCaptureMovement && (e.key === 'w' || e.key === 'W'));
-  const isConfirm = e.key === 'Enter' || (weaponWheelCaptureMovement && e.key === ' ');
-
-  if (isMoveNext) {
-    e.preventDefault();
-    stepWeaponWheel(1, { isQPress: false });
-  } else if (isMovePrev) {
-    e.preventDefault();
-    stepWeaponWheel(-1, { isQPress: false });
-  } else if (isConfirm) {
-    e.preventDefault();
-    selectAndEquipWheelIndex(weaponWheelSelectedIndex, 0);
-    hideWeaponWheel();
-  } else if (e.key === 'Escape') {
-    e.preventDefault();
-    hideWeaponWheel();
-  }
+  highlightWeapon(wheelSlots[wheelIndex % WEAPON_SLOTS]);
+  setDisp(getEl('radial-menu'), 'flex');
+  updateHUD(true);
 }
 
 export function hideWeaponWheel() {
-  const wheel = getEl('radial-menu');
-  const panel = getEl('weapon-wheel-panel');
-  const backdrop = getEl('weapon-wheel-backdrop');
-
-  if (wheel) wheel.removeEventListener('wheel', onWeaponWheelScroll);
-  document.removeEventListener('keydown', onWeaponWheelKeydown);
-
-  if (!weaponWheelOpen) {
-    if (wheel && wheel.style.display !== 'none') {
-      wheel.style.display = 'none';
-      wheel.style.pointerEvents = 'none';
-    }
-    return;
-  }
-  weaponWheelOpen = false;
-
-  if (panel) {
-    panel.style.opacity = '0';
-    panel.style.transform = 'scale(0.95)';
-  }
-  if (backdrop) {
-    backdrop.style.opacity = '0';
-  }
-
-  if (weaponWheelHideTimer) clearTimeout(weaponWheelHideTimer);
-  weaponWheelHideTimer = setTimeout(() => {
-    weaponWheelHideTimer = null;
-    if (wheel) {
-      wheel.style.display = 'none';
-      wheel.style.pointerEvents = 'none';
-    }
-  }, 180);
+  if (!gameState.weaponWheelOpen) return;
+  gameState.weaponWheelOpen = false;
+  setDisp(getEl('radial-menu'), 'none');
+  setAttr(getEl('hotbar-container').children[QUICK_SLOTS], 'aria-expanded', 'false');
 }
 
 export function cycleRightWeapon(dir = 1) {
   if (gameState.inCar || meteorDrop.active) return;
-  lastWeaponCycleAt = performance.now();
-
-  const ownedWeapons = getOwnedWeaponsList();
-  const count = ownedWeapons.length;
-  const idx = ownedWeapons.findIndex((w) => w.id === gameState.activeRightWeapon);
-  const currentIdx = idx >= 0 ? idx : 0;
-
-  let nextIdx;
-  let actualDir = dir > 0 ? 1 : -1;
-  if (count <= 1) {
-    nextIdx = 0;
-    actualDir = 0;
-  } else if (count === 2) {
-    nextIdx = currentIdx === 0 ? 1 : 0;
-    actualDir = nextIdx > currentIdx ? 1 : -1;
-  } else {
-    nextIdx = (currentIdx + actualDir + count) % count;
+  if (!gameState.weaponWheelOpen) {
+    const ids = gameState.rightWeapons;
+    if (!ids.length) return;
+    const index = ids.indexOf(gameState.activeRightWeapon);
+    equipWeapon(ids[(index + dir + ids.length) % ids.length]);
+    return;
   }
-
-  const nextWeapon = ownedWeapons[nextIdx];
-  if (nextWeapon) {
-    gameState.activeRightWeapon = nextWeapon.id;
-    if (gameState.activeRightWeapon !== 'hotdog_shooter') {
-      gameState.isAiming = false;
+  const slots = getEl('weapon-wheel').children;
+  const count = wheelSlots.length;
+  const index = wheelSlots[(wheelSlots.indexOf(wheelSelection) + dir + count) % count];
+  // Keep four consecutive weapons visible when the arsenal exceeds four slots.
+  if (wheelWeapons.length > slots.length) {
+    const current = wheelWeapons.indexOf(slots[wheelSelection].dataset.model);
+    for (let i = 0; i < count; i++) {
+      const slot = slots[(index + i * dir + count) % count];
+      const id = wheelWeapons[(current + (i + 1) * dir + wheelWeapons.length) % wheelWeapons.length];
+      setPreview(slot, id);
+      setAttr(slot, 'aria-label', RIGHT_WEAPONS[id].name);
     }
   }
-  sfx.uiClick();
-  syncEquippedMeshes();
-  updateHUD(true);
-  showWeaponWheel({
-    captureMovementKeys: false,
-    dir: actualDir,
-    prevIndex: currentIdx
-  });
+  highlightWeapon(index);
+  wheelX = wheelY = 0;
+}
+
+export function aimWeaponWheel(event) {
+  if (canvas && document.pointerLockElement === canvas) {
+    wheelX += event.movementX;
+    wheelY += event.movementY;
+    const length = Math.hypot(wheelX, wheelY);
+    if (length > 60) {
+      wheelX *= 60 / length;
+      wheelY *= 60 / length;
+    }
+  } else {
+    wheelX = event.clientX - window.innerWidth / 2;
+    wheelY = event.clientY - window.innerHeight / 2;
+  }
+  if (Math.hypot(wheelX, wheelY) < 12) return;
+  const index = Math.abs(wheelX) > Math.abs(wheelY)
+    ? (wheelX > 0 ? 1 : 3)
+    : (wheelY > 0 ? 2 : 0);
+  highlightWeapon(index);
+}
+
+export function confirmWeaponWheel(clicked) {
+  // Pointer lock keeps the click target fixed while movement changes the highlight.
+  const selected = getEl('weapon-wheel').children[wheelSelection];
+  const slot = document.pointerLockElement ? selected : (clicked ?? selected);
+  if (slot.disabled) return;
+  hideWeaponWheel();
+  equipWeapon(slot.dataset.model);
 }
 
 export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
@@ -2059,7 +1695,6 @@ export function setScreen(nextScreen) {
   if (nextScreen !== 'playing') {
     inputState.isPrimaryFireHeld = false;
     gameState.isAiming = false;
-    hideWeaponWheel();
     sfx.updateEngine(false, 0, false);
     if (document.pointerLockElement === canvas) {
       document.exitPointerLock();
@@ -2071,6 +1706,7 @@ export function setScreen(nextScreen) {
 }
 
 export function closeSubModals() {
+  hideWeaponWheel();
   closePawn();
   gameState.inventoryOpen = false;
   gameState.mapOpen = false;
@@ -2085,9 +1721,9 @@ export function closeSubModals() {
 export function openInventoryModal() {
   if (gameState.screen !== 'playing' || gameState.inCar || meteorDrop.active) return;
   closeSubModals();
-  hideWeaponWheel();
   hooks.releaseControls?.();
   gameState.inventoryOpen = true;
+  weaponPage = Math.floor(gameState.rightWeapons.indexOf(gameState.activeRightWeapon) / WEAPON_SLOTS);
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   renderInventoryModal();
   setDisp(getEl('inventory-menu'), 'flex');
@@ -2099,192 +1735,58 @@ export function closeInventoryModal() {
   setDisp(getEl('inventory-menu'), 'none');
 }
 
-export function renderInventoryModal() {
-  const grid = getEl('inv-left-grid');
-  if (!grid) return;
-  let goods = document.getElementById('pawn-inventory-goods');
-  if (!goods) { goods=document.createElement('p'); goods.id='pawn-inventory-goods'; goods.style.cssText='margin:8px 0;color:#e6c686;font-size:13px'; grid.after(goods); }
-  goods.textContent = pawnInventoryText() ? 'Pawnable goods - '+pawnInventoryText() : '';
-  grid.innerHTML = '';
-  for (let i = 0; i < 5; i++) {
-    const slot = gameState.leftHotbar[i];
-    const item = slot ? LEFT_ITEMS[slot.id] : null;
-    const equipped = i === gameState.activeLeftSlot;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'inv-glass-slot text-center flex flex-col items-center justify-between cursor-pointer';
-    btn.style.cssText = `
-      height: 88px;
-      padding: 8px 6px;
-      box-sizing: border-box;
-      border-radius: 0;
-      background: ${equipped ? 'rgba(15, 23, 42, 0.48)' : 'rgba(15, 23, 42, 0.28)'};
-      backdrop-filter: blur(${equipped ? 14 : 10}px) saturate(140%);
-      -webkit-backdrop-filter: blur(${equipped ? 14 : 10}px) saturate(140%);
-      border: 1px solid ${equipped ? 'rgba(251, 191, 36, 0.55)' : 'rgba(255, 255, 255, 0.14)'};
-      border-left: ${equipped ? '3px solid #f59e0b' : '1px solid rgba(255, 255, 255, 0.14)'};
-      box-shadow: ${equipped
-        ? '0 8px 22px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.18)'
-        : 'inset 0 1px 0 rgba(255, 255, 255, 0.08)'};
-      transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-    `;
-    btn.innerHTML = `
-      <div class="w-full flex justify-between items-center text-[9px] font-tactical leading-none">
-        <span class="${equipped ? 'text-amber-300 font-bold' : 'text-slate-400'}">${i + 1}</span>
-        <span class="text-emerald-400 font-bold">${equipped ? 'ACTIVE' : '&nbsp;'}</span>
-      </div>
-      <div style="height:32px;display:flex;align-items:center;justify-content:center;color:${item ? item.color : '#64748b'}">${item ? item.svg : '<span class="text-slate-500 text-lg">&mdash;</span>'}</div>
-      <div class="w-full flex items-center justify-between text-[9px] font-tactical uppercase leading-none">
-        <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="text-slate-200 pr-1">${item ? item.name : 'EMPTY'}</span>
-        <span class="text-amber-300 font-display flex-shrink-0">${slot && slot.count > 1 ? `x${slot.count}` : '&nbsp;'}</span>
-      </div>
-    `;
-    btn.onclick = () => {
-      gameState.inspectedLeftSlot = i;
-      gameState.activeLeftSlot = i;
-      sfx.uiClick();
-      syncEquippedMeshes();
-      updateHUD(true);
-      renderInventoryModal();
-    };
-    btn.oncontextmenu = event => {
-      event.preventDefault();
-      if (!gameState.inCar && !meteorDrop.active && slot) useLeftHandItem(i);
-    };
-    grid.appendChild(btn);
-  }
-
-  const rawInsp = Number.isInteger(gameState.inspectedLeftSlot) ? gameState.inspectedLeftSlot : gameState.activeLeftSlot;
-  const inspIndex = Math.max(0, Math.min(4, Number.isInteger(rawInsp) ? rawInsp : 0));
-  const inspSlot = gameState.leftHotbar[inspIndex];
-  const inspItem = inspSlot ? LEFT_ITEMS[inspSlot.id] : null;
-  const inspBox = getEl('inv-left-inspector');
-
-  if (inspBox) {
-    inspBox.style.cssText = `
-      height: 112px;
-      box-sizing: border-box;
-      overflow: hidden;
-      padding: 14px 16px;
-      border-radius: 0;
-      background: rgba(15, 23, 42, 0.36);
-      backdrop-filter: blur(14px) saturate(140%);
-      -webkit-backdrop-filter: blur(14px) saturate(140%);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-    `;
-  }
-
-  const useBtn = getEl('btn-inv-use');
-  const dropBtn = getEl('btn-inv-drop');
-  if (useBtn) {
-    useBtn.disabled = !inspItem;
-    useBtn.style.opacity = inspItem ? '1' : '0.35';
-    useBtn.style.pointerEvents = inspItem ? 'auto' : 'none';
-  }
-  if (dropBtn) {
-    dropBtn.disabled = !inspItem;
-    dropBtn.style.opacity = inspItem ? '1' : '0.35';
-    dropBtn.style.pointerEvents = inspItem ? 'auto' : 'none';
-  }
-
-  if (inspBox) {
-    if (inspItem) {
-      const effectColor = inspItem.id === 'medkit' ? 'text-emerald-400' :
-                          inspItem.id === 'energy_drink' ? 'text-sky-400' :
-                          inspItem.id === 'burger' ? 'text-amber-400' : 'text-rose-400';
-      inspBox.innerHTML = `
-        <div class="flex items-center justify-between gap-4">
-          <div class="flex-1 min-w-0">
-            <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="font-display text-base uppercase text-white flex items-center gap-2">
-              <span>${inspItem.name}</span>
-              <span class="text-xs text-amber-300 font-tactical">(x${inspSlot.count})</span>
-            </div>
-            <div class="text-xs font-tactical font-bold ${effectColor} mt-0.5">${inspItem.stat}</div>
-          </div>
-          <div style="width:40px;height:40px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:${inspItem.color}">${inspItem.svg}</div>
-        </div>
-        <div class="pt-2 border-t border-white/12 flex items-center justify-between gap-2 text-xs">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="text-[9px] font-tactical uppercase tracking-wider text-amber-400 flex-shrink-0">EFFECT</span>
-            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" class="text-white">${getItemEffectText(inspItem)}</span>
-          </div>
-          <span class="text-[9px] font-tactical uppercase text-slate-400 flex-shrink-0">SLOT ${inspIndex + 1}</span>
-        </div>
-      `;
-    } else {
-      inspBox.innerHTML = `
-        <div class="flex items-center justify-center h-full text-center">
-          <div class="font-display text-sm uppercase tracking-wider text-slate-400">EMPTY SLOT ${inspIndex + 1}</div>
-        </div>
-      `;
-    }
-  }
-
-  const rList = getEl('inv-right-list');
-  if (!rList) return;
-  rList.style.cssText = `
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    background: transparent;
-    border: none;
-    box-shadow: none;
-  `;
-  rList.innerHTML = '';
-
-  const ownedIds = Array.isArray(gameState.rightWeapons) ? gameState.rightWeapons : [];
-  for (let i = 0; i < ownedIds.length; i++) {
-    const wId = ownedIds[i];
-    const w = RIGHT_WEAPONS[wId];
-    if (!w) continue;
-    const isEq = wId === gameState.activeRightWeapon;
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'inv-glass-weapon flex items-center gap-3.5 px-3.5 cursor-pointer w-full text-left';
-    row.style.cssText = `
-      width: 100%;
-      height: 60px;
-      box-sizing: border-box;
-      flex-shrink: 0;
-      border-radius: 0;
-      background: ${isEq ? 'rgba(15, 23, 42, 0.46)' : 'rgba(15, 23, 42, 0.28)'};
-      backdrop-filter: blur(${isEq ? 14 : 10}px) saturate(140%);
-      -webkit-backdrop-filter: blur(${isEq ? 14 : 10}px) saturate(140%);
-      border: 1px solid ${isEq ? 'rgba(251, 191, 36, 0.55)' : 'rgba(255, 255, 255, 0.14)'};
-      border-left: ${isEq ? '3px solid #f59e0b' : '1px solid rgba(255, 255, 255, 0.14)'};
-      box-shadow: ${isEq
-        ? '0 10px 26px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18)'
-        : 'inset 0 1px 0 rgba(255, 255, 255, 0.08)'};
-      transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
-    `;
-
-    row.innerHTML = `<span class="font-display text-base uppercase text-white leading-tight">${w.name}</span>`;
-    row.onclick = () => {
-      gameState.activeRightWeapon = wId;
-      if (!w.isRanged) gameState.isAiming = false;
-      sfx.uiClick();
-      syncEquippedMeshes();
-      updateHUD(true);
-      renderInventoryModal();
-    };
-    rList.appendChild(row);
-  }
-  const activeWeapon = RIGHT_WEAPONS[gameState.activeRightWeapon] || RIGHT_WEAPONS.fists;
-  renderWeaponPreview(activeWeapon, getEl('inv-right-preview'), getEl('inv-right-preview-name'));
+function updateInventorySlots() {
+  updateLeftSlots(getEl('inv-left-grid'), ITEM_SLOTS);
+  const active = gameState.leftHotbar[gameState.activeLeftSlot];
+  getEl('btn-inv-use').disabled = !active || active.id === 'detonator';
+  getEl('btn-inv-drop').disabled = !active || active.id === 'detonator';
 }
 
-function getItemEffectText(item) {
-  switch (item.id) {
-    case 'medkit': return 'Restores 50 HP instantly';
-    case 'energy_drink': return 'Restores 60 Stamina instantly';
-    case 'burger': return 'Restores 35 HP over 5 seconds';
-    case 'cash_bundle': return `Grants $${item.value || 500} cash`;
-    default: return 'Unknown effect';
+let weaponPage = 0;
+
+function renderInventoryWeapons() {
+  const weapons = getEl('inv-right-list');
+  const ids = gameState.rightWeapons;
+  const next = getEl('inv-next-weapons');
+  next.hidden = ids.length <= WEAPON_SLOTS;
+  next.onclick = () => {
+    weaponPage = (weaponPage + 1) % Math.ceil(ids.length / WEAPON_SLOTS);
+    renderInventoryWeapons();
+  };
+  weapons.replaceChildren();
+  for (let i = 0; i < WEAPON_SLOTS; i++) {
+    const id = ids[weaponPage * WEAPON_SLOTS + i];
+    const slot = buildSlot();
+    slot.disabled = !id;
+    setPreview(slot, id ?? '');
+    slot.setAttribute('aria-label', RIGHT_WEAPONS[id]?.name ?? 'Empty weapon slot');
+    slot.setAttribute('aria-pressed', String(id === gameState.activeRightWeapon));
+    if (id) slot.onclick = () => {
+      equipWeapon(id);
+      renderInventoryWeapons();
+    };
+    weapons.appendChild(slot);
   }
+}
+
+export function renderInventoryModal() {
+  updateInventorySlots();
+  setText(getEl('inv-balance'), '$' + Math.floor(gameState.cash).toLocaleString());
+
+  renderInventoryWeapons();
+
+  const goods = getEl('inv-pawn-grid');
+  goods.replaceChildren();
+  for (const item of pawnInventory()) {
+    const slot = buildSlot();
+    slot.disabled = true;
+    setPreview(slot, item.id, item.mesh);
+    const count = document.createElement('span');
+    count.textContent = '×' + item.count;
+    slot.appendChild(count);
+    goods.appendChild(slot);
+  }
+  getEl('inv-pawn').hidden = !goods.childElementCount;
 }
 
 function syncRenderDistanceControls() {
@@ -2417,7 +1919,6 @@ export function syncSettingsButtons() {
 export function openMapModal() {
   if (gameState.screen !== 'playing' || meteorDrop.active) return;
   closeSubModals();
-  hideWeaponWheel();
   hooks.releaseControls?.();
   gameState.mapOpen = true;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -2466,6 +1967,7 @@ function captureSave() {
       heists: hooks.saveHeists?.(),
       kingpinDoorOpened: gameState.kingpinDoorOpened,
       weaponAmmo: gameState.weaponAmmo,
+      dynamiteCount: gameState.dynamiteCount,
       rightWeapons: gameState.rightWeapons,
       activeRightWeapon: gameState.activeRightWeapon,
       leftHotbar: gameState.leftHotbar,
@@ -2649,10 +2151,19 @@ function loadWorld(data) {
     : [];
   gameState.rightWeapons = validRightWeapons.length ? validRightWeapons : ['fists', 'bat'];
   gameState.activeRightWeapon=gameState.rightWeapons.includes(st.activeRightWeapon)?st.activeRightWeapon:gameState.rightWeapons[0];
-  if (Array.isArray(st.leftHotbar) && st.leftHotbar.length === 5) {
-    gameState.leftHotbar = st.leftHotbar.map((slot) => {
+  gameState.dynamiteCount = 0;
+  const savedSticks = Math.floor(Number(st.dynamiteCount));
+  if (Number.isSafeInteger(savedSticks) && savedSticks > 0) addDynamite(savedSticks);
+  if (Array.isArray(st.leftHotbar)) {
+    gameState.leftHotbar = Array.from({ length: ITEM_SLOTS }, (_, index) => {
+      const slot = st.leftHotbar[index];
       if (!slot || typeof slot !== 'object') return null;
       const count = Math.min(9999, Math.max(1, Math.floor(Number(slot.count) || 1)));
+      if (slot.id === 'dynamite') {
+        addDynamite(count);
+        if (index === st.activeLeftSlot) gameState.activeRightWeapon = 'dynamite';
+        return null;
+      }
       if (slot.id === 'cash') {
         addLeftItemToBag(slot.id, count);
         return null;
@@ -2660,7 +2171,8 @@ function loadWorld(data) {
       return Object.hasOwn(LEFT_ITEMS, slot.id) ? { id: slot.id, count } : null;
     });
   }
-  gameState.activeLeftSlot = Math.min(4, Math.max(0, Number.isFinite(Number(st.activeLeftSlot)) ? Math.floor(Number(st.activeLeftSlot)) : 0));
+  gameState.activeLeftSlot = Math.min(ITEM_SLOTS - 1, Math.max(0, Number.isFinite(Number(st.activeLeftSlot)) ? Math.floor(Number(st.activeLeftSlot)) : 0));
+  if (gameState.kingpinJobReceived && !gameState.leftHotbar.some(slot => slot?.id === 'detonator')) giveDetonator();
   gameState.thirdPerson = typeof st.thirdPerson === 'number'
     ? Math.max(0, Math.min(2, Math.floor(st.thirdPerson)))
     : (st.thirdPerson ? 1 : 0);
@@ -3116,4 +2628,4 @@ export function initUI() {
   scheduleSatelliteSnapshot(false, 350);
 }
 
-Object.assign(hooks, { updateHUD, cycleRightWeapon, setScreen, openInventoryModal, closeInventoryModal, renderInventoryModal, closeSettingsModal, openMapModal, closeMapModal, triggerHitmarker, showWeaponWheel, hideWeaponWheel, triggerCinematicRespawn });
+Object.assign(hooks, { updateHUD, cycleRightWeapon, setScreen, openInventoryModal, closeInventoryModal, renderInventoryModal, aimWeaponWheel, confirmWeaponWheel, closeSettingsModal, openMapModal, closeMapModal, showWeaponWheel, hideWeaponWheel, triggerCinematicRespawn });

@@ -6,7 +6,7 @@
 // airport) and each archetype lays its buildings out against the street frontage the
 // way real lots work (front doors on the street, parking behind, greenbelts between).
 // =============================================================================
-import { addZone, cityRise, STARTER_HOME, sunnyvaleCrossings, frontageShifts } from './worldPlan.js';
+import { addZone, cityRise, STARTER_HOME, sunnyvaleCrossings, frontageShifts, palmHeights, planHeight, LOS_AURA_DZ } from './worldPlan.js';
 import { HOUSE_PALETTE } from './worldObjects/cityKitData.js';
 import { stripShopKinds } from './worldObjects/interiors.js';
 
@@ -492,6 +492,98 @@ function eastgate() {
 }
 
 // ----------------------------------------------------------------------------- LOS AURA
+function buildPalmHeights(o, roads) {
+  const { xs, zs, width } = palmHeights;
+  const [west, , , east] = xs;
+  const [south, , , campus, north, ridge] = zs;
+  const surface = (x, z) => planHeight(x, z + LOS_AURA_DZ) + .085;
+  const street = (id, ns, ew) => roads.push({
+    id: 'rd/la_' + id, prefab: 'road_grid', top: .24, solid: false,
+    graded: true, boulevard: true, tag: 'city_road', map: ['#475569', '#64748b'], ns, ew
+  });
+  const run = (at, start, end) => ({ at, w: width, c: (start + end) / 2, d: end - start });
+  street('palm_heights', {
+    ...run(xs, south, ridge),
+    gaps: [
+      { x: east, from: south, to: campus },
+      ...xs.slice(1, -1).map(x => ({ x, from: campus, to: north }))
+    ]
+  }, run(zs, west, east));
+  street('college_links', null, { ...run([838, north], east, -312), w: 15 });
+
+  const rng = mk(hashStr('palm-heights'));
+  const median = (a, b, fixed, ns) => {
+    const length = b - a - width - 10;
+    const mid = (a + b) / 2;
+    const x = ns ? fixed : mid, z = ns ? mid : fixed;
+    const y = surface(x, z);
+    o.lot(x, z, ns ? 3.6 : length, ns ? length : 3.6, CONCRETE, y + .18, { h: .2 });
+    o.lot(x, z, ns ? 3 : length - .6, ns ? length - .6 : 3, LAWN, y + .21, { surface: 'grass' });
+    const count = Math.floor(length / 23);
+    for (let i = 0; i < count; i++) {
+      const p = mid + (i - (count - 1) / 2) * 23;
+      o.prop('prop_palm', ns ? x : p, ns ? p : z, y + .21, rng() * 2 * PI);
+    }
+  };
+  for (let j = 0; j < zs.length - 1; j++) {
+    for (const x of xs) {
+      if (x === east && zs[j] < campus) continue;
+      if (zs[j] === campus && x !== west && x !== east) continue;
+      if (zs[j] === campus && x === east) {
+        median(campus, 838, x, true);
+        median(838, north, x, true);
+      } else median(zs[j], zs[j + 1], x, true);
+    }
+  }
+  for (const z of zs) {
+    for (let i = 1; i < xs.length; i++) median(xs[i - 1], xs[i], z, false);
+  }
+
+  for (let j = 0; j < zs.length - 1; j++) {
+    if (zs[j] === campus) continue;
+    for (let i = 1; i < xs.length; i++) {
+      const x = (xs[i - 1] + xs[i]) / 2, z = (zs[j] + zs[j + 1]) / 2;
+      const w = xs[i] - xs[i - 1] - width, d = zs[j + 1] - zs[j] - width;
+      const top = surface(x, z) + .06;
+      o.lot(x, z, w, d, SIDEWALK, top);
+      o.lot(x, z, w - 5, d - 5, LAWN, top + .03, { surface: 'grass' });
+      for (const side of [-1, 1]) {
+        for (const offset of [-1, 1]) {
+          const hx = x + offset * w / 4;
+          const hz = z + side * (d / 2 - 21);
+          const style = ['villa', 'modern', 'ranch'][(i + j + (side > 0) + (offset > 0)) % 3];
+          o.bld('palm_house', hx, hz, top + .03, {
+            style, w: 25, d: 17, ry: side > 0 ? 0 : PI, pool: rng() < .5,
+            wall: pick(rng, [0xfff1dc, 0xd5c3aa, 0xf5f2ea, 0xd7dedb]),
+            roof: pick(rng, style === 'villa' ? [0xb35432, 0x953c27] : [0x504b47, 0x36414d])
+          });
+          o.tree(hx + side * 12, hz + side * 12, top + .03, 'oak');
+        }
+        o.lamp(x - side * (w / 2 - 1.3), z + side * (d / 2 - 1.3), top);
+      }
+    }
+  }
+
+  const top = surface(-482, 875) + .06;
+  o.lot(-482, 875, 264, 238, SIDEWALK, top);
+  o.lot(-482, 875, 259, 233, LAWN, top + .03, { surface: 'grass' });
+  o.bld('college_track', -548, 875, top + .03, { name: 'Los Aura College Athletics' });
+  o.lot(-454, 875, 8, 232, PAVER, top + .05);
+  o.lot(-402, 875, 96, 32, PAVER, top + .05);
+  for (const side of [-1, 1]) {
+    o.bld('college_hall', -407, 875 + side * 42, top + .05, {
+      name: side > 0 ? 'Science Hall' : 'College Library', w: 62, d: 34, ry: side > 0 ? PI : 0, floors: side > 0 ? 3 : 2
+    });
+    o.lot(-407, 875 + side * 88, 82, 30, ASPHALT, top + .05, { lines: true });
+    for (const x of [-468, -442, -372]) {
+      for (const dz of [22, 60, 107]) o.tree(x, 875 + side * dz, top + .03, 'oak');
+    }
+  }
+  o.bld('college_sign', -365, 889, top + .05, { ry: PI / 2 });
+  addZone('PALM HEIGHTS', west, east, south, ridge, 2);
+  addZone('LOS AURA COLLEGE', west, east, campus, north, 3);
+}
+
 function losAura() {
   const o = new Out('la');
   const roads = [];
@@ -519,6 +611,7 @@ function losAura() {
   zonedGrid(o, { ...E, zone: (i, j) => ez[j][i] });
   roads.push(gridRoad('rd/la_port', E));
   addZone('PORT OF LOS AURA', 500, 780, 430, 880, 2);
+  buildPalmHeights(o, roads);
   return { rows: o.rows, roads };
 }
 

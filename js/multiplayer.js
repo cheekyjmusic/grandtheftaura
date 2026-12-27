@@ -971,7 +971,7 @@ function updatePlayerTargetHud() {
     return;
   }
   ensurePlayerTargetHud();
-  if (gameState.screen !== 'playing' || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) {
+  if (gameState.screen !== 'playing' || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) {
     playerTargetCard.style.display = 'none';
     return;
   }
@@ -1044,6 +1044,7 @@ function buildDigest() {
     lamps: lampPosts.map((lp, i) => [i, lp.state, r3(lp.fallYaw || 0), r3(lp.fallAngle || 0), r2(lp.respawnTimer || 0)]),
     manholes: manholeOpen.map(Boolean),
     gate: !!aura.estates?.gate.open,
+    banks: aura.estates?.bankState(),
     safes: (aura.estates?.houses || []).map(h => !!h.taken),
     traffic: vehicles.map(v => !!v.isTraffic),
     owners: Array.from(multiplayer.carOwners.entries()),
@@ -1111,6 +1112,7 @@ function applyDigest(d, { fullReset = false } = {}) {
   (d.lamps || []).forEach(applyLampRow);
   (d.manholes || []).forEach((open, i) => { manholeOpen[i] = !!open; });
   if (aura.estates) {
+    aura.estates.syncBanks(d.banks);
     if (d.gate) aura.estates.applyGate(true);
     (d.safes || []).forEach((taken, i) => { if (taken) aura.estates.applySafe(i); });
   }
@@ -1382,6 +1384,7 @@ export function updateRemoteWorld(dt, elapsed) {
       x: a.x + (c.x - a.x) * t, y: a.y + (c.y - a.y) * t, z: a.z + (c.z - a.z) * t,
       qx: qa.x, qy: qa.y, qz: qa.z, qw: qa.w,
       speed: c.speed, throttle: c.throttle, ground: c.ground, dead: c.dead, nukes: c.nukes, ab: c.ab,
+      roll: c.roll, pitch: c.pitch, yaw: c.yaw, agl: c.agl, gold: c.gold,
     });
   } else {
     hooks.mpJetApplyRemote(null);
@@ -1481,6 +1484,12 @@ function applyWorldEvent(ev) {
     case 'gate':
       if (aura.estates) aura.estates.applyGate(true);
       if (isHost() && ev.by !== me) AO.heat = Math.min(5, AO.heat + 0.35);
+      break;
+    case 'bank_sync':
+      if (isGuest()) aura.estates?.syncBanks(ev.rows);
+      break;
+    case 'bank':
+      aura.estates?.bankAction(ev.id,ev.action);
       break;
     case 'safe':
       if (aura.estates) aura.estates.applySafe(ev.i);
@@ -1639,9 +1648,10 @@ function hostReceiveEvent(id, ev) {
       multiplayer.worldVersion++;
       return;
     }
+    case 'bank_sync': return;
     case 'safe_req': {
       const h = aura.estates?.houses[ev.i];
-      if (!h || h.taken) return;
+      if (!h || h.taken || (h.vault && !h.vault.open)) return;
       aura.estates.applySafe(ev.i);
       aura.estates.alertSecurity(h,id);
       multiplayer.connections.get(id)?.send({ type: 'award', cash: h.reward });

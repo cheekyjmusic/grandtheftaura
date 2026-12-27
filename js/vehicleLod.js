@@ -10,7 +10,7 @@ export function simplifyVehicle(root, spacing) {
   const color = new THREE.Color();
   root.traverseVisible(mesh => {
     const slot = mesh.userData.slot;
-    if (!mesh.isMesh || /^(flame|steeringPivot)/.test(mesh.name) ||
+    if (!mesh.isMesh || mesh.userData.interior || /^(flame|steeringPivot)/.test(mesh.name) ||
         ['lens','carScreen','carSpeedometer'].includes(slot)) return;
     transform.multiplyMatrices(inverse,mesh.matrixWorld);
     const {index,attributes:{position, color:rgb}} = mesh.geometry;
@@ -61,7 +61,10 @@ const material=new THREE.MeshStandardMaterial({
 material.userData.shared=material.userData.authoredPBR=true;
 
 export function vehicleLevels(root,id,colors) {
-  if(!shapes.has(id)) shapes.set(id,[.073,.185].map(step=>simplifyVehicle(root,step)));
+  if (!shapes.has(id)) {
+    const spacing = id.startsWith('traffic/') ? [.108, .24] : [.073, .185];
+    shapes.set(id, spacing.map(step => simplifyVehicle(root, step)));
+  }
   const key=id+'/'+colors.paint+'/'+colors.accent;
   if(!palettes.has(key)) {
     const palette=[null,new THREE.Color(colors.paint),new THREE.Color(colors.accent)];

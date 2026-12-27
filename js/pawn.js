@@ -108,12 +108,16 @@ function floorDrop() {
   item.yaw=player.yaw; setItem(item,'world');
   notify(catalog[item.type].name.toUpperCase()+' SET DOWN');
 }
-export function pawnPickupPrompt() {
+export function pawnPickupPrompt(pin) {
   if (gameState.inCar || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return '';
   const trunk=nearTrunk();
+  if (trunk && (carried || trunk.pawnCargo)) {
+    const length=2.12*(trunk.carScale||1.35);
+    pin?.at(position(trunk.x-Math.sin(trunk.yaw)*length,trunk.y,trunk.z-Math.cos(trunk.yaw)*length),1);
+  } else if (carried) pin?.at(carried.mesh?.position || carried.pos, .3);
   if (carried) { const name=catalog[carried.type].name.toUpperCase(); return trunk&&!trunk.pawnCargo ? `PUT ${name} IN TRUNK` : `SET DOWN ${name}`; }
   if (trunk?.pawnCargo) return 'TAKE '+catalog[trunk.pawnCargo.type].name.toUpperCase()+' FROM TRUNK';
-  const item=nearItem(); return item?'PICK UP '+catalog[item.type].name.toUpperCase():'';
+  const item=nearItem(); if(item) pin?.at(item.pos,.6); return item?'PICK UP '+catalog[item.type].name.toUpperCase():'';
 }
 export function pawnPickup() {
   if (gameState.inCar || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || player.ragdoll) return;
@@ -148,8 +152,10 @@ export function updatePawn() {
     const item=v.pawnCargo; v.pawnCargo=null; item.pos.set(v.x,v.y+.1,v.z); setItem(item,'world');
   }
 }
-export function pawnTalkPrompt() {
-  return npcs.some(n=>n.pawnOwner&&n.spawned&&!n.asleep&&Math.hypot(player.x-n.x,player.z-n.z)<4.2&&Math.abs(player.y-(n.y ?? .18))<2)?'TALK TO VIC THE PAWNBROKER':'';
+export function pawnTalkPrompt(pin) {
+  const owner=npcs.find(n=>n.pawnOwner&&n.spawned&&!n.asleep&&Math.hypot(player.x-n.x,player.z-n.z)<4.2&&Math.abs(player.y-(n.y ?? .18))<2);
+  if(owner) pin?.at(owner,1.95);
+  return owner?'TALK TO VIC THE PAWNBROKER':'';
 }
 function bigItems() {
   if (!shop) return [];

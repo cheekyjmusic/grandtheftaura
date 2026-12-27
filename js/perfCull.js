@@ -69,6 +69,16 @@ export function installDetailCull(renderer) {
       }
       return true;
     }
+    // Local batches (furniture, grass, road details) already have aggregate
+    // bounds. Apply the same water-bed limit as world batches, never to shadows.
+    if (state.waterCeiling !== Infinity && !state.inShadow && state.enabled && !state.suspended &&
+        object.isInstancedMesh && object.boundingSphere && !object.userData.noDetailCull) {
+      _sphere.copy(object.boundingSphere).applyMatrix4(object.matrixWorld);
+      const {center, radius} = _sphere;
+      if (center.y - radius > state.waterCeiling ||
+          (center.x-state.cx)**2 + (center.z-state.cz)**2 > (110+radius)**2) return false;
+      return this.intersectsSphere(_sphere);
+    }
     if (!state.enabled || state.suspended > 0 || object.isInstancedMesh || object.isSkinnedMesh || object.isBatchedMesh || object.isSprite) {
       return origIntersects.call(this, object);
     }
@@ -192,6 +202,32 @@ const bounds = new THREE.Box3(), vehicle = new THREE.Sphere();
 const drawRoots = [];
 let allRoots = null;
 
+// Test openings in building space, separately for each camera (including
+// mirrors). Keep this independent of world streaming and collision.
+const localView = new THREE.Frustum(), localEye = new THREE.Vector3();
+const roomMatrix = new THREE.Matrix4(), hiddenRooms = [];
+function cullInteriors(building, camera, shadow) {
+  roomMatrix.copy(building.matrixWorld).invert();
+  localEye.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(roomMatrix);
+  localView.setFromProjectionMatrix(roomMatrix.multiplyMatrices(projection, building.matrixWorld));
+  for (const room of building._rooms) {
+    if (!room.group.visible || room.bounds.containsPoint(localEye)) continue;
+    if (room.casts && shadow && shadow.intersectsBox(bounds.copy(room.bounds).applyMatrix4(building.matrixWorld))) continue;
+    let visible = false;
+    for (const {axis, sign, bounds: portal} of room.openings) {
+      const edge = sign > 0 ? portal.min[axis] : portal.max[axis];
+      if ((localEye[axis] - edge) * sign >= 0 && localView.intersectsBox(portal)) {
+        visible = true;
+        break;
+      }
+    }
+    if (!visible) {
+      room.group.visible = false;
+      hiddenRooms.push(room.group);
+    }
+  }
+}
+
 export function beginWorldView(root, camera, shadowLight) {
   camera.updateWorldMatrix(true, false);
   view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -231,6 +267,10 @@ export function beginWorldView(root, camera, shadowLight) {
       vehicle.applyMatrix4(root.matrixWorld);
       if (!view.intersectsSphere(vehicle) && !shadow?.intersectsSphere(vehicle)) continue;
     }
+    if (child._rooms && camera.isPerspectiveCamera) {
+      if (!child._viewBounds) child.updateWorldMatrix(false, false);
+      cullInteriors(child, camera, shadow);
+    }
     drawRoots.push(child);
   }
   allRoots = root.children;
@@ -238,12 +278,14 @@ export function beginWorldView(root, camera, shadowLight) {
 }
 
 export function endWorldView(root) {
+  for (const group of hiddenRooms) group.visible = true;
+  hiddenRooms.length = 0;
   if (allRoots) root.children = allRoots;
   allRoots = null;
   drawRoots.length = 0;
 }
 
-// Three normally updates hidden descendants too. Skip hidden vehicle LOD
+// Three normally updates hidden descendants too. Skip hidden room and vehicle LOD
 // branches only during rendering, retaining ordinary explicit matrix updates.
 export function updateLodBranch(force) {
   if (allRoots && !this.visible) return;
