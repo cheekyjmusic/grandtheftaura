@@ -1,3 +1,4 @@
+import { interceptorPrompt } from './worldSystems/interceptor.js';
 import { pawnPickupPrompt, pawnTalkPrompt, isCarryingPawnItem } from './pawn.js';
 import { updateKingpin, kingpinTalkPrompt } from './worldSystems/kingpin.js';
 import { trailerPrompt } from './worldSystems/cargo.js';
@@ -22,7 +23,8 @@ import { stepTreatment, nearbyStock, nearbyFridge, LEFT_ITEMS, RIGHT_WEAPONS, co
 import { GEAR_CAPS_MPH, collidesWithVehicle, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame, meleeVehicleBoxes, damageVehicle, vehicles } from './vehicles.js';
 import { forceChunkUpdateAt } from './physics.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateSkyscraperInteriors } from './world.js';
-import { clearWantedLevel, copFrame, hurtCop, damageNpc, damageWildlife, bears, deer, rats, killRat, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket } from './npcs.js';
+import { tigers } from './verdant.js';
+import { clearWantedLevel, copFrame, hurtCop, damageNpc, damageWildlife, bears, deer, rats, killRat, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket, canPickpocket } from './npcs.js';
 import { advanceJet, ski, jetPrompt, getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
 import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
 
@@ -217,12 +219,6 @@ function hasCarHands(v) {
   return v?.entryAnim?.pull || (hasCarCabin(v) && (!gameState.isPassenger || v.entryAnim));
 }
 
-// Keep the original fist and muzzle positions with the shorter tee sleeves.
-for (const arm of shortPlayerSleeves ? [fpLeft, fpRight] : []) {
-  arm.forearm.geometry.scale(1, 1, 0.38 / 0.32);
-  arm.fist.position.z -= 0.06;
-  arm.itemMount.position.z -= 0.06;
-}
 const fpKickLeg = new THREE.Group();
 fpKickLeg.visible = false;
 {
@@ -389,6 +385,40 @@ worldRoot.add(tpRig);
 
 let heldThird=null;
 let heldLeftThird=null;
+let squeeze = null;
+hooks.squeezeDetonator = trigger => {
+  if (squeeze || player.ragdoll || gameState.inCar) return;
+  squeeze = {time:0, trigger, clicks:0, fired:false};
+};
+function animateDetonator(dt) {
+  if (!squeeze) return;
+  const action = squeeze;
+  const t = action.time += dt;
+  const cancel = gameState.leftHotbar[gameState.activeLeftSlot]?.id !== 'detonator' ||
+    gameState.inCar || gameState.screen !== 'playing' || gameState.hp <= 0;
+  const beats = [.18,.58,.74,.90];
+  while (!cancel && !action.fired && action.clicks < beats.length && t >= beats[action.clicks]) {
+    sfx.uiClick();
+    if (action.clicks++ === 0) action.fired = !!action.trigger();
+  }
+  const end = action.fired ? .43 : 1.65;
+  const lift = cancel ? 0 : Math.min(1,t/.14,Math.max(0,(end-t)/.2));
+  const pressure = lift*Math.max(0,...beats.map(b=>1-Math.abs(t-b)/.08));
+  const shake = t>1 && !action.fired ? lift*Math.sin((t-1)*39) : 0;
+  for (const model of [fpLeft.itemMount.children[0],heldLeftThird]) {
+    const lever = model?.getObjectByName('Squeeze');
+    if (lever) lever.rotation.z = -.19*pressure;
+  }
+  if (lift && !player.ragdoll) {
+    fpLeft.pivot.position.set(-.32+.09*lift+.024*shake,-.26+.071*lift+.009*pressure,-.34+.03*lift);
+    fpLeft.pivot.rotation.set(.32*lift,-.13*lift+.07*shake,.18*shake-.055*pressure);
+    fpLeft.fist.scale.z = 1-.12*pressure;
+    tpArmL.rotation.x = .88*lift+.18*shake;
+    tpElbowL.rotation.x = .95*lift+.12*pressure;
+    tpArmL.rotation.z = -.16*shake;
+  }
+  if (cancel || t>=end) squeeze=null;
+}
 const bindArmR = tpArmR.position.clone(), bindArmL = tpArmL.position.clone();
 export function syncEquippedMeshes() {
   previousMelee.clear();
@@ -496,6 +526,22 @@ const _ragRoll = {
   camRoll: 0,
   camPitch: 0,
   nx: 0, ny: 1, nz: 0
+};
+
+hooks.blastKnockback = p => {
+  if (gameState.inCar || swimState.active || gameState.hp <= 0) return;
+  const dx = player.x-p.x, dz = player.z-p.z;
+  const distance = Math.hypot(dx,player.y+.8-p.y,dz);
+  if (distance >= 5) return;
+  const yaw = Math.hypot(dx,dz) > .01 ? Math.atan2(dx,dz) : player.yaw;
+  const speed = 10 - distance;
+  resetRagdollRoll();
+  Object.assign(_ragRoll, {
+    active:true, totalFallStartY:player.y, lastImpactDmgT:.65,
+    vx:Math.sin(yaw)*speed, vz:Math.cos(yaw)*speed, vy:3.8,
+    yawDir:yaw+Math.PI, spinRate:speed
+  });
+  Object.assign(player,{ragdoll:true,grounded:false,pvx:_ragRoll.vx,pvz:_ragRoll.vz,vy:_ragRoll.vy});
 };
 
 function resetRagdollRoll() {
@@ -750,99 +796,119 @@ function clearSwimPosture() {
   camera.rotation.z = 0;
 }
 
+// One freestyle cycle in torso space (outward, forward, up). Sample
+// directions so each avatar keeps its own upper arm and forearm lengths.
+function swimCurve(points) {
+  return new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)), true, 'catmullrom');
+}
+const swimUpper = swimCurve([
+  [.06,1,-.08], [.12,1,-.08], [.46,.86,-.2], [.72,.23,-.58],
+  [.46,-.68,-.53], [.22,-1,.06], [.72,-.48,.56], [.72,.54,.4]
+]);
+const swimLower = swimCurve([
+  [-.08,1,-.15], [-.14,.96,-.3], [-.34,.56,-.78], [-.56,-.18,-.82],
+  [-.32,-.86,-.43], [.02,-1,-.12], [.12,-.22,-.96], [-.3,.83,-.52]
+]);
+const swimAxis = new THREE.Vector3(), swimDir = new THREE.Vector3();
+const swimTurn = new THREE.Quaternion();
+let swimPitch = 0;
+
+function crawlArm(arm, elbow, hand, side, phase) {
+  const t = (phase / (2 * Math.PI)) % 1;
+  swimUpper.getPoint(t, swimDir).normalize();
+  swimDir.x *= side;
+  // Rotate through the outside of the shoulder to avoid a twist at full reach.
+  swimAxis.set(side, 0, 0);
+  arm.quaternion.setFromUnitVectors(swimAxis, swimDir);
+  arm.quaternion.multiply(swimTurn.setFromUnitVectors(swimDir.copy(elbow.position).normalize(), swimAxis));
+  swimLower.getPoint(t, swimDir).normalize();
+  swimDir.x *= side;
+  swimDir.applyQuaternion(swimTurn.copy(arm.quaternion).invert());
+  elbow.quaternion.setFromUnitVectors(swimAxis.copy(hand.position).normalize(), swimDir);
+}
+
+function swimDiving() {
+  return swimState.submerged && (swimState.vy < -1.1 || swimDiveHeld());
+}
+
 function animateSwimRig(dt, elapsed) {
   const wb = getWaterBodyAt(player.x, player.z);
   const wave = wb ? sampleOceanWave(player.x, player.z, elapsed, wb.waveScale) : 0;
   const ph = swimState.strokePhase;
   const moving = swimInputActive();
-  const sprinting = moving && swimSprintHeld();
-  const lookPitch = THREE.MathUtils.clamp(swimState.pitch || 0, -1.2, 1.2);
-  const descending = swimState.vy < -1.1 || swimDiveHeld();
-  const diving = swimState.submerged && descending;
-  const ascending = swimState.vy > 1.2 || Boolean(keys['Space']);
-  const amp = moving ? (sprinting ? 1.3 : 1.0) : 0.55;
-  const blend = Math.min(1, dt * 11);
-
-  tpRig.position.set(
-    player.x,
-    player.y - 0.14 + wave * 0.45 + Math.sin(ph * 2) * 0.03 * amp,
-    player.z
-  );
+  const diving = swimDiving();
+  const ascending = swimState.vy > 1.2 || keys['Space'];
+  const look = THREE.MathUtils.clamp(swimState.pitch || 0, -1.2, 1.2);
+  const target = diving ? Math.max(-2.35, -1.57 + Math.min(-.32, look))
+    : ascending ? -1.04 : !moving ? -.42
+    : swimState.submerged ? THREE.MathUtils.clamp(-1.57 + look, -2.35, -.75) : -1.47;
+  swimPitch = THREE.MathUtils.damp(swimPitch, target, 12, dt);
+  const roll = moving && !diving ? -Math.sin(ph + .38) * (swimState.submerged ? .35 : .59) : 0;
+  const breath = swimState.submerged ? 0 : THREE.MathUtils.smoothstep(roll, .12, .57);
+  tpRig.position.set(player.x, player.y - .09 + wave * .45 + Math.sin(ph * 2) * .018, player.z);
   tpRig.rotation.y = swimState.yaw;
-
-  let targetPitch;
-  if (diving) {
-    targetPitch = THREE.MathUtils.clamp(-1.54 + Math.min(-0.25, lookPitch * 0.8), -2.25, -1.65);
-  } else if (swimState.submerged && moving) {
-    targetPitch = THREE.MathUtils.clamp(-1.54 + lookPitch * 0.85, -2.25, -0.75);
-  } else if (ascending) {
-    targetPitch = -1.18;
-  } else if (moving) {
-    targetPitch = -1.52;
-  } else {
-    targetPitch = -1.22;
-  }
-
-  tpHip.rotation.x += (targetPitch - tpHip.rotation.x) * blend;
-  tpHip.rotation.z = Math.sin(ph) * 0.16 * amp;
-  tpHip.position.y = 0.88;
+  tpHip.rotation.set(swimPitch, roll * .42, 0);
+  tpHip.position.y = .88;
   tpHip.scale.y = 1;
-  tpTorso.rotation.y = Math.sin(ph) * 0.14 * amp;
-
-  tpHead.rotation.y = (!swimState.submerged && moving) ? Math.sin(ph) * 0.34 : 0;
-  tpHead.rotation.x = 0.55;
+  tpTorso.rotation.y = roll * .58;
+  tpHead.rotation.set(moving || diving ? .14 + breath * .13 : .36, -.82 * roll + breath * 1.15, 0);
 
   if (diving) {
-    const kick = Math.sin(ph * 1.4);
-    tpArmL.rotation.set(2.25 + kick * 0.12, 0, -0.12);
-    tpArmR.rotation.set(2.25 - kick * 0.12, 0, 0.12);
-    tpElbowL.rotation.x = 0.12;
-    tpElbowR.rotation.x = 0.12;
-    tpLegL.rotation.x = kick * 0.25;
-    tpLegR.rotation.x = -kick * 0.25;
-    tpKneeL.rotation.x = -(0.18 + Math.max(0, -kick) * 0.2);
-    tpKneeR.rotation.x = -(0.18 + Math.max(0, kick) * 0.2);
+    // Streamline with the hands together and a dolphin kick trailing the hips.
+    const beat = ph * 2;
+    tpArmL.rotation.set(3.09, 0, .22);
+    tpArmR.rotation.set(3.09, 0, -.22);
+    tpLegL.rotation.x = tpLegR.rotation.x = .26 * Math.sin(beat);
+    tpKneeL.rotation.x = tpKneeR.rotation.x = -.24 + .22 * Math.sin(beat - 1.2);
   } else if (moving) {
-    const l = Math.sin(ph), r = Math.sin(ph + Math.PI);
-    tpArmL.rotation.set(1.35 + l * 1.55 * amp, 0, -0.18 - Math.max(0, l) * 0.42);
-    tpArmR.rotation.set(1.35 + r * 1.55 * amp, 0, 0.18 + Math.max(0, r) * 0.42);
-    tpElbowL.rotation.x = 0.35 + Math.max(0, Math.sin(ph + 0.7)) * 1.0;
-    tpElbowR.rotation.x = 0.35 + Math.max(0, Math.sin(ph + Math.PI + 0.7)) * 1.0;
-    tpLegL.rotation.x = l * 0.45 * amp;
-    tpLegR.rotation.x = r * 0.45 * amp;
-    tpKneeL.rotation.x = -(0.12 + Math.max(0, -l) * 0.38);
-    tpKneeR.rotation.x = -(0.12 + Math.max(0, -r) * 0.38);
+    crawlArm(tpArmL, tpElbowL, playerRig.tpHandL, -1, ph);
+    crawlArm(tpArmR, tpElbowR, playerRig.tpHandR, 1, ph + Math.PI);
+    // Six alternating kicks per arm cycle, with the knees following the hips.
+    const beat = ph * 3, kick = Math.sin(beat) * (swimSprintHeld() ? .25 : .19);
+    const bend = .15 * Math.sin(beat - 1.15);
+    tpLegL.rotation.x = .08 + kick;
+    tpLegR.rotation.x = .08 - kick;
+    tpKneeL.rotation.x = -.17 + bend;
+    tpKneeR.rotation.x = -.17 - bend;
   } else {
-    const s = Math.sin(ph * 0.8), c = Math.cos(ph * 0.8);
-    tpArmL.rotation.set(0.85 + s * 0.24, 0, -0.85 - c * 0.18);
-    tpArmR.rotation.set(0.85 - s * 0.24, 0, 0.85 + c * 0.18);
-    tpElbowL.rotation.x = 0.55 + s * 0.2;
-    tpElbowR.rotation.x = 0.55 - s * 0.2;
-    tpLegL.rotation.x = s * 0.32;
-    tpLegR.rotation.x = -s * 0.32;
-    tpKneeL.rotation.x = -(0.45 + Math.max(0, s) * 0.3);
-    tpKneeR.rotation.x = -(0.45 + Math.max(0, -s) * 0.3);
+    const s = Math.sin(ph * .8), c = Math.cos(ph * .8);
+    tpArmL.rotation.set(.85 + s * .24, 0, -.85 - c * .18);
+    tpArmR.rotation.set(.85 - s * .24, 0, .85 + c * .18);
+    tpElbowL.rotation.x = .55 + s * .2;
+    tpElbowR.rotation.x = .55 - s * .2;
+    tpLegL.rotation.x = s * .32;
+    tpLegR.rotation.x = -s * .32;
+    tpKneeL.rotation.x = -(.45 + Math.max(0, s) * .3);
+    tpKneeR.rotation.x = -(.45 + Math.max(0, -s) * .3);
+  }
+}
+
+// Camera-space reach, dropping below view during the push past the hip.
+const swimReach = swimCurve([
+  [.21,-.16,-.32], [.2,-.16,-.35], [.26,-.22,-.23], [.33,-.32,-.06],
+  [.4,-.42,.18], [.5,-.35,.28], [.56,-.15,.15], [.39,-.08,-.12]
+]);
+function swimViewArm(pivot, side, phase, moving, diving) {
+  pivot.visible = true;
+  if (diving) {
+    pivot.position.set(side * .14, -.18, -.34);
+    pivot.rotation.set(.08, side * .14, side * .1);
+  } else if (moving) {
+    const t = (phase / (2 * Math.PI)) % 1;
+    swimReach.getPoint(t, pivot.position);
+    pivot.position.x *= side;
+    swimLower.getPoint(t, swimDir);
+    pivot.rotation.set(.19 + .84 * swimDir.z, -side * swimDir.x * .48, side * .24 * Math.sin(phase));
+  } else {
+    pivot.position.set(side * (.33 + .08 * Math.cos(phase)), -.29, -.18);
+    pivot.rotation.set(-.16, side * (.18 + .18 * Math.sin(phase)), side * .32);
   }
 }
 
 function animateSwimFirstPerson() {
-  const ph = swimState.strokePhase;
-  const descending = swimState.vy < -1.1 || swimDiveHeld();
-  const diving = swimState.submerged && descending;
-  fpRight.pivot.visible = true;
-  fpLeft.pivot.visible = true;
-  if (diving) {
-    fpRight.pivot.position.set(0.17, -0.20, -0.52);
-    fpLeft.pivot.position.set(-0.17, -0.20, -0.52);
-    fpRight.pivot.rotation.set(1.15, 0, 0.10);
-    fpLeft.pivot.rotation.set(1.15, 0, -0.10);
-    return;
-  }
-  const l = Math.sin(ph), r = Math.sin(ph + Math.PI);
-  fpRight.pivot.position.set(0.30 + r * 0.06, -0.24 + Math.max(0, r) * 0.10, -0.34 - Math.max(0, r) * 0.30);
-  fpRight.pivot.rotation.set(0.45 + r * 0.85, r * 0.12, r * 0.18);
-  fpLeft.pivot.position.set(-0.30 + l * 0.06, -0.24 + Math.max(0, l) * 0.10, -0.34 - Math.max(0, l) * 0.30);
-  fpLeft.pivot.rotation.set(0.45 + l * 0.85, l * 0.12, -l * 0.18);
+  const moving = swimInputActive(), diving = swimDiving();
+  swimViewArm(fpLeft.pivot, -1, swimState.strokePhase, moving, diving);
+  swimViewArm(fpRight.pivot, 1, swimState.strokePhase + Math.PI, moving, diving);
 }
 
 function updateSwimFeedback(dt) {
@@ -1360,7 +1426,7 @@ function _punchFpSetWindup(o, hand, w) {
 function _punchFpSetImpact(o, hand, p) {
   if (hand === 0) {
     // Straight cross at low charge blending into sweeping right hook/haymaker at high charge
-    o.rdx = -0.22 - 0.09 * p; o.rdy = 0.068 + 0.028 * p; o.rdz = -0.45 - 0.09 * p;
+    o.rdx = -0.22 - 0.09 * p; o.rdy = 0.068 + 0.028 * p; o.rdz = -0.57 - 0.09 * p;
     o.rrx = 0.18 + 0.05 * p; o.rry = 0.56 + 0.34 * p; o.rrz = 0.80 + 0.38 * p;
     // Left off-hand snaps back/tight to jaw and ribs for torque
     o.ldx = 0.11; o.ldy = 0.045 - 0.035 * p; o.ldz = 0.09 + 0.07 * p;
@@ -1368,7 +1434,7 @@ function _punchFpSetImpact(o, hand, p) {
     o.camRoll = 0.024 + 0.022 * p;
   } else {
     // Snappy straight jab at low charge blending into whipping left power hook
-    o.ldx = 0.21 + 0.09 * p; o.ldy = 0.064 + 0.026 * p; o.ldz = -0.46 - 0.07 * p;
+    o.ldx = 0.21 + 0.09 * p; o.ldy = 0.064 + 0.026 * p; o.ldz = -0.58 - 0.07 * p;
     o.lrx = 0.16 + 0.05 * p; o.lry = -0.50 - 0.36 * p; o.lrz = -0.74 - 0.42 * p;
     // Right off-hand glued tightly beside jaw
     o.rdx = -0.10; o.rdy = 0.08; o.rdz = 0.05 + 0.05 * p;
@@ -1814,10 +1880,11 @@ function meleeTargetBoxes() {
       minZ: target.z-.29, maxZ: target.z+.29, target
     });
   }
-  for (const animal of [...bears, ...deer]) {
+  for (const animal of [...bears, ...deer, ...tigers]) {
     if (!animal.spawned || animal.state === 'dead' || Math.hypot(animal.x-player.x, animal.z-player.z)>4) continue;
     const bear = animal.kind === 'bear';
-    const width = bear ? .48 : .28, length = bear ? 1.18 : .86;
+    const tiger = animal.kind === 'tiger';
+    const width = tiger ? .37 : bear ? .48 : .28, length = tiger ? 1.35 : bear ? 1.18 : .86;
     targets.push({ animal, frame: animal, minX: -width, maxX: width,
       minY: animal.y, maxY: animal.y+(bear ? 1.48 : 1.6), minZ: -length, maxZ: length });
   }
@@ -1884,7 +1951,7 @@ export function evaluateMeleeHit(hit) {
     return;
   }
   if (box.target) {
-    if (box.target.kingpin) hooks.provokeKingpin?.();
+    if (box.target.kingpin) hooks.damageKingpin?.(damage, w.id === 'fists');
     else if (AO.cops.includes(box.target)) hurtCop(box.target, damage);
     else damageNpc(box.target, damage, player.yaw + Math.PI);
     sfx.hit();
@@ -2548,14 +2615,29 @@ const _pTxt = new WeakMap(), _pCls = new WeakMap();
 function pText(el, v) { if (el && _pTxt.get(el) !== v) { _pTxt.set(el, v); el.textContent = v; } }
 function pShow(el, on) { if (el && _pCls.get(el) !== on) { _pCls.set(el, on); el.classList.toggle('hidden', !on); } }
 
-const pins = ['interact','talk','street','utility','mantle'].map(id => ({
+const pins = ['pocket','interact','talk','street','utility','mantle'].map(id => ({
   id, active: false, target: null, x: 0, y: 0,
   at(target, height = 1.25) { this.target = target; this.height = height; }
 }));
-const [usePin, talkPin, streetPin, itemPin, climbPin] = pins;
+const [pocketPin, usePin, talkPin, streetPin, itemPin, climbPin] = pins;
+const pocketPosition = new THREE.Vector3();
+const reachPosition = new THREE.Vector3();
 const projected = new THREE.Vector3();
 
-export function projectActionPrompts() {
+export function projectActionPrompts(flying) {
+  const riding = flying || gameState.inCar || swimState.jet || swimState.surfing;
+  if (riding && usePin.active) showAction(usePin, '', '');
+  const mesh = pp.npc?.mesh;
+  pocketPin.active = !!mesh?.visible && !pp.npc.picked && !riding && canPickpocket();
+  pShow(getEl('pocket-prompt'), pocketPin.active);
+  if (pocketPin.active) {
+    const side = (player.x - pp.npc.x) * Math.cos(mesh.rotation.y) - (player.z - pp.npc.z) * Math.sin(mesh.rotation.y);
+    mesh.userData.hip.localToWorld(pocketPosition.set(side < 0 ? -.17 : .17, -.06, -.08));
+    pocketPin.at(pocketPosition, 0);
+    const progress = getEl('pocket-progress');
+    pShow(progress, pp.prog > 0);
+    progress.value = pp.prog;
+  }
   let ready = false;
   for (let i = 0; i < pins.length; i++) {
     const pin = pins[i];
@@ -2645,22 +2727,18 @@ export function updateZoneAndPrompts(force = false) {
   const blocked = gameState.kingpinDialogueActive || meteorDrop.active || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen ||
     gameState.settingsOpen || climb.on || player.mantle.active;
   for (const pin of pins) pin.target = null;
-  let action = '', actionKey = 'F', talk = '', street = '', utility = '', utilityKey = 'RMB';
+  let action = '', actionKey = 'F', talk = '', street = '', utility = '', utilityKey = 'U';
+  const onFoot = !gameState.inCar && !swimState.jet;
   if (!blocked) {
-    if (gameState.inCar) {
-      action = 'EXIT VEHICLE';
-      actionKey = '';
-      if (gameState.thirdPerson) usePin.at(vehicles[gameState.activeCarIndex], 1.65);
-    } else if (gameState.jackTarget && !swimState.jet) {
+    if (onFoot && gameState.jackTarget) {
       action = 'PULL OFFICER OUT & TAKE CRUISER';
       usePin.at(gameState.jackTarget.mesh.position, 1.7);
-    } else {
+    } else if (onFoot) {
       action = trailerPrompt(usePin);
-      if (!action && (action = jetPrompt()) && (!swimState.jet || gameState.thirdPerson))
-        usePin.at(ski.model.root.position, swimState.jet ? 2.1 : 1.45);
+      if (!action && (action = jetPrompt())) usePin.at(ski.model.root.position, 1.45);
     }
     if(swimState.jet) talk=kingpinTalkPrompt(talkPin);
-    if (!action) {
+    if (onFoot && !action) {
       const door = getNearestDoor();
       action = doorPromptText(door);
       if (door) usePin.at(door, 1.55);
@@ -2690,11 +2768,11 @@ export function updateZoneAndPrompts(force = false) {
         else {
           const car = getNearestVehicle(4.2);
           if (car) usePin.at(car.v, car.v.isMotorcycle || car.v.isBicycle ? 1.15 : 1.6);
-          if (car) action = 'DRIVE ' + car.v.name;
+          if (car) action = 'DRIVE';
         }
       }
     }
-    if (!gameState.inCar && !swimState.jet) {
+    if (onFoot) {
       for (const zone of sausageRefillZones) {
         const dx = player.x-zone.x, dz = player.z-zone.z;
         if (dx*dx+dz*dz < 9.61 && Math.abs(player.y-zone.y) < 1.8) {
@@ -2703,7 +2781,7 @@ export function updateZoneAndPrompts(force = false) {
           break;
         }
       }
-      if (!talk) talk = pawnTalkPrompt(talkPin) || kingpinTalkPrompt(talkPin);
+      if (!talk) talk = interceptorPrompt(talkPin) || pawnTalkPrompt(talkPin) || kingpinTalkPrompt(talkPin);
       if (!talk) for (const npc of npcs) {
         if (!npc.spawned || npc.asleep) continue;
         const dx = player.x-npc.x, dz = player.z-npc.z;
@@ -2718,7 +2796,7 @@ export function updateZoneAndPrompts(force = false) {
       if (street) streetPin.at(gameState.streetTarget);
       if (gameState.leftHotbar[gameState.activeLeftSlot]?.id === 'surfboard' &&
           (swimState.active || swimState.wading || zone === 'SUNSET STRAND')) {
-        utility = swimState.surfing ? 'DISMOUNT SURFBOARD' : gameState.boardReady ? 'STOW SURFBOARD' : 'USE SURFBOARD';
+        if (!swimState.surfing) utility = gameState.boardReady ? 'STOW SURFBOARD' : 'USE SURFBOARD';
       } else if (!swimState.active && gameState.activeRightWeapon !== 'dynamite' && !RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged &&
                  !legBreak.active && !player.ragdoll && !player.attackTimer && !_bat.charging && !_punch.charging) {
         const stock = nearbyStock();
@@ -2737,7 +2815,7 @@ export function updateZoneAndPrompts(force = false) {
   showAction(streetPin, 'Z', street);
   const pawnPrompt = blocked ? '' : pawnPickupPrompt(itemPin);
   showAction(itemPin, pawnPrompt ? 'P' : utilityKey, pawnPrompt || utility);
-  const ledge = !blocked && !action && !talk && !street && !utility && !pawnPrompt && findMantleTarget();
+  const ledge = !blocked && onFoot && !action && !talk && !street && !utility && !pawnPrompt && findMantleTarget();
   climbPin.active = !!ledge;
   if (ledge) climbPin.at(ledge, .2);
   pShow(getEl('mantle-prompt'), !!ledge);
@@ -3589,6 +3667,7 @@ export function stepSimulation(dt, elapsed) {
   } else {
     sfx.updateEngine(false, 0, false);
     if (swimState.active && !wasSwimming) {
+      swimPitch = 0;
       player.landingDip = 0.15;
       player.crouching = false;
       player.slideTimer = 0;
@@ -4190,13 +4269,13 @@ export function stepSimulation(dt, elapsed) {
       const hasRightItem = rWeaponId !== 'fists' && Boolean(rWeaponDef);
       const isRangedRight = Boolean(rWeaponDef?.isRanged);
       const rAttackEase = (player.attackTimer > 0 || _bat.charging || _punch.charging || _punch.guardBlend > 0.2) ? 0.15 : 1.0;
-      const rScale = (isRangedRight ? 0.26 : hasRightItem ? 0.48 : 1.0) * rAttackEase;
+      const rScale = (isRangedRight ? 0.26 : hasRightItem ? 0.48 : 0.65) * rAttackEase;
 
       const lSlot = gameState.leftHotbar?.[gameState.activeLeftSlot];
       const hasLeftItem = Boolean(lSlot && LEFT_ITEMS[lSlot.id]);
       const isActiveFlashlight = Boolean(hasLeftItem && lSlot.id === 'flashlight' && gameState.flashlightOn);
       const lBusyEase = (player.leftUseTimer > 0 || isLeftHook || (rWeaponId === 'fists' && (player.attackTimer > 0 || _punch.charging || _punch.guardBlend > 0.2))) ? 0.15 : 1.0;
-      const lScale = (isActiveFlashlight ? 0.22 : hasLeftItem ? 0.42 : 1.0) * lBusyEase;
+      const lScale = (isActiveFlashlight ? 0.22 : hasLeftItem ? 0.42 : 0.65) * lBusyEase;
 
       const rFwd = Math.max(0, rWave);
       const rSwingX = (sway * 0.008 + rFwd * (0.014 + 0.026 * s)) * g * rScale;
@@ -4241,7 +4320,7 @@ export function stepSimulation(dt, elapsed) {
         usedPunchFp = true;
         fpRight.pivot.position.set(
           0.32 - rSwingX + _punchFpOut.rdx,
-          -0.26 + rSwingY + rCarryY + _punchFpOut.rdy,
+          -0.32 + rSwingY + rCarryY + _punchFpOut.rdy,
           -0.34 + rSwingZ + rCarryZ + _punchFpOut.rdz
         );
         fpRight.pivot.rotation.set(
@@ -4251,7 +4330,7 @@ export function stepSimulation(dt, elapsed) {
         );
         fpLeft.pivot.position.set(
           -0.32 + lSwingX + _punchFpOut.ldx,
-          -0.26 + lSwingY + lCarryY + leftRaise + _punchFpOut.ldy,
+          -0.32 + lSwingY + lCarryY + leftRaise + _punchFpOut.ldy,
           -0.34 + lSwingZ + lCarryZ + _punchFpOut.ldz
         );
         fpLeft.pivot.rotation.set(
@@ -4263,7 +4342,7 @@ export function stepSimulation(dt, elapsed) {
       } else {
         fpRight.pivot.position.set(
           0.32 - rSwingX - (isRightHook ? punchSwingX : 0),
-          -0.26 + rSwingY + rCarryY + (isRightHook ? 0.05 : 0),
+          -0.32 + rSwingY + rCarryY + (isRightHook ? 0.05 : 0),
           -0.34 + rSwingZ + rCarryZ - (isRightHook ? punchZ : 0) + recoilZ
         );
         fpRight.pivot.rotation.set(
@@ -4285,7 +4364,7 @@ export function stepSimulation(dt, elapsed) {
       if (!usedPunchFp) {
         fpLeft.pivot.position.set(
           -0.32 + lSwingX + (isLeftHook ? punchSwingX : 0),
-          -0.26 + lSwingY + lCarryY + leftRaise + (isLeftHook ? 0.05 : 0),
+          -0.32 + lSwingY + lCarryY + leftRaise + (isLeftHook ? 0.05 : 0),
           -0.34 + lSwingZ + lCarryZ - (isLeftHook ? punchZ : 0)
         );
         fpLeft.pivot.rotation.set(
@@ -4346,8 +4425,7 @@ export function stepSimulation(dt, elapsed) {
 
       tpArmR.position.copy(bindArmR);
       tpArmL.position.copy(bindArmL);
-      tpHip.rotation.x = 0;
-      tpHip.rotation.z = 0;
+      tpHip.rotation.set(0, 0, 0);
       tpTorso.rotation.set(0, 0, 0);
       tpHead.rotation.set(0, 0, 0);
       tpArmL.rotation.set(0, 0, 0);
@@ -4798,6 +4876,33 @@ export function stepSimulation(dt, elapsed) {
       updateFirstPersonWallTuck(dt);
     }
   }
+  animateDetonator(dt);
+  const reaching = pp.npc?.mesh?.visible && !pp.npc.picked && keys.KeyG &&
+    !swimState.active && !player.attackTimer && canPickpocket();
+  const reach = reaching ? 1 - _punchSmooth((pp.prog - .72) / .28) : 0;
+  const wasReaching = pp.reach > .01;
+  pp.reach = THREE.MathUtils.lerp(pp.reach, reach, 1 - Math.exp(-dt * 14));
+  if (gameState.inCar || swimState.jet) pp.reach = 0;
+  if (wasReaching !== (pp.reach > .01) && !gameState.inCar && !swimState.jet) {
+    const showItem = pp.reach <= .01 && !isCarryingPawnItem();
+    fpRight.itemMount.visible = showItem;
+    if (heldThird) heldThird.visible = showItem;
+  }
+  if (pp.reach > .01) {
+    const k = pp.reach;
+    const lift = Math.sin(Math.PI * pp.prog);
+    fpRight.pivot.position.lerp(reachPosition.set(.22, -.38 + .08 * lift, -.46), k);
+    fpRight.pivot.rotation.x = _punchMix(fpRight.pivot.rotation.x, -.22 + .28 * lift, k);
+    fpRight.pivot.rotation.y = _punchMix(fpRight.pivot.rotation.y, .3, k);
+    fpRight.pivot.rotation.z = _punchMix(fpRight.pivot.rotation.z, -.65, k);
+    if (pp.npc && gameState.thirdPerson) {
+      const yaw = Math.atan2(player.x - pp.npc.x, player.z - pp.npc.z);
+      tpRig.rotation.y += wrapAngleDiff(yaw, tpRig.rotation.y) * k;
+    }
+    tpTorso.rotation.x = _punchMix(tpTorso.rotation.x, .24, k);
+    tpArmR.rotation.set(_punchMix(tpArmR.rotation.x, 1.05, k), -.22 * k, -.16 * k);
+    tpElbowR.rotation.x = _punchMix(tpElbowR.rotation.x, .45 + .35 * lift, k);
+  }
   const treatmentTime = stepTreatment(dt, gameState.inCar || swimState.jet || gameState.screen !== 'playing');
   if (treatmentTime !== null) {
     poseTreatment(treatmentTime, fpRoot, fpLeft, fpRight, gameState.thirdPerson ? playerRig : null, heldThird, heldLeftThird);
@@ -4844,7 +4949,7 @@ export function stepSimulation(dt, elapsed) {
   hooks.updateHUD();
 }
 
-export function enhancePerFrame(dt, elapsed) {
+export function enhancePerFrame(dt, elapsed, flying = false) {
   if (gameState.screen === 'start') {
     hasPlayerLanded = false;
     if (fpRoot.visible) {
@@ -4865,7 +4970,7 @@ export function enhancePerFrame(dt, elapsed) {
   enhancePerFrame._auxAcc = (enhancePerFrame._auxAcc || 0) + dt;
   if (nowMs - (enhancePerFrame._auxT || 0) >= 100) {
     enhancePerFrame._auxT = nowMs;
-    updatePickpocket(enhancePerFrame._auxAcc);
+    updatePickpocket(enhancePerFrame._auxAcc, flying || swimState.jet || swimState.surfing);
     enhancePerFrame._auxAcc = 0;
     refreshFlashlightBeam();
   }
@@ -4879,6 +4984,10 @@ export function enhancePerFrame(dt, elapsed) {
     swimDrownT = 0;
   }
   auraFrame(dt, elapsed);
+  if (fpRoot.visible) {
+    fpLeft.updateShoulder();
+    fpRight.updateShoulder();
+  }
   if (!pp.hinted && elapsed > 6) { pp.hinted = true; pushFeed('TIP: SNEAK BEHIND A CITIZEN & HOLD [G] TO PICKPOCKET', 'border-l-emerald-400'); }
 }
 
@@ -5002,8 +5111,8 @@ export function auraFrame(dt, t) {
   const tp = getEl('ao-tip'); let msg = '';
   if (legBreak.active) {
     msg = legBreakPose().phase === 'rise' ? 'GETTING BACK UPâ€¦' : 'LEGS BUCKLED â€” CATCH YOUR BREATH';
-  } else if (swimState.active) {
-    msg = swimState.jet ? '[W/S] THROTTLE / REVERSE | [A/D] STEER | [SHIFT] TURBO' : swimState.surfing ? '[WASD] STEER | [SHIFT] FAST | [RMB] DISMOUNT' : swimState.submerged
+  } else if (swimState.active && !swimState.jet && !swimState.surfing) {
+    msg = swimState.submerged
       ? '[WASD] SWIM Â· LOOK â†‘â†“ TO AIM Â· [SPACE] UP Â· [C] DOWN Â· [SHIFT] FAST'
       : '[WASD] SWIM Â· [SPACE] UP / HOP OUT Â· [C] OR LOOK DOWN TO DIVE Â· [SHIFT] FAST';
   }
@@ -5049,6 +5158,7 @@ export function applyLevelParams(data = levelData) {
     }
     if (Number.isFinite(p.player.startCash)) {
       gameState.cash = p.player.startCash;
+      gameState.interceptorChip = false;
     }
   }
   (p.vehicles?.gearCapsMph || []).forEach((mph, i) => {

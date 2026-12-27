@@ -8,6 +8,7 @@ const axes = Array.from({length:3}, () => new THREE.Vector3());
 const normal = new THREE.Vector3(), sphere = new THREE.Sphere();
 const matrix = new THREE.Matrix4(), local = new THREE.Matrix4();
 const boxBounds = new THREE.Box3(), support = new THREE.Vector3();
+const identity = new THREE.Matrix4();
 const cache = new WeakMap();
 const blockers = Array.from({length:8}, () => ({
   score:0, corners:Array.from({length:4}, () => new THREE.Vector3()),
@@ -63,6 +64,9 @@ function collect({object:o,geometry:g,material:m,group}, near) {
       m.clippingPlanes || m.displacementMap || m.stencilWrite || m.isShaderMaterial ||
       m.transmission || m.userData.noOcclusion || o.isSkinnedMesh) return;
   if (!o.isInstancedMesh) return consider(o.matrixWorld,near);
+  // Reject distant world chunks before building or scanning their box lists.
+  const worldSpace = o.matrixWorld.equals(identity);
+  if (worldSpace && o._batchBox && o._batchBox.distanceToPoint(eye) > 120) return;
   const attr = o.instanceMatrix;
   let entry = cache.get(o);
   if (!entry || entry.version !== attr.version || entry.attr !== attr || entry.size !== o.count) {
@@ -75,10 +79,10 @@ function collect({object:o,geometry:g,material:m,group}, near) {
     }
     cache.set(o,entry);
   }
-  for (const box of entry.boxes) consider(matrix.multiplyMatrices(o.matrixWorld,box),near);
+  for (const box of entry.boxes) consider(worldSpace ? box : matrix.multiplyMatrices(o.matrixWorld,box),near);
 }
 
-function hidden({object:o,geometry:g,material:m}) {
+function prepare({object:o,geometry:g,material:m}) {
   if (!o.isMesh || !o.frustumCulled || o.isSkinnedMesh || o.isBatchedMesh ||
       o.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
       o.onAfterRender !== THREE.Object3D.prototype.onAfterRender ||
@@ -87,8 +91,18 @@ function hidden({object:o,geometry:g,material:m}) {
   const bounds = o.boundingSphere ?? (o.isInstancedMesh ? null : g.boundingSphere);
   if (!bounds) return false;
   const box = o._batchBox || (g.userData.solidUnitBox && !o.isInstancedMesh && g.boundingBox);
-  if (box) boxBounds.copy(box).applyMatrix4(o.matrixWorld);
-  else sphere.copy(bounds).applyMatrix4(o.matrixWorld);
+  if (box) {
+    boxBounds.copy(box);
+    if (!o.matrixWorld.equals(identity)) boxBounds.applyMatrix4(o.matrixWorld);
+    return boxBounds;
+  }
+  return sphere.copy(bounds).applyMatrix4(o.matrixWorld);
+}
+
+function hidden(item) {
+  const shape = prepare(item);
+  if (!shape) return false;
+  const box = shape === boxBounds;
   outer: for (let i=0; i<count; i++) {
     const planes = blockers[i].planes;
     for (let j=4; j>=0; j--) {
@@ -104,7 +118,60 @@ function hidden({object:o,geometry:g,material:m}) {
   return false;
 }
 
+// Batch the plane tests across the Wasm boundary. Small lists and hosts
+// without Wasm use the same conservative test directly in JS.
+let kernel, input, flags;
+const capacity = 4096;
+export async function initOcclusion(bytes) {
+  try {
+    const binary = bytes ?? await (await fetch(new URL('./occlusion.wasm', import.meta.url))).arrayBuffer();
+    const { instance } = await WebAssembly.instantiate(binary);
+    const api = instance.exports;
+    input = new Float64Array(api.memory.buffer, api.INPUT.value, 160 + capacity * 7);
+    flags = new Uint8Array(api.memory.buffer, api.HIDDEN.value, capacity);
+    kernel = api.test;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function compactBatch(items) {
+  let offset = 0;
+  for (let i=0; i<count; i++) {
+    for (const p of blockers[i].planes) {
+      p.normal.toArray(input, offset);
+      input[offset+3] = p.constant;
+      offset += 4;
+    }
+  }
+  let kept = 0;
+  for (let start=0; start<items.length; start+=capacity) {
+    const size = Math.min(capacity, items.length-start);
+    offset = 160;
+    for (let i=0; i<size; i++, offset+=7) {
+      const shape = prepare(items[start+i]);
+      if (shape === boxBounds) {
+        shape.min.toArray(input, offset);
+        shape.max.toArray(input, offset+3);
+        input[offset+6] = -1;
+      } else if (shape) {
+        shape.center.toArray(input, offset);
+        input[offset+6] = shape.radius;
+      } else {
+        input[offset+6] = Infinity; // always keep excluded objects
+      }
+    }
+    kernel(size, count);
+    for (let i=0; i<size; i++) {
+      if (!flags[i]) items[kept++] = items[start+i];
+    }
+  }
+  items.length = kept;
+}
+
 function compact(items) {
+  if (kernel && count >= 3 && items.length >= 256) return compactBatch(items);
   let kept = 0;
   for (let i=0; i<items.length; i++) {
     if (!hidden(items[i])) items[kept++] = items[i];

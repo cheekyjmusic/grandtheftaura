@@ -1,0 +1,70 @@
+<!doctype html><meta charset="utf-8"><base href="../">
+<style>body{margin:0;background:#203333;color:white;font:14px system-ui}pre{position:absolute;bottom:0}</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}</script>
+<body><pre id="result">Running</pre>
+<script type="module">
+const report=document.querySelector('#result');
+const assert=(ok,msg)=>{if(!ok) throw Error(msg)};
+try {
+  const T=await import('three');
+  const kit=await import('./js/worldkit.js');
+  const state=await import('./js/state.js');
+  const {player,gameState,terrainH,hooks}=state;
+  const {PLACEMENTS,SCATTERS}=await import('./js/worldData.js');
+  const {kingpinFactory:f}=await import('./js/worldGenCities.js');
+  const {prepareHideout,updateKingpin}=await import('./js/worldSystems/kingpin.js');
+  const {updateProjectileWieners}=await import('./js/items.js');
+  const clock=await import('./js/timeCycle.js');
+  (await import('./js/audio.js')).sfx.enabled=false;
+  kit.beginBuild();
+  Object.assign(gameState,{kingpinJobReceived:true,kingpinDoorOpened:true,hp:100,introActive:false});
+  Object.assign(player,{x:f.at[0],y:f.y,z:f.at[1]-f.d/2+5});
+  hooks.applyPlayerDamage=()=>{};
+  const room=prepareHideout();
+  const tick=(dt=.016)=>updateKingpin(dt);
+  tick(5);
+  const props=hooks.lairExplosives();
+  assert(props.length>12,'wall packs and twelve barrels '+props.length);
+  function shoot(p) {
+    state.projectileWieners.push({x:p.x,y:p.y,z:p.z+.55,mesh:new T.Group(),vx:0,vy:0,vz:-120,
+      kind:'bullet',damage:60,life:2,weaponId:'ak47'});
+    updateProjectileWieners(.01);
+  }
+  for(const prop of [props[0],props.at(-2)]) {
+    shoot(prop.center);
+    tick();
+    assert(!prop.mesh.visible,'explosive hit');
+  }
+  assert(props.at(-1).mesh.visible,"rear barrel");
+  hooks.damageKingpin(18,true);
+  tick(1.6);
+  const hp=gameState.kingpinHP;
+  hooks.damageKingpin(18,true);
+  assert(gameState.kingpinHP<hp && gameState.kingpinHP>hp-18,'armored punch');
+  for(let i=0;i<3 && hooks.kingpinTarget();i++){
+    const p=hooks.kingpinTarget();
+    shoot({...p,y:p.y+1});
+  }
+  tick();
+  assert(!hooks.kingpinTarget() && !gameState.kingpinHP,'down');
+  const inside=player.z;
+  player.z=f.at[1]+f.d;
+  tick();
+  assert(gameState.kingpinRecovery===-1,'pending');
+  player.z=inside;
+  tick();
+  assert(gameState.kingpinRecovery===24 && hooks.kingpinTarget(),'reentry');
+  const chair=room.getObjectByName('wheel_RL');
+  assert(chair,'chair loaded');
+  clock.initTimeCycle({nightSpeedMultiplier:1});
+  clock.setTimeScale(1);
+  clock.updateTimeCycle(23);
+  tick();
+  assert(gameState.kingpinRecovery>0,'early expiry');
+  clock.updateTimeCycle(1.01);
+  tick();
+  assert(!gameState.kingpinRecovery,'expiry');
+  report.textContent='PASS';
+} catch(e) {report.textContent='FAIL '+e.stack;}
+</script>
+

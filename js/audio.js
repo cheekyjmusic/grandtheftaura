@@ -270,6 +270,47 @@ export class SoundEngine {
     osc.stop(t + dur);
   }
 
+  forestCall(volume) {
+    const ctx=this.ctx;
+    if (!this.enabled || !ctx) return;
+    const pan=ctx.createStereoPanner();
+    pan.pan.value=Math.random()*1.8-.9;
+    pan.connect(ctx.destination);
+    const start=ctx.currentTime, pitch=1500+Math.random()*1900;
+    const count=2+Math.floor(Math.random()*4);
+    for (let i=0;i<count;i++) {
+      const t=start+i*.14+Math.random()*.03, voice=ctx.createOscillator(), g=ctx.createGain();
+      voice.frequency.setValueAtTime(pitch*.77,t);
+      voice.frequency.exponentialRampToValueAtTime(pitch*(1.1+Math.random()*.21),t+.028);
+      voice.frequency.exponentialRampToValueAtTime(pitch*.67,t+.104);
+      g.gain.setValueAtTime(.0001,t);
+      g.gain.exponentialRampToValueAtTime(.014*volume,t+.025);
+      g.gain.exponentialRampToValueAtTime(.0001,t+.105);
+      voice.connect(g).connect(pan);
+      voice.start(t); voice.stop(t+.11);
+    }
+  }
+
+  growl() {
+    if (!this.enabled || !this.ctx || !this.noiseBuffer) return;
+    const ctx=this.ctx,t=ctx.currentTime;
+    const noise=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),g=ctx.createGain();
+    noise.buffer=this.noiseBuffer;
+    noise.loop=true;
+    filter.type='lowpass';
+    filter.frequency.setValueAtTime(540,t);
+    filter.frequency.exponentialRampToValueAtTime(115,t+.93);
+    filter.Q.value=5;
+    for (let i=0;i<24;i++) {
+      const at=t+i*.041;
+      g.gain.linearRampToValueAtTime(.19*Math.sin(Math.PI*i/24),at);
+      g.gain.linearRampToValueAtTime(.02,at+.019);
+    }
+    g.gain.linearRampToValueAtTime(0,t+1);
+    noise.connect(filter).connect(g).connect(ctx.destination);
+    noise.start(t); noise.stop(t+1);
+  }
+
   footstep(surface = 'concrete', sprinting = false) {
     if (!this.enabled) return;
     if (this.custom('footstep', sprinting ? 0.32 : 0.22)) return;

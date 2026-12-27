@@ -19,9 +19,10 @@ import {
 } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
 import {
-  UNIT_BOX, addSolidBox, batchStaticGroup, flushInstances, footprintClear, makeBox, xform
+  UNIT_BOX, addSolidBox, batchStaticGroup, flushInstances, footprintClear, geo, makeBox, xform
 } from '../worldkit.js';
 import { neon } from './shell.js';
+import { registerSeller } from '../worldSystems/interceptor.js';
 import * as foliage from './foliage.js';
 import { applyWallDetail } from '../wallDetail.js';
 
@@ -1049,8 +1050,12 @@ const ARCHETYPES = {
           xform(concreteT, xWall, upperBandY, 0, spandrelThick, upperBandH, p.d - spandrelThick * 2);
         }
 
-        // Bold brutalist projecting concrete sill overhang
-        xform(concreteT, 0, rowY - winH * 0.5 - 0.07, 0, p.w + 0.32, 0.14, p.d + 0.32);
+        // Wrap only the perimeter so the sill never cuts through an occupied floor.
+        const sillY = rowY - winH * .5 - .07;
+        for (const s of [-1,1]) {
+          xform(concreteT, 0, sillY, s*(p.d/2-.09), p.w+.32, .14, .5);
+          xform(concreteT, s*(p.w/2-.09), sillY, 0, .5, .14, p.d-.68);
+        }
 
         const spanX = p.w - 1.1;
         const stepX = spanX / colsX;
@@ -2333,6 +2338,38 @@ export function makeTowerLobby(sk, group) {
   // Guard: interior math reads sk.lobbyH directly; never let it be undefined (NaN colliders = invisible walls).
   if (!Number.isFinite(sk.lobbyH)) sk.lobbyH = (sk.metrics && sk.metrics.lobbyH) || TOWER_MIN_LOBBY_H;
   if (!Number.isFinite(sk.floorH)) sk.floorH = (sk.metrics && sk.metrics.floorH) || TOWER_DEFAULT_FLOOR_H;
+  if (sk.hardwareSeller) {
+    const b=createInteriorBuilder(sk,group);
+    b.addElevatorBank(sk.lobbyH,true);
+    b.addCeilingAndColumns(sk.lobbyH,3.4);
+    neon(group,'HARBOR COMPUTER HARDWARE',0,3.66,sk.d/2+.26,'#09263b','#78faff',10,.92);
+    neon(group,'CHIP SALES • FLOOR 2',0,3.78,b.zMin+1.7,'#09263b','#78faff',5.4,.68);
+    for (const side of [-1,1]) {
+      for (const z of [-2,2]) {
+        const x=side*(sk.w/2-1.9);
+        b.box(x,1.2,z,.78,2.24,.91,plainMat(0x182330),{tag:'server_rack'});
+        const trays=new THREE.Mesh(geo('rackTrays'),plainMat(0x485665));
+        trays.position.set(x,.08,z);
+        group.add(trays);
+        b.box(x+.34,1.2,z+.54,.03,1.88,.02,plainMat(0x38bdf8),{solid:false});
+      }
+      const x=side*3.4;
+      b.box(x,.55,3,2.6,.95,1,plainMat(0x253849));
+      b.box(x,1.07,3,2.7,.09,1.1,plainMat(0xdbeafe));
+      for(const offset of [-.65,.65]) {
+        b.box(x+offset,1.24,3,.1,.25,.12,plainMat(0x142230),{solid:false});
+        b.box(x+offset,1.62,3,1,.62,.09,plainMat(0x142230),{solid:false});
+        b.box(x+offset,1.62,3.05,.94,.56,.02,plainMat(0x0891b2),{solid:false});
+      }
+    }
+    const seller=sk.hardwareSeller(), pad=sk.floorPads[2];
+    seller.position.set(0,pad.y-sk.baseY+.1,3.4);
+    seller.name='Harbor Hardware clerk';
+    group.add(seller);
+    registerSeller(pad,sk.z);
+    b.flush();
+    return b.specs;
+  }
   const maker = INTERIORS[sk.interiorKind] || INTERIORS.corporate;
   return maker(sk, group);
 }

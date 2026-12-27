@@ -4,6 +4,7 @@ import { gameState, player, hooks, npcs, pushFeed } from './state.js';
 import { interiorMesh } from './interiorModels.js';
 import { vehicles } from './vehicles.js';
 import { traceSolid } from './items.js';
+import { lairRiflePrompt, pickupLairRifle } from './worldSystems/kingpin.js';
 
 const catalog = {
   plate: { name: 'Ceramic plate', price: 12 },
@@ -117,6 +118,8 @@ export function pawnPickupPrompt(pin) {
   } else if (carried) pin?.at(carried.mesh?.position || carried.pos, .3);
   if (carried) { const name=catalog[carried.type].name.toUpperCase(); return trunk&&!trunk.pawnCargo ? `PUT ${name} IN TRUNK` : `SET DOWN ${name}`; }
   if (trunk?.pawnCargo) return 'TAKE '+catalog[trunk.pawnCargo.type].name.toUpperCase()+' FROM TRUNK';
+  const riflePrompt=lairRiflePrompt(pin);
+  if (riflePrompt) return riflePrompt;
   const item=nearItem(); if(item) pin?.at(item.pos,.6); return item?'PICK UP '+catalog[item.type].name.toUpperCase():'';
 }
 export function pawnPickup() {
@@ -129,6 +132,7 @@ export function pawnPickup() {
     return;
   }
   if (trunk?.pawnCargo) { hold(trunk.pawnCargo); trunk.pawnCargo=null; notify(catalog[carried.type].name.toUpperCase()+' REMOVED FROM TRUNK'); return; }
+  if (pickupLairRifle()) return;
   const item=nearItem(); if (!item) return;
   if (catalog[item.type].big) { hooks.releaseControls?.(); gameState.isAiming=false; hold(item); }
   else { inventory.push(item); setItem(item,'inventory'); }
@@ -163,7 +167,7 @@ function bigItems() {
 }
 export function closePawn() {
   if (!panel) return false;
-  panel.remove(); panel=null; handover.clear(); gameState.inventoryOpen=false; return true;
+  panel.remove(); panel=null; handover.clear(); gameState.inventoryOpen=false; hooks.focusGame?.(); return true;
 }
 export function pawnIsOpen() { return !!panel; }
 export function tryTalkPawn(owner = null) {

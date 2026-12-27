@@ -104,6 +104,8 @@ export const gameState = {
   kingpinDoorOpened: false,
   kingpinEntrancePending: false,
   kingpinHostile: false,
+  kingpinHP: 180,
+  kingpinRecovery: 0,
   inventoryOpen: false,
   mapOpen: false,
   settingsOpen: false,
@@ -114,6 +116,7 @@ export const gameState = {
   stamina: 200,
   speedBoostTimer: 0,
   cash: 150,
+  interceptorChip: false,
   boardReady: false,
   hotdogAmmo: MAX_HOTDOG_AMMO,
   grenadeAmmo: 0,
@@ -139,7 +142,7 @@ export const gameState = {
   settings: {
     sensitivity: 1.0,
     graphics: 'medium',
-    renderDistance: 320,
+    renderDistance: 1200,
     sfx: true
   }
 };

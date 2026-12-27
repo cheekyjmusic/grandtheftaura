@@ -1111,7 +1111,7 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
       // Avoid a synchronous full-world render/readback when the stock
       // capture is missing. The existing vector map remains interactive.
       image.onerror=()=>{_snapshotScheduled=false;useShapeMap=true;};
-      image.src=new URL('../assets/relief.png?v=palm-heights',import.meta.url).href;
+      image.src=new URL('../assets/relief.png?v=verdant',import.meta.url).href;
       return;
     }
   }
@@ -1248,6 +1248,10 @@ function thumbnail(id, source) {
 
   const model = source ? source.clone() : previewModel(id);
   model.visible = true;
+  model.traverse(node => {
+    node.layers.set(0);
+    node.frustumCulled = false;
+  });
   model.rotation.set(0, 0, 0);
   model.position.set(0, 0, 0);
   const bounds = new THREE.Box3().setFromObject(model, true);
@@ -1309,12 +1313,6 @@ function buildSlot(index) {
     if (index < QUICK_SLOTS) slot.innerHTML += '<kbd>' + (index + 1) + '</kbd>';
     slot.innerHTML += '<span></span>';
     slot.onclick = () => selectLeftSlot(index);
-    slot.oncontextmenu = event => {
-      event.preventDefault();
-      if (gameState.inCar || meteorDrop.active || !gameState.leftHotbar[index]) return;
-      selectLeftSlot(index);
-      useLeftHandItem(index);
-    };
   }
   return slot;
 }
@@ -1391,7 +1389,7 @@ export function updateHUD(force) {
     setWidth(barEl, `${Math.round((gameState.hotdogAmmo / MAX_HOTDOG_AMMO) * 100)}%`);
     setHTML(hintEl, gameState.hotdogAmmo === 0
       ? '<span class="text-rose-400 font-bold">EMPTY! REFILL AT HOTDOG CART/STORE</span>'
-      : '<span>[T] AIM</span><span class="text-amber-400">[LMB] FIRE</span>');
+      : '<span>[RMB] AIM</span><span class="text-amber-400">[LMB] FIRE</span>');
   } else {
     setDisp(ammoCard, 'none');
   }
@@ -1437,6 +1435,30 @@ function highlightWeapon(index) {
   }
 }
 
+let wheelMotion;
+function animateWheel(open) {
+  const menu = getEl('radial-menu');
+  const wheel = getEl('weapon-wheel');
+  menu.classList.toggle('closing', !open);
+  if (open) setDisp(menu, 'flex');
+  const finish = () => {
+    if (!gameState.weaponWheelOpen) setDisp(menu, 'none');
+    wheelMotion = null;
+  };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    wheelMotion?.cancel();
+    finish();
+  } else if (wheelMotion) {
+    wheelMotion.reverse();
+  } else {
+    wheelMotion = wheel.animate([
+      {transform:'scale(.025)',opacity:0},
+      {transform:'scale(1)',opacity:1}
+    ], {duration:190, easing:'cubic-bezier(.2,.75,.3,1)', direction:open?'normal':'reverse'});
+    wheelMotion.onfinish = finish;
+  }
+}
+
 export function showWeaponWheel() {
   if (gameState.weaponWheelOpen || gameState.inCar || meteorDrop.active) return;
   wheelWeapons = gameState.rightWeapons.filter(id => Object.hasOwn(RIGHT_WEAPONS, id));
@@ -1460,14 +1482,15 @@ export function showWeaponWheel() {
     setPreview(slot, id ?? '');
   }
   highlightWeapon(wheelSlots[wheelIndex % WEAPON_SLOTS]);
-  setDisp(getEl('radial-menu'), 'flex');
+  animateWheel(true);
   updateHUD(true);
 }
 
 export function hideWeaponWheel() {
   if (!gameState.weaponWheelOpen) return;
   gameState.weaponWheelOpen = false;
-  setDisp(getEl('radial-menu'), 'none');
+  animateWheel(false);
+  hooks.focusGame?.();
   setAttr(getEl('hotbar-container').children[QUICK_SLOTS], 'aria-expanded', 'false');
 }
 
@@ -1700,6 +1723,7 @@ export function setScreen(nextScreen) {
       document.exitPointerLock();
     }
   } else {
+    hooks.focusGame?.();
     if (!satelliteMapCanvas) scheduleSatelliteSnapshot(false, 120);
     updateHUD(true);
   }
@@ -1733,6 +1757,7 @@ export function closeInventoryModal() {
   closePawn();
   gameState.inventoryOpen = false;
   setDisp(getEl('inventory-menu'), 'none');
+  hooks.focusGame?.();
 }
 
 function updateInventorySlots() {
@@ -1771,6 +1796,7 @@ function renderInventoryWeapons() {
 
 export function renderInventoryModal() {
   updateInventorySlots();
+  setText(getEl('inv-interceptor'), gameState.interceptorChip ? 'INTERCEPTOR CHIP' : '');
   setText(getEl('inv-balance'), '$' + Math.floor(gameState.cash).toLocaleString());
 
   renderInventoryWeapons();
@@ -1941,6 +1967,7 @@ export function closeMapModal() {
   _fullMapGestureActive = false;
   _fullMapLastTouchPinchDist = 0;
   setDisp(getEl('map-modal'), 'none');
+  hooks.focusGame?.();
 }
 
 function captureSave() {
@@ -1954,6 +1981,7 @@ function captureSave() {
       hp: gameState.hp,
       stamina: gameState.stamina,
       cash: gameState.cash,
+      interceptorChip: gameState.interceptorChip,
       pawn: savePawnState(),
       hotdogAmmo: gameState.hotdogAmmo,
       ak47Ammo: Number.isFinite(gameState.ak47Ammo) ? gameState.ak47Ammo : 30,
@@ -1961,6 +1989,8 @@ function captureSave() {
       jobs: hooks.saveJobs?.(),
       kingpinJobReceived: gameState.kingpinJobReceived,
       kingpinStage: gameState.kingpinStage,
+      kingpinHP: gameState.kingpinHP,
+      kingpinRecovery: gameState.kingpinRecovery,
       kingpinPlanted: gameState.kingpinPlanted,
       kingpinCharges: gameState.kingpinCharges,
       cargo: hooks.saveCargo?.(),
@@ -2126,6 +2156,7 @@ function loadWorld(data) {
   hooks.resetWeapons?.();hooks.releaseControls?.();hooks.restoreJobs?.(st.jobs);
   gameState.hp = Math.min(gameState.maxHp, Math.max(10, Number(st.hp) || gameState.maxHp));
   gameState.stamina = Math.min(200, Math.max(0, Number.isFinite(Number(st.stamina)) ? Number(st.stamina) : 200));
+  gameState.interceptorChip = st.interceptorChip === true;
   gameState.cash = Math.min(1e9,Math.max(0,Number.isFinite(+st.cash)?+st.cash:0));
   gameState.hotdogAmmo = st.hotdogAmmo !== undefined && Number.isFinite(Number(st.hotdogAmmo))
     ? Math.max(0, Math.min(MAX_HOTDOG_AMMO, Number(st.hotdogAmmo)))
@@ -2179,13 +2210,13 @@ function loadWorld(data) {
 
   if (st.settings) {
     gameState.settings.sensitivity = Number(st.settings.sensitivity) || 1.0;
-    gameState.settings.graphics = ['low', 'medium', 'high'].includes(st.settings.graphics) ? st.settings.graphics : 'medium';
+    const savedTier = ['low', 'medium', 'high'].includes(st.settings.graphics) ? st.settings.graphics : 'medium';
     gameState.settings.sfx = st.settings.sfx !== false;
     gameState.settings.renderDistance = clampRenderDistance(st.settings.renderDistance);
     syncSensitivityControls();
     syncRenderDistanceControls();
     sfx.enabled = gameState.settings.sfx;
-    applyGraphicsTier(gameState.settings.graphics);
+    if (savedTier !== gameState.settings.graphics) applyGraphicsTier(savedTier);
   }
 
   syncEquippedMeshes();
@@ -2233,7 +2264,7 @@ export function buildAuraUI() {
 }
 
 const MAP_REGION_LABELS = [
-  ['AURA HILLS', -470, -250], ['SOUTHERN RANGE', 205, -1100], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1390, -540],
+  ['AURA HILLS', -470, -250], ['SOUTHERN RANGE', 205, -1100], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1390, -540], ['CANOPY COURT', 1740, -602], ['SUN TEMPLE',984,-70],
   ['SUNNYVALE', -30, -300], ['EASTGATE', 340, -340], ['REDROCK DESERT', 1100, -1100], ['REDROCK AIR BASE', 796, -1290], ['VERDANT JUNGLE', 1220, -40],
   ['FROSTPINE', -860, -530], ['GOLDEN GATE', 152, 300 + LOS_AURA_DZ / 2], ['LOS AURA', 20, 640 + LOS_AURA_DZ], ['PORT', 640, 650 + LOS_AURA_DZ], ['AURA HEIGHTS', -250, 1180 + LOS_AURA_DZ],
   ['AURA BAY', 1400, 520], ['TOKYO', 2340, 640], ['MT. AURAFUJI', 2770, 640], ['KYOTO', 2562, 1000], ['JAPAN', 2670, 1560], ['MT. AKARI', 2690, 1940]
@@ -2348,11 +2379,6 @@ export function initUI() {
   window.addEventListener('pagehide', persistWorld);
   document.addEventListener('visibilitychange', () => { if (document.hidden) persistWorld(); });
 
-  function lockGamePointer() {
-    if (canvas.requestPointerLock) {
-      try { canvas.requestPointerLock()?.catch?.(() => {}); } catch (_) {}
-    }
-  }
   getEl('btn-start-play').onclick = () => {
     sfx.unlock();
     sfx.uiClick();
@@ -2366,7 +2392,7 @@ export function initUI() {
     showStartPanel(null);
     setScreen('playing');
     triggerMeteorLanding();
-    lockGamePointer();
+
   };
   getEl('btn-new-back').onclick = () => showStartPanel(null);
   getEl('new-world-form').onsubmit = event => {
@@ -2381,7 +2407,7 @@ export function initUI() {
     showStartPanel(null);
     loadWorld(data);
     startWakeup();
-    lockGamePointer();
+
   };
 
   getEl('btn-start-settings').onclick = () => {

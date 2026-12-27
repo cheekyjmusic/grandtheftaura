@@ -217,10 +217,23 @@ function material(kind) {
   return m;
 }
 
-export function treeParts(id, width, height, heightAt, birch=false, snow=false) {
-  const key=heightAt ? id : id+10;
+export function treeParts(id, width, height, heightAt, birch=false, snow=false, kapok=false) {
+  const key=kapok ? id+20 : heightAt ? id : id+10;
   if (!variants.has(key)) {
     const near = buildTreeGeometry(id), far = buildTreeGeometry(id,true);
+    if (kapok) {
+      // Retain the broad crown without scaling the buttresses across the path.
+      for (const {wood,roots} of [near,far]) {
+        const p=wood.attributes.position;
+        for (let i=0;i<p.count;i++) {
+          const radius=.57+.43*THREE.MathUtils.smoothstep(p.getY(i),.53,1.36);
+          p.setXYZ(i,p.getX(i)*radius,p.getY(i),p.getZ(i)*radius);
+        }
+        for (const tip of roots) {tip.x*=.57;tip.z*=.57;}
+        wood.computeVertexNormals();
+        wood.computeBoundingSphere();
+      }
+    }
     near.wood.fitSingle = matrix => {
       if(!heightAt || !near.roots.length) return near.wood;
       const g = near.wood.clone();

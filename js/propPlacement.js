@@ -20,7 +20,7 @@ const position = new THREE.Vector3();
 const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x85d4ff, transparent: true, opacity: 1, depthTest: false, depthWrite: false });
 const ghostMaterial = new THREE.MeshBasicMaterial({ color: 0x329cff, transparent: true, opacity: .42, depthTest: false, depthWrite: false });
 const shellRay = new THREE.Raycaster();
-let template, preview, valid = false, depth = 0;
+let template, preview, missionSurface, valid = false, depth = 0;
 const placed = [];
 
 function prepare() {
@@ -56,6 +56,7 @@ function prepare() {
     mesh.add(lines);
     mesh.castShadow = mesh.receiveShadow = false;
   }
+  preview.name = 'Dynamite preview';
   preview.visible = false;
   worldRoot.add(preview);
   return true;
@@ -146,8 +147,11 @@ export function updatePropPlacement() {
     if (preview) preview.visible = false;
     return;
   }
+  if (preview.parent !== worldRoot) worldRoot.add(preview);
   const site = hooks.missionPlacement?.();
-  if (!surfaceHit(site) || (site && !site.accepts(position))) {
+  const hit = surfaceHit(site);
+  missionSurface = hit && site?.contains(position);
+  if (!hit || (missionSurface && !site.accepts(position))) {
     preview.visible = false;
     return;
   }
@@ -181,7 +185,7 @@ export function placeProp() {
   updatePropPlacement();
   if (!valid) return false;
   const mesh = createPlacedStick(position, pose);
-  if (!hooks.plantMissionItem?.(mesh)) placed.push(mesh);
+  if (!missionSurface || !hooks.plantMissionItem?.(mesh)) placed.push(mesh);
   gameState.dynamiteCount--;
   if (!gameState.dynamiteCount) {
     gameState.rightWeapons = gameState.rightWeapons.filter(id => id !== 'dynamite');

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // Set true to restore the original Bayer stipple discard() fade edge (disables GPU Early-Z).
 const USE_DITHER_DISCARD = false;
 
-export const RD_LIMITS = { min: 150, max: 1500, step: 25, def: 320 };
+export const RD_LIMITS = { min: 150, max: 1500, step: 25, def: 1200 };
 const FADE_START = 0.68;
 const INV_SQRT2 = 0.70710678;
 

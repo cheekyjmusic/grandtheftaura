@@ -79,7 +79,7 @@ function sdSouth(x, z) {
   const south = z - S_SOUTH + 180 * Math.sin(x * .0038 + 1)
     + 94 * Math.sin(x * .008 - .4) + wob;
   const cape = sdEllipse(x, z, -1180, -1090, 590, 805);
-  return Math.max(cape, sdBox(x,z,960,-1200,640,680,240), Math.min(west, east, north, south,
+  return Math.max(sdEllipse(x,z,1570,-641,471,545), cape, sdBox(x,z,960,-1200,640,680,240), Math.min(west, east, north, south,
     south + west - 310, south + east - 390, north + east - 145));
 }
 const N_WEST = -1450, N_EAST = 1000, N_NORTH = 1940;
@@ -125,7 +125,7 @@ function coastWarp(x, z) {
   return [(fbm(x * 0.0032 + 17, z * 0.0032, 4) - 0.5) * 2 * a, (fbm(x * 0.0032, z * 0.0032 + 29, 4) - 0.5) * 2 * a];
 }
 const BAYS = [
-  [1620, -380, 170, 120], [1620, 90, 120, 150], [-965, -130, 150, 120], [-965, 650, 130, 190],
+  [2020, -380, 145, 104], [1620, 90, 120, 150], [-965, -130, 150, 120], [-965, 650, 130, 190],
   [1000, 1000, 130, 170], [1000, 1350, 110, 120], [-320, 1770, 155, 420], [460, 1990, 125, 385], [-1530, -710, 265, 132], [-185, -1830, 130, 475]
 ];
 function originalLandSDF(x, z, north = false) {
@@ -158,9 +158,26 @@ export const jungleRiverX = (z) => 946
   + 26 * Math.sin(z * 0.03 + 1) * sstep(232, 290, z);
 
 export const DESERT = { x0: 585, x1: 1350, z0: -1660, z1: -720 };
-export const JUNGLE = { x0: 900, x1: 1535, z0: -1118, z1: 340 };
+export const JUNGLE = { x0: 555, x1: 2110, z0: -1240, z1: 340 };
+
+// Share the same light gaps and irregular forest margin across scatter, terrain and fog.
+export function jungleCover(x,z) {
+  if (x<JUNGLE.x0 || x>JUNGLE.x1 || z<JUNGLE.z0 || z>JUNGLE.z1) return 0;
+  if (x>=1700 && z>=0) return 0;
+  const edge = sstep(555,955,x+biomeDrift(x,z)) * (1-basinWeight(x,z))
+    * sstep(-735-520*sstep(1330,1630,x),-530-510*sstep(1330,1630,x),z) * sstep(338,245,z);
+  const grove = .23 + .77*sstep(.22,.66,fbm(x*.012,z*.012,3));
+  let cover=edge*grove;
+  // Keep sunlit plazas and the gaps between trees in the settlements.
+  for (const site of clearings) {
+    const dx=Math.abs(x-site.x)-site.rx, dz=Math.abs(z-site.z)-site.rz;
+    cover*=sstep(-6,20,Math.max(dx,dz));
+  }
+  return cover;
+}
 
 export const PADS = [
+  { n:'canopy court', x:1740,z:-602,rx:45,rz:46,h:42,bl:84 },
   { n:'base', x:794, z:-1290, rx:201, rz:101, h:.02, bl:55 },
   { n:'mesa', x:687, z:-977, rx:128, rz:185, h:.02, bl:50 },
   { n:'ridge villas',x:-314,z:-131,rx:112,rz:47,h:29,bl:46 },
@@ -225,8 +242,10 @@ export const DESERT_TOWNS = [
   { n: 'Quarry Road',      x: 700, z: -350, r: 45 }
 ];
 
+const clearings=PADS.filter(p=>['temple','research','kapok','ruins','highland','riverbend','canopy court'].includes(p.n));
+
 function jungleH(x, z) {
-  const jx = x - JUNGLE.x0;
+  const jx = x - 900;
   const plateau = sstep(-75, -365, z);
   const massif = Math.exp(-(((x - 1330) / 330) ** 2 + ((z + 560) / 360) ** 2)) * 78;
   const townShoulder = Math.exp(-(((x - 1310) / 500) ** 2 + ((z + 280) / 450) ** 2)) * 18 * sstep(100, -350, z);
@@ -409,7 +428,7 @@ function mountainWeight(x, z, drift) {
   const west = sstep(-180, -900, x);
   const east = sstep(240, 1090, x);
   const front = -535 + west * 205 - east * 305 + drift * 1.45;
-  return sstep(front + 85, front - 255, z);
+  return sstep(front + 85, front - 255, z) * (1-sstep(1280,1570,x));
 }
 
 export const frostCreekX = z => -900 + Math.sin((z-FROST.dz)*.05)*30 + Math.sin((z-FROST.dz)*.017+1.3)*18;
@@ -423,6 +442,8 @@ export const channels = {
     level: z => .08 + .137 * (-591 - z) },
   frostCreekX: { x: frostCreekX, start: -609, end: -433, width: 5, depth: 1.65,
     level: z => 47.4 - .019 * (z + 609) - 2.7 * sstep(-485, -433, z) },
+  jadeRiverX: { x: z => 1440 + 37*Math.sin(z*.013) + 9*Math.sin(z*.038), start:-665, end:300,
+    width:14, depth:3.8, level:z => 1.04 + 60*sstep(-60,-590,z) + 7*sstep(-410,-665,z) - 1.19*sstep(195,297,z) },
   jungleRiverX: { x: jungleRiverX, start: -700, end: 300, width: 8, depth: 3.25,
     level: z => lerp(riverBedY(Math.min(z, 240)) - .34, SEA, sstep(215, 295, z)) }
 };
@@ -430,6 +451,7 @@ function localChannel(x, z) {
   if (z >= -1055 && z <= -535 && x > -80 && x < 150) return channels.riverX;
   if (z >= -665 && z <= -377 && x > -1010 && x < -790) return channels.frostCreekX;
   if (z >= -760 && z <= 360 && x > 810 && x < 1080) return channels.jungleRiverX;
+  if (z>=-732 && z<=365 && x>1325 && x<1555) return channels.jadeRiverX;
   return null;
 }
 
@@ -455,7 +477,7 @@ function localPlanHeight(x, z, north) {
   // Beyond these conservative island bounds even maximum shoreline warp
   // leaves more than 48 m of open sea. The depth blend is saturated there.
   const offshore = x < -1970 || x > 3400 || z < -2270 || z > 2800
-    || (x > 1850 && (z < -60 || z > 2800));
+    || (x > 2190 && (z < -60 || z > 2800));
   const d = offshore ? -48 : originalLandSDF(x, z, north);
   if (d <= 0) {
     const t = sstep(0, 48, -d);
@@ -465,8 +487,8 @@ function localPlanHeight(x, z, north) {
 
   let h = 0.02;
   const climateX = x + biomeDrift(x, z);
-  const wJungle = sstep(705, 1100, climateX);
-  const wJapan = sstep(1700, 1760, x);
+  const wJungle = sstep(555, 1040, climateX);
+  const wJapan = z < 0 ? 0 : sstep(1700, 1760, x);
   const wNorth = (north ? 1 : 0) * (1 - wJapan);
 
   if (wJapan > 0.5) {
@@ -634,12 +656,12 @@ export function regionWeights(x, z, h = Infinity) {
   const worldZ = z;
   if (x < 1150 && z > 750) z -= LOS_AURA_DZ;
   const climateX = x + biomeDrift(x, z);
-  const jp = sstep(1640, 1810, x);
+  const jp = z < 0 ? 0 : sstep(1640, 1810, x);
   const north = (worldZ > 750 && x < 1150 ? 1 : 0) * (1 - jp);
   const south = 1 - jp - north;
   const desert = basinWeight(x,z), alpine = frostWeight(x,z);
   const mountains = (1-desert)*(1-alpine)*south * mountainWeight(x, z, climateX - x);
-  const jungle = (1-desert)*south * sstep(705, 1100, climateX) * (1 - mountains);
+  const jungle = (1-desert)*south * sstep(555, 1040, climateX) * (1 - mountains);
   const hills = south * sstep(-170, -260, x) * (1 - mountains);
   const river = localChannel(x, z);
   let bank = 0;
@@ -677,7 +699,7 @@ export function planZone(x, z) {
 
 export function planBiome(x, z) {
   if (x < 1150 && z > 350 && landSDF(x,z) <= 0) return 'sea';
-  if (x >= 1700) {
+  if (x >= 1700 && z >= 0) {
     if (landSDF(x, z) <= 0) return 'sea';
     const dF = Math.hypot(x - FUJI.x, z - FUJI.z);
     return dF < FUJI.r * 0.5 ? 'alpine' : 'japan';
@@ -689,8 +711,8 @@ export function planBiome(x, z) {
   }
   if (basinWeight(x,z)>.5) return 'desert';
   if (frostWeight(x,z)>.5) return 'alpine';
+  if (x>=740 && z<345 && z>-650-590*sstep(1330,1620,x)) return landSDF(x,z)>0 ? 'jungle' : 'sea';
   if (z <= -590) return 'mountains';
-  if (x >= JUNGLE.x0 + 10 && z < 345) return 'jungle';
   if (z >= 108 && z <= 208) {
     if (x >= -52 && x < 28) return 'woods';
     if (x >= 28 && x <= 138) return 'cove';
@@ -699,4 +721,4 @@ export function planBiome(x, z) {
   return 'city';
 }
 
-export default { I88, roadC, roadH, mountainRoad, mountainSites, sunnyvaleCrossings, AIRFIELD, REDROCK, FROST, VOLCANO, villages, hamlets, pass, farmRoad, channels, frostCreekX, auraRiverX, fullMapTransform, regionWeights, addZone, planZone, ZONES, SEA, EXTENT, planHeight, landSDF, planBiome, setLegacy, PADS, DESERT, JUNGLE, DESERT_TOWNS, FUJI, JP_DX, JUNGLE_DX, jungleRiverX, riverBedY };
+export default { jungleCover, I88, roadC, roadH, mountainRoad, mountainSites, sunnyvaleCrossings, AIRFIELD, REDROCK, FROST, VOLCANO, villages, hamlets, pass, farmRoad, channels, frostCreekX, auraRiverX, fullMapTransform, regionWeights, addZone, planZone, ZONES, SEA, EXTENT, planHeight, landSDF, planBiome, setLegacy, PADS, DESERT, JUNGLE, DESERT_TOWNS, FUJI, JP_DX, JUNGLE_DX, jungleRiverX, riverBedY };

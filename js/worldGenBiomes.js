@@ -1,4 +1,4 @@
-import PLAN, { addZone, planHeight as H, jungleRiverX, FUJI } from './worldPlan.js';
+import PLAN, { addZone, planHeight as H, FUJI } from './worldPlan.js';
 import { Out, A, mk, hashStr, pick, r1, zonedGrid, gridRoad, SIDEWALK, LAWN, ASPHALT, CONCRETE, PAVER } from './worldGenCities.js';
 
 const PI = Math.PI;
@@ -108,16 +108,26 @@ function jungle() {
   const rng = mk(hashStr('jungle'));
   const roads = [];
   const g = (x, z) => H(x, z);
-  const dirt = 0x6e5b44;
+  const dirt = 0xb19772;
 
   roads.push(ribbon('rd/jg_route40', [[900, 50], [946, 40], [1010, 40], [1080, 52], [1150, 70], [1230, 66], [1300, 40], [1380, 30]], { halfW: 5.4, color: 0x34383f, center: 0xe9c33a, name: 'Route 40 (Verdant Reach)' }));
-  roads.push(ribbon('rd/jg_temple', [[1002, 40], [1010, -10], [1004, -60]], { halfW: 3.6, color: dirt, name: 'Temple Road' }));
+  roads.push(ribbon('rd/jg_temple', [[1002, 40], [1001, 7], [987, -14], [984, -39]], { halfW: 3.6, color: dirt, name: 'Temple Road' }));
   roads.push(ribbon('rd/jg_research', [[990, 40], [988, 70], [984, 92]], { halfW: 3.2, color: dirt, name: 'Research Station Track' }));
   roads.push(ribbon('rd/jg_coast', [[1080, 52], [1090, 140], [1098, 205], [1104, 262], [1108, 296]], { halfW: 4.4, color: 0x3e4249, name: 'Kapok Coast Road' }));
   roads.push(ribbon('rd/jg_high', [[1010, -10], [1055, -55], [1055, -75], [1145, -75], [1155, -85], [1150, -90], [1180, -120], [1180, -200]], { halfW: 3.8, color: dirt, name: 'Highland Switchback Road' }));
   roads.push(ribbon('rd/jg_highland_loop', [[1180, -200], [1205, -190], [1226, -218], [1205, -242], [1170, -252], [1137, -242], [1122, -220], [1122, -190], [1138, -166], [1170, -153], [1203, -164], [1223, -188], [1180, -200]], { halfW: 3.2, color: dirt, name: 'Highland Village Loop' }));
-  roads.push(ribbon('rd/jg_ruins', [[1030, -250], [1070, -300], [1120, -330]], { halfW: 3.2, color: dirt, name: 'Ruins Path' }));
+  roads.push(ribbon('rd/jg_ruins', [[1020,-219],[1062,-212],[1079, -267], [1070, -300], [1120, -330]], { halfW: 3.2, color: dirt, name: 'Ruins Path' }));
 
+  roads.push(ribbon('rd/jg_jade',[[1380,30],[1381,-12],[1373,-48],[1391,-55]],
+    {halfW:2.6,color:dirt,name:'Jade Crossing'}));
+  roads.push({id:'br/jg_jade',prefab:'bridge_deck',at:[1408,-55],w:36,d:6,y:2.02,rails:.65,tag:'jungle_bridge'});
+  roads.push(ribbon('rd/jg_court',[[1425,-55],[1460,-55],[1510,-116],[1596,-163],[1640,-220],
+    [1692,-280],[1735,-370],[1690,-459],[1735,-538],[1740,-571]],
+    {halfW:2.1,color:dirt,name:'Canopy Court Trail',samples:430}));
+  for (const road of roads) if (road.color===dirt) {
+    road.surface='dirt';
+    road.repeat=[2,2];
+  }
   const bridge = { id: 'br/jg_main', prefab: 'bridge_deck', at: [946, 40], w: 14, d: 11.5, y: 1.71, rails: 0.85, tag: 'jungle_bridge' };
 
   const kv = [[-34, -18], [-16, -26], [6, -24], [26, -16], [38, 2], [-38, 8], [-20, 20], [2, 24], [22, 20]];
@@ -139,16 +149,52 @@ function jungle() {
   o.add({ id: o.id('ruins'), prefab: 'temple', at: [1020, -250], platW: 60, platD: 60, platH: 3, baseY: 30, ramp: { run: 12, w: 12 }, validate: false });
   addZone('LOST CITY RUINS', 975, 1065, -300, -200, 3);
 
+  o.add({id:'jg/court',prefab:'temple',at:[1740,-602],baseY:42,relic:true,validate:false});
+  addZone('CANOPY COURT',1685,1795,-660,-548,4);
+  // Frame the processional paths. Leave a lane for guards and the player.
+  for (const [x,z] of [[984,-70],[1020,-250],[1740,-602]]) {
+    for (const side of [-1,1]) {
+      for (const dz of [30,42]) {
+        const px=x+side*(dz===30 ? 10 : 8);
+        o.prop('prop_stela',px,z+dz,g(px,z+dz),0,{s:dz===30 ? 1.12 : .83});
+      }
+      for (const [dx,dz] of [[17,29],[22,39],[31,12],[29,-16],[12,-32]]) {
+        const px=x+side*dx,pz=z+dz;
+        if (Math.abs(px-PLAN.jungleRiverX(pz))<9) continue;
+        o.prop(dz===39?'prop_kapok':'prop_palm',px,pz,g(px,pz),rng()*PI,{s:1.1+rng()*.46});
+      }
+      for (let i=0;i<38;i++) {
+        const px=x+side*(6+rng()*18),pz=z+25+rng()*19;
+        if (Math.abs(px-PLAN.jungleRiverX(pz))<8) continue;
+        o.prop('prop_heliconia',px,pz,g(px,pz),rng()*PI*2,{s:.45+rng()*1.24});
+      }
+    }
+  }
   const clear = [
+    { bounds:[1703,-638,1777,-552],r:5 },
     { bounds: [1048, 205, 1152, 290], r: 4 }, { bounds: [1020, 130, 1085, 190], r: 4 }, { bounds: [1130, -250, 1230, -150], r: 6 },
     { bounds: [975, -300, 1065, -200], r: 6 }, { bounds: [930, -120, 1040, -20], r: 6 }, { bounds: [950, 70, 1010, 125], r: 4 },
-    { x: 946, r: 9 }, { z: 40, r: 9 }
+    { bounds:[1360,-64,1432,-47],r:1 }
   ];
+  // The same noise field controls crown height, understory density and light transmission.
+  const forest = (name,prefab,count,s,pad,extra={}) => ({
+    id:'sc/jungle_'+name,prefab,count,s,pad,tries:count*15,bounds:[555,-1240,2110,336],
+    filter:{hMin:.36,slopeMax:.77,jungle:true,avoidRoads:true,avoid:clear},...extra
+  });
   const scat = [
-    { id: 'sc/jungle_kapok', prefab: 'prop_kapok', bounds: [905, -700, 1535, 320], count: 1700, tries: 12000, s: [0.9, 1.8], filter: { hMin: 0.4, hMax: 90, slopeMax: 0.8, groveMin: 0.3, groveFreq: 0.012, avoid: clear } },
-    { id: 'sc/jungle_ferns', prefab: 'prop_fern', bounds: [905, -700, 1535, 320], count: 2400, tries: 9000, every: { 3: 'prop_bloom', 5: 'prop_boulder' }, filter: { hMin: 0.4, hMax: 80, slopeMax: 0.9, avoid: clear } },
-    { id: 'sc/jungle_palms', prefab: 'prop_palm', bounds: [905, 230, 1535, 335], count: 220, tries: 2500, s: [0.9, 1.4], filter: { hMin: 0.2, hMax: 6, avoid: clear } }
+    forest('kapok','prop_kapok',4300,[1.12,2.82],2,{keepout:2.4}),
+    forest('understory','prop_tree',2450,[1.45,2.58],1.2,{variant:'oak',every:{4:'prop_palm'}}),
+    forest('ferns','prop_heliconia',8250,[.43,1.53],.5,{every:{9:'prop_boulder'}}),
+    forest('outcrops','prop_boulder',360,[1.65,4.2],3,{yScale:[.6,1.35]}),
+    { id: 'sc/jungle_palms', prefab: 'prop_palm', bounds: [905, 230, 1535, 335], count: 220, tries: 2500, s: [0.9, 1.4], filter: { hMin: 0.2, hMax: 6, avoidRoads:true, avoid: clear } }
   ];
+  for (const river of [PLAN.channels.jadeRiverX, PLAN.channels.jungleRiverX]) {
+    for (let z=river.start+8;z<river.end-6;z+=6+rng()*12) {
+      if (Math.abs(z-(river.width===14 ? -55 : 40))<13) continue;
+      const x=river.x(z)+(rng()<.5?-1:1)*(river.width+rng()*2-1);
+      o.prop('prop_boulder',x,z,g(x,z)-.14,rng()*PI,{r:.38+rng()*1.43,mat:'riverrock'});
+    }
+  }
   return { rows: o.rows, roads, bridge, scat };
 }
 
@@ -376,6 +422,9 @@ export function genBiomes() {
   ];
   const ROADS = [...d.roads, ...j.roads, j.bridge, ...t.roads, ...cityLinks];
   const WATER = [{
+    id:'wat/verdant_river_jade', prefab:'river_system', center:'jadeRiverX', z:[-665,300],
+    halfW:14, wave:.16, current:[0,1.35], flow:.87, step:2, shallow:0x56ba9b, deep:0x104843, foam:0xcdf4db
+  },{
     id: 'wat/verdant_river', prefab: 'river_system', center: 'jungleRiverX', z: [-700, 300], halfW: 8, lift: 0.3, wave: 0.2,
     current: [0, 1.1], flow: 0.7, step: 3, shallow: 0x2dd4bf, deep: 0x0f766e, foam: 0xccfbf1, keepoutStep: 12
   }];

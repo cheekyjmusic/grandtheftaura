@@ -10,7 +10,7 @@ function _defaultPrefs() {
     v: PREFS_VERSION,
     graphics: 'medium',
     sfx: true,
-    renderDistance: 320,
+    renderDistance: 1200,
     sensitivity: 1.0,
     thirdPerson: false,
     username: 'PLAYER'

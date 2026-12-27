@@ -1,0 +1,118 @@
+<!doctype html><meta charset="utf-8"><base href="../">
+<style>body{margin:0;background:#203333;color:white;font:14px system-ui}pre{position:absolute;bottom:0}</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}</script>
+<body><pre id="result">Running</pre>
+<script type="module">
+const report=document.querySelector('#result');
+const assert=(ok,msg)=>{if(!ok) throw Error(msg)};
+try {
+  const T=await import('three');
+  const kit=await import('./js/worldkit.js');
+  const state=await import('./js/state.js');
+  const {player,gameState,terrainH,hooks}=state;
+  const {PLACEMENTS,SCATTERS}=await import('./js/worldData.js');
+  const {buildTemple}=await import('./js/worldObjects/buildings.js');
+  const {expandScatters}=await import('./js/worldObjects/index.js');
+  const npc=await import('./js/npcs.js');
+  const {updateTigers,prepareTiger,tigers,guardStep}=await import('./js/verdant.js');
+  const {traceSolid,RIGHT_WEAPONS,updateProjectileWieners}=await import('./js/items.js');
+  const {traceMelee}=await import('./js/meleeCollision.js');
+  const {sfx}=await import('./js/audio.js');
+  sfx.enabled=false;
+  kit.beginBuild();
+  const rows=expandScatters(SCATTERS.filter(s=>s.id.startsWith('sc/jungle_')));
+  assert(rows.length>15000,'missing vegetation '+rows.length);
+  assert(rows.some(r=>r.at[0]>1850 && r.prefab==='prop_kapok'),'eastern forest');
+  const courts=PLACEMENTS.filter(r=>r.prefab==='temple');
+  assert(courts.length===3,'three courts');
+  const temple=buildTemple(courts.find(r=>r.id==='jg/temple')).object;
+  assert(temple.getObjectByName('maya_temple'),'temple mesh');
+  let floor=terrainH(984,-38);
+  for(let z=-38;z>=-70;z-=.1) {
+    floor=state.computeSupportFloor(984,z,floor,.32);
+    assert(!state.collidesHorizontally(984,z,floor,1.75,.32),'blocked stair '+z);
+  }
+  assert(floor>19,'summit');
+  const guard=state.npcs.find(n=>n.role==='maya');
+  guard.mesh=npc.buildNpcMeshRaw(guard.shirt,guard.pants,null,guard);
+  await guard.mesh.userData.characterReady;
+  for(const k of ['maya_sash','maya_wrap','maya_spear']) assert(guard.mesh.getObjectByName(k),k);
+  const target={x:guard.x,z:guard.z+1.6,y:guard.y,weapon:'fists',local:true,id:'test'};
+  function tick(weapon,angle,trace=traceSolid){
+    guard.yaw=angle;target.weapon=weapon;
+    guardStep(guard,[target],.016,2,trace);
+    return guard.hostile;
+  }
+  assert(!tick('fists',0),'unarmed');
+  assert(!tick('machete',Math.PI),'behind guard');
+  assert(!tick('pistol',0,()=>({nearestBox:{}})),'wall');
+  assert(tick('machete',0) && guard.commit,'spear attack');
+  assert(!tick('fists',0) && !guard.commit,'stand down');
+  const gltf=await prepareTiger();
+  assert(['Idle','Walk','Run','Jump','Attack'].every(key=>gltf.animations.some(clip=>clip.name===key && clip.tracks.length>0)),'tiger clips');
+  const tigerBody=gltf.scene.getObjectByName('Bengal');
+  assert(tigerBody.isSkinnedMesh && tigerBody.geometry.index.count<=33000,'tiger mesh budget');
+  let hurt=0;
+  hooks.applyPlayerDamage=d=>hurt+=d;
+  Object.assign(player,{x:1220,z:-40,y:terrainH(1220,-40)});
+  gameState.hp=100;
+  updateTigers(.016,1,traceSolid);
+  assert(tigers.length>0 && tigers.length<=4,'spawn');
+  const a=tigers[0];
+  if(tigers[1]) assert(a.body.skeleton.bones[0]!==tigers[1].body.skeleton.bones[0],'independent rigs');
+  Object.assign(a,{x:1220,z:-49,homeX:1220,homeZ:-49});
+  const clips=new Set();
+  for(let i=1;i<118;i++){
+    updateTigers(1/60,1+i/60,traceSolid);
+    clips.add(a.action.getClip().name);
+  }
+  assert(hurt>0 && ['Run','Jump','Attack'].every(n=>clips.has(n)),'hunt '+[...clips]+' '+hurt);
+  const p=new T.Vector3(a.x,a.y+1,a.z);
+  const hit=traceMelee(p.clone().add(new T.Vector3(0,0,2)),p,.08,
+    [{frame:a,animal:a,minX:-.37,maxX:.37,minY:a.y,maxY:a.y+1.6,minZ:-1.35,maxZ:1.35}]);
+  assert(hit?.box?.animal===a,'sweep');
+  npc.damageWildlife(a,RIGHT_WEAPONS.machete.damage,0);
+  assert(a.hp===63,'machete');
+  for(let i=0;i<3;i++){
+    state.projectileWieners.push({x:a.x,y:a.y+1,z:a.z+3,mesh:new T.Group(),vx:0,vy:0,vz:-120,
+      weaponId:'pistol',kind:'bullet',damage:26,life:1});
+    updateProjectileWieners(.05);
+  }
+  assert(a.state==='dead','projectile damage '+a.hp);
+  if (tigers[1]) {
+    hooks.tigerBlast(tigers[1]);
+    assert(tigers[1].state==='dead','blast damage');
+  }
+  player.x=0;
+  updateTigers(.016,5,traceSolid);
+  assert(tigers.length===0,'despawn');
+  const previousHurt=hurt;
+  Object.assign(guard,{spawned:true,x:guard.homeX,z:guard.homeZ,yaw:0,attackCooldown:0});
+  Object.assign(player,{x:guard.x,z:guard.z+1.55,y:terrainH(guard.x,guard.z+1.55)});
+  gameState.activeRightWeapon='machete';
+  for(let i=0;i<32;i++) npc.updateNPCs(1/60,6+i/60);
+  assert(hurt>=previousHurt+17,'spear contact');
+  gameState.activeRightWeapon='fists';
+  npc.updateNPCs(1/60,7);
+  assert(!guard.hostile && !guard.commit,'guard disengages');
+
+  const renderer=new T.WebGLRenderer({antialias:true});
+  renderer.setSize(1080,700);document.body.append(renderer.domElement);
+  const sc=new T.Scene(),cam=new T.PerspectiveCamera(36,1080/700,.01,180);
+  sc.background=new T.Color(0x8baab2);
+  const sun=new T.DirectionalLight(0xffeac4,2.3);sun.position.set(-3,6,4);
+  sc.add(sun,new T.HemisphereLight(0xffffff,0xa39385,2.1));
+  temple.position.set(0,0,-38);
+  const ground=new T.Mesh(new T.PlaneGeometry(160,160),new T.MeshStandardMaterial({color:0x5a7243}));
+  ground.rotation.x=-Math.PI/2;
+  sc.add(temple,guard.mesh,a.mesh,ground);
+  guard.mesh.visible=true;
+  guard.mesh.position.set(-1.5,0,0);guard.mesh.rotation.set(0,Math.PI-.3,0);
+  a.mesh.position.set(1,0,.3);a.mesh.rotation.set(0,-1,0);
+  a.mixer.stopAllAction();a.actions.Walk.play();a.mixer.update(.12);
+  if(location.search) {cam.position.set(16,10,35);cam.lookAt(0,10,-38);}
+  else {cam.position.set(0,1.21,5.5);cam.lookAt(0,1,0);}
+  renderer.render(sc,cam);
+  report.textContent='PASS '+rows.length+' placements, '+renderer.info.render.calls+' preview draws';
+} catch(e) {report.textContent='FAIL '+e.stack;}
+</script>

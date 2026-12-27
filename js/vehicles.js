@@ -1,3 +1,5 @@
+import { crushBody, restorePanel } from './vehicleDamage.js';
+import { strikeGate } from './worldSystems/interceptor.js';
 import { markVehicleHit, clearBulletMarks } from './vehicleImpacts.js';
 import { breakVehicleWindows, resetGlass, shootVehicleWindow } from './glass.js';
 import { updateLodBranch } from './perfCull.js';
@@ -405,12 +407,9 @@ function bodyTopOffset(v) {
 }
 
 const _defChassisInv = new THREE.Matrix4();
-const _defMeshInv = new THREE.Matrix4();
 const _defLocalHit = new THREE.Vector3();
 const _defLocalDir = new THREE.Vector3();
 const _defCenterDir = new THREE.Vector3();
-const _defMeshHit = new THREE.Vector3();
-const _defMeshDir = new THREE.Vector3();
 
 function buildVehicleFireGroup(v) {
   // The chassis already inherits the car scale. One instanced plume includes smoke.
@@ -522,113 +521,7 @@ function deformVehicleAtPoint(v, worldContact, worldInwardNormal, severity) {
     }
   }
 
-  const radius = Math.min(2.35, (0.85 + clampedSev * 0.72) * scale);
-  const maxDepth = Math.min(0.44, (0.025 + clampedSev * 0.19) * scale);
-  const maxTotalDisp = 0.36 * scale;
-
-  v.chassis.traverse((obj) => {
-    if (!obj.isMesh || !obj.geometry) return;
-    if (obj === v.flameL || obj === v.flameR) return;
-    if (v.fireGroup && (obj === v.fireGroup || obj.parent === v.fireGroup)) return;
-    if (obj.userData && obj.userData._isDentPatch) return;
-    if (isWheelMesh(v, obj)) return;
-
-    _defMeshInv.copy(obj.matrixWorld).invert();
-    _defMeshHit.copy(worldContact).applyMatrix4(_defMeshInv);
-    _defMeshDir.copy(_defLocalDir).transformDirection(v.chassis.matrixWorld).transformDirection(_defMeshInv);
-    if (_defMeshDir.lengthSq() > 0.0001) _defMeshDir.normalize();
-
-    const sx = Math.abs(obj.scale.x) || 1;
-    const sy = Math.abs(obj.scale.y) || 1;
-    const sz = Math.abs(obj.scale.z) || 1;
-    const avgScale = (sx + sy + sz) / 3;
-    const mRadius = radius / avgScale;
-    const mDepth = maxDepth / avgScale;
-    const mMaxDisp = maxTotalDisp / avgScale;
-
-    if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
-    const bb = obj.geometry.boundingBox;
-    if (bb) {
-      if (
-        _defMeshHit.x < bb.min.x - mRadius || _defMeshHit.x > bb.max.x + mRadius ||
-        _defMeshHit.y < bb.min.y - mRadius || _defMeshHit.y > bb.max.y + mRadius ||
-        _defMeshHit.z < bb.min.z - mRadius || _defMeshHit.z > bb.max.z + mRadius
-      ) {
-        return;
-      }
-    }
-
-    if (obj.geometry.type === 'BoxGeometry' && !obj.userData._subdividedBox) {
-      const p = obj.geometry.parameters;
-      if (p && (p.widthSegments || 1) <= 2 && (p.heightSegments || 1) <= 2 && (p.depthSegments || 1) <= 2) {
-        const subGeo = new THREE.BoxGeometry(p.width, p.height, p.depth, 4, 3, 4);
-        if (obj.userData._deformCloned && obj.geometry) obj.geometry.dispose();
-        obj.geometry = subGeo;
-        obj.userData._subdividedBox = true;
-        obj.userData._deformCloned = true;
-      }
-    }
-
-    obj.updateMatrixWorld(true);
-    if (!obj.userData._deformCloned) {
-      obj.geometry = obj.geometry.clone();
-      obj.userData._deformCloned = true;
-    }
-
-    const pos = obj.geometry.attributes.position;
-    if (!pos) return;
-    if (!obj.userData._origPos) {
-      obj.userData._origPos = new Float32Array(pos.array);
-    }
-    const orig = obj.userData._origPos;
-    let modified = false;
-
-    for (let i = 0; i < pos.count; i++) {
-      const vx = pos.getX(i);
-      const vy = pos.getY(i);
-      const vz = pos.getZ(i);
-      const dx = vx - _defMeshHit.x;
-      const dy = vy - _defMeshHit.y;
-      const dz = vz - _defMeshHit.z;
-      const dist = Math.hypot(dx, dy, dz);
-
-      if (dist < mRadius) {
-        const t = 1 - dist / mRadius;
-        const falloff = t * t * (3 - 2 * t);
-        const ox = orig[i * 3];
-        const oy = orig[i * 3 + 1];
-        const oz = orig[i * 3 + 2];
-        const crinkle = 1 + 0.34 * Math.sin(ox * 19.3 + oy * 27.1 + oz * 13.7);
-        const push = falloff * mDepth * crinkle;
-
-        let nx = vx + _defMeshDir.x * push;
-        let ny = vy + _defMeshDir.y * push;
-        let nz = vz + _defMeshDir.z * push;
-
-        const totDx = nx - ox;
-        const totDy = ny - oy;
-        const totDz = nz - oz;
-        const totDist = Math.hypot(totDx, totDy, totDz);
-        if (totDist > mMaxDisp && totDist > 0.0001) {
-          const clampRatio = mMaxDisp / totDist;
-          nx = ox + totDx * clampRatio;
-          ny = oy + totDy * clampRatio;
-          nz = oz + totDz * clampRatio;
-        }
-
-        pos.setXYZ(i, nx, ny, nz);
-        modified = true;
-      }
-    }
-
-    if (modified) {
-      pos.needsUpdate = true;
-      obj.geometry.computeVertexNormals();
-      obj.geometry.computeBoundingSphere();
-      obj.geometry.computeBoundingBox();
-    }
-  });
-
+  crushBody(v, _defChassisInv, _defLocalHit, _defLocalDir, clampedSev, hw, hl, ht);
 }
 
 export function igniteVehicle(v, shortFuse = false) {
@@ -892,15 +785,7 @@ export function repairVehicle(v) {
   if (v.fireGroup) v.fireGroup.visible = false;
   clearBulletMarks(v);
   resetGlass(v);
-  if (v.chassis) {
-    v.chassis.traverse((obj) => {
-      if (obj.isMesh && obj.userData && obj.userData._origPos && obj.geometry?.attributes?.position) {
-        obj.geometry.attributes.position.array.set(obj.userData._origPos);
-        obj.geometry.attributes.position.needsUpdate = true;
-        obj.geometry.computeVertexNormals();
-      }
-    });
-  }
+  v.chassis?.traverse(restorePanel);
 }
 
 function waterLevelFallback() {
@@ -2717,6 +2602,7 @@ export function stepVehicleDriving(dt, elapsed) {
   if (!v.isBicycle) updateAutomaticGear(v, throttleInput ? direction : 0, driveEnabled, dt);
   const gIdx = v.gearIndex;
   const prevSpeed = v.speed;
+  strikeGate(v,dt,bodyHalfLength(v),bodyHalfWidth(v));
 
   if (v.isSupercar || v.model === 'mustang') {
     const accelerating = throttleInput && direction > 0;
@@ -3126,7 +3012,7 @@ export function stepVehicleDriving(dt, elapsed) {
           sfx.hit();
           const roofContactPt = new THREE.Vector3(v.x, v.y - bodySupportOffset(v) + 0.15, v.z);
           spawnParticles(roofContactPt.x, roofContactPt.y, roofContactPt.z, 0xfbbf24, 10, 5.0);
-          damageVehicle(v, (scrapeSpeed - 4) * 2.5, roofContactPt, new THREE.Vector3(0, -1, 0));
+          damageVehicle(v, (scrapeSpeed - 4) * 2.5, roofContactPt, new THREE.Vector3(0, 1, 0));
           if (hooks.applyPlayerDamage) {
             hooks.applyPlayerDamage(Math.min(28, (scrapeSpeed - 6) * 1.8), 'ROLLOVER');
           }

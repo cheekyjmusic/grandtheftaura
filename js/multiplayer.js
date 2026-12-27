@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { AO, aura, gameState, hooks, keys, lampPosts, manholeOpen, npcs, player, pushFeed, smashableCrates, hazardBarrels, worldPickups } from './state.js';
+import { poseSpear } from './verdant.js';
+import { terrainH, AO, aura, gameState, hooks, keys, lampPosts, manholeOpen, npcs, player, pushFeed, smashableCrates, hazardBarrels, worldPickups } from './state.js';
 import { camera, scene, worldRoot } from './engine.js';
 import { levelData } from './levelData.js';
 import { sfx } from './audio.js';
@@ -1238,8 +1239,10 @@ function guestNpcFrame(dt, elapsed) {
       const dec = Math.exp(-7 * dt); n.kvx *= dec; n.kvz *= dec;
     }
     const u = n.mesh.userData;
+    const floor=n.role==='maya' ? terrainH(n.x,n.z) : .18;
+    if (n.role==='maya') n.y=floor;
     if (n.asleep) {
-      n.mesh.position.set(n.x, 0.34, n.z);
+      n.mesh.position.set(n.x, floor+.16, n.z);
       n.mesh.rotation.order = 'YXZ';
       n.mesh.rotation.y = n.yaw; n.mesh.rotation.x = -Math.PI / 2; n.mesh.rotation.z = 0;
       u.legL.rotation.x = 0.08; u.legR.rotation.x = -0.06;
@@ -1248,7 +1251,7 @@ function guestNpcFrame(dt, elapsed) {
         n.sleepZGroup = buildSleepZzzGroup();
         worldRoot.add(n.sleepZGroup);
       }
-      n.sleepZGroup.position.set(n.x, 0.78 + Math.sin(elapsed * 2.4 + n.id) * 0.14, n.z);
+      n.sleepZGroup.position.set(n.x, floor+.6 + Math.sin(elapsed * 2.4 + n.id) * 0.14, n.z);
       n.sleepZGroup.lookAt(scene.getObjectByProperty('type', 'PerspectiveCamera')?.position || n.mesh.position);
       continue;
     }
@@ -1256,7 +1259,7 @@ function guestNpcFrame(dt, elapsed) {
     n.mesh.rotation.x = 0;
     if ((n.stunTimer || 0) > 0) {
       n.stunTimer -= dt;
-      n.mesh.position.set(n.x, 0.18, n.z);
+      n.mesh.position.set(n.x, floor, n.z);
       n.mesh.rotation.y = n.yaw;
       n.mesh.rotation.z = Math.sin(elapsed * 24) * 0.22;
       continue;
@@ -1277,8 +1280,9 @@ function guestNpcFrame(dt, elapsed) {
       if (n.punchSide === 0) { u.armR.rotation.x += 1.5 * k; u.armR.rotation.z -= 0.35 * k; u.torso.rotation.y += 0.32 * k; }
       else { u.armL.rotation.x += 1.5 * k; u.armL.rotation.z += 0.35 * k; u.torso.rotation.y -= 0.32 * k; }
     }
-    n.mesh.position.set(n.x, 0.18, n.z);
-    n.mesh.rotation.y = n.yaw;
+    if (n.role==='maya') {n.punchDuration=.68;poseSpear(n);}
+    n.mesh.position.set(n.x, floor, n.z);
+    n.mesh.rotation.y = n.yaw+(n.role==='maya'?Math.PI:0);
   }
 }
 function seedCopBuffers(cops, pcars) {
@@ -1938,6 +1942,7 @@ export function getRemotePlayerTargets() {
       inCar,
       carY: ry,
       hp: r.hp ?? 100,
+      weapon: r.weapon,
       attacking: !!r.attacking,
     });
   }

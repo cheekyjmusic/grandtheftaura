@@ -1193,6 +1193,8 @@ export function reindexAll() {
   return indexedBoxes.size;
 }
 
+export function isIndexedBox(box) { return broadphaseCells.has(box); }
+
 export function unindexBox(box) {
   const keys = boxCells.get(box);
   if (keys) {
@@ -1822,7 +1824,7 @@ export function place(row, parent = worldRoot, opts = {}) {
         rec.object.userData.studioName = rec.object.userData.studioName || row.name || id;
         // Static shells include their hidden interiors. Leave lights in the
         // scene graph so looking away cannot change the shader light count.
-        if (/^(tower|penthouse|house_walkin|house_suburban|shop_.*|road_grid|road_run|road_ribbon)$/.test(row.prefab)) {
+        if (/^(cathedral|estate_house|hospital|gas_station|concert_hall|tower|penthouse|house_walkin|house_suburban|shop_.*|road_grid|road_run|road_ribbon)$/.test(row.prefab)) {
           let lit = false;
           rec.object.traverse(o => { if (o.isLight) lit = true; });
           if (!lit) {

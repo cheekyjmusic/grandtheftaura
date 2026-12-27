@@ -517,7 +517,7 @@ const hudEls = {};
 const hudCache = {
   hdg: '',
   thr: '', ab: -1, abText: '', hull: '', nuke: '', nukeVis: true,
-  warn: '', warnOp: -1, help: false
+  warn: '', warnOp: -1
 };
 
 let explosionTex = null;
@@ -658,7 +658,7 @@ const jetState = {
   speed: 0, throttle: 0, afterburner: false, sink: 0, ground: true, gp: 0,
   hull: 100, nukes: 4, sx: 0, sy: 0, pitchRate: 0, rollRate: 0, yawRate: 0,
   inverted: false, cameraMode: 0, cameraQ: new THREE.Quaternion(), gunTimer: 0,
-  nukeCooldown: 0, muzzle: 0, help: 0, dead: 0, warningTimer: 0, tipShown: false,
+  nukeCooldown: 0, muzzle: 0, dead: 0, warningTimer: 0, tipShown: false,
   warning: '', agl: 0, verticalSpeed: 0, au: null,
   crashCamTimer: 0, crashPos: new THREE.Vector3()
 };
@@ -3471,7 +3471,7 @@ export function boardJet() {
   clearParachute();
   loadRecordToJetState(targetAc);
   jetState.flying = true; inputState.isPrimaryFireHeld = false; gameState.isAiming = false; player.crouching = false;
-  jetState.sx = jetState.sy = 0; jetState.cameraMode = 0; jetState.cameraQ.copy(jetState.q); jetState.help = 14;
+  jetState.sx = jetState.sy = 0; jetState.cameraMode = 0; jetState.cameraQ.copy(jetState.q);
   netSyncTimer = 0;
 
   const atBunker = jetState.pos.x > AIRFIELD.hangerX0 && jetState.pos.x < AIRFIELD.hangerX1 && Math.abs(jetState.pos.z - AIRFIELD.rz) < 22;
@@ -5146,17 +5146,16 @@ function buildHUD() {
   if (document.getElementById('jet-hud')) return;
   const hud = document.createElement('div');
   hud.id = 'jet-hud';
-  hud.innerHTML = '<div id="jh-ret"></div><div id="jh-warn"></div><div class="p" id="jh-help" style="left:24px;bottom:22px;text-align:left;line-height:1.55;font-size:11px">W/S THROTTLE &middot; SHIFT AFTERBURNER &middot; MOUSE DOWN = UP / MOUSE UP = DOWN<br>A/D ROLL &middot; Q/E RUDDER &middot; LMB/SPACE CANNON &middot; N NUKE / M MISSILE &middot; V CAMERA &middot; Y INVERT &middot; F EXIT</div>';
+  hud.innerHTML = '<div id="jh-ret"></div><div id="jh-warn"></div>';
   document.body.appendChild(hud);
   const style = document.createElement('style');
   style.id = 'jet-hud-style';
-  style.textContent = '#jet-hud{position:fixed;inset:0;display:none;pointer-events:none;z-index:24;font:700 13px Rajdhani,Inter,sans-serif;letter-spacing:.1em;color:#a7ffc8;text-shadow:0 0 6px rgba(80,255,150,.6)}#jet-hud .p{position:absolute;padding:6px 12px;background:rgba(6,16,12,.55);border:1px solid rgba(120,255,180,.35);border-radius:8px;text-align:center}#jh-ret{position:absolute;top:50%;left:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border:2px solid #a7ffc8;border-radius:50%;opacity:.75}#jh-warn{position:absolute;top:70px;left:50%;transform:translateX(-50%);font-size:24px;color:#fca5a5}.jbar{width:150px;height:8px;background:rgba(255,255,255,.15);border-radius:4px;overflow:hidden;margin-top:4px}.jbar i{display:block;height:100%}';
+  style.textContent = '#jet-hud{position:fixed;inset:0;display:none;pointer-events:none;z-index:24;font:700 13px Rajdhani,Inter,sans-serif;letter-spacing:.1em;color:#a7ffc8;text-shadow:0 0 6px rgba(80,255,150,.6)}#jh-ret{position:absolute;top:50%;left:50%;width:54px;height:54px;margin:-27px 0 0 -27px;border:2px solid #a7ffc8;border-radius:50%;opacity:.75}#jh-warn{position:absolute;top:70px;left:50%;transform:translateX(-50%);font-size:24px;color:#fca5a5}.jbar{width:150px;height:8px;background:rgba(255,255,255,.15);border-radius:4px;overflow:hidden;margin-top:4px}.jbar i{display:block;height:100%}';
   document.head.appendChild(style);
 
   hudEls.root = hud;
   hudEls.style = style;
   hudEls.warn = document.getElementById('jh-warn');
-  hudEls.help = document.getElementById('jh-help');
 }
 
 function jetCamera(dt) {
@@ -5206,11 +5205,6 @@ function jetHUD(elapsed) {
     if (hudCache.warnOp !== wOp) { hudEls.warn.style.opacity = wOp; hudCache.warnOp = wOp; }
   }
 
-  const helpVisible = jetState.help > 0;
-  if (hudEls.help && hudCache.help !== helpVisible) {
-    hudEls.help.style.display = helpVisible ? 'block' : 'none';
-    hudCache.help = helpVisible;
-  }
 }
 
 function syncAircraftVisuals(ac, elapsed) {
@@ -5296,11 +5290,10 @@ function jetVisuals(elapsed) {
 }
 
 export function getAircraftInteractionHint(pin) {
-  if (jetPassenger) return '[F] EXIT AIRCRAFT';
-  if (jetState.flying) return '';
+  if (jetPassenger || jetState.flying) return '';
   const nearest = findNearestBoardableAircraft();
   if (nearest) pin?.at(nearest.pos, 1);
-  if (nearest) return `[F] BOARD ${nearest.specs.name}`;
+  if (nearest) return '[F] DRIVE';
   return '';
 }
 
@@ -5364,7 +5357,6 @@ export function initAircraft() {
       event.stopImmediatePropagation(); event.preventDefault(); warpToAirBunker(); return;
     }
     if (!jetState.flying) return;
-    if (event.code === 'KeyH' && !event.repeat) jetState.help = jetState.help > 0 ? 0 : 999;
     else if (event.code === 'KeyY' && !event.repeat) {
       jetState.inverted = !jetState.inverted;
       pushFeed(jetState.inverted ? 'MOUSE PITCH: MOUSE UP = UP' : 'MOUSE PITCH: MOUSE DOWN = UP', 'border-l-sky-400');
@@ -5533,7 +5525,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
     }
     followPassengerJet(flight);
     jetVisuals(elapsed);
-    if (stepPlayer && !meteorDrop.active) enhancePerFrame(dt, elapsed);
+    if (stepPlayer && !meteorDrop.active) enhancePerFrame(dt, elapsed, true);
     return true;
   }
   if (!jetState.flying && jetState.crashCamTimer > 0) {
@@ -5556,7 +5548,6 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   }
 
   if (isUiBlocked()) clearJetKeys();
-  if (jetState.help > 0 && jetState.help < 900) jetState.help -= dt;
   jetUpdate(dt);
 
   if (!jetState.flying) {
@@ -5602,7 +5593,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
       });
     }
   }
-  if (stepPlayer) enhancePerFrame(dt, elapsed);
+  if (stepPlayer) enhancePerFrame(dt, elapsed, true);
   return true;
 }
 

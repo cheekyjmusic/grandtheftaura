@@ -178,12 +178,13 @@ export function restoreCargo(save) {
 hooks.cargoObjective=()=>{
   if(!active()) return null;
   if(aboard()){
-    if(g.kingpinStage==='delivery') return goal(X+side*7,z,'[E] Return to jet ski');
-    return goal(X,z,opened.has('D05')?'Collect dynamite in D05':'[F] Open trailer D05');
+    if(g.kingpinStage==='delivery') return goal(X+side*7,z,'Jet ski');
+    const [x,d]=loads.find(load=>load[3]==='D05');
+    return goal(X+x,z+Math.sign(d)*2,'Trailer D05');
   }
   if(g.kingpinStage==='delivery') return null;
-  if(!swimState.jet) return goal(ski.x,ski.z,'[F] Ride jet ski');
-  return goal(X+(player.x<X?-10:10),z,ladder()?'[E] Board freighter':'Intercept · side ladder');
+  if(!swimState.jet) return goal(ski.x,ski.z,'Jet ski');
+  return goal(X+(player.x<X?-10:10),z,'Freighter');
 };
 hooks.blocksSki=(x,d)=>active() && Math.abs(x-X)<8 && d>z-28 && d<z+29;
 

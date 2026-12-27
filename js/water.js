@@ -1095,15 +1095,14 @@ export function exitSwimmingState() {
 // Positive local Z is the bow. The jetty extends east from the cove pier.
 export const ski = { model: null, x: 105, z: 163.8, yaw: 0, speed: 0, steer: 0 };
 export function jetPrompt() {
-  if (swimState.jet) return 'EXIT JET SKI';
-  if (!ski.model || gameState.inCar || player.mantle?.active) return null;
+  if (swimState.jet || !ski.model || gameState.inCar || player.mantle?.active) return null;
   const dx = player.x - ski.x, dz = player.z - ski.z;
   return dx * dx + dz * dz < 16 && Math.abs(player.y - ski.model.root.position.y) < 2.4
-    ? 'RIDE JET SKI' : null;
+    ? 'DRIVE' : null;
 }
 
 export function toggleJet() {
-  if (!jetPrompt()) return false;
+  if (!swimState.jet && !jetPrompt()) return false;
   if (swimState.jet) {
     const docked = Math.hypot(ski.x - 105, ski.z - 163.8) < 2.6;
     let x = 105, z = 160.75;
@@ -1314,7 +1313,7 @@ function updatePlayerSwimming(dt, elapsed) {
     }
     ridingBoard.visible = swimState.surfing = true;
     swimState.y = surfaceY + 0.1;
-    pushFeed('SURFING  |  [WASD] STEER  |  [RMB] DISMOUNT', 'border-l-cyan-400');
+    pushFeed('SURFING  |  [WASD] STEER  |  [U] DISMOUNT', 'border-l-cyan-400');
   }
 
   let moveForward = 0;
@@ -1445,7 +1444,7 @@ function updatePlayerSwimming(dt, elapsed) {
   player.vy = swimState.vy;
   player.grounded = false;
 
-  const strokeRate = inputLen > 0.05 ? (sprinting ? 9.5 : 6.2) : 2.2;
+  const strokeRate = inputLen > 0.05 ? (sprinting ? 6.8 : 4.8) : 2.2;
   swimState.strokePhase += dt * strokeRate;
   swimState.pitch = pitch;
 

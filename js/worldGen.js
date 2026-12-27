@@ -41,7 +41,7 @@ function terrainTiles() {
     const channel = intersects(-30, 110, -1010, -580) || intersects(-950, -850, -620, -420)
       || intersects(860, 1035, -710, 300) || intersects(235, 325, 140, 160);
     const streets = intersects(-130,475,-550,-210) || intersects(-350,-210,450+LOS_AURA_DZ,950+LOS_AURA_DZ) || intersects(-330,435,825+LOS_AURA_DZ,950+LOS_AURA_DZ);
-    const cells = channel ? 128 : land ? 64 : 8;
+    const cells = channel ? 128 : land ? 64 : 4;
     out.push({
       id: `gnd/w_${i}_${j}`, prefab: 'terrain_heightfield', at: [cx, 0, cz], w: tw, d: td,
       seg: [cells, streets ? 128 : cells], mode: 'world', roughness: 0.95,

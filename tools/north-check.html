@@ -1,0 +1,163 @@
+<!doctype html><meta charset="utf-8"><base href="../">
+<style>body{margin:0;background:#ddd}</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}</script>
+<body><div id="result">Loading</div>
+<script type="module">
+const result=document.querySelector('#result');
+const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
+try {
+  const T=await import('three');
+  const {PLACEMENTS,ROADS}=await import('./js/worldData.js');
+  const {registerLegacyBuilders,expandTowerFloors}=await import('./js/worldObjects/index.js');
+  const kit=await import('./js/worldkit.js');
+  const {gameState,player,AO,worldBoxes,skyscrapers}=await import('./js/state.js');
+  const {worldRoot}=await import('./js/engine.js');
+  const {buildTower,makeTowerLobby}=await import('./js/worldObjects/towers.js');
+  const {buildNpcMesh}=await import('./js/npcs.js');
+  const stream=await import('./js/worldStream.js');
+  const security=await import('./js/worldSystems/interceptor.js');
+  kit.beginBuild();
+  const rows=id=>PLACEMENTS.filter(r=>r.prefab===id);
+  function compile(r) {
+    const out=kit.compilePrefab(r.prefab,kit.xfFromRow(r),{parts:[],solids:[],anchors:{},nested:[]},kit.rngFor(r.id),0,false,r);
+    assert(out.parts.every(p=>p.geometry && p.material && [p.x,p.y,p.z,p.sx,p.sy,p.sz].every(Number.isFinite)),r.id+' geometry');
+    assert(out.solids.every(s=>s.b.every(Number.isFinite)),r.id+' collision');
+    return out;
+  }
+  const houses=rows('bld_manor'), gates=rows('manor_gate');
+  assert(houses.length===18 && gates.length===18,'estate count');
+  for(const [i,r] of houses.entries()) {
+    const {parts,solids,doors}=compile(r);
+    assert(doors.length===3 && solids.filter(s=>s.tag==='stairs').length===20,'manor access');
+    assert(solids.filter(s=>s.tag==='window_glass').length===27,'panes');
+    assert(parts.some(p=>p.material.normalMap && p.material.bumpMap),'paving');
+    assert(Math.abs(r.at[1]+Math.cos(r.ry)*r.drive-gates[i].at[1])<.01,'gate alignment');
+  }
+  for(const r of rows('college_hall')) {
+    const {solids,doors}=compile(r);
+    assert(doors.length===1 && solids.filter(s=>s.tag==='desk').length===136*r.floors,'college');
+  }
+  const field=rows('college_track')[0];
+  compile(field);
+  assert((await import('./js/groundCover.js')).coverAt(...field.at).grass,'turf');
+  assert(ROADS.filter(r=>r.id.includes('la_nsub')&&r.bulb).length===2,'courts');
+  const tower=PLACEMENTS.find(r=>r.id==='la/tw_12');
+  registerLegacyBuilders({tower:buildTower,buildHardwareSeller:()=>buildNpcMesh({id:312}),
+    registerTowerFloors:(sk,row,m)=>stream.registerTowerFloors(sk,row,m,expandTowerFloors)});
+  const {buildRoadGrid}=await import('./js/worldRoads.js');
+  buildRoadGrid(ROADS.find(r=>r.id==='rd/la_grid'));
+  kit.place(tower);
+  const sk=skyscrapers.at(-1);
+  assert(sk?.name==='HARBOR COMMERCE','tower placement');
+  stream.adoptSkyscraperInteriors(makeTowerLobby);
+  stream.primeCell('sk:0:lobby');
+  for (const pad of sk.floorPads.slice(1)) {
+    const c=stream.getCell(pad.cell);
+    assert(c.prefab===(pad.i===2?'floor_hardware':'floor_servers'),'floor program');
+    stream.primeCell(pad.cell);
+    assert(c.boxes.some(b=>b.tag==='server_rack'),'racks');
+  }
+  const lift=await import('./js/worldSystems/towerLift.js');
+  gameState.screen='playing';
+  lift.install();
+  Object.assign(player,{x:sk.x,y:sk.baseY+.1,z:sk.floorPads[0].z});
+  for(let floor=1;floor<=2;floor++) {
+    window.dispatchEvent(new KeyboardEvent('keydown',{code:'ArrowUp'}));
+    for(let i=0;i<180;i++) lift.update(1/60);
+    assert(Math.abs(player.y-sk.floorPads[floor].y)<.15,'ride to floor '+floor);
+  }
+  lift.reset();
+  const [a,b]=gates.map(g=>kit.place(g));
+  const stand=g=>Object.assign(player,{x:g.at[0],y:g.y+.08,z:g.at[1]+1});
+  stand(gates[0]);
+  assert(security.useInterceptor() && worldBoxes.includes(a.boxes[0]),'locked');
+  Object.assign(player,{x:sk.x,y:sk.floorPads[2].y+.1,z:sk.z+1});
+  gameState.cash=99;
+  assert(security.useInterceptor() && !gameState.interceptorChip,'funds');
+  gameState.cash=150;
+  assert(security.useInterceptor() && gameState.interceptorChip && gameState.cash===50,'sale');
+  stand(gates[0]);
+  assert(security.useInterceptor() && !worldBoxes.includes(a.boxes[0]) && !AO.heat,'silent access');
+  const car={x:gates[1].at[0],y:gates[1].y+.5,z:gates[1].at[1]-2.4,yaw:0,speed:10};
+  security.strikeGate({...car,speed:2},.016,2.3,1);
+  assert(!AO.heat && worldBoxes.includes(b.boxes[0]),'slow contact');
+  security.strikeGate(car,.016,2.3,1);
+  assert(AO.heat>=2 && !worldBoxes.includes(b.boxes[0]),'ram');
+  result.textContent='PASS';
+  const r=houses.find(r=>!r.ry);
+  kit.place(r);
+  const halls=rows('college_hall');
+  for(const h of halls) kit.place(h);
+  kit.place(field);
+  kit.flushWorld();
+  const {computeSupportFloor,collidesHorizontally,recomputeWorldBounds}=await import('./js/state.js');
+  recomputeWorldBounds();
+  const path=(x,y,start,end)=>{
+    const dir=Math.sign(end-start);
+    for(let z=start;dir*(end-z)>0;z+=dir*.1) {
+      assert(!collidesHorizontally(x,z,y,1.75,.32),'blocked at '+[x,y,z]);
+      y=computeSupportFloor(x,z,y,.32);
+    }
+    return y;
+  };
+  const doors=await import('./js/doors.js');
+  Object.assign(player,{x:r.at[0],y:r.y+.5,z:r.at[1]+8.2});
+  doors.updateDoors(.21);
+  const door=doors.getNearestDoor();
+  assert(door,'front door');
+  doors.setDoorOpen(door,true,true);
+  path(r.at[0],r.y+.06,r.at[1]+r.drive-1,r.at[1]+5);
+  doors.setDoorOpen(door,false,true);
+  const top=path(r.at[0]+7.65,r.y+.5,r.at[1]-6.1,r.at[1]+6.2);
+  assert(Math.abs(top-r.y-4.09)<.03,'upstairs landing');
+  for(const h of halls) for(let f=1;f<h.floors;f++) {
+    const sign=Math.cos(h.ry);
+    const y=path(h.at[0],h.y+(f-1)*4+.08,h.at[1]-3*sign,h.at[1]-17*sign);
+    assert(Math.abs(y-h.y-f*4-.08)<.03,'campus landing');
+    path(h.at[0]+7.2,h.y+(f-1)*4+.08,h.at[1],h.at[1]+6);
+  }
+  const turf=path(field.at[0],field.y+.05,field.at[1],field.at[1]+20);
+  assert(Math.abs(turf-field.y-.05)<.02,'field surface');
+  for(const side of [-1,1]) {
+    let y=field.y-.17;
+    for(let i=48;i<58.6;i+=.1) {
+      const x=field.at[0]+side*i;
+      assert(!collidesHorizontally(x,field.at[1],y,1.75,.32),'bleacher step '+i);
+      y=computeSupportFloor(x,field.at[1],y,.32);
+    }
+    assert(y>field.y+3.5,'bleachers');
+  }
+  path(sk.x,sk.floorPads[2].y+.1,sk.floorPads[2].z,sk.z+1.2);
+  Object.assign(player,{x:r.at[0],y:r.y+.5,z:r.at[1]+10});
+  (await import('./js/doors.js')).updateDoors(.016);
+  const scene=new T.Scene(), cam=new T.PerspectiveCamera(62,1.6,.1,80);
+  scene.background=new T.Color(0xbad6ed);
+  const sun=new T.DirectionalLight(0xffefd4,2.1);
+  sun.position.set(-6,9,5);
+  scene.add(worldRoot,sun,new T.HemisphereLight(0xfffffc,0xffebca,1.8));
+  const renderer=new T.WebGLRenderer({antialias:true});
+  renderer.setSize(960,600);
+  document.body.append(renderer.domElement);
+  cam.position.set(player.x-2,r.y+3.3,r.at[1]+r.drive-.75);
+  cam.lookAt(player.x,r.y+4.15,r.at[1]+7.5);
+  await new Promise(resolve=>setTimeout(resolve,1000));
+  const view=location.hash;
+  if(view==='#field') {
+    cam.far=300;
+    cam.updateProjectionMatrix();
+    cam.position.set(field.at[0]+24,field.y+33,field.at[1]+71);
+    cam.lookAt(field.at[0]-22,field.y,field.at[1]);
+  }
+  if(view==='#store') {
+    cam.position.set(sk.x,sk.floorPads[2].y+1.75,sk.z-4);
+    cam.lookAt(sk.x,cam.position.y,sk.z+3);
+  }
+  if(view==='#class') {
+    cam.position.set(halls[0].at[0]+7.5,halls[0].y+2,halls[0].at[1]+19);
+    cam.lookAt(halls[0].at[0]+14,cam.position.y,halls[0].at[1]+5);
+  }
+  renderer.render(scene,cam);
+  assert(!renderer.info.programs.some(p=>p.diagnostics?.runnable===false),'WebGL shader');
+  result.textContent='PASS • Rendered';
+} catch(e) {result.textContent=String(e)+' '+e.stack; console.error(e)}
+</script>

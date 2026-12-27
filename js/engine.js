@@ -1531,6 +1531,9 @@ export function applyGraphicsTier(tier) {
 
     // World-projected concrete owns a matched albedo and tangent normal pair.
     if (mat.__concreteWall) continue;
+    // Unregistered texture names use detailSurface's shared finish. Keep it
+    // across textured tiers or the first draw needs a mapless shader variant.
+    if (useTextures && mat.map?.userData.surfaceFinish && !PROC_TEXTURE_SET.has(entry.texType)) continue;
     const wantMap = useTextures && PROC_TEXTURE_SET.has(entry.texType)
       ? tierTexture(entry.texType, entry.repeatX, entry.repeatY, targetAniso)
       : null;

@@ -41,6 +41,7 @@
 // SYSTEM INSTALL ORDER IS LOAD-BEARING: estates installs before armory,
 // because armory CHAINS aura.ahF / aura.ahHint onto whatever estates left.
 // =============================================================================
+import { clearBulletMarks, clearWorldMarks } from './vehicleImpacts.js';
 import { clearWindows, indexWindows } from './glass.js';
 import { EXTENT as PLAN_EXTENT, LOS_AURA_DZ } from './worldPlan.js';
 import * as THREE from 'three';
@@ -62,7 +63,7 @@ import {
 } from './items.js';
 import { buildSportsCar, buildSportsCarMesh, vehicles } from './vehicles.js';
 import { registerPawnSources, resetPawn, installPawnHooks } from './pawn.js';
-import { registerBuildingNPCs, registerStreetLifeNPCs, resetBuildingNPCs } from './npcs.js';
+import { buildNpcMesh, registerBuildingNPCs, registerStreetLifeNPCs, resetBuildingNPCs } from './npcs.js';
 import {
   getWaterDepthAt, getWaterHeightAt, isSwimming, resetWaterSystem, swimState, updateWater
 } from './water.js';
@@ -436,6 +437,7 @@ function registerEverything() {
     ...ESTATE_BUILDERS,
     ...AIRPORT_BUILDERS,
     ...TOWER_BUILDERS,
+    buildHardwareSeller: () => buildNpcMesh({ id: 312, shirt: 0x0e7490, pants: 0x1e293b }),
     ...ROAD_BUILDERS,
     ...STREET_BUILDERS,
     ...CONCERT_BUILDERS,
@@ -873,6 +875,8 @@ function pruneDetachedHighDetail() {
 }
 
 function clearBuiltWorld() {
+  clearWorldMarks();
+  for (const prop of [...smashableCrates, ...hazardBarrels, ...lampPosts]) clearBulletMarks(prop);
   resetPawn();
   resetBuildingNPCs();
   resetStoreFixtures();

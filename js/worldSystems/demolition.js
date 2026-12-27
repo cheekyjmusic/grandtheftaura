@@ -44,41 +44,44 @@ function clearCharges(){
 hooks.missionPlacement=()=>{
   if(g.kingpinStage!=='house' && g.kingpinStage!=='pyramid') return null;
   const row=stageTarget();
+  if (!row || siteDistance(row)>4) return null;
   return {
     object:row && getPlacement(row.id)?.object,
-    accepts(point){
-      if(!row || !available() || g.kingpinPlanted>=packSize || siteDistance(row)>3) return false;
+    contains(point){
       const height=point.y-(row.y ?? row.baseY);
-      const dx=Math.abs(point.x-row.at[0]), dz=Math.abs(point.z-row.at[1]);
-      return height>=-.3 && height<=3.5 && dx<=(row.half ?? row.w/2)+.35 &&
-        dz<=(row.half ?? row.d/2)+.35 && charges.every(mesh=>mesh.position.distanceTo(point)>.09);
+      return height>=-.3 && height<=3.5 &&
+        Math.abs(point.x-row.at[0])<=(row.half ?? row.w/2)+.35 &&
+        Math.abs(point.z-row.at[1])<=(row.half ?? row.d/2)+.35;
+    },
+    accepts(point){
+      return available() && g.kingpinPlanted<packSize &&
+        charges.every(mesh=>mesh.position.distanceTo(point)>.09);
     }
   };
 };
 
 hooks.missionPrompt=()=>{
-  if (missionAction()) return {key:'RMB',text:'DETONATE'};
+  if (missionAction()) return {key:'U',text:'DETONATE'};
   const row=stageTarget();
-  if(!row || !available() || siteDistance(row)>3 || g.kingpinPlanted>=packSize ||
+  if(!row || !available() || siteDistance(row)>4 || g.kingpinPlanted>=packSize ||
       g.activeRightWeapon!=='dynamite') return null;
   return {key:'LMB',target:{x:row.at[0],z:row.at[1]},text:'PLANT DYNAMITE · '+g.kingpinPlanted+'/5'};
 };
 
 export function objective() {
   if(g.kingpinStage==='report' && player.y<-4 && Math.abs(player.x-EASTGATE_DRAINS[0][0])<3){
-    return {point:true,row:{at:EASTGATE_DRAINS[1]},label:'Sewer exit · [F] Climb'};
+    return {point:true,row:{at:EASTGATE_DRAINS[1]},label:'Sewer exit'};
   }
   const cargo = hooks.cargoObjective?.();
   if (cargo) return cargo;
-  if (['report','briefing','delivery'].includes(g.kingpinStage)) return {row:kingpinFactory,label:'Return to Dina'};
   const row=stageTarget();
-  if (!row) return null;
-  const d=siteDistance(row);
-  const label=row.half ? 'Redrock pyramid' : 'Eastgate house';
-  if (!hasDetonator()) return {row:kingpinFactory,label:'Dina · Collect detonator'};
-  if (g.kingpinPlanted===packSize) return {row,label:d<8?'Move clear':d>=110?'Return to site':equippedDetonator()?'[RMB] Detonate':'Equip detonator'};
-  if (!g.dynamiteCount) return {row:kingpinFactory,label:'Dina · 5 for $10'};
-  return {row,label:label+' · LMB · '+g.kingpinPlanted+'/5'};
+  if (row && hasDetonator() && (g.dynamiteCount || g.kingpinPlanted===packSize)) {
+    return {row,label:row.half ? 'Redrock pyramid' : 'Eastgate house'};
+  }
+  if (row || ['report','briefing','delivery'].includes(g.kingpinStage)) {
+    return {row:kingpinFactory,label:'Dina’s factory'};
+  }
+  return null;
 }
 
 export function giveDetonator() {
@@ -186,11 +189,21 @@ hooks.plantMissionItem=mesh=>{
   charges.push(mesh);
   g.kingpinCharges.push([...mesh.position.toArray(),...mesh.quaternion.toArray()]);
   g.kingpinPlanted++;
-  if(g.kingpinPlanted===packSize) feed('MOVE CLEAR OF THE SITE · [RMB] DETONATE');
+  if(g.kingpinPlanted===packSize) feed('MOVE CLEAR OF THE SITE · [U] DETONATE');
   return true;
 };
 
-hooks.detonateMission=()=>{
+hooks.detonateMission=explode=>{
+  // Short sets explode normally. Only five charges complete demolition.
+  if (explode && available() && equippedDetonator() && charges.length && !missionAction()) {
+    for (const charge of charges) explode(charge.position);
+    if (g.kingpinPlanted === packSize) return detonate(stageTarget());
+    clearCharges();
+    g.kingpinPlanted=0;
+    showPack();
+    sync();
+    return true;
+  }
   if(!missionAction()) return false;
   const row=stageTarget();
   if(hooks.beginDemolition) hooks.beginDemolition(row,()=>detonate(row));

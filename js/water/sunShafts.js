@@ -29,7 +29,8 @@ export function createSunShafts(scene, direction) {
         float depth = 1. - uv.y;
         p -= slope * (depth * 26.);
         vec3 across = normalize(vec3(viewMatrix[0][0],0.,viewMatrix[2][0]) + vec3(.00001,0.,0.));
-        p += across * position.x * (.28 + 1.38 * beam.z + depth * 1.7);
+        // Leave room for scattered light to spread as it travels down.
+        p += across * position.x * (1.25 + 2.45 * beam.z + depth * 6.);
         float fade = 1. - smoothstep(11., 18., length(offset));
         shaft = vec3(uv.x, depth, fade * light * (.63 + .3 * sin(phase * 1.4)));
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
@@ -37,9 +38,13 @@ export function createSunShafts(scene, direction) {
     fragmentShader: `
       varying vec3 shaft;
       void main() {
-        float edge = 1. - abs(shaft.x * 2. - 1.);
-        float fade = 1. - shaft.y;
-        gl_FragColor = vec4(.44,.89,1., .23 * edge * edge * fade * fade * shaft.z);
+        float x = shaft.x * 2. - 1.;
+        float depth = shaft.y;
+        float core = exp(-24. * x*x);
+        float haze = exp(-4.5 * x*x) * (1. - smoothstep(.72, 1., abs(x)));
+        float scatter = mix(core, haze, .42 + .48 * depth);
+        float fade = (1. - depth) * (1. - depth);
+        gl_FragColor = vec4(.44,.89,1., .115 * scatter * fade * shaft.z);
       }`
   });
   const mesh = new THREE.Mesh(geometry, material);

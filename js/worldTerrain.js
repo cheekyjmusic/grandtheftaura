@@ -1,3 +1,4 @@
+import { prepareTerrainLod } from './terrainLod.js';
 import { airFogUniforms, waterAir } from './renderDistance.js';
 import { clearCover, coverRect } from './groundCover.js';
 import * as THREE from 'three';
@@ -832,6 +833,17 @@ function getReedMaterial() {
   return _reedMat;
 }
 
+const cliffEye = new THREE.Vector3();
+function selectCliffDetail(renderer,scene,camera) {
+  if (!camera.isPerspectiveCamera) return;
+  cliffEye.setFromMatrixPosition(camera.matrixWorld);
+  this.worldToLocal(cliffEye);
+  if (this.boundingSphere.distanceToPoint(cliffEye) > 250) this.count = this._slabCount;
+}
+function restoreCliffDetail() {
+  this.count = this.instanceMatrix.count;
+}
+
 function buildCliffRockKit(mesh, row, parent, suffix = '') {
   const geo = mesh.geometry;
   const gridInfo = geo.userData && geo.userData.gridInfo;
@@ -842,6 +854,7 @@ function buildCliffRockKit(mesh, row, parent, suffix = '') {
   const norm = geo.attributes.normal;
   const colAttr = geo.attributes.color;
   const rng = rngFor((row.id || row.mode || 'cliff') + suffix + '_rockkit');
+  const fragments = [], fragmentTints = [];
   const maxSlabs = Math.min(48, row.maxRockSlabs || 28);
   const stepX = Math.max(3, Math.round(10 / Math.max(0.5, dx)));
   const stepZ = Math.max(3, Math.round(10 / Math.max(0.5, dz)));
@@ -910,14 +923,23 @@ function buildCliffRockKit(mesh, row, parent, suffix = '') {
         dummy.rotation.set(rng()-.5,rng()*6.28,rng()-.5);
         dummy.scale.set(size,size*(.65+rng()),size*(.55+rng()));
         dummy.updateMatrix();
-        mats.push(dummy.matrix.clone());
-        tints.push(tmpCol.clone().multiplyScalar(.82+.36*rng()));
+        fragments.push(dummy.matrix.clone());
+        fragmentTints.push(tmpCol.clone().multiplyScalar(.82+.36*rng()));
       }
     }
   }
 
   if (!mats.length) return null;
+  // Keep slabs first so distant tiles can skip sub-metre debris in one draw.
+  const slabCount = mats.length;
+  mats.push(...fragments);
+  tints.push(...fragmentTints);
   const inst = new THREE.InstancedMesh(getSculptedRockGeo('slab'), getCliffRockMaterial(), mats.length);
+  if (fragments.length) {
+    inst._slabCount = slabCount;
+    inst.onBeforeRender = selectCliffDetail;
+    inst.onAfterRender = restoreCliffDetail;
+  }
   for (let i = 0; i < mats.length; i++) {
     inst.setMatrixAt(i, mats[i]);
     inst.setColorAt(i, tints[i]);
@@ -1742,6 +1764,7 @@ const MODES = {
         _c3.copy(groundPalette.c2f6b2c).lerp(_c2.copy(groundPalette.c3f8a38), n).lerp(_c2.copy(groundPalette.c23521f), n2);
         _c3.lerp(_c2.copy(groundPalette.c5a4a34), sstep(0.5, 0.95, sl) * 0.8);
         _c3.lerp(_c2.copy(groundPalette.c6e6e66), sstep(55, 95, h));
+        _c3.multiplyScalar(1-.62*PLAN.jungleCover(x,z));
         c.lerp(_c3, R.jungle);
       }
       if (R.north > 0.01) {
@@ -2555,7 +2578,7 @@ export function buildTerrainPlane(row) {
 // Optional baked Float32 heights. Studio edits, material weights, colliders
 // and runtime sampling still run through the original live pipeline.
 let tileData=null, tileIndex=null;
-export const terrainReady=fetch(new URL('../assets/terrain.bin?v=palm-heights',import.meta.url))
+export const terrainReady=fetch(new URL('../assets/terrain.bin?v=verdant',import.meta.url))
   .then(r=>{if(!r.ok) throw Error(r.status);return r.arrayBuffer();})
   .then(buf=>{
     const size=new DataView(buf).getUint32(0,true);
@@ -2663,6 +2686,7 @@ function buildSingleHeightfieldTile({ row, mode, cx, cy, cz, w, d, sx, sz, paren
     // Share slopes and biome weights between the two initial paint passes.
     paintTerrainSplat(geo, 'world', cx, cz, null, true);
     mesh.userData.terrainSplatMode = 'world';
+    prepareTerrainLod(mesh, sx, sz);
   } else if (mode.splat) paintMeshTerrainSplat(mesh, mode.splat);
   else ensureVertexColors(geo);
 
@@ -3265,7 +3289,7 @@ export function buildWaterSurfaceRow(row) {
 export function buildRiverRow(row) {
   const centerFn = row.center === 'frostCreekX' ? frostCreekX
     : row.center === 'roadC' ? roadC
-    : row.center === 'jungleRiverX' ? PLAN.jungleRiverX
+    : PLAN.channels[row.center] ? PLAN.channels[row.center].x
     : typeof row.center === 'function' ? row.center : riverX;
   return buildRiverSystem({
     id: row.id, parent: row.parent || worldRoot, centerX: centerFn, profile: row.center,

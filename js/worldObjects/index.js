@@ -1,3 +1,4 @@
+import { jungleCover } from '../worldPlan.js';
 import { interiorPart } from '../interiorModels.js';
 import { propPart, propMesh } from '../propModels.js';
 import { coverRect } from '../groundCover.js';
@@ -5,7 +6,7 @@ import { addKeepout, addKeepoutPath, clearKeepouts, allKeepouts, keepoutClear } 
 import { plankMaterial } from './planks.js';
 import {
   definePalette, definePrefab, definePrefabs, registerBuilder,
-  makeBox, resolveMat, groundMat, signBoxMaterials,
+  makeBox, resolveMat, groundMat, signBoxMaterials, signMaterials,
   addSolidBox, reserveFootprint, rngFor, pickFrom, rangeFrom
 } from '../worldkit.js';
 import {
@@ -14,7 +15,9 @@ import {
 import { towerMetrics, towerFloorY } from './towers.js';
 import './cityKit.js';
 import './palmHeights.js';
+import './northAura.js';
 import './streetLife.js';
+import { trackTrees } from './treeDamage.js';
 import { treeParts } from './trees.js';
 import { registerFoliage } from './foliage.js';
 import { groundYForProp } from '../worldTerrain.js';
@@ -430,6 +433,49 @@ const FLOOR_PENTHOUSE = {
   }
 };
 
+// Use the regular streamed floor shell and lift core. Keep a clear aisle
+// from the lift doors to the service desk on Floor 2.
+function serverFloor({w,d},retail) {
+  const {parts,solids}=floorShell(w,d,'marbleFloor'), core=floorCore(w,d);
+  parts.push(...core.parts);
+  solids.push(...core.solids);
+  const box=(m,p,s)=>parts.push({g:'box',m,p,s});
+  for (const side of [-1,1]) {
+    const x0=side*(w/2-2);
+    for (const z of [-d*.28,0,d*.28]) for (let i=0;i<3;i++) {
+      const x=x0-side*i*.96;
+      box('carbon',[x,1.22,z],[.78,2.24,.91]);
+      parts.push({g:'rackTrays',m:'steelDull',p:[x,.1,z]});
+      box('screen',[x+.34,1.28,z+.54],[.028,1.88,.02]);
+      solids.push({b:[x-.44,x+.44,.1,2.34,z-.54,z+.54],tag:'server_rack',climb:false});
+    }
+  }
+  const repeat=[];
+  if (retail) {
+    box('deskDark',[0,.62,2.4],[4.6,1.04,.84]);
+    box('deskTop',[0,1.17,2.4],[4.8,.08,1]);
+    box('screen',[0,.87,1.97],[4.4,.04,.03]);
+    box('monitor',[1.35,1.49,2.4],[.84,.56,.12]);
+    for (const x of [-1.7,-1.2,-.7]) {
+      box('carbon',[x,1.24,2.35],[.39,.06,.33]);
+      box(0x12665a,[x,1.28,2.35],[.32,.035,.26]);
+      box('monitor',[x,1.31,2.35],[.16,.04,.15]);
+      box(0xd8b064,[x,1.30,2.22],[.29,.016,.03]);
+    }
+    box('screen',[1.35,1.49,2.33],[.75,.46,.02]);
+    solids.push({b:[-2.4,2.4,.1,1.21,1.9,2.9],tag:'service_counter',climb:false},
+      {b:[-.32,.32,.1,1.92,3.08,3.72],tag:'clerk',climb:false});
+    const sign=signMaterials('INTERCEPTOR CHIPS','#09263b','#78faff');
+    parts.push({g:'plane',m:sign.faceMat,p:[0,2.67,3.9],r:[0,Math.PI,0],s:[4,.85,1]});
+    for (const side of [-1,1]) repeat.push({ref:'office_desk_pod',
+      from:[side*2.35,.1,-1.5],step:[0,0,0],count:1});
+  }
+  return {parts,solids,repeat};
+}
+for (const retail of [true,false]) definePrefab(retail?'floor_hardware':'floor_servers',{
+  kind:'interior',validate:false,build:ctx=>serverFloor(ctx,retail)
+});
+
 const FLOOR_RETAIL = {
   id: 'floor_retail', kind: 'interior', validate: false,
   params: ['at', 'w', 'd'],
@@ -538,9 +584,21 @@ prop_palm: {
 prop_kapok: {
   kind: 'prop', validate: false, params: ['at', 's', 'baseY'], footprint: [3.0, 3.0],
   build(ctx) {
+    const parts=treeParts(Number(ctx.rng()>.5),2.78,3.2,groundYForProp,false,false,true);
+    if (ctx.s>1.45 && ctx.rng()<.44) {
+      const vines=propPart('lianas');
+      if (vines) {
+        // Match the trunk's instance transform so the vines fall with it.
+        if (!vines.geometry.prepareBatch) {
+          vines.geometry.scale(1/2.78,1/3.2,1/2.78);
+          vines.geometry.prepareBatch=mesh=>trackTrees(mesh,0,false,'vines');
+        }
+        parts.push({...vines,s:parts[0].s,cast:false,tier:'detail'});
+      }
+    }
     return {
-      parts: treeParts(Number(ctx.rng() > .5), 2.78, 3.2, groundYForProp),
-      solids: [{ b: [-1.5, 1.5, 0, 9.8, -1.5, 1.5], tag: 'jungle_tree', climb: false }]
+      parts,
+      solids: [{ b: [-.76, .76, 0, 9.8, -.76, .76], tag: 'jungle_tree', climb: false }]
     };
   }
 },
@@ -617,6 +675,23 @@ prop_kapok: {
     }
   },
 
+  prop_stela: {
+    kind:'prop',validate:false,params:['at','s'],footprint:[2,1.5],
+    build() {
+      const slab=propPart('maya_stela');
+      return {
+        parts:[slab || {g:'box',m:'cobble',p:[0,2,0],s:[1.52,4,.84]}],
+        solids:[{b:[-.82,.82,0,4.12,-.51,.51],tag:'stela',climb:false}]
+      };
+    }
+  },
+  prop_heliconia: {
+    kind:'prop',validate:false,params:['at','s'], footprint:[1.4,1.4],
+    build() {
+      const plant=propPart('heliconia');
+      return plant ? {parts:[{...plant,cast:false,tier:'detail'}]} : {instances:[{ref:'prop_fern'}]};
+    }
+  },
   prop_fern: {
     kind: 'prop', validate: false, params: ['at', 's'], footprint: [1.4, 1.4],
     parts: [{ g: 'cone', m: 'foliage', p: [0, 0.55, 0], s: [2.80, 1.10, 2.80], recv: true }]
@@ -903,6 +978,7 @@ export function registerLegacyBuilders(B = {}) {
       crown: r.crown || 'block', heli: r.crown === 'helipad', pad: r.pad, baseY: r.baseY
     });
     if (!rec) return null;
+    if (r.program?.some(([kind])=>kind==='hardware')) rec.hardwareSeller = B.buildHardwareSeller;
     if (B.registerTowerFloors) B.registerTowerFloors(rec, r, m);
     return {
       object: rec.group, boxes: rec.boxes,
@@ -1022,6 +1098,8 @@ function* scatterGen(spec, rows) {
   for (let i = 0; i < (spec.tries || spec.count * 8) && placed < spec.count; i++) {
     yield;
     const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
+    const cover = f.jungle ? jungleCover(x,z) : 1;
+    if (f.jungle && rng() >= cover) continue;
     if (!avoidClear(x, z, spec, spec.pad || 0)) continue;
     const h = heightAt(x, z);
     if (f.hMin !== undefined && h < f.hMin) continue;
@@ -1039,7 +1117,7 @@ function* scatterGen(spec, rows) {
     if (grove < f.groveMin) continue;
 
     const patchGrowth = f.groveMin === undefined ? 1 : Math.max(0, Math.min(1, (grove - f.groveMin) / Math.max(0.001, 1 - f.groveMin)));
-    const size = sMin + rng() * (sMax - sMin);
+    const size = (sMin + rng() * (sMax - sMin)) * (treeScatter && f.jungle ? .4+.68*cover : 1);
     const s = size * (treeScatter ? 0.62 + 0.38 * Math.sqrt(patchGrowth) : 1);
     const sy = yMin + rng() * (yMax - yMin);
     const y = (spec.y === 'terrain' || spec.y === 'hillsH' || spec.y === undefined) ? h : spec.y;
@@ -1189,7 +1267,7 @@ export function expandDistricts(districts = []) {
 }
 
 const PROGRAM_KIND = {
-  lobby: null, office: 'floor_office', mech: 'floor_mech',
+  lobby: null, servers: 'floor_servers', hardware: 'floor_hardware', office: 'floor_office', mech: 'floor_mech',
   residential: 'floor_residential', penthouse: 'floor_penthouse', retail: 'floor_retail'
 };
 

@@ -790,7 +790,7 @@ const L_PLACEMENTS = [
   tw('la/tw_09', [104, 540], 13.5, 14.5, 50, 'glass', 0x4f46e5, 0x1e293b, 'ARTS DISTRICT TOWER'),
   tw('la/tw_10', [104, 588], 13.5, 14.5, 46, 'glass', 0x0284c7, 0x1e293b, 'LITTLE TOKYO PLAZA', { heli: true }),
   tw('la/tw_11', [-84, 492], 16, 16, 22, 'deco', 0xfbbf24, 0x1c1917, 'SOUTHERN EXCHANGE'),
-  tw('la/tw_12', [-36, 588], 16, 16, 60, 'brutalist', 0x93c5fd, 0x6b7280, 'HARBOR COMMERCE', { heli: true }),
+  tw('la/tw_12', [-36, 588], 16, 16, 60, 'brutalist', 0x93c5fd, 0x6b7280, 'HARBOR COMMERCE', { heli: true, program: [['servers',1],['hardware',1],['servers',14]] }),
   tw('la/tw_13', [-84, 636], 16, 16, 48, 'slab', 0xfcd34d, 0x9a8478, 'CIVIC GARDENS'),
   tw('la/tw_14', [104, 636], 14, 14, 52, 'glass', 0x22d3ee, 0x0f172a, 'EASTLAKE TOWER'),
 

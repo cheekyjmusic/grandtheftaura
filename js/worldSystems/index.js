@@ -18,6 +18,7 @@ import * as atmosphere from './atmosphere.js';
 import * as edgeBarrier from './edgeBarrier.js';
 import * as towerLift from './towerLift.js';
 import * as hideout from './hideout.js';
+import * as interceptor from './interceptor.js';
 import * as concertHall from './concertHall.js';
 import nuclear from './nuclear.js';
 
@@ -25,7 +26,7 @@ export const systems = { sewer, estates, armory, airport, atmosphere, edgeBarrie
 
 // nuclear was missing from TICK: its gate-ram / SCRAM / meltdown logic never advanced.
 const TICK = [sewer, estates, armory, airport, concertHall, atmosphere, nuclear];
-const ALL = [sewer, estates, armory, airport, atmosphere, edgeBarrier, towerLift, hideout, concertHall];
+const ALL = [interceptor, sewer, estates, armory, airport, atmosphere, edgeBarrier, towerLift, hideout, concertHall];
 
 export function updateWorldSystems(dt, elapsed) {
   for (const s of TICK) {

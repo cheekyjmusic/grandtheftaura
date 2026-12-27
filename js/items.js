@@ -1,3 +1,4 @@
+import { tigers } from './verdant.js';
 import { storeLayout, fridgeLayout } from './storeLayout.js';
 import { itemModel, displayItemModel } from './itemModels.js';
 import { createBurstPool } from './particles.js';
@@ -7,17 +8,18 @@ import * as THREE from 'three';
 import {
   addWorldBox, climb, flashEdge, gameState, hazardBarrels, hooks, inputState, lampPosts,
   meteorDrop, npcs, player, projectileWieners, pushFeed, smashableCrates,
-  uprightFootprint, worldBoxes, worldPickups
+  sewerFloor, terrainH, uprightFootprint, worldBoxes, worldPickups
 } from './state.js';
 import { camera, makeMat, scene, worldRoot } from './engine.js';
-import { querySolidBoxes, removeSolidBox } from './worldkit.js';
+import { isIndexedBox, querySolidBoxes, removeSolidBox } from './worldkit.js';
+import { clearBulletMarks, markPropHit, markWorldHit, pruneWorldMarks } from './vehicleImpacts.js';
 import { sfx } from './audio.js';
 import { detonatePlacedProps } from './propPlacement.js';
 
 export const RIGHT_WEAPONS = {
   dynamite: {
     id: 'dynamite', name: 'Dynamite', isRanged: false,
-    desc: 'Place a stick with [LMB]. Use the detonator from your left hand.',
+    desc: 'Place with [LMB]. Press [U] with the detonator equipped.',
     svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M7 7h10M7 17h10" stroke="#252525" stroke-width="2"/></svg>'
   },
   fists: {
@@ -77,7 +79,7 @@ export const RIGHT_WEAPONS = {
     cooldown: 0.1,
     reach: 150.0,
     isRanged: true,
-    desc: '7.62×39 assault rifle. 600 RPM full-auto, 30-round curved magazine. Press [T] to shoulder-aim, [R] to reload. Recoil climbs — fire in bursts.',
+    desc: '7.62×39 assault rifle. 600 RPM full-auto, 30-round curved magazine. Click [RMB] to toggle aim, [R] to reload. Recoil climbs — fire in bursts.',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M2 8h19v2.3h-2.5l-.6 1.6h-2.2l-.6-1.6h-3.2l-.5 3.5c-.1.9-.9 1.6-1.8 1.6H8.1l.5-3.3H6.3L4.8 15H2.5l1.2-3.1H2V8zm3.4 4.1-.5 1.6h1.6l.3-1.6H5.4zM16 5.6h4.4v1.7H16V5.6z"/></svg>`
   },
   switchback: {
@@ -115,27 +117,27 @@ export const RIGHT_WEAPONS = {
     cooldown: 0.095,
     reach: 85.0,
     isRanged: true,
-    desc: 'Rapid-fire pneumatic launcher firing high-velocity wieners. Press [T] to toggle zoom aim; refill sausages at Aura Hotdogs or Plaza Cart.',
+    desc: 'Rapid-fire pneumatic launcher firing high-velocity wieners. Click [RMB] to toggle zoom. Refill sausages at Aura Hotdogs or Plaza Cart.',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M4 13c0-3 3-6 8-6h4c3 0 5 2 5 4.5S19 16 16 16H9c-3 0-5-1.5-5-3zm3-1.5c1.5 1 3.5-1 5 0s3.5-1 5 0" stroke="#ef4444" stroke-width="1.6"/></svg>`
   }
 };
 
 export const LEFT_ITEMS = {
   detonator: {
-    id: 'detonator', name: 'Detonator', stat: 'DETONATE [RMB]', color: '#e5ab42',
+    id: 'detonator', name: 'Detonator', stat: 'DETONATE [U]', color: '#e5ab42',
     desc: 'Trigger placed dynamite from a safe distance.',
     svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="7" width="14" height="15" rx="2"/><path d="M8 2v6" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="14" r="4" fill="#c74436"/></svg>'
   },
   surfboard: {
-    id: 'surfboard', name: 'High Tide Surfboard', stat: 'SURF [RMB]', color: '#22d3ee',
-    desc: 'Ready on shore or mount in the water with right click. Right-click again to stow.',
+    id: 'surfboard', name: 'High Tide Surfboard', stat: 'SURF [U]', color: '#22d3ee',
+    desc: 'Ready on shore or mount in the water with [U]. Press [U] again to stow.',
     svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 21C2 13 12 2 22 2c0 10-11 20-19 19ZM6 18 19 5 5 16Z"/></svg>'
   },
   medkit: {
     id: 'medkit',
     name: 'Medkit',
     stat: '+40 HEALTH',
-    desc: 'Trauma field kit. Right-click to restore 40 HP.',
+    desc: 'Trauma field kit. Press [U] to restore 40 HP.',
     color: '#ef4444',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M9 3h6v3h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4V3zm2 2v1h2V5h-2zm0 5v3H8v2h3v3h2v-3h3v-2h-3v-3h-2z"/></svg>`
   },
@@ -143,7 +145,7 @@ export const LEFT_ITEMS = {
     id: 'soda',
     name: 'Energy Drink',
     stat: '+65 STAM & SPEED',
-    desc: 'Electrolyte boost. Right-click to refill stamina and boost sprint speed.',
+    desc: 'Electrolyte boost. Press [U] to refill stamina and boost sprint speed.',
     color: '#38bdf8',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M8 3h8l1 2v14l-1 2H8l-1-2V5l1-2zm1 5v6h6V8H9z"/></svg>`
   },
@@ -151,7 +153,7 @@ export const LEFT_ITEMS = {
     id: 'burger',
     name: 'Street Burger',
     stat: '+20 HP & +20 STAM',
-    desc: 'Double patty burger. Right-click to restore health and stamina.',
+    desc: 'Double patty burger. Press [U] to restore health and stamina.',
     color: '#f59e0b',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M4 10a8 6 0 0 1 16 0H4zm-1 2h18v2H3v-2zm1 4h16v1a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-1z"/></svg>`
   },
@@ -159,7 +161,7 @@ export const LEFT_ITEMS = {
     id: 'apple',
     name: 'Fresh Apple',
     stat: '+12 HP & +8 STAM',
-    desc: 'Crisp produce from the grocery. Right-click to eat it.',
+    desc: 'Crisp produce from the grocery. Press [U] to eat it.',
     color: '#ef4444',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 7c-2.2-2.1-6-1.6-7.5.8-2.8 4.6 1.1 12.2 4.7 12.2 1.2 0 1.7-.7 2.8-.7s1.6.7 2.8.7c3.6 0 7.5-7.6 4.7-12.2C18 5.4 14.2 4.9 12 7zm.4-1.1c.2-2 1.5-3.1 3.8-3.6-.4 2.1-1.6 3.3-3.8 3.6z"/></svg>`
   },
@@ -167,23 +169,23 @@ export const LEFT_ITEMS = {
     id: 'cereal',
     name: 'Cereal Box',
     stat: '+24 HP & +14 STAM',
-    desc: 'A box of crunchy breakfast cereal. Right-click to eat it.',
+    desc: 'A box of crunchy breakfast cereal. Press [U] to eat it.',
     color: '#facc15',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M5 3h14v18H5zM8 6h8v2H8zm1 5 3-2 3 2-1 4H9z"/></svg>`
   },
   flashlight: {
     id: 'flashlight',
     name: 'Flashlight',
-    stat: 'TOGGLE BEAM [RMB]',
-    desc: 'Tactical LED torch. Right-click to toggle a 3D spotlight beam.',
+    stat: 'TOGGLE BEAM [U]',
+    desc: 'Tactical LED torch. Press [U] to toggle a 3D spotlight beam.',
     color: '#facc15',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M14 3l7 7-3 3-2-2-8 8H4v-4l8-8-2-2 4-2z"/></svg>`
   },
   gas_can: {
     id: 'gas_can',
     name: 'Gas Can',
-    stat: 'REFILL VEHICLE [RMB]',
-    desc: 'Portable fuel can. Fill it at a gas station pump, then press [RMB] to top up your vehicle.',
+    stat: 'REFILL VEHICLE [U]',
+    desc: 'Portable fuel can. Fill it at a gas station pump, then press [U] to top up your vehicle.',
     color: '#f97316',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M6 2h9l3 3v2h2v4h-2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm1 3v5h7V6l-2-2H8v1H7zm-1 8v6h10v-6H6z"/></svg>`
   },
@@ -191,7 +193,7 @@ export const LEFT_ITEMS = {
     id: 'bear_meat',
     name: 'Bear Meat',
     stat: '+35 HP & +15 STAM',
-    desc: 'Rich, dark meat from a bear. Right-click to consume.',
+    desc: 'Rich, dark meat from a bear. Press [U] to consume.',
     color: '#8b4513',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>`
   },
@@ -207,7 +209,7 @@ export const LEFT_ITEMS = {
     id: 'deer_meat',
     name: 'Venison',
     stat: '+25 HP & +10 STAM',
-    desc: 'Lean, tender deer meat. Right-click to consume.',
+    desc: 'Lean, tender deer meat. Press [U] to consume.',
     color: '#a0522d',
     svg: `<svg viewBox="0 0 24 24" class="w-4 h-4" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>`
   },
@@ -820,6 +822,7 @@ export function spawnHazardBarrel(x, y, z, opts = {}) {
 export function destroyCrate(rec, spawnLoot) {
   const i = smashableCrates.indexOf(rec);
   if (i < 0) return null;
+  clearBulletMarks(rec);
   worldRoot.remove(rec.mesh);
   freeGeo(rec.mesh);
   removeSolidBox(rec.box);
@@ -832,6 +835,7 @@ export function destroyCrate(rec, spawnLoot) {
 export function destroyBarrel(rec) {
   const i = hazardBarrels.indexOf(rec);
   if (i < 0) return false;
+  clearBulletMarks(rec);
   worldRoot.remove(rec.mesh);
   freeGeo(rec.mesh);
   removeSolidBox(rec.box);
@@ -999,9 +1003,9 @@ export function buySurfboard() {
     gameState.cash -= 10;
     slot = gameState.leftHotbar.findIndex(item => item?.id === 'surfboard');
     sfx.pickup();
-    pushFeed('HIGH TIDE SURFBOARD  -$10  |  [RMB] READY BOARD', 'border-l-cyan-400');
+    pushFeed('HIGH TIDE SURFBOARD  -$10  |  [U] READY BOARD', 'border-l-cyan-400');
   } else {
-    pushFeed('SURFBOARD EQUIPPED  |  [RMB] READY BOARD', 'border-l-cyan-400');
+    pushFeed('SURFBOARD EQUIPPED  |  [U] READY BOARD', 'border-l-cyan-400');
   }
   gameState.activeLeftSlot = slot;
   hooks.syncEquippedMeshes();
@@ -1230,58 +1234,43 @@ function stepBrass(dt) {
   }
 }
 
-const akHud = { el: null, mag: null, res: null, fill: null, hint: null, lastMag: -1, lastRes: -1, lastState: '' };
-function ensureAkHud() {
-  if (akHud.el) return;
-  const el = document.createElement('div');
-  el.id = 'ak-hud';
-  el.style.cssText = 'position:fixed;right:18px;bottom:112px;z-index:24;display:none;pointer-events:none;min-width:172px;padding:9px 13px 10px;border-radius:11px;background:linear-gradient(160deg,rgba(12,16,22,.94),rgba(20,14,8,.94));border:1px solid rgba(245,158,11,.55);box-shadow:0 8px 26px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.06);color:#fff;font:700 11px Rajdhani,Inter,sans-serif;letter-spacing:.09em;text-transform:uppercase';
-  el.innerHTML =
-    '<div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px">'
-    + '<span style="font:800 11px Oswald,Rajdhani,sans-serif;color:#f59e0b;letter-spacing:.16em">AK-47</span>'
-    + '<span style="font-size:9px;color:#94a3b8">7.62×39</span>'
-    + '</div>'
-    + '<div style="display:flex;align-items:baseline;gap:5px;margin-top:3px;font-family:Oswald,Rajdhani,sans-serif">'
-    + '<span id="ak-mag" style="font-size:27px;line-height:1;color:#f8fafc">30</span>'
-    + '<span style="font-size:15px;color:#64748b">/</span>'
-    + '<span id="ak-res" style="font-size:15px;color:#94a3b8">270</span>'
-    + '</div>'
-    + '<div style="height:4px;margin-top:6px;background:#1e293b;border-radius:9px;overflow:hidden">'
-    + '<div id="ak-fill" style="height:100%;width:100%;background:linear-gradient(90deg,#f59e0b,#fbbf24);transition:width .08s linear"></div>'
-    + '</div>'
-    + '<div id="ak-hint" style="font-size:9px;color:#94a3b8;margin-top:5px;letter-spacing:.12em">[R] RELOAD · [T] AIM</div>';
-  document.body.appendChild(el);
-  akHud.el = el;
-  akHud.mag = el.querySelector('#ak-mag');
-  akHud.res = el.querySelector('#ak-res');
-  akHud.fill = el.querySelector('#ak-fill');
-  akHud.hint = el.querySelector('#ak-hint');
-}
+let akHud;
 function updateAkHud() {
-  ensureAkHud();
-  const show = ak.equipped && gameState.screen === 'playing' && !gameState.inCar;
-  const disp = show ? 'block' : 'none';
-  if (akHud.el.style.display !== disp) akHud.el.style.display = disp;
+  const show = ak.equipped && gameState.screen === 'playing' && !gameState.inCar && !meteorDrop.active;
+  if (!akHud) {
+    if (!show) return;
+    const get = id => document.getElementById('ak-' + id);
+    akHud = {
+      card: get('hud'), mag: get('mag'), res: get('res'), fill: get('fill'),
+      hint: get('hint'), mode: get('mode'), reticle: get('reticle')
+    };
+    get('icon').innerHTML = RIGHT_WEAPONS.ak47.svg;
+  }
+  akHud.card.hidden = !show;
+  akHud.reticle.hidden = !show || gameState.weaponWheelOpen || gameState.inventoryOpen
+    || gameState.mapOpen || gameState.settingsOpen || ak.reload > 0;
   if (!show) return;
-  const mag = gameState.ak47Ammo | 0, res = gameState.ak47Reserve | 0;
-  if (mag !== akHud.lastMag) {
-    akHud.lastMag = mag;
-    akHud.mag.textContent = String(mag);
-    akHud.mag.style.color = mag === 0 ? '#f43f5e' : (mag <= 6 ? '#fbbf24' : '#f8fafc');
-  }
-  if (res !== akHud.lastRes) { akHud.lastRes = res; akHud.res.textContent = String(res); }
+
+  const mag = gameState.ak47Ammo;
+  const reserve = gameState.ak47Reserve;
+  const aiming = gameState.isAiming;
   const reloading = ak.reload > 0;
-  const pct = reloading ? (1 - ak.reload / AK47_RELOAD_TIME) * 100 : (mag / AK47_MAG_SIZE) * 100;
-  akHud.fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-  const state = reloading ? 'reload' : (mag === 0 ? 'empty' : (mag <= 6 ? 'low' : 'ok'));
-  if (state !== akHud.lastState) {
-    akHud.lastState = state;
-    akHud.fill.style.background = reloading
-      ? 'linear-gradient(90deg,#38bdf8,#22d3ee)'
-      : (state === 'empty' ? '#f43f5e' : (state === 'low' ? 'linear-gradient(90deg,#f43f5e,#fbbf24)' : 'linear-gradient(90deg,#f59e0b,#fbbf24)'));
-    akHud.hint.textContent = reloading ? 'RELOADING…' : (state === 'empty' ? (res > 0 ? '[R] RELOAD' : 'RESERVE EMPTY') : '[R] RELOAD · [T] AIM');
-    akHud.hint.style.color = reloading ? '#38bdf8' : (state === 'empty' ? '#f43f5e' : '#94a3b8');
+  const state = reloading ? 'reload' : mag === 0 ? 'empty' : mag <= 6 ? 'low' : 'ready';
+  if (mag !== akHud.lastMag || reserve !== akHud.lastReserve || state !== akHud.card.dataset.state || aiming !== akHud.aiming) {
+    akHud.lastMag = mag;
+    akHud.lastReserve = reserve;
+    akHud.aiming = aiming;
+    akHud.card.dataset.state = state;
+    akHud.mag.textContent = String(mag).padStart(2, '0');
+    akHud.res.textContent = reserve;
+    akHud.mode.textContent = aiming ? 'AIMING' : 'AUTO';
+    akHud.hint.textContent = reloading ? 'RELOADING…' : !reserve ? 'RESERVE EMPTY'
+      : mag === 0 ? '[R] RELOAD' : '[R] RELOAD · [RMB] ' + (aiming ? 'EXIT AIM' : 'AIM');
   }
+  const progress = reloading ? 1 - ak.reload / AK47_RELOAD_TIME : mag / AK47_MAG_SIZE;
+  akHud.fill.style.transform = 'scaleX(' + progress + ')';
+  const gap = aiming ? 4 + ak.heat * 3 : 8 + ak.heat * 8;
+  akHud.reticle.style.setProperty('--gap', gap + 'px');
 }
 
 let akKeyBound = false;
@@ -1674,7 +1663,56 @@ function segmentBoxFraction(x0, y0, z0, x1, y1, z1, box) {
 
 const glassOrigin = new THREE.Vector3(), glassDirection = new THREE.Vector3();
 
+function groundHitFraction(x, y, z, end, floor) {
+  if (end.y > floor(end.x, end.z)) return Infinity;
+  let low = 0, high = 1;
+  for (let i = 0; i < 10; i++) {
+    const t = (low + high) / 2;
+    if (y + (end.y - y) * t > floor(x + (end.x - x) * t, z + (end.z - z) * t)) low = t;
+    else high = t;
+  }
+  return high;
+}
+
+function markSolidHit(point, box, floor) {
+  const normal = new THREE.Vector3();
+  if (box) {
+    let closest = Infinity;
+    for (const axis of ['X', 'Y', 'Z']) {
+      const value = point[axis.toLowerCase()];
+      for (const side of ['min', 'max']) {
+        const distance = Math.abs(value - box[side + axis]);
+        if (distance >= closest) continue;
+        closest = distance;
+        normal.set(0, 0, 0);
+        normal[axis.toLowerCase()] = side === 'min' ? -1 : 1;
+      }
+    }
+  } else {
+    const {x, z} = point;
+    point.y = floor(x, z);
+    const dx = floor(x - .05, z) - floor(x + .05, z);
+    const dz = floor(x, z - .05) - floor(x, z + .05);
+    normal.set(dx, .1, dz).normalize();
+  }
+  markWorldHit(worldRoot, point, normal, box);
+}
+
+function hitProp(prop, mesh, start, projectile, fraction) {
+  const end = projectile.mesh.position;
+  if (projectile.weaponId !== 'relay') {
+    const direction = glassDirection.subVectors(end, start);
+    const length = direction.length();
+    markPropHit(prop, mesh, start, direction.normalize(), length + .2);
+  }
+  end.lerpVectors(start, end, fraction);
+  projectile.x = end.x;
+  projectile.y = end.y;
+  projectile.z = end.z;
+}
+
 export function updateProjectileWieners(dt) {
+  pruneWorldMarks(isIndexedBox);
   stepWeaponSystems(dt);
   bursts.update(dt);
 
@@ -1698,7 +1736,15 @@ export function updateProjectileWieners(dt) {
     w.mesh.lookAt(w.x + w.vx, w.y + w.vy, w.z + w.vz);
 
     let impacted = false;
-    const {nearestBox,nearestT}=traceSolid(x0,y0,z0,w.x,w.y,w.z);
+    let {nearestBox, nearestT} = traceSolid(x0,y0,z0,w.x,w.y,w.z);
+    const floor = y0 < -1 ? sewerFloor : terrainH;
+    if (bullet && !pulse) {
+      const groundT = groundHitFraction(x0, y0, z0, w, floor);
+      if (groundT < nearestT) {
+        nearestT = groundT;
+        nearestBox = null;
+      }
+    }
     const dxs=w.x-x0, dzs=w.z-z0, span=dxs*dxs+dzs*dzs;
     let first=null, firstT=nearestT;
     const kingpinTarget = hooks.kingpinTarget?.();
@@ -1714,10 +1760,30 @@ export function updateProjectileWieners(dt) {
       if(hitY<ny||hitY>ny+1.95) continue;
       first=npc; firstT=t;
     }
-    if(first){
+    // Sweep in each cat's local frame so a fast round cannot skip the body.
+    if (!w.net) for (const a of tigers) {
+      if (a.state==='dead') continue;
+      const c=Math.cos(a.yaw),s=Math.sin(a.yaw);
+      const x=x0-a.x,z=z0-a.z, X=w.x-a.x,Z=w.z-a.z;
+      const t=segmentBoxFraction(x*c-z*s,y0,x*s+z*c,X*c-Z*s,w.y,X*s+Z*c,
+        {minX:-.37,maxX:.37,minY:a.y,maxY:a.y+1.52,minZ:-.89,maxZ:1.48});
+      if (t!==null && t<firstT) {first=a;firstT=t;}
+    }
+    if (bullet && !w.net) {
+      for (const prop of hooks.lairExplosives?.() ?? []) {
+        if (!prop.mesh.visible) continue;
+        const t = segmentBoxFraction(x0,y0,z0,w.x,w.y,w.z,prop);
+        if (t !== null && t < firstT) { first = prop; firstT = t; }
+      }
+    }
+    if (first?.explosive) {
+      hooks.explodeLairProp(first);
+      impacted = true;
+    } else if(first){
       const npc=first;
       w.x=x0+dxs*firstT; w.z=z0+dzs*firstT; w.y=y0+(w.y-y0)*firstT;
-      if (npc.kingpin) hooks.provokeKingpin?.();
+      if (npc.kind==='tiger') hooks.damageWildlife(npc,bullet ? damage : RIGHT_WEAPONS.hotdog_shooter.damage,Math.atan2(w.vx,w.vz));
+      else if (npc.kingpin) hooks.damageKingpin?.(bullet ? damage : 48);
       else if (authority) {
         const wasAwake = !npc.asleep;
         const prevStun=npc.stunTimer || 0;
@@ -1750,8 +1816,13 @@ export function updateProjectileWieners(dt) {
     if (!impacted) {
       for (let c = smashableCrates.length - 1; c >= 0; c--) {
         const cr = smashableCrates[c];
-        if (Math.abs(w.x - cr.x) >= 0.72 || Math.abs(w.z - cr.z) >= 0.72) continue;
-        if (w.y < cr.y || w.y > cr.y + 1.15) continue;
+        if (bullet) {
+          if (nearestBox !== cr.box) continue;
+          hitProp(cr, cr.mesh, glassOrigin.set(x0, y0, z0), w, nearestT);
+        } else {
+          if (Math.abs(w.x - cr.x) >= 0.72 || Math.abs(w.z - cr.z) >= 0.72) continue;
+          if (w.y < cr.y || w.y > cr.y + 1.15) continue;
+        }
         if (authority) {
           if (bullet) {
             cr.hp -= damage;
@@ -1787,9 +1858,14 @@ export function updateProjectileWieners(dt) {
     if (!impacted) {
       for (let b = hazardBarrels.length - 1; b >= 0; b--) {
         const br = hazardBarrels[b];
-        const dx = w.x - br.x, dz = w.z - br.z;
-        if (dx * dx + dz * dz >= 0.4225) continue;
-        if (w.y < br.y || w.y > br.y + 1.25) continue;
+        if (bullet) {
+          if (nearestBox !== br.box) continue;
+          hitProp(br, br.mesh, glassOrigin.set(x0, y0, z0), w, nearestT);
+        } else {
+          const dx = w.x - br.x, dz = w.z - br.z;
+          if (dx * dx + dz * dz >= 0.4225) continue;
+          if (w.y < br.y || w.y > br.y + 1.25) continue;
+        }
         if (authority) {
           if (bullet) {
             br.hp -= damage;
@@ -1809,10 +1885,15 @@ export function updateProjectileWieners(dt) {
     if (!impacted) {
       for (const lp of lampPosts) {
         if (lp.state !== 'standing') continue;
-        const dx = w.x - lp.x, dz = w.z - lp.z;
-        if (dx * dx + dz * dz >= 0.2025) continue;
-        const lpY = lp.pivot ? lp.pivot.position.y : 0.18;
-        if (w.y < lpY || w.y > lpY + 4.42) continue;
+        if (bullet) {
+          if (nearestBox !== lp.boxRef) continue;
+          hitProp(lp, lp.pivot, glassOrigin.set(x0, y0, z0), w, nearestT);
+        } else {
+          const dx = w.x - lp.x, dz = w.z - lp.z;
+          if (dx * dx + dz * dz >= 0.2025) continue;
+          const lpY = lp.pivot ? lp.pivot.position.y : 0.18;
+          if (w.y < lpY || w.y > lpY + 4.42) continue;
+        }
         if (authority) hooks.knockOverLamppost(lp, Math.atan2(w.vx, w.vz), 8.5);
         else hooks.mpWorldEvent({ t: 'lamp_hit', i: lampPosts.indexOf(lp), yaw: Math.atan2(w.vx, w.vz), speed: 8.5 });
         if (bullet) spawnParticles(w.x, w.y, w.z, 0xfbbf24, 5, 5.5);
@@ -1836,25 +1917,19 @@ export function updateProjectileWieners(dt) {
     }
 
     if (!impacted) {
-      if (w.y <= 0.18) {
+      if ((!bullet || pulse) && w.y <= 0.18) {
         impacted = true;
-        if (bullet) {
-          spawnParticles(w.x, 0.22, w.z, 0xfbbf24, 4, 4.0);
-          spawnParticles(w.x, 0.22, w.z, 0x9ca3af, 3, 2.6);
-          sfx.tone(700, 220, 0.04, 'square', 0.02);
-        } else {
-          sfx.wienerSplat();
-          spawnParticles(w.x, 0.24, w.z, 0xb91c1c, 6, 4.2);
-          spawnParticles(w.x, 0.24, w.z, 0xfacc15, 4, 3.5);
-        }
+        sfx.wienerSplat();
+        spawnParticles(w.x, 0.24, w.z, 0xb91c1c, 6, 4.2);
+        spawnParticles(w.x, 0.24, w.z, 0xfacc15, 4, 3.5);
       } else {
         if (bullet && hooks.hitVehicleWithProjectile?.(x0, y0, z0, w.x, w.y, w.z, damage, nearestT)) {
           impacted = true;
         } else if (Number.isFinite(hitWindow(
           glassOrigin.set(x0,y0,z0), glassDirection.set(dxs,w.y-y0,dzs).normalize(),
-          Math.hypot(dxs,w.y-y0,dzs)*(nearestBox ? nearestT : 1)+(nearestBox ? .3 : 0), false, false))) {
+          Math.hypot(dxs,w.y-y0,dzs)*Math.min(nearestT, 1)+(nearestBox ? .3 : 0), false, false))) {
           impacted = true;
-        } else if (nearestBox) {
+        } else if (Number.isFinite(nearestT)) {
           w.x = x0 + (w.x - x0) * nearestT;
           w.y = y0 + (w.y - y0) * nearestT;
           w.z = z0 + (w.z - z0) * nearestT;
@@ -1863,10 +1938,16 @@ export function updateProjectileWieners(dt) {
           if(pulse){
             spawnParticles(w.x,w.y,w.z,0x5be9e3,8,3.4);sfx.tone(460,120,.16,'sine',.05);
           } else if (bullet) {
-            const timber=/wood|tree|crate|bench|door/.test(nearestBox.tag);
-            const metal=/lamp|hydrant|rail|metal|gate/.test(nearestBox.tag);
-            spawnParticles(w.x,w.y,w.z,timber?0xbc8555:metal?0xffca5c:0xb6b2a8,metal?6:4,metal?5.5:2.7);
-            sfx.tone(metal?1210:timber?260:510,metal?620:96,metal?.09:.045,metal?'sine':'triangle',.046);
+            markSolidHit(w.mesh.position, nearestBox, floor);
+            if (!nearestBox) {
+              spawnParticles(w.x, w.mesh.position.y, w.z, 0x9ca3af, 4, 2.6);
+              sfx.tone(700, 220, 0.04, 'square', 0.02);
+            } else {
+              const timber=/wood|tree|crate|bench|door/.test(nearestBox.tag);
+              const metal=/lamp|hydrant|rail|metal|gate/.test(nearestBox.tag);
+              spawnParticles(w.x,w.y,w.z,timber?0xbc8555:metal?0xffca5c:0xb6b2a8,metal?6:4,metal?5.5:2.7);
+              sfx.tone(metal?1210:timber?260:510,metal?620:96,metal?.09:.045,metal?'sine':'triangle',.046);
+            }
           } else {
             sfx.wienerSplat();
             spawnParticles(w.x, w.y, w.z, 0xb91c1c, 6, 4.2);
@@ -1922,12 +2003,26 @@ function consumeLeftItem(slotIndex) {
   player.leftUseTimer = 0.32;
   if (item.id === 'detonator') {
     if (slotIndex !== gameState.activeLeftSlot || gameState.inventoryOpen) return;
-    if (hooks.detonateMission?.()) return;
-    if (detonatePlacedProps(position => {
-      hooks.bankBlast?.(position);
-      spawnParticles(position.x, position.y, position.z, 0xf97316, 24, 9);
-      spawnParticles(position.x, position.y, position.z, 0xfacc15, 12, 7);
-    })) sfx.explosion();
+    const trigger = () => {
+      let nearest = null, distance = Infinity;
+      function explode(position) {
+        const d = Math.hypot(position.x-player.x,position.y-player.y-.8,position.z-player.z);
+        if (d < distance) { nearest = position; distance = d; }
+        hooks.bankBlast?.(position);
+        hooks.tigerBlast?.(position);
+        spawnParticles(position.x, position.y, position.z, 0xf97316, 32, 9);
+        spawnParticles(position.x, position.y, position.z, 0xfacc15, 16, 7);
+      }
+      const placed = detonatePlacedProps(explode);
+      const mission = hooks.detonateMission?.(explode);
+      if (nearest) {
+        sfx.explosion();
+        hooks.blastKnockback?.(nearest);
+      }
+      return placed || mission;
+    };
+    if (hooks.squeezeDetonator) hooks.squeezeDetonator(trigger);
+    else trigger();
     return;
   }
   if (item.id === 'surfboard') {

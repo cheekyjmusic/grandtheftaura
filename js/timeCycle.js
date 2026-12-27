@@ -391,6 +391,9 @@ export function updateTimeCycle(dt, elapsed = 0) {
     const nightRamp = 1.0 - THREE.MathUtils.smoothstep(preSunElev, -0.12, 0.04);
     const speedMult = THREE.MathUtils.lerp(1.0, cycle.nightSpeedMultiplier || 1.0, nightRamp);
     const nextHours = cycle.hours + dt * cycle.timeScale * speedMult;
+    if (gameState.kingpinRecovery > 0) {
+      gameState.kingpinRecovery = Math.max(0, gameState.kingpinRecovery - (nextHours - cycle.hours));
+    }
     cycle.hours = nextHours % 24;
     if (nextHours >= 24) hooks.bankMidnight?.();
   }

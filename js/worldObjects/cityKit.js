@@ -1,5 +1,6 @@
 import { storeLayout, fridgeLayout } from '../storeLayout.js';
-import { interiorPart } from '../interiorModels.js';
+import { interiorPart, interiorParts } from '../interiorModels.js';
+import { rifleTable } from '../kingpinProps.js';
 import { propPart } from '../propModels.js';
 import { coverRect } from '../groundCover.js';
 import * as THREE from 'three';
@@ -29,7 +30,7 @@ const GLASS_LIT = { hex: 0x9fd2f0, metalness: 0.25, roughness: 0.05, transparent
 const num = (v, d) => (Number.isFinite(+v) && v !== null && v !== undefined ? +v : d);
 const box = (m, p, s, extra = {}) => ({ g: 'box', m, p, s, ...extra });
 
-function addBuildingShell(parts, solids, o) {
+export function addBuildingShell(parts, solids, o) {
   const { w, d, h } = o;
   parts.doors = parts.doors || [];
   const wall = o.wall ?? 0xd6d3d1;
@@ -347,6 +348,21 @@ const bld_warehouse = {
       }
       const bossZ = -d / 2 + 3;
       addChair(parts, 0, .08, bossZ, 0x292725);
+      const { x, z, top, width, depth } = rifleTable;
+      const tableZ = bossZ + z;
+      const table = interiorParts('coffee_table');
+      if (table) {
+        for (const { geometry, material } of table) {
+          // Leave the coffee table's books off the rifle display.
+          if (material.name !== 'Dark trim' && material.name !== 'Walnut') continue;
+          parts.push({ geometry, m: 'steel', p: [x, .07, tableZ],
+            s: [width, (top - .07) / .4205, depth / .55], tier: 'detail', recv: true });
+        }
+        solids.push({ b: [x-width/2, x+width/2, .07, top, tableZ-depth/2, tableZ+depth/2],
+          tag: 'building_wall', climb: false });
+      } else {
+        panel(x, (.07+top)/2, tableZ, width, top-.07, depth, 'steel');
+      }
       if (!interiorPart(parts, 'dining_table', [1.55, .005, bossZ], 0, [1.05 / 1.3, 1.05 / .78, .85 / .85])) {
         panel(1.55, .53, bossZ, 1.05, 1.05, .85, 0x57483b);
       }

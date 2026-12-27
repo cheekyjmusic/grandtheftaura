@@ -283,7 +283,7 @@ function finishSite(row) {
   useLeftHandItem();
   assert.equal(gameState.kingpinPlanted,5);
   gameState.activeLeftSlot=0;
-  assert.equal(hooks.missionPrompt().key,'RMB');
+  assert.equal(hooks.missionPrompt().key,'U');
   useLeftHandItem();
   assert.equal(gameState.leftHotbar[0].id,'detonator');
   const rec=allPlacements().get(row.id);

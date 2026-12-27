@@ -11,7 +11,7 @@ if (typeof window !== 'undefined') {
   const names = ['bench', 'hydrant', 'trashcan', 'cereal', 'cardboard_house', 'cardboard_bed',
     'newspaper_fire', 'homeless_tent', 'sleeping_bag', 'shopping_cart', 'fire_barrel',
     'traffic_cone', 'road_barrier', 'crate_stack', 'crate_top', 'newspaper_box', 'graffiti_wall',
-    'discarded_cardboard', 'camp_supplies'];
+    'discarded_cardboard', 'camp_supplies', 'lianas', 'maya_stela', 'heliconia', 'maya_temple', 'maya_wrap', 'maya_sash', 'maya_spear'];
   await Promise.all(names.map(async name => {
     try {
       const url = new URL('../assets/models/props/' + name + '.glb', import.meta.url);
@@ -21,14 +21,20 @@ if (typeof window !== 'undefined') {
       mesh.geometry.userData.shared = mesh.material.userData.shared = true;
       mesh.material.metalness = { hydrant: 0.32, trashcan: 0.25 }[name] ?? 0;
       mesh.material.roughness = ['bench', 'hydrant', 'trashcan', 'cereal'].includes(name) ? 0.64 : 0.82;
-      if (['cardboard_house', 'cardboard_bed', 'discarded_cardboard'].includes(name)) {
+      if (typeof document !== 'undefined' && ['cardboard_house', 'cardboard_bed', 'discarded_cardboard'].includes(name)) {
         mesh.material.map = loadTexture('assets/textures/cardboard.png');
         mesh.material.bumpMap = loadTexture('assets/textures/cardboard_bump.png', { colorSpace: THREE.NoColorSpace });
         mesh.material.map.flipY = mesh.material.bumpMap.flipY = false;
         mesh.material.bumpScale = 0.045;
         mesh.material.roughness = 0.96;
       }
-      if (name === 'newspaper_fire' || name === 'homeless_tent' || name === 'road_barrier' || name === 'graffiti_wall') {
+      if (typeof document !== 'undefined' && (name === 'maya_temple' || name === 'maya_stela')) {
+        const stone=loadTexture('assets/textures/rock.png',{colorSpace:THREE.NoColorSpace});
+        mesh.material.map=mesh.material.bumpMap=stone;
+        mesh.material.bumpScale=.065;
+        mesh.material.color.setRGB(1.85,1.82,1.73);
+      }
+      if (name === 'lianas' || name === 'heliconia' || name === 'newspaper_fire' || name === 'homeless_tent' || name === 'road_barrier' || name === 'graffiti_wall') {
         mesh.material.side = THREE.DoubleSide;
       }
       mesh.material.needsUpdate = true;
@@ -71,6 +77,7 @@ export function propMesh(name) {
   const part = propPart(name);
   if (!part) return null;
   const mesh = new THREE.Mesh(part.geometry, part.m);
+  mesh.name = name;
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
 }

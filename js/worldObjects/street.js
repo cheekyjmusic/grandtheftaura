@@ -1,3 +1,4 @@
+import { clearBulletMarks } from '../vehicleImpacts.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { propMesh } from '../propModels.js';
 import { plankMaterial } from './planks.js';
@@ -192,6 +193,7 @@ function setLampPool(lp, on) {
 
 /** Restore a lamp's lit look after it stands back up (local respawn or multiplayer sync). */
 export function restoreLamppostVisuals(lp) {
+  clearBulletMarks(lp);
   lp.outage = !!hooks.gridDown?.(lp.x, lp.z);
   lp.lampMat.emissiveIntensity = lp.outage ? 0 : lampGlow;
   lp.lampMat.color.setHex(0xffeccb);

@@ -1199,7 +1199,7 @@
         <div style="position:absolute;inset:auto 0 0;height:16vh;background:#000;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px">
             <strong id="kingpin-cinematic-speaker" style="color:#d6baa1;font-size:13px;text-transform:uppercase;letter-spacing:2px"></strong>
             <div id="kingpin-cinematic-line" style="font-size:clamp(16px,2vw,25px);max-width:90vw"></div>
-            <div id="kingpin-cinematic-next" style="font-size:12px;color:#b5b5b5;letter-spacing:1px">SPACE · CONTINUE</div>
+            <div id="kingpin-cinematic-next" style="font-size:12px;color:#b5b5b5;letter-spacing:1px">SPACE ï¿½ CONTINUE</div>
         </div>
     </div>
     <div id="hud" class="fixed inset-0 z-20 pointer-events-none">
@@ -1266,6 +1266,21 @@
                 </div>
             </div>
 
+            <div id="ak-hud" class="glass-panel-glossy-amber" hidden>
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span id="ak-icon" class="text-amber-300"></span>
+                        <span class="font-display text-white">AK-47</span>
+                    </div>
+                    <span class="font-tactical text-xs text-slate-300">7.62Ã—39</span>
+                </div>
+                <div class="flex items-baseline justify-between">
+                    <div class="font-display"><span id="ak-mag">30</span> <span class="text-slate-400">/</span> <span id="ak-res">270</span></div>
+                    <span id="ak-mode" class="font-tactical">AUTO</span>
+                </div>
+                <div id="ak-track"><div id="ak-fill"></div></div>
+                <div id="ak-hint" class="font-tactical"></div>
+            </div>
             <div id="ammo-hud-card" class="w-[196px] glass-panel-glossy-amber px-2.5 py-2 flex-col gap-1">
                 <div class="glass-panel-glossy flex items-center justify-between p-2">
                     <span class="text-[10px] font-tactical font-bold uppercase text-amber-300">SAUSAGE AMMO</span>
@@ -1275,12 +1290,13 @@
                     <div id="hud-sausage-bar" class="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-yellow-300 transition-all duration-75" style="width: 100%;"></div>
                 </div>
                 <div id="hud-ammo-hint" class="glass-panel-glossy text-[9px] font-tactical uppercase text-slate-300 flex justify-between p-1.5">
-                    <span>[T] AIM</span>
+                    <span>[RMB] AIM</span>
                     <span class="text-amber-400">[LMB] FIRE</span>
                 </div>
             </div>
         </div>
 
+        <div id="ak-reticle" hidden aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <div id="radial-menu" role="dialog" aria-label="Weapon wheel">
             <div id="weapon-wheel">
                 <button aria-label="Top slot"></button>
@@ -1297,6 +1313,10 @@
 
 
         <div id="action-prompts" style="position:fixed;inset:0;z-index:35;pointer-events:none">
+            <div id="pocket-prompt" class="hidden glass-panel-glossy px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">
+                G
+                <progress id="pocket-progress" class="hidden" aria-label="Pickpocket progress" max="1" value="0"></progress>
+            </div>
             <div id="interact-prompt" class="hidden glass-panel-glossy-amber px-3.5 py-2 flex items-center gap-2.5">
                 <span id="interact-key" class="glass-panel-glossy px-2 py-0.5 bg-amber-500 text-slate-950 font-display text-xs font-bold">E</span>
                 <span id="interact-text" class="font-tactical text-sm font-bold uppercase text-white">INTERACT</span>
@@ -1321,6 +1341,7 @@
         </div>
 
         <div id="onfoot-hotbar" class="fixed bottom-4 left-1/2 -translate-x-1/2 pointer-events-auto">
+            <div id="hotbar-bindings" aria-hidden="true"><span>U</span><span>LMB</span></div>
             <div id="hotbar-container"></div>
         </div>
 
@@ -1358,9 +1379,9 @@
                 <div class="menu-setting-row">
                     <div class="flex justify-between items-center">
                         <label for="start-setting-rd" class="menu-setting-label">RENDER DISTANCE</label>
-                        <span id="start-setting-rd-val" class="menu-setting-value">320 m</span>
+                        <span id="start-setting-rd-val" class="menu-setting-value">1200 m</span>
                     </div>
-                    <input id="start-setting-rd" type="range" min="150" max="1500" step="25" value="320" class="pro-slider w-full" />
+                    <input id="start-setting-rd" type="range" min="150" max="1500" step="25" value="1200" class="pro-slider w-full" />
                 </div>
                 <div class="menu-setting-row">
                     <span class="menu-setting-label">GRAPHICS QUALITY</span>
@@ -1464,9 +1485,9 @@
                 <div class="menu-setting-row">
                     <div class="flex justify-between items-center">
                         <label for="pause-setting-rd" class="menu-setting-label">RENDER DISTANCE</label>
-                        <span id="pause-setting-rd-val" class="menu-setting-value">320 m</span>
+                        <span id="pause-setting-rd-val" class="menu-setting-value">1200 m</span>
                     </div>
-                    <input id="pause-setting-rd" type="range" min="150" max="1500" step="25" value="320" class="pro-slider w-full" />
+                    <input id="pause-setting-rd" type="range" min="150" max="1500" step="25" value="1200" class="pro-slider w-full" />
                 </div>
                 <div class="menu-setting-row">
                     <span class="menu-setting-label">GRAPHICS QUALITY</span>
@@ -1517,12 +1538,12 @@
                     <label for="setting-rd" class="font-tactical text-sm font-bold uppercase text-slate-200">
                         RENDER DISTANCE
                     </label>
-                    <span id="setting-rd-val" class="font-display text-sm text-amber-400">320 m</span>
+                    <span id="setting-rd-val" class="font-display text-sm text-amber-400">1200 m</span>
                 </div>
-                <input id="setting-rd" type="range" min="150" max="1500" step="25" value="320" class="pro-slider w-full" />
+                <input id="setting-rd" type="range" min="150" max="1500" step="25" value="1200" class="pro-slider w-full" />
                 <div class="flex justify-between text-[10px] font-tactical text-slate-400 mt-1">
                     <span>150 m (FASTEST)</span>
-                    <span>320 m (DEFAULT)</span>
+                    <span>1200 m (DEFAULT)</span>
                     <span>1500 m (FAR)</span>
                 </div>
                 <p class="text-xs text-slate-400 mt-2 leading-relaxed">
@@ -1557,8 +1578,8 @@
                     <div><span class="text-amber-300 font-bold">WASD</span> MOVE</div><div><span class="text-amber-300 font-bold">SHIFT</span> SPRINT</div>
                     <div><span class="text-amber-300 font-bold">SPACE / C</span> MANTLE / CROUCH</div><div><span class="text-amber-300 font-bold">G</span> PICKPOCKET</div>
                     <div><span class="text-amber-300 font-bold">SHIFT + SPACE</span> LOW VAULT</div><div><span class="text-amber-300 font-bold">X + MOVE</span> STEP</div>
-                    <div><span class="text-amber-300 font-bold">RMB</span> USE LEFT HAND</div><div><span class="text-amber-300 font-bold">Z</span> STREET JOB / BUY</div>
-                    <div><span class="text-amber-300 font-bold">LMB / T</span> FIRE / AIM</div><div><span class="text-amber-300 font-bold">Q</span> WHEEL / NEXT &middot; <span class="text-amber-300 font-bold">CLICK / ENTER</span> EQUIP</div>
+                    <div><span class="text-amber-300 font-bold">U</span> USE ITEM</div><div><span class="text-amber-300 font-bold">Z</span> STREET JOB / BUY</div>
+                    <div><span class="text-amber-300 font-bold">LMB / RMB</span> FIRE / TOGGLE AIM</div><div><span class="text-amber-300 font-bold">Q</span> WHEEL / NEXT &middot; <span class="text-amber-300 font-bold">CLICK / ENTER</span> EQUIP</div>
                     <div><span class="text-amber-300 font-bold">F / V</span> VEHICLE / POV</div><div><span class="text-amber-300 font-bold">J</span> AIR BUNKER</div>
                     <div><span class="text-amber-300 font-bold">TAB</span> PAUSE</div>
                 </div>
@@ -1580,7 +1601,7 @@
         <section class="inventory-panel">
             <header>
                 <h2>Inventory</h2>
-                <span id="inv-balance"></span>
+                <span id="inv-interceptor"></span> <span id="inv-balance"></span>
                 <button id="btn-inv-close">Close <kbd>E</kbd></button>
             </header>
             <h3>Items</h3>

@@ -3019,7 +3019,7 @@ export function createFirstPersonArm(side, options = {}) {
   pivot.position.set(side * 0.26, -0.24, -0.22);
 
   // sleeve ---------------------------------------------------------------
-  const sleeveLen = shortSleeve ? 0.16 : 0.32;
+  const sleeveLen = shortSleeve ? 0.11 : 0.20;
   const sa = new MeshAcc(false);
   {
     const nodes = [];
@@ -3032,8 +3032,11 @@ export function createFirstPersonArm(side, options = {}) {
       const ao = 0.85 + 0.15 * smoothN(0, 0.22, t) - 0.07 * Math.max(0, Math.sin(t * 26)) * smoothN(0.35, 0.8, t);
       nodes.push({ p: [0, 0, z], rx: r + fold + cuffLip, rz: (r + fold + cuffLip) * 0.96, col: [ao, ao, ao] });
     }
-    // Continue behind the lower screen edge even during raised-hand poses.
-    nodes.unshift({ ...nodes[0], p: [0, 0, 0.24] });
+    // Round the elbow where the shoulder and forearm meet.
+    nodes.unshift(
+      { ...nodes[0], p: [0, 0, .055], rx: .024, rz: .024 },
+      { ...nodes[0], p: [0, 0, .035], rx: .052, rz: .052 }
+    );
     tube(sa, nodes, { seg: 18, ref: [1, 0, 0], uvScale: 3, capStart: true, capEnd: true });
   }
   // Use the baked shading in the arm geometry even with player-supplied materials.
@@ -3042,7 +3045,7 @@ export function createFirstPersonArm(side, options = {}) {
   sleeve.castShadow = true;
 
   // forearm ---------------------------------------------------------------
-  const forearmLen = shortSleeve ? 0.32 : 0.22;
+  const forearmLen = 0.38 - sleeveLen;
   const fa = new MeshAcc(false);
   {
     const nodes = [];
@@ -3094,10 +3097,30 @@ export function createFirstPersonArm(side, options = {}) {
   const itemMount = new THREE.Group();
   itemMount.position.set(0, 0.01, fistZ - 0.08);
 
-  pivot.add(sleeve, forearm, fistGroup, itemMount);
-  if (options.parent) options.parent.add(pivot);
+  // Keep the upper sleeve anchored behind the camera's near plane, even
+  // when a punch rotates the elbow across the body or hits a wall.
+  const upper = new MeshAcc(false);
+  tube(upper, [
+    { p: [0, 0, 0], rx: .058, rz: .058, col: [.85, .85, .85] },
+    { p: [0, 0, 1], rx: .082, rz: .082 }
+  ], { seg: 18, ref: [1, 0, 0], uvScale: 3, capStart: true, capEnd: true });
+  const upperArm = new THREE.Mesh(upper.build(), sleeveMat);
+  upperArm.castShadow = true;
+  const shoulder = new THREE.Vector3(side * .235, -.29, .045);
+  const direction = new THREE.Vector3();
+  const inverse = new THREE.Quaternion();
+  const axis = new THREE.Vector3(0, 0, 1);
+  function updateShoulder() {
+    direction.subVectors(shoulder, pivot.position)
+      .applyQuaternion(inverse.copy(pivot.quaternion).invert()).divide(pivot.scale);
+    upperArm.scale.z = direction.length();
+    upperArm.quaternion.setFromUnitVectors(axis, direction.normalize());
+  }
 
-  return { pivot, sleeve, forearm, fist: fistGroup, itemMount };
+  pivot.add(upperArm, sleeve, forearm, fistGroup, itemMount);
+  if (options.parent) options.parent.add(pivot);
+  updateShoulder();
+  return { pivot, sleeve, forearm, fist: fistGroup, itemMount, updateShoulder };
 }
 
 export function addHair(head, w, h, d, dir = -1, style = 'short', hex = 0x1c1917) {

@@ -1,0 +1,80 @@
+<!doctype html><meta charset="utf-8"><base href="../">
+<style>body{margin:0;background:#203333;color:white;font:14px system-ui}pre{position:absolute;bottom:0}</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}</script>
+<link rel="stylesheet" href="styles/hud.css"><body><div id="hotbar-container"></div><pre id="result">Running</pre>
+<script type="module">
+const report=document.querySelector('#result');
+const assert=(ok,msg)=>{if(!ok) throw Error(msg)};
+try {
+  const T=await import('three');
+  const kit=await import('./js/worldkit.js');
+  const state=await import('./js/state.js');
+  const {player,gameState,terrainH,hooks}=state;
+  const {PLACEMENTS,SCATTERS}=await import('./js/worldData.js');
+  const {kingpinFactory:f}=await import('./js/worldGenCities.js');
+  const engine=await import('./js/engine.js');
+  const actor=await import('./js/player.js');
+  const input=await import('./js/input.js');
+  const placement=await import('./js/propPlacement.js');
+  const weather=await import('./js/weather.js');
+  (await import('./js/audio.js')).sfx.enabled=false;
+  await engine.initEngine();
+  input.initInput();
+  kit.beginBuild();
+  const {camera,worldRoot,canvas}=engine;
+  Object.assign(gameState,{screen:'playing',introActive:false,kingpinJobReceived:true,kingpinStage:'house',thirdPerson:0,
+    leftHotbar:[{id:'detonator'},null,null,null],activeLeftSlot:0,rightWeapons:['fists','dynamite'],activeRightWeapon:'dynamite',dynamiteCount:1});
+  Object.assign(hooks,{syncEquippedMeshes:actor.syncEquippedMeshes,updateHUD(){},mpIsGuest:()=>false});
+  Object.assign(player,{x:f.at[0],y:f.y,z:f.at[1],grounded:true});
+  weather.setWeather('rain',{instant:true});
+  weather.updateWeather(.016,1);
+  assert(weather.weatherUniforms.uIndoors.value===1,'lair weather');
+  player.x=20; player.z=20;
+  player.y=terrainH(player.x,player.z);
+  weather.updateWeather(.016,2);
+  assert(!weather.weatherUniforms.uIndoors.value,'outdoor weather');
+  actor.syncEquippedMeshes();
+  const lever=actor.fpLeft.itemMount.getObjectByName('Squeeze');
+  assert(lever,'switch');
+  camera.position.set(player.x,player.y+1.5,player.z);
+  camera.lookAt(player.x,player.y,player.z-1);
+  placement.updatePropPlacement();
+  const preview=worldRoot.getObjectByName('Dynamite preview');
+  assert(preview?.visible && preview.getObjectByName('Dynamite_sticks')?.material.color.getHex()===0x329cff,'blue ghost');
+  function click(button){
+    canvas.dispatchEvent(new MouseEvent('mousedown',{button,bubbles:true}));
+    window.dispatchEvent(new MouseEvent('mouseup',{button}));
+  }
+  function useItem() {
+    window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyU'}));
+    window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyU'}));
+  }
+  click(2);
+  assert(gameState.dynamiteCount===1 && !player.leftUseTimer,'RMB must not use items');
+  click(0);
+  assert(!gameState.dynamiteCount && !preview.visible && !gameState.kingpinPlanted,'LMB free placement');
+  let elapsed=0;
+  function advance(n){
+    for(let i=0;i<n;i++) actor.stepSimulation(.01,elapsed+=.01);
+  }
+  useItem();
+  advance(10);
+  assert(!player.ragdoll,'early blast');
+  advance(10);
+  assert(player.ragdoll,'close blast');
+  advance(250);
+  assert(!player.ragdoll,'recovery');
+  const handle=actor.fpLeft.itemMount.getObjectByName('Squeeze');
+  useItem();
+  let pulses=0,pressed=false,shake=0;
+  for(let i=0;i<180;i++){
+    advance(1);
+    const next=handle.rotation.z<-.1;
+    if(next&&!pressed)pulses++;
+    pressed=next;
+    if(i>105)shake=Math.max(shake,Math.abs(actor.fpLeft.pivot.rotation.z));
+  }
+  assert(pulses===4 && shake>.15 && !player.ragdoll,'empty switch '+pulses+' shake '+shake);
+  report.textContent='PASS';
+} catch(e) {report.textContent='FAIL '+e.stack;}
+</script>

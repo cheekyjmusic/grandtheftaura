@@ -19,6 +19,7 @@ import {
   scene, camera, skyGroup,
   sunLight, hemiLight, rimLight, sunDisc, AT
 } from './engine.js';
+import { kingpinFactory } from './worldGenCities.js';
 import { biomeAt, enterableZones, gameState, player, terrainH } from './state.js';
 import { dayNightBase, timeUniforms } from './timeCycle.js';
 
@@ -1177,7 +1178,15 @@ export function getWeatherState() {
   };
 }
 
+const lairZone = {};
 function roomForPlayer() {
+  const f = kingpinFactory;
+  if (f && Math.abs(player.x-f.at[0]) < f.w/2 && Math.abs(player.z-f.at[1]) < f.d/2 &&
+      player.y >= f.y-.5 && player.y < f.y+f.h) {
+    Object.assign(lairZone,{minX:f.at[0]-f.w/2,maxX:f.at[0]+f.w/2,minZ:f.at[1]-f.d/2,maxZ:f.at[1]+f.d/2});
+    return weather.indoorZone = lairZone;
+  }
+  if (weather.indoorZone === lairZone) weather.indoorZone = null;
   if (gameState.inCar || player.y < -1 || player.y >= 12) {
     weather.indoorZone = null;
     return null;

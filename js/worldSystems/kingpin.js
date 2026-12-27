@@ -2,10 +2,10 @@ import { beginBlast, playBlast, clearBlast } from './blast.js';
 import { cargoPrompt, useCargo, restoreCargo, updateCargo } from './cargo.js';
 import { giveDetonator, talkBusiness, restoreMission, objective } from './demolition.js';
 import * as THREE from 'three';
-import { kingpinProp } from '../kingpinProps.js';
+import { kingpinProp, rifleTable } from '../kingpinProps.js';
 import { camera, canvas, worldRoot } from '../engine.js';
 import { buildCharacterRig } from '../characterModels.js';
-import { addDynamite, buildDynamiteMesh, buildLeftItemMesh, spawnParticles, traceSolid } from '../items.js';
+import { addDynamite, buildDynamiteMesh, buildLeftItemMesh, buildRightWeaponMesh, grantRightWeapon, spawnParticles, traceSolid } from '../items.js';
 import { gameState, hooks, meteorDrop, player, pushFeed } from '../state.js';
 import { sfx } from '../audio.js';
 import { STARTER_HOME } from '../worldPlan.js';
@@ -16,6 +16,7 @@ const supplies=[];
 let hideout, kingpin, rig, bossPosition, stackPosition, stack, cigarette, lighter, ember, minigun, tracer;
 let entranceTime = 0, entranceFinished = false, entranceShot = '', entranceShotTime = 0, cinematicVisible = false;
 let shot, look, time = 0, lineIndex = 0;
+let rifle;
 let hostileTime = 0, shotCooldown = 0, tracerTime = 0, idleTime = 0, smokeTimer = 0, discarded, tossOrigin;
 let missionOutline, outlineHouse, compassTicks;
 const lines = [
@@ -29,12 +30,16 @@ const atBoss = (x,y,z) => bossPosition.clone().add(vec(x,y,z));
 const el = id => document.getElementById(id);
 
 function poseStanding(amount) {
-  kingpin.position.copy(atBoss(0, -.18*(1-amount), .7*amount));
+  const seated = gameState.kingpinRecovery > 0;
+  showRecovery(seated);
+  if (seated) amount=0;
+  kingpin.rotation.x=0;
+  kingpin.position.copy(seated ? atBoss(0,-.15,1) : atBoss(0, -.18*(1-amount), .7*amount));
   kingpin.rotation.y = Math.PI;
   rig.torso.rotation.x = -.22*Math.sin(amount*Math.PI);
   for (const side of ['L','R']) {
-    rig['leg'+side].rotation.set((1-amount)*Math.PI/2,0,0);
-    rig['knee'+side].rotation.set(-(1-amount)*Math.PI/2,0,0);
+    rig['leg'+side].rotation.set((1-amount)*Math.PI/2 - (seated ? .105 : 0),0,0);
+    rig['knee'+side].rotation.set(-rig['leg'+side].rotation.x,0,0);
     rig['arm'+side].rotation.set(.42*(1-amount),0,0);
     rig['elbow'+side].rotation.set(.68*(1-amount),0,0);
     rig['hand'+side].quaternion.identity();
@@ -160,6 +165,110 @@ function chalkMark(tallies, x, y, z, yaw) {
     new THREE.MeshStandardMaterial({ map: texture, transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -2 }));
   mesh.position.copy(atBoss(x, y, z)); mesh.rotation.y = yaw; hideout.add(mesh);
 }
+const explosives = [], recoveryProps = [];
+function registerExplosive(mesh) {
+  const bounds = new THREE.Box3().setFromObject(mesh, true).expandByScalar(.025);
+  const { min, max } = bounds;
+  explosives.push({ explosive:true, mesh, center:bounds.getCenter(new THREE.Vector3()),
+    minX:min.x,maxX:max.x,minY:min.y,maxY:max.y,minZ:min.z,maxZ:max.z });
+}
+function addBarrels() {
+  for (const x of [-3.02,3.02]) for (const z of [-1.75,4.78]) {
+    const cluster = kingpinProp('powder-barrels');
+    if (!cluster) return;
+    // Keep each tap, loose stick and powder mesh with its nearest barrel.
+    const barrels = [new THREE.Group(),new THREE.Group(),new THREE.Group()];
+    cluster.updateMatrixWorld(true);
+    const pieces = [];
+    cluster.traverse(node => { if (node.isMesh) pieces.push(node); });
+    for (const piece of pieces) {
+      const center = new THREE.Box3().setFromObject(piece,true).getCenter(new THREE.Vector3());
+      barrels[center.x > 0 ? 0 : center.z < 0 ? 1 : 2].attach(piece);
+    }
+    const group = new THREE.Group();
+    group.add(...barrels);
+    group.scale.setScalar(13);
+    group.position.copy(atBoss(x,.08,z));
+    group.rotation.y = x > 0 ? Math.PI : 0;
+    hideout.add(group);
+    group.updateWorldMatrix(true,true);
+    barrels.forEach(registerExplosive);
+  }
+}
+hooks.lairExplosives = () => hideout?.visible ? explosives : null;
+hooks.explodeLairProp = prop => {
+  if (!prop.mesh.visible) return;
+  prop.mesh.visible = false;
+  prop.spent = true;
+  const { x,y,z } = prop.center;
+  sfx.explosion();
+  spawnParticles(x,y,z,0xf97316,36,10);
+  spawnParticles(x,y,z,0xffdd55,18,7);
+  spawnParticles(x,y,z,0x494343,14,3,'smallSmoke');
+  function blastDamage(p) {
+    const distance = Math.hypot(x-p.x,y-p.y-.9,z-p.z);
+    if (distance >= 5 || traceSolid(x,y,z,p.x,p.y+.9,p.z).nearestBox) return 0;
+    return Math.ceil(160*(1-distance/5));
+  }
+  const damage = blastDamage(kingpin.position);
+  if (damage) hooks.damageKingpin(damage);
+  const hit = blastDamage(player);
+  if (hit) {
+    hooks.blastKnockback?.(prop.center);
+    hooks.applyPlayerDamage?.(hit,'EXPLOSION');
+  }
+};
+
+// Tevy wheelchair v1 LOD2, CC0 https://tevy.dev/models/wheelchair
+function addRecoveryProps() {
+  const chair = kingpinProp('wheelchair');
+  if (chair) {
+    chair.rotation.y = Math.PI;
+    chair.position.set(0,.23,-.04);
+    chair.scale.setScalar(1.08);
+    kingpin.add(chair);
+    recoveryProps.push(chair);
+  }
+  const wrap = new THREE.MeshStandardMaterial({color:0xe7dbc5,roughness:.92});
+  for (const arm of [rig.armL,rig.armR]) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(.096,.089,.104,20),wrap);
+    band.position.y = -.185;
+    arm.add(band);
+    recoveryProps.push(band);
+  }
+  recoveryProps.forEach(obj => obj.visible=false);
+}
+function showRecovery(active) {
+  for (const obj of recoveryProps) obj.visible = active;
+}
+function downPose() {
+  showRecovery(false);
+  poseStanding(1);
+  kingpin.rotation.set(Math.PI/2,0,0);
+  kingpin.position.copy(atBoss(0,.29,.52));
+  rig.head.rotation.set(0,.35,0);
+  rig.armL.rotation.z = -.55;
+  rig.armR.rotation.z = .4;
+  if (cigarette) cigarette.visible=false;
+  if (lighter) lighter.visible=false;
+}
+hooks.damageKingpin = (damage, fists=false) => {
+  if (!kingpin || !gameState.kingpinHP || gameState.kingpinDialogueActive || outsideLair()) return;
+  const armored = hostileTime >= .55 && fists;
+  gameState.kingpinHP = Math.max(0,gameState.kingpinHP - (armored ? Math.ceil(damage*.12) : damage));
+  if (!gameState.kingpinHP) {
+    resetHostile();
+    gameState.kingpinRecovery = 0;
+    downPose();
+    pushFeed('DINA METO DOWN','border-l-amber-400');
+  } else if (!gameState.kingpinHostile) {
+    gameState.kingpinHostile=true;
+    hostileTime=shotCooldown=0;
+    tossOrigin=null;
+    pushFeed('DINA METO IS HOSTILE','border-l-rose-500');
+  }
+};
+
 function decorate(){
   const board=kingpinProp('kingpin_billboard');if(board){board.position.copy(atBoss(0,2.05,-2.78));hideout.add(board);}
   paper(true,'',-2.35,1.9,-2.76);paper(true,'',2.35,1.95,-2.76);
@@ -170,8 +279,38 @@ function decorate(){
   for(let offset=7.4;offset<kingpinFactory.d-4;offset+=3.4){
     const side=Math.round(offset/3.4)%2===0?-1:1;
     paper(true,'',side*1.71,1.7,offset,-side*Math.PI/2);
-    const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(atBoss(-side*1.64,1.37,offset+.7));pack.rotation.set(0,-side*Math.PI/2,Math.PI/2);hideout.add(pack);supplies.push(pack);}
+    const pack=buildDynamiteMesh();
+    pack.position.copy(atBoss(-side*1.62,1.37,offset+.7));
+    pack.rotation.set(0,-side*Math.PI/2,Math.PI/2);
+    pack.scale.setScalar(1.6);
+    hideout.add(pack);
+    supplies.push(pack);
+    registerExplosive(pack);
   }
+}
+function placeRifle(){
+  rifle=buildRightWeaponMesh('ak47');
+  rifle.name='Lair AK-47';
+  rifle.rotation.set(0, Math.PI/2, Math.PI/2);
+  const bounds=new THREE.Box3().setFromObject(rifle,true);
+  const center=bounds.getCenter(new THREE.Vector3());
+  rifle.position.copy(atBoss(rifleTable.x,rifleTable.top,rifleTable.z))
+    .sub(vec(center.x,bounds.min.y,center.z));
+  rifle.visible=!gameState.rightWeapons.includes('ak47');
+  hideout.add(rifle);
+}
+export function lairRiflePrompt(pin){
+  if(!hideout?.visible || !rifle.visible || gameState.kingpinDialogueActive ||
+      gameState.rightWeapons.includes('ak47') || Math.abs(player.y-bossPosition.y)>1.6 ||
+      Math.hypot(player.x-bossPosition.x-rifleTable.x,player.z-bossPosition.z-rifleTable.z)>1.6) return '';
+  pin?.at(rifle.position,.25);
+  return 'PICK UP AK-47';
+}
+export function pickupLairRifle(){
+  if(!lairRiflePrompt() || !grantRightWeapon('ak47',{equip:true})) return false;
+  rifle.visible=false;
+  sfx.pickup();
+  return true;
 }
 function buildHideout(){
   const {at,y,d}=kingpinFactory;bossPosition=vec(at[0],y,at[1]-d/2+3);stackPosition=atBoss(1.55,1.16,0);hideout=new THREE.Group();
@@ -181,9 +320,12 @@ function buildHideout(){
   cigarette=kingpinProp('cigarette');lighter=kingpinProp('lighter');
   if(cigarette){cigarette.position.set(0,-.045,-.04);cigarette.rotation.z=Math.PI/2;cigarette.visible=false;rig.handR.add(cigarette);ember=new THREE.Mesh(new THREE.SphereGeometry(.0035,8,6),new THREE.MeshStandardMaterial({color:0x592818,emissive:0xe65a14,emissiveIntensity:.55}));ember.position.y=.044;ember.visible=false;cigarette.add(ember);}
   if(lighter){lighter.position.set(0,-.04,-.025);lighter.visible=false;rig.handL.add(lighter);}
-  stack=new THREE.Group();stack.position.copy(stackPosition);for(let i=0;i<5;i++){const stick=buildDynamiteMesh();stick.position.set(i<3?(i-1)*.095:(i-3.5)*.095,i<3?0:.095,0);stack.add(stick);}hideout.add(stack);
+  stack=new THREE.Group();stack.position.copy(stackPosition);for(let i=0;i<5;i++){const stick=buildDynamiteMesh();stick.rotation.y=Math.PI/2;stick.scale.setScalar(.8);stick.position.set(i<3?(i-1)*.095:(i-3.5)*.095,i<3?0:.095,0);stack.add(stick);}hideout.add(stack);
   for(const [x,z,ry] of [[.29,-.23,.2],[-.26,-.23,-.12]]){const pack=kingpinProp('dynamite_pack');if(pack){pack.position.copy(stackPosition).add(vec(x,-.04,z));pack.rotation.y=ry;hideout.add(pack);supplies.push(pack);}}
+  placeRifle();
   decorate();
+  addBarrels();
+  addRecoveryProps();
   torch=buildLeftItemMesh('flashlight');
   torch.visible=false;
   hideout.add(torch);
@@ -198,7 +340,7 @@ export function prepareHideout() {
   }
   return hideout;
 }
-function nearby(){return bossPosition&&!gameState.inCar&&!meteorDrop.active&&Math.hypot(player.x-bossPosition.x,player.z-bossPosition.z)<2.65&&Math.abs(player.y-bossPosition.y)<1.6;}
+function nearby(){return gameState.kingpinHP>0&&bossPosition&&!gameState.inCar&&!meteorDrop.active&&Math.hypot(player.x-bossPosition.x,player.z-bossPosition.z)<2.65&&Math.abs(player.y-bossPosition.y)<1.6;}
 function outsideLair(){const [x,z]=kingpinFactory.at;return player.z>=z+kingpinFactory.d/2||player.z<=z-kingpinFactory.d/2||Math.abs(player.x-x)>kingpinFactory.w/2;}
 export function kingpinTalkPrompt(pin){
   const action=cargoPrompt(pin);
@@ -211,6 +353,9 @@ hooks.restoreKingpin=save=>{
   clearBlast();
   finishSequence();
   restoreMission(save);
+  gameState.kingpinHP = save.kingpinHP ?? 180;
+  gameState.kingpinRecovery = save.kingpinRecovery ?? 0;
+  for (const prop of explosives) { prop.spent=false; prop.mesh.visible=true; }
   restoreCargo(save.cargo);
   entranceShot='';
   entranceFinished=gameState.kingpinDoorOpened;
@@ -272,7 +417,8 @@ function handoff(actor){
   if(time>=2.1&&time<3.2){reach(actor,'R',atBoss(.18,1.19,1.23));if(time>=2.85){stack.position.copy(actor.handR.getWorldPosition(vec(0,0,0)));stack.position.y-=.04;}}
   return time>=3.2;
 }
-function afterConversation(dt){idleTime+=dt;kingpin.rotation.y=Math.PI*(1-smooth(idleTime,.8,2.3));const gesture=Math.sin(Math.PI*smooth(idleTime,0,.9));reach(rig,'R',vec(.26-.1*gesture,1.18+.23*gesture,-.26).applyQuaternion(kingpin.quaternion).add(kingpin.position));if(cigarette)cigarette.visible=true;smokeTimer-=dt;if(smokeTimer<=0&&cigarette?.visible){smokeTimer=.7;const p=cigarette.getWorldPosition(vec(0,0,0));spawnParticles(p.x,p.y+.025,p.z,0x9ca3af,2,.16,'smallSmoke');}}
+function afterConversation(dt){idleTime+=dt;kingpin.rotation.y=Math.PI*(1-smooth(idleTime,.8,2.3));const gesture=Math.sin(Math.PI*smooth(idleTime,0,.9));reach(rig,'R',vec(.26-.1*gesture,1.18+.23*gesture,-.26).applyQuaternion(kingpin.quaternion).add(kingpin.position));smokeCigarette(dt);}
+function smokeCigarette(dt){if(cigarette)cigarette.visible=true;smokeTimer-=dt;if(smokeTimer<=0&&cigarette?.visible){smokeTimer=.7;const p=cigarette.getWorldPosition(vec(0,0,0));spawnParticles(p.x,p.y+.025,p.z,0x9ca3af,2,.16,'smallSmoke');}}
 function resetHostile(){gameState.kingpinHostile=false;hostileTime=shotCooldown=tracerTime=idleTime=smokeTimer=0;tossOrigin=null;if(minigun)minigun.visible=false;if(tracer)tracer.visible=false;if(discarded){discarded.removeFromParent();discarded=null;}kingpin.rotation.y=Math.PI;}
 function updateHostile(dt){
   hostileTime+=dt;tracerTime-=dt;tracer.visible=tracerTime>0;poseStanding(1);kingpin.rotation.y=Math.atan2(kingpin.position.x-player.x,kingpin.position.z-player.z);if(lighter)lighter.visible=false;
@@ -287,8 +433,8 @@ function updateHostile(dt){
   const positions=tracer.geometry.attributes.position;positions.setXYZ(0,muzzle.x,muzzle.y,muzzle.z);positions.setXYZ(1,end.x,end.y,end.z);positions.needsUpdate=true;tracer.visible=true;tracerTime=.065;
   spawnParticles(muzzle.x,muzzle.y,muzzle.z,0xfbbf24,3,1.3);sfx.tone(105,36,.075,'square',.075);if(!hit.nearestBox)hooks.applyPlayerDamage?.(12,'DINA METO');
 }
-hooks.kingpinTarget=()=>{if(!kingpin||!hideout.visible||gameState.kingpinDialogueActive)return null;const p=kingpin.position;return {kingpin:true,name:'Dina Meto',spawned:true,asleep:false,x:p.x,y:p.y,z:p.z};};
-hooks.provokeKingpin=()=>{if(!kingpin||gameState.kingpinDialogueActive||gameState.kingpinHostile||outsideLair())return;gameState.kingpinHostile=true;hostileTime=shotCooldown=0;tossOrigin=null;pushFeed('DINA METO IS HOSTILE','border-l-rose-500');};
+hooks.kingpinTarget=()=>{if(!gameState.kingpinHP||!kingpin?.visible||!hideout.visible||gameState.kingpinDialogueActive)return null;const p=kingpin.position;return {kingpin:true,name:'Dina Meto',spawned:true,asleep:false,x:p.x,y:p.y,z:p.z};};
+
 export function updateKingpin(dt,actor){
   updateCargo(dt);
   if(sequence==='blast'){
@@ -298,14 +444,33 @@ export function updateKingpin(dt,actor){
   }
   if(!kingpinFactory)return false;const [x,z]=kingpinFactory.at,close=Math.hypot(player.x-x,player.z-z)<65;
   if(!hideout&&close)buildHideout();if(!hideout)return false;if(!hideout.parent)worldRoot.add(hideout);hideout.visible=close;stack.visible=!gameState.kingpinJobReceived;
+  rifle.visible=!gameState.rightWeapons.includes('ak47');
   for(const prop of supplies) prop.visible=!['briefing','intercept','search','delivery'].includes(gameState.kingpinStage);
+  for (const prop of explosives) if (prop.spent) prop.mesh.visible=false;
+  if (!gameState.kingpinHP) {
+    if (!outsideLair()) { downPose(); return false; }
+    gameState.kingpinHP=180;
+    gameState.kingpinRecovery=-1; // Start the full day on the next visit.
+    rig.head.rotation.set(0,0,0);
+  }
+  if (gameState.kingpinRecovery === -1) {
+    kingpin.visible = !outsideLair();
+    if (!kingpin.visible) return false;
+    gameState.kingpinRecovery=24;
+  }
+  kingpin.visible=true;
   if(sequence){
     time+=dt;
     posePlayer(actor);
     poseStanding(1);
     if(cigarette) cigarette.visible=false;
     if(ember) ember.visible=false;
-    if(sequence==='factory') filmFactory(actor);
+    if(sequence==='rifle'){
+      const pan=smooth(time,0,1.35);
+      camera.position.copy(shot).lerp(atBoss(rifleTable.x,1.58,rifleTable.z+1.05),pan);
+      camera.lookAt(look.clone().lerp(atBoss(rifleTable.x,rifleTable.top+.04,rifleTable.z),pan));
+    }
+    else if(sequence==='factory') filmFactory(actor);
     else {
       camera.position.copy(atBoss(-1.45,1.64,2.25));
       camera.lookAt(atBoss(.2,1.35,.7));
@@ -313,7 +478,22 @@ export function updateKingpin(dt,actor){
     return true;
   }
   if(gameState.kingpinEntrancePending&&close&&!gameState.kingpinDialogueActive)startEntrance();if(entranceShot&&gameState.kingpinDialogueActive){updateEntranceShot(dt,actor);return gameState.kingpinDialogueActive;}
-  if(!gameState.kingpinDialogueActive){entranceShot='';cinematic(false);if(gameState.kingpinHostile&&outsideLair())resetHostile();if(close){if(gameState.kingpinHostile)updateHostile(dt);else{if(hostileTime>0)resetHostile();updateEntrance(dt);if(gameState.kingpinJobReceived&&entranceFinished)afterConversation(dt);}}return false;}
+  if(!gameState.kingpinDialogueActive){
+    entranceShot='';cinematic(false);
+    if (gameState.kingpinRecovery>0 && !gameState.kingpinHostile) {
+      poseStanding(0);
+      entranceFinished=true;
+      entranceTime=4.1;
+      if (lighter) lighter.visible=false;
+      if (ember) ember.visible=true;
+      if (!close) return false;
+      kingpin.rotation.y=Math.PI;
+      kingpin.updateWorldMatrix(true,true);
+      reach(rig,'R',rig.head.localToWorld(vec(.07,-.105,-.22)));
+      smokeCigarette(dt);
+      return false;
+    }
+    if(gameState.kingpinHostile&&outsideLair())resetHostile();if(close){if(gameState.kingpinHostile)updateHostile(dt);else{if(hostileTime>0)resetHostile();updateEntrance(dt);if(gameState.kingpinJobReceived&&entranceFinished)afterConversation(dt);}}return false;}
   time+=dt;poseStanding(1);posePlayer(actor);if(cigarette)cigarette.visible=lineIndex<lines.length;if(lighter)lighter.visible=false;
   if(lineIndex<lines.length)reach(rig,'R',atBoss(-.29,1.18,1.02));
   const face=atBoss(0,1.52,.7),view=atBoss(-1.55,1.6,2.02);
@@ -339,6 +519,10 @@ export function updateKingpin(dt,actor){
       }
       stack.position.copy(stackPosition);
       poseStanding(1);
+      if(gameState.kingpinJobReceived && rifle.visible){
+        startSequence('rifle',"You'll be needing this.");
+        return true;
+      }
       cinematic(false);
       gameState.kingpinDialogueActive=false;
       return false;
@@ -400,7 +584,7 @@ export function updateMissionNavigation(){
   const dx=row.at[0]-player.x,dz=row.at[1]-player.z;
   const bearing=wrap(Math.atan2(dx,-dz)*180/Math.PI),delta=((bearing-heading+540)%360)-180;
   marker.style.left=THREE.MathUtils.clamp(50+delta/1.8,10,90)+'%';
-  labelText(marker,(delta< -75?'◀':delta>75?'▶':'◆')+' '+label+' · '+Math.round(Math.hypot(dx,dz))+' m');
+  labelText(marker,label+' · '+Math.round(Math.hypot(dx,dz))+' m');
   if(row===kingpinFactory || goal.point) return;
   if(outlineHouse!==row) {
     if(missionOutline) {
@@ -424,7 +608,7 @@ function startSequence(name,text=''){
   lockControls();
   time=0;
   sequence=name;
-  caption(text,name==='message');
+  caption(text,name==='message' || name==='rifle');
 }
 function finishSequence(){
   if(!sequence) return;
@@ -495,7 +679,7 @@ export function kingpinKey(code){
     }
     refreshBusiness(message);
   } else if(code==='Space' || code==='Enter'){
-    if(sequence==='message') finishSequence();
+    if(sequence==='message' || (sequence==='rifle' && time>=1.35)) finishSequence();
     else if(sequence==='factory' && time>=7){
       gameState.kingpinStage='intercept';
       restoreCargo();

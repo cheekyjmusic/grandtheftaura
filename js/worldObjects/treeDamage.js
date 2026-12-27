@@ -20,7 +20,7 @@ const matrix=new THREE.Matrix4(), rotation=new THREE.Matrix4();
 const key=(x,z)=>Math.fround(x)+','+Math.fround(z);
 
 // Wood and foliage are batched independently, with identical root transforms.
-export function trackTrees(mesh,id,wood){
+export function trackTrees(mesh,id,wood,slot=wood?'wood':'leaves'){
   for(let i=0;i<mesh.count;i++){
     mesh.getMatrixAt(i,matrix);
     const e=matrix.elements, x=e[12], y=e[13], z=e[14];
@@ -36,7 +36,7 @@ export function trackTrees(mesh,id,wood){
       cells.get(bucket).push(t);
       margin=Math.max(margin,t.radius);
     }
-    t[wood?'wood':'leaves']={mesh,i};
+    t[slot]={mesh,i};
   }
 }
 
@@ -149,7 +149,7 @@ export function updateTreeDamage(dt){
       const f=Math.min(1,t.age/(.8+.045*t.h));
       rotation.makeRotationAxis(t.axis,1.49*f*f);
       matrix.multiplyMatrices(rotation,t.base).setPosition(t.x,t.y,t.z);
-      for(const part of [t.wood,t.leaves]){
+      for(const part of [t.wood,t.leaves,t.vines]){
         if(!part) continue;
         part.mesh.setMatrixAt(part.i,matrix);
         part.mesh.instanceMatrix.needsUpdate=true;

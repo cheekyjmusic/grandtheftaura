@@ -4,6 +4,7 @@ const ray = new THREE.Raycaster();
 const material = new THREE.MeshBasicMaterial({
   vertexColors:true, polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2
 });
+material.userData.shared = true;
 const capacity = 24;
 
 // A ragged bare-metal lip around a dark puncture. Shared by every panel.
@@ -24,9 +25,60 @@ function puncture() {
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  g.userData.shared = true;
   return g;
 }
 const geometry=puncture();
+
+function puncturePose(point, normal) {
+  const pose = new THREE.Matrix4().makeRotationFromQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal));
+  pose.setPosition(point.clone().addScaledVector(normal, .002));
+  return pose;
+}
+
+// Static surfaces share one draw call. Retire the oldest puncture when full.
+const worldCapacity = 256;
+let worldMarks;
+const surfaces = [];
+
+export function markWorldHit(root, point, normal, box) {
+  if (!worldMarks) {
+    worldMarks = new THREE.InstancedMesh(geometry, material, worldCapacity);
+    worldMarks.name = 'Bullet holes';
+    worldMarks.userData.persistentFX = true;
+    worldMarks.userData.studioSelectable = false;
+    worldMarks.raycast = () => {};
+    worldMarks.count = 0;
+    root.add(worldMarks);
+  }
+  const index = worldMarks.userData.next ?? 0;
+  surfaces[index] = box;
+  worldMarks.setMatrixAt(index, puncturePose(point, normal));
+  worldMarks.userData.next = (index + 1) % worldCapacity;
+  worldMarks.count = Math.min(worldCapacity, worldMarks.count + 1);
+  worldMarks.instanceMatrix.needsUpdate = true;
+  worldMarks.boundingSphere = null;
+}
+
+export function pruneWorldMarks(isIndexed) {
+  if (!worldMarks) return;
+  for (let i = 0; i < surfaces.length; i++) {
+    const box = surfaces[i];
+    if (!box || isIndexed(box)) continue;
+    surfaces[i] = null;
+    worldMarks.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+    worldMarks.instanceMatrix.needsUpdate = true;
+  }
+}
+
+export function clearWorldMarks() {
+  if (!worldMarks) return;
+  worldMarks.removeFromParent();
+  worldMarks.dispose();
+  worldMarks = null;
+  surfaces.length = 0;
+}
 
 export function markVehicleHit(v,origin,direction,limit) {
   if (!v.chassis) return;
@@ -41,6 +93,20 @@ export function markVehicleHit(v,origin,direction,limit) {
   const panel=hit.object;
   if (panel.material.userData?.vehicleWindow || panel.geometry.userData.panes ||
       panel.userData.slot==='glass') return hit.distance;
+  markPanel(v, hit, direction);
+  return hit.distance;
+}
+
+export function markPropHit(prop, mesh, origin, direction, limit) {
+  mesh.updateWorldMatrix(true, true);
+  ray.set(origin, direction);
+  ray.far = limit;
+  const hit = ray.intersectObject(mesh).find(({object}) => object.visible && object.isMesh);
+  if (hit) markPanel(prop, hit, direction);
+}
+
+function markPanel(v, hit, direction) {
+  const panel = hit.object;
   const batches=v.bulletMarks ??= new Map();
   let marks=batches.get(panel);
   if (!marks) {
@@ -51,11 +117,9 @@ export function markVehicleHit(v,origin,direction,limit) {
     panel.add(marks);
     batches.set(panel,marks);
   }
-  const normal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(panel.matrixWorld));
-  if (normal.dot(direction)>0) normal.negate();
-  const pose=new THREE.Matrix4().makeRotationFromQuaternion(
-    new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),normal));
-  pose.setPosition(hit.point.addScaledVector(normal,.002));
+  const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(panel.matrixWorld));
+  if (normal.dot(direction) > 0) normal.negate();
+  const pose = puncturePose(hit.point, normal);
   pose.premultiply(panel.matrixWorld.clone().invert());
   const index=marks.userData.next ?? 0;
   marks.setMatrixAt(index,pose);
@@ -63,7 +127,6 @@ export function markVehicleHit(v,origin,direction,limit) {
   marks.count=Math.min(capacity,marks.count+1);
   marks.instanceMatrix.needsUpdate=true;
   marks.boundingSphere=null;
-  return hit.distance;
 }
 
 export function clearBulletMarks(v) {

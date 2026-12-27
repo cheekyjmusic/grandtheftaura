@@ -73,6 +73,73 @@ button, input, select, textarea {
     letter-spacing: 0.07em;
 }
 
+#ak-hud {
+    --ammo-color: #fbbf24;
+    width: 196px;
+    padding: 10px 12px;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+#ak-icon svg { width: 24px; height: 24px; }
+#ak-mag { font-size: 32px; color: #fff; }
+#ak-res { font-size: 18px; color: #cbd5e1; }
+#ak-mode, #ak-hint { font-size: 10px; font-weight: 700; }
+#ak-mode { color: var(--ammo-color); }
+#ak-hint { letter-spacing: .02em; color: #cbd5e1; margin-top: 8px; white-space: pre; }
+#ak-track {
+    position: relative;
+    margin-top: 6px;
+    height: 6px;
+    background: #0f172acc;
+}
+#ak-fill {
+    height: 100%;
+    background: var(--ammo-color);
+    transform-origin: left;
+}
+#ak-hud:not([data-state="reload"]) #ak-track::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(90deg, transparent 0 calc(100% / 30 - 1px), #0f172a 0 calc(100% / 30));
+}
+#ak-hud[data-state="empty"] { --ammo-color: #fb7185; }
+#ak-hud[data-state="reload"] { --ammo-color: #38bdf8; }
+#ak-hud[data-state="low"] #ak-mag, #ak-hud[data-state="empty"] #ak-mag,
+#ak-hud[data-state="empty"] #ak-hint, #ak-hud[data-state="reload"] #ak-hint {
+    color: var(--ammo-color);
+}
+#ak-reticle {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    filter: drop-shadow(0 0 2px #000);
+}
+#ak-reticle::before, #ak-reticle i {
+    position: absolute;
+    background: white;
+    width: 2px;
+    left: -1px;
+}
+#ak-reticle::before {
+    content: "";
+    height: 2px;
+    top: -1px;
+    background: #fbbf24;
+}
+#ak-reticle i {
+    height: 7px;
+    top: 0;
+    transform-origin: 50% 0;
+    transform: rotate(var(--angle, 0deg)) translateY(var(--gap));
+}
+#ak-reticle i:nth-child(2) { --angle: 90deg; }
+#ak-reticle i:nth-child(3) { --angle: 180deg; }
+#ak-reticle i:nth-child(4) { --angle: 270deg; }
+@media (max-height: 440px) {
+    #ak-hud { position: fixed; bottom: 12px; right: 16px; }
+}
+
 #minimap-north {
     left: 50% !important;
     top: 5% !important;
@@ -167,7 +234,7 @@ button, input, select, textarea {
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: clamp(4px, 1vw, 10px);
 }
-#hotbar-container {
+#hotbar-container, #hotbar-bindings {
     width: min(90vw, 390px, 65vh);
     grid-template-columns: repeat(4, minmax(0, 1fr)) 1px minmax(0, 1fr);
     gap: 5px;
@@ -205,6 +272,18 @@ button, input, select, textarea {
 }
 #hotbar-container .inventory-slot[aria-pressed="true"] { transform: translateY(-4px); }
 #hotbar-container .inventory-slot img { inset: 9%; width: 82%; height: 82%; }
+#hotbar-bindings {
+    display: grid;
+    justify-items: center;
+    margin-bottom: 8px;
+    pointer-events: none;
+    font: 700 12px/1.3 system-ui, sans-serif;
+    letter-spacing: .08em;
+    color: white;
+    text-shadow: 0 1px 3px black, 0 0 5px black;
+}
+#hotbar-bindings span { padding: 1px 6px; background: #101621c9; border-radius: 4px; }
+#hotbar-bindings span:last-child { grid-column: 6; }
 #hotbar-container .inventory-slot:last-child { border-color: #ffca61; }
 .inventory-slot img, #weapon-wheel img {
     position: absolute;
@@ -236,7 +315,7 @@ button, input, select, textarea {
     backdrop-filter: blur(6px);
 }
 .inventory-panel {
-    width: min(94vw, 680px);
+    width: min(94vw, 680px, 81vh);
     max-height: 92vh;
     overflow: auto;
     padding: clamp(12px, 3vw, 28px);
@@ -284,8 +363,8 @@ button, input, select, textarea {
 #inv-actions button:hover:not(:disabled), #btn-inv-close:hover { background: #ffffff20; }
 #inv-actions #btn-inv-use { color: #88f1b7; }
 #inv-actions #btn-inv-drop { color: #ff9292; }
-@media (max-height: 580px) {
-    .inventory-panel { width: min(94vw, 90vh); padding: 12px; }
+@media (max-height: 760px) {
+    .inventory-panel { width: min(94vw, 79vh); padding: 12px; }
     .inventory-panel h3 { margin: 8px 0 4px; }
     .inventory-panel header { padding-bottom: 6px; }
     #inv-actions { margin-top: 6px; }
@@ -328,7 +407,14 @@ button, input, select, textarea {
 #weapon-wheel button:nth-child(2) { transform: rotate(90deg); }
 #weapon-wheel button:nth-child(3) { transform: rotate(180deg); }
 #weapon-wheel button:nth-child(4) { transform: rotate(270deg); }
-#weapon-wheel img { width: 36%; height: 36%; inset: 1% 32% auto; }
+#weapon-wheel img { width: 38%; height: 38%; inset: 1% 31% auto; }
+#weapon-wheel img, .inventory-slot img {
+    object-fit: contain;
+    z-index: 1;
+    filter: brightness(1.24) drop-shadow(0 1px 2px #000b);
+}
+.inventory-slot kbd, .inventory-slot span { z-index: 2; }
+#radial-menu.closing, #radial-menu.closing button { pointer-events: none; }
 #weapon-wheel button:nth-child(2) img { transform: rotate(-90deg); }
 #weapon-wheel button:nth-child(3) img { transform: rotate(-180deg); }
 #weapon-wheel button:nth-child(4) img { transform: rotate(-270deg); }
@@ -469,6 +555,22 @@ html, body, #game-canvas {
     width: max-content;
     transition: none;
 }
+#pocket-progress {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: 54px;
+    height: 5px;
+    border: 0;
+    border-radius: 3px;
+    overflow: hidden;
+    background: #101827cc;
+    accent-color: #34d399;
+}
+#pocket-progress::-webkit-progress-bar { background: #101827cc; }
+#pocket-progress::-webkit-progress-value { background: #34d399; }
+#pocket-progress::-moz-progress-bar { background: #34d399; }
 #wet-lens i::before {
     content: "";
     position: absolute;

@@ -1,3 +1,4 @@
+import { mayaResidents, equipGuard, guardStep, tigers, updateTigers, hurtTiger } from './verdant.js';
 import { storeLayout } from './storeLayout.js';
 import { kingpinFactory } from './worldGenCities.js';
 import { jogHeading, poseNpcGuard } from './npcMotion.js';
@@ -270,6 +271,7 @@ export function buildNpcMeshRaw(shirt, pants, bandana, npc = {}) {
     visible: true
   });
 
+  if (npc.role==='maya') equipGuard(rig.tpRig.userData);
   const bandColor = bandana ?? npc.bandana;
   if (bandColor != null && rig.head) {
     const mat = makeClothMat(bandColor);
@@ -413,6 +415,7 @@ NPC_ROSTER.push(...makeNorthernRoster());
 NPC_ROSTER.push(...makeSewerRoster());
 NPC_ROSTER.push(...makeSunnyvaleResidents());
 NPC_ROSTER.push(...makeRegionResidents());
+NPC_ROSTER.push(...mayaResidents());
 
 function makeNpcRecord(def, idx) {
   const clan = def.clanId ? CLAN_DEFS[def.clanId] : null;
@@ -500,7 +503,7 @@ export function registerBuildingNPCs(placements) {
     if (row.prefab === 'surf_shop') {
       occupants.push({ name: 'KAI THE SURFER', role: 'worker', shirt: 0x06b6b8, pants: 0xff714d,
         topStyle: 'tshirt', bottomStyle: 'shorts', hair: 0xe4b765, homeRadius: 0.05,
-        line: 'Boards are $10. Right-click to ride when you hit the water.', ...at(0, -3.5) });
+        line: 'Boards are $10. Press U to ride when you hit the water.', ...at(0, -3.5) });
     } else if (row.prefab === 'bld_warehouse' && row.store) {
       const { checkout, tillZ, center } = storeLayout(w, d);
       shopWorker('SUPERMARKET CASHIER', checkout[0] + 1.1, tillZ + .72);
@@ -646,6 +649,7 @@ export function damageNpcBase(npc, amount, knockYaw) {
     pushFeed(`${npc.name} WENT TO SLEEP! (Zzz)`, 'border-l-sky-400');
     return;
   }
+  if (npc.role==='maya') return;
   const temper = npc.temperament
     || (npc.clanId || npc.aggro === 'fighter' || npc.aggro === 'thug' ? 'fighter' : 'flee');
 
@@ -768,6 +772,7 @@ function fillTargets(mode) {
   me.x = player.x; me.y = player.y; me.z = player.z;
   me.crouching = !!player.crouching;
   me.inCar = !!gameState.inCar;
+  me.weapon=gameState.activeRightWeapon;
   me.local = true;
   const activeCar = gameState.inCar ? vehicles[gameState.activeCarIndex] : null;
   me.carY = activeCar ? activeCar.y : player.y;
@@ -779,6 +784,7 @@ function fillTargets(mode) {
       const o = pooledTarget(i++);
       o.id = t.id; o.x = t.x; o.y = t.y; o.z = t.z;
       o.crouching = !!t.crouching; o.inCar = !!t.inCar; o.local = false;
+      o.weapon=t.weapon;
       o.carY = t.carY === undefined ? t.y : t.carY;
       _targets.push(o);
     }
@@ -871,6 +877,10 @@ export function updateNPCs(dt, elapsed) {
   }
   const playerUnderground = under();
 
+  updateTigers(dt,elapsed,traceSolid);
+  for (const a of tigers) if (a.state!=='dead') {
+    checkVehicleStrike(a.x,a.y,a.z,.6,a,dt,(speed,yaw)=>damageWildlife(a,Math.round(speed*8),yaw));
+  }
   if (hooks.mpIsGuest()) { hooks.mpGuestNpcFrame(dt, elapsed); return; }
   let currentClanAlert = '';
   for (const clan of CLAN_LIST) {
@@ -1006,6 +1016,7 @@ export function updateNPCs(dt, elapsed) {
     if (npc.attackCooldown > 0) npc.attackCooldown -= dt;
     if (npc.punchTimer > 0) npc.punchTimer -= dt;
     if(npc.relayLock>0)npc.relayLock-=dt;
+    if (npc.role==='maya' && npc.commit && !targets.some(t=>t.id===npc.commit.id && t.weapon && t.weapon!=='fists')) npc.commit=null;
     if(npc.commit){
       if(npc.stunTimer>0 || npc.asleep)npc.commit=null;
       else if(npc.punchTimer<=npc.punchDuration*.46)landStrike(npc,targets.find(t=>t.id===npc.commit.id));
@@ -1040,6 +1051,13 @@ export function updateNPCs(dt, elapsed) {
     }
     npc.mesh.rotation.z = 0;
 
+    if (npc.role==='maya') {
+      guardStep(npc,targets,dt,elapsed,traceSolid);
+      npc.mesh.position.set(npc.x,npc.y,npc.z);
+      npc.mesh.rotation.y=smoothFacing(npc,dt);
+      syncKinematicCapsule(npc,.28,.59,npc.y+.87);
+      continue;
+    }
     if (npc.phoneTimer > 0) {
       npc.phoneTimer -= dt;
       npc.moving = false;
@@ -2351,22 +2369,7 @@ export function makeSewerRoster() {
   }];
 }
 
-export const pp = { npc: null, prog: 0, aware: 0, el: null, labelEl: null, progEl: null, awareEl: null, hinted: false };
-export function ppEnsureUI() {
-  if (pp.el) return;
-  const el = document.createElement('div');
-  el.style.cssText = 'position:fixed;left:50%;bottom:104px;transform:translateX(-50%);z-index:25;display:none;pointer-events:none;min-width:250px;padding:8px 12px;border-radius:0;color:#fff;font:700 11px Rajdhani,Inter,sans-serif;letter-spacing:.06em;text-align:center;text-transform:uppercase';
-  el.className = 'glass-panel-glossy-amber';   // frosted glass instead of an opaque inline box
-  el.innerHTML = '<div id="pp-label"></div>'
-    + '<div style="height:6px;margin-top:6px;background:#1e293b;border-radius:9px;overflow:hidden"><div id="pp-prog" style="height:100%;width:0;background:#34d399"></div></div>'
-    + '<div style="height:4px;margin-top:4px;background:#1e293b;border-radius:9px;overflow:hidden"><div id="pp-aware" style="height:100%;width:0;background:#f43f5e"></div></div>'
-    + '<div style="font-size:9px;color:#94a3b8;margin-top:3px">GREEN: LIFT · RED: SUSPICION (STAY BEHIND, CROUCH)</div>';
-  document.body.appendChild(el);
-  pp.el = el;
-  pp.labelEl = el.querySelector('#pp-label');
-  pp.progEl = el.querySelector('#pp-prog');
-  pp.awareEl = el.querySelector('#pp-aware');
-}
+export const pp = { npc: null, prog: 0, aware: 0, reach: 0, hinted: false };
 export function lootFor(n, mult = 1) {
   const r = (a, b) => Math.floor(a + rnd() * (b - a));
   let c = n.age === 'child' ? r(1, 7) : n.age === 'teen' ? r(4, 26) : n.age === 'elder' ? r(18, 70) : r(12, 90);
@@ -2376,8 +2379,14 @@ export function lootFor(n, mult = 1) {
   if (/TELLER/.test(n.name)) c = r(120, 300);
   return Math.floor(c * mult) + (n.wallet || 0);
 }
-export function updatePickpocket(dt) {
-  ppEnsureUI();
+export function canPickpocket() {
+  return gameState.screen === 'playing' && !gameState.inCar && !gameState.kingpinDialogueActive &&
+    !gameState.weaponWheelOpen && !gameState.inventoryOpen && !gameState.mapOpen &&
+    !gameState.settingsOpen && !meteorDrop.active && !player.mantle.active && !player.ragdoll &&
+    !hooks.isCarryingPawnItem?.();
+}
+
+export function updatePickpocket(dt, riding) {
   const isGuest = hooks.mpIsGuest();
   if (!isGuest) {
     for (const n of npcs) {
@@ -2386,22 +2395,17 @@ export function updatePickpocket(dt) {
       if (n.pickCool <= 0) n.picked = false;
     }
   }
-  const blocked = gameState.inCar || gameState.inventoryOpen || gameState.mapOpen
-    || gameState.settingsOpen || meteorDrop.active || player.mantle.active;
   let best = null, bd2 = 1.95 * 1.95;
-  if (!blocked) {
+  if (!riding && canPickpocket()) {
     for (const n of npcs) {
-      if (!n.mesh || n.hostile || n.picked || n.stunTimer > 0 || n.fleeTimer > 0) continue;
+      if (!n.mesh?.visible || n.hostile || n.picked || n.stunTimer > 0 || n.fleeTimer > 0) continue;
       const dx = n.x - player.x, dz = n.z - player.z;
       const d2 = dx * dx + dz * dz;
       if (d2 < bd2 && Math.abs(player.y - (n.y || 0.18)) < 1.6) { bd2 = d2; best = n; }
     }
   }
   if (best !== pp.npc) { pp.npc = best; pp.prog = 0; pp.aware = 0; }
-  if (!best) {
-    if (pp._disp !== 'none') { pp._disp = 'none'; pp.el.style.display = 'none'; }
-    return;
-  }
+  if (!best) return;
   const n = best;
   const tx = player.x - n.x, tz = player.z - n.z;
   const L = Math.hypot(tx, tz) || 1;
@@ -2463,14 +2467,7 @@ export function updatePickpocket(dt) {
     pp.prog = Math.max(0, pp.prog - dt * 1.5);
     pp.aware = Math.max(0, pp.aware - dt * 0.6);
   }
-  if (pp._disp !== 'block') { pp._disp = 'block'; pp.el.style.display = 'block'; }
-  const tag = n.asleep ? 'SLEEPING' : facing > 0.25 ? 'FACING YOU!' : 'BACK TURNED';
-  const label = `HOLD [G] · PICKPOCKET ${n.name} (${n.age}) · ${tag}`;
-  if (pp._label !== label) { pp._label = label; pp.labelEl.textContent = label; }
-  const progPct = Math.round(Math.min(100, pp.prog * 100));
-  if (pp._progPct !== progPct) { pp._progPct = progPct; pp.progEl.style.width = `${progPct}%`; }
-  const awarePct = Math.round(Math.min(100, pp.aware * 100));
-  if (pp._awarePct !== awarePct) { pp._awarePct = awarePct; pp.awareEl.style.width = `${awarePct}%`; }
+  if (n.picked) pp.npc = null;
 }
 
 export function damageNpc(n, a, y) {
@@ -3457,6 +3454,7 @@ export function damageWildlife(animal, amount, knockYaw) {
   spawnParticles(animal.x, animal.y + 0.85, animal.z, 0xdc2626, 7, 4.5);
   animal.hp = Math.max(0, animal.hp - amount);
 
+  if (animal.kind==='tiger') return hurtTiger(animal);
   if (animal.kind === 'bear') {
     animal.agitation = 1.0;
     animal.ignoreCool = 0;
@@ -4059,7 +4057,14 @@ function collectCarcass(carcass) {
   hooks.mpWorldEvent({ t: 'carcass_collected', kind: carcass.kind });
 }
 
-Object.assign(hooks, { damageNpc, collectCarcass });
+function tigerBlast(position) {
+  for (const a of tigers) {
+    const d=Math.hypot(a.x-position.x,a.y-position.y,a.z-position.z);
+    if (d<9) damageWildlife(a,Math.round(220*(1-d/9)),0);
+  }
+}
+
+Object.assign(hooks, { damageNpc, damageWildlife, tigerBlast, collectCarcass });
 
 export const pigeons = [];
 hooks.pigeons = pigeons;

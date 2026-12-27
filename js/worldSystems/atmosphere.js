@@ -5,15 +5,16 @@
 // by worldRuntime.updateWorldFrame — NOT here. This module only owns fog/snow
 // and the three streetFX animation handles.
 // =============================================================================
+import { jungleCover } from '../worldPlan.js';
 import * as THREE from 'three';
-import { AIRFIELD, hooks, biomeAt, enterableZones, gameState, player, pushFeed, rnd } from '../state.js';
+import { terrainH, AIRFIELD, hooks, biomeAt, enterableZones, gameState, player, pushFeed, rnd } from '../state.js';
 import { camera, scene, worldRoot } from '../engine.js';
 import { getWaterHeightAt } from '../water.js';
 import { getNearestDoor } from '../doors.js';
 import { streetFX, setStreetExposure } from '../worldObjects/street.js';
 import { kingpinFactory } from '../worldGenCities.js';
 
-export const bio = { base: null, snow: null, last: 'city', groundDensity: 0.00096 };
+export const bio = { canopy:0, base: null, snow: null, last: 'city', groundDensity: 0.00096 };
 export const bioC = {};
 
 let cfg = {
@@ -261,6 +262,10 @@ function makeSnow() {
 export function update(dt, elapsed) {
   updateIndoorAmbience(dt, elapsed);
   const b = biomeAt(player.x, player.z);
+  const cover = jungleCover(player.x,player.z);
+  const aboveFloor = cover ? camera.position.y - terrainH(player.x,player.z) : 0;
+  const shade = smooth01(.26,.9,cover)*(1-smooth01(7,27,aboveFloor));
+  bio.canopy += (shade-bio.canopy)*(1-Math.exp(-dt*3));
   if (!bio.base && scene.fog) bio.base = new THREE.Color(1, 1, 1);
 
   const camSurf = getWaterHeightAt(camera.position.x, camera.position.z, elapsed);
@@ -280,7 +285,7 @@ export function update(dt, elapsed) {
     fogTargetColor.lerp(coldForestFog, forestWeight * 0.32);
     bio.base.lerp(fogTargetColor, k);
     const baseDensity = Array.isArray(tgt) ? tgt[1] : (cfg.fog.defaultDensity ?? 0.00096);
-    const density = baseDensity + (0.0042 - baseDensity) * forestWeight;
+    const density = baseDensity + (0.0042 - baseDensity) * forestWeight + .0048*bio.canopy;
     // Track the biome's ground-level density here; the altitude pass in
     // shell.js scales this by a height factor so biome fog survives at altitude.
     bio.groundDensity += (density - bio.groundDensity) * k;

@@ -569,19 +569,57 @@ function buildPalmHeights(o, roads) {
   o.lot(-482, 875, 259, 233, LAWN, top + .03, { surface: 'grass' });
   o.bld('college_track', -548, 875, top + .03, { name: 'Los Aura College Athletics' });
   o.lot(-454, 875, 8, 232, PAVER, top + .05);
-  o.lot(-402, 875, 96, 32, PAVER, top + .05);
+  o.lot(-402, 875, 96, 43, PAVER, top + .05);
   for (const side of [-1, 1]) {
     o.bld('college_hall', -407, 875 + side * 42, top + .05, {
-      name: side > 0 ? 'Science Hall' : 'College Library', w: 62, d: 34, ry: side > 0 ? PI : 0, floors: side > 0 ? 3 : 2
+      name: side > 0 ? 'Science Hall' : 'College Library', w: 76, d: 42, ry: side > 0 ? PI : 0, floors: side > 0 ? 3 : 2
     });
     o.lot(-407, 875 + side * 88, 82, 30, ASPHALT, top + .05, { lines: true });
-    for (const x of [-468, -442, -372]) {
-      for (const dz of [22, 60, 107]) o.tree(x, 875 + side * dz, top + .03, 'oak');
+    for (const x of [-481, -442, -372]) {
+      for (const dz of [15, 68, 107]) o.tree(x, 875 + side * dz, top + .03, 'oak');
     }
   }
-  o.bld('college_sign', -365, 889, top + .05, { ry: PI / 2 });
+  o.bld('college_sign', -360, 889, top + .05, { ry: PI / 2 });
   addZone('PALM HEIGHTS', west, east, south, ridge, 2);
   addZone('LOS AURA COLLEGE', west, east, campus, north, 3);
+}
+
+function northEstates(o, roads, cfg, zone) {
+  const { ax, az } = blockEdges(cfg);
+  const grid = gridRoad('rd/la_' + cfg.seed, cfg);
+  grid.ns.at = [ax[0], ax[3]];
+  roads.push(grid);
+  // Keep cross streets on the terrain's terraces. Wind between the lots.
+  const bend = cfg.seed === 'nsub1' ? 1 : -1;
+  for (const i of [1,2]) {
+    const x = ax[i], mid = az[1], end = az[2] - 26;
+    const pts = [[x,az[0]], [x+5*bend,az[0]+30], [x,mid],
+      [x-5*bend,mid+22], [x,i===1 ? end : az[2]]];
+    roads.push({ id: 'rd/la_'+cfg.seed+'_lane'+i, prefab:'road_ribbon', pts,
+      samples:84, halfW:5, dy:.09, center:0xf8fafc });
+    if (i===1) roads.push({ id:'rd/la_'+cfg.seed+'_court', prefab:'road_run',
+      at:[x,end], w:10, d:2, top:.24+cityRise(x,end), thick:.08, solid:false, bulb:{r:10} });
+  }
+  zonedGrid(o, { ...cfg, road:24, zone:(i,j)=>zone(i,j)==='houses'?null:zone(i,j) });
+  const rng = mk(hashStr(cfg.seed));
+  for (let i=0;i<3;i++) for (let j=0;j<2;j++) {
+    if (zone(i,j)!=='houses') continue;
+    const left=ax[i]+(i===0?8:12), right=ax[i+1]-(i===2?8:12);
+    const z=(az[j]+az[j+1])/2, d=az[j+1]-az[j]-16, side=j?1:-1;
+    const y=.34+cityRise((left+right)/2,z), width=(right-left)/2;
+    o.lot((left+right)/2,z,right-left,d,SIDEWALK,y);
+    for (const s of [-1,1]) {
+      const x=(left+right)/2+s*width/2, front=z+side*(d/2-1.6);
+      const drive=15+Math.floor(rng()*5);
+      o.lot(x,z,width-.5,d-1.5,LAWN,y+.03,{surface:'grass'});
+      o.bld('bld_manor',x,front-side*drive,y+.03,{w:19,d:15,drive,
+        rear:d-3.2-drive, span:width-.8, ry:side>0?0:PI,
+        wall:pick(rng,[0xf1e4ca,0xe2d7c4,0xeceae1]), roof:pick(rng,[0x45454a,0x3c4956,0x584c47])});
+      o.bld('manor_gate',x,front,y+.03,{ry:side>0?0:PI});
+      for (const dx of [-1,1]) o.tree(x+dx*width*.28,front-side*(d-9),y+.03,'oak');
+      o.lamp(x+width*.35,front+side,y);
+    }
+  }
 }
 
 function losAura() {
@@ -598,11 +636,9 @@ function losAura() {
   addZone('DOWNTOWN LOS AURA', -112, 130, 444, 740, 3);
 
   const S1 = { x0: -270, z0: 880, nx: 3, nz: 2, px: 84, pz: 84, road: 15, xShift: [0,0,12], zShift: frontageShifts.northWest, roadTop: 0.24, seed: 'nsub1' };
-  zonedGrid(o, { ...S1, zone: (i, j) => (j === 0 && i === 1 ? 'park' : j === 1 && i === 2 ? 'school' : 'houses') });
-  roads.push(gridRoad('rd/la_nsub1', S1));
+  northEstates(o, roads, S1, (i, j) => (j === 0 && i === 1 ? 'park' : j === 1 && i === 2 ? 'school' : 'houses'));
   const S2 = { x0: 230, z0: 880, nx: 3, nz: 2, px: 84, pz: 84, road: 15, xShift: [0,11,-4], zShift: frontageShifts.northEast, roadTop: 0.24, seed: 'nsub2' };
-  zonedGrid(o, { ...S2, zone: (i, j) => (j === 1 && i === 1 ? 'park' : 'houses') });
-  roads.push(gridRoad('rd/la_nsub2', S2));
+  northEstates(o, roads, S2, (i, j) => (j === 1 && i === 1 ? 'park' : 'houses'));
   addZone('NORTH LOS AURA', -330, -10, 810, 1010, 2); addZone('NORTH LOS AURA', 180, 490, 810, 1010, 2);
 
   const E = { x0: 548, z0: 480, nx: 3, nz: 5, px: 84, pz: 84, road: 17, xShift: [0,-8,7], zShift: [0,10,-2,-11,4], roadTop: 0.24, seed: 'port' };

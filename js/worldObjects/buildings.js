@@ -1,3 +1,4 @@
+import { propMesh } from '../propModels.js';
 import { loadTexture, syncBrightnessBump } from '../assets.js';
 import { placeInterior, interiorParts } from '../interiorModels.js';
 import * as THREE from 'three';
@@ -1301,7 +1302,39 @@ export function buildTemple(row) {
   const pw = row.platW ?? 60, pd = row.platD ?? 60, ph = row.platH ?? 3;
   const y = row.baseY ?? 1.5;
   const g = new THREE.Group();
-  g.userData.studioName = 'Ancient Sun Temple';
+  g.userData.studioName = 'Temple of the Sun';
+  const temple = propMesh('maya_temple');
+  if (temple) {
+    // Blender export is one painted mesh. Keep the portal open and the steps walkable.
+    g.position.set(x,y,z);
+    g.add(temple);
+    worldRoot.add(g);
+    const boxes = [];
+    const solid = (left,right,bottom,top,back,front,tag) => boxes.push(
+      addSolidBox(x+left,x+right,y+bottom,y+top,z+back,z+front,tag,true));
+    for (let i=0;i<9;i++) {
+      const r=24-2*i-(i>=7 ? 1 : 0);
+      solid(-r,r,i*2,i*2+2,-r,r,'temple_tier');
+    }
+    addRamp({minX:x-4.7,maxX:x+4.7,minZ:z+7,maxZ:z+31,startY:y+18,endY:y,axis:'z',dir:1});
+    solid(-5.5,5.5,18,22.1,-5,-4.3,'temple_wall');
+    solid(-6,6,22,23.9,-5.25,4.55,'temple_roof');
+    for (const s of [-1,1]) {
+      const pillar = (cx,r,b,t,z0,z1) => solid(cx-r,cx+r,b,t,z0,z1,'temple_pillar');
+      pillar(5*s,.5,18,22,-4.65,4);
+      pillar(4.5*s,.52,18,22,3.1,4.26);
+      pillar(1.94*s,.52,18,22,3.1,4.26);
+      pillar(4.36*s,.75,0,1.56,30,33.1);
+    }
+    if (row.relic) {
+      const relic = new THREE.Mesh(sharedGeo('temple_relic', () => new THREE.OctahedronGeometry(1.2, 0)),
+        M(0xfacc15, { metalness:.72, roughness:.25, emissive:0x643400 }));
+      relic.position.set(0,19.6,0);
+      g.add(relic);
+    }
+    mapRect(x,z,48,48,'#958866','#e5bf70',false);
+    return {object:g,boxes,anchors:{summit:[x,y+18,z]}};
+  }
   worldRoot.add(g);
   const batcher = makeBoxBatcher();
   const stone = M(0x57534e, { texType: 'cobblestone', repeatX: 8, repeatY: 8, roughness: 0.92 });

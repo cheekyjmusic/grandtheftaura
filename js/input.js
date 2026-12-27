@@ -1,3 +1,4 @@
+import { useInterceptor } from './worldSystems/interceptor.js';
 import { pawnPickup, tryTalkPawn, pawnIsOpen, closePawn, isCarryingPawnItem } from './pawn.js';
 import { tryTalkToKingpin, kingpinKey } from './worldSystems/kingpin.js';
 import { openTrailer } from './worldSystems/cargo.js';
@@ -26,7 +27,16 @@ export function applyLookDelta(dx, dy) {
   player.yaw -= dx * mult;
   player.pitch = Math.max(-1.42, Math.min(1.42, player.pitch - dy * mult));
 }
+function focusGame() {
+  if (!canvas || document.pointerLockElement === canvas || gameState.screen !== 'playing' ||
+      gameState.inventoryOpen || gameState.settingsOpen || gameState.mapOpen || gameState.weaponWheelOpen) return;
+  canvas.tabIndex = -1;
+  canvas.focus({preventScroll:true});
+  try { canvas.requestPointerLock?.()?.catch?.(()=>{}); } catch {}
+}
+
 export function initInput() {
+hooks.focusGame = focusGame;
 
 window.addEventListener('contextmenu', (e) => {
   if (gameState.screen === 'playing') {
@@ -54,17 +64,15 @@ canvas.addEventListener('mousedown', (e) => {
   sfx.unlock();
 
   if (swimState.jet) return;
+  if (e.button !== 0 && e.button !== 2) return;
+  focusGame();
   if (e.button === 2) {
     e.preventDefault();
-    if (!gameState.inCar && !meteorDrop.active && !isCarryingPawnItem()) useLeftHandItem(gameState.activeLeftSlot);
+    if (!gameState.inCar && !meteorDrop.active && !isCarryingPawnItem() && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
+      gameState.isAiming = !gameState.isAiming;
+      hooks.updateHUD();
+    }
     return;
-  }
-
-  if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
-    try {
-      const res = canvas.requestPointerLock();
-      if (res && res.catch) res.catch(() => {});
-    } catch (_) {}
   }
 
   inputState.isDraggingLook = true;
@@ -73,6 +81,11 @@ canvas.addEventListener('mousedown', (e) => {
 
   if (e.button === 0 && !meteorDrop.active && !isCarryingPawnItem()) {
     if(player.stepTime>0||player.mantle.active||climb.on||player.ragdoll)return;
+    if (gameState.activeRightWeapon === 'dynamite' && !gameState.inCar) {
+      triggerRightHandAttack();
+      return;
+    }
+
     inputState.fireTap=gameState.activeRightWeapon;
     inputState.isPrimaryFireHeld = true;
     if (gameState.inCar) sfx.horn();
@@ -95,9 +108,8 @@ window.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 0) {
-    inputState.isPrimaryFireHeld = false;
-  }
+  if (e.button !== 0) return;
+  inputState.isPrimaryFireHeld = false;
   inputState.isDraggingLook = false;
 });
 
@@ -154,7 +166,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (code === 'KeyE') {
     if (gameState.mapOpen || gameState.settingsOpen) return;
-    if (!e.repeat && (tryTalkPawn() || tryTalkToKingpin())) return;
+    if (!e.repeat && (useInterceptor() || tryTalkPawn() || tryTalkToKingpin())) return;
 
     if (!gameState.inventoryOpen && !gameState.inCar && !meteorDrop.active) {
       for (const zone of sausageRefillZones) {
@@ -223,11 +235,10 @@ window.addEventListener('keydown', (e) => {
     savePrefs({ thirdPerson: gameState.thirdPerson });
   } else if (code === 'KeyQ') {
     if (!e.repeat) hooks.showWeaponWheel();
-  } else if (code === 'KeyT') {
-    if (!e.repeat && !gameState.inCar && !meteorDrop.active && RIGHT_WEAPONS[gameState.activeRightWeapon]?.isRanged) {
-      gameState.isAiming = !gameState.isAiming;
-      sfx.uiClick();
-      hooks.updateHUD();
+  } else if (code === 'KeyU') {
+    if (!e.repeat && !gameState.inCar && !meteorDrop.active && !player.ragdoll && !isCarryingPawnItem()) {
+      gameState.isAiming = false;
+      useLeftHandItem(gameState.activeLeftSlot);
     }
   } else if (code === 'KeyC') {
     if (!gameState.inCar && !meteorDrop.active) {
@@ -329,7 +340,11 @@ window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
 });
 
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement !== canvas) hooks.releaseControls();
+});
 hooks.releaseControls=()=>{
+  gameState.isAiming = false;
   setWakeupSkipHeld(false);
   player.jumpBuffer=player.stepTime=0;
   inputState.fireTap=null;player.pulseCharge=0;

@@ -36,7 +36,7 @@ import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { getJetState, initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist } from './perfCull.js';
-import { filterViewDraws } from './occlusion.js';
+import { filterViewDraws, initOcclusion } from './occlusion.js';
 import { airUniforms, filmicGrade, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { nextFrame, yieldToMain, makeSlicer } from './yield.js';
 import {
@@ -640,7 +640,6 @@ let dynNoRaiseUntil = 0;
 let dynUpWait = 8000;
 let dynLastUp = -1e9;
 let dynSlowFrames = 0;
-let distanceScale = 1;
 function adaptResolution(now) {
   if (
     blackDiag.bypassDynRes ||
@@ -777,7 +776,7 @@ async function prepareFirstView() {
   const shot = camera.clone(false);
   const { x, y, z } = STARTER_HOME;
   shot.fov = 90;
-  shot.far = FAR_GROUND_MIN;
+  shot.far = Math.max(FAR_GROUND_MIN, Math.ceil(updateRenderDistanceUniform(false) * 1.06));
   shot.updateProjectionMatrix();
   const views = [[38, 1.3, -.74, 38.04, 2.4, -.74],
     [2, 1.8, 1.4, -1, 1, 0], [7, 2, -3, 11, 1, 0],
@@ -831,6 +830,12 @@ async function prepareFirstView() {
   }
   worldRoot.getObjectByName('LampPools')?.traverse(collect);
   worldRoot.getObjectByName('Streetlamp halos')?.traverse(collect);
+  // The canopy material first appears as the introductory camera turns.
+  // Warm it even if the station was outside the sampled frusta.
+  for (const rec of allPlacements().values()) {
+    if (rec.prefab === 'gas_station') rec.object?.traverse(collect);
+  }
+  for (const child of worldRoot.children) if (child.userData.persistentFX) collect(child);
   collectGrassPrograms(collect);
   await prepareNearbyRigs(collect, slice);
   for (const tex of textures) {
@@ -876,11 +881,60 @@ async function prepareFirstView() {
       renderPass.enabled = false;
       composer.renderToScreen = false;
       renderComposerAligned();
+      // FXAA has a separate sRGB program for the default framebuffer.
+      if (fxaaPass && renderer.compileAsync) {
+        renderer.setRenderTarget(null);
+        const screen = new THREE.Scene();
+        const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), fxaaPass.material);
+        screen.add(quad);
+        try { await renderer.compileAsync(screen,camera); }
+        finally { quad.geometry.dispose(); }
+      }
     } finally {
       renderPass.enabled = true;
       composer.renderToScreen = wasScreen;
       renderer.setRenderTarget(null);
     }
+  }
+  // Driver specialization and vertex uploads still occur on the first
+  // actual draw. Exercise the spawn views offscreen before handing over.
+  const target = new THREE.WebGLRenderTarget(128,72, {
+    type: composer?.renderTarget2?.texture.type ?? THREE.UnsignedByteType
+  });
+  const previous = renderer.getRenderTarget();
+  // Draw one actual fleet proxy in the sun pass. compileAsync only
+  // prepares color materials and the menu may have no nearby traffic.
+  const proxy = renderer.shadowMap.enabled && vehicles.find(v => v._lodProxy)?._lodProxy;
+  const caster = proxy && new THREE.Mesh(proxy.geometry, proxy.material);
+  try {
+    if (caster) {
+      caster.castShadow = true;
+      caster.frustumCulled = false;
+      caster.position.copy(sunLight.target.position);
+      scene.add(caster);
+      renderer.shadowMap.needsUpdate = true;
+    }
+    for (const [cx,cy,cz,tx,ty,tz] of [...views, [5,1.7,0,30,1.7,0]]) {
+      shot.position.set(x+cx,y+cy,z+cz);
+      shot.lookAt(x+tx,y+ty,z+tz);
+      updateDetailCull(shot);
+      beginWorldView(worldRoot, shot, null);
+      try {
+        renderer.setRenderTarget(target);
+        renderer.render(scene,shot);
+      } finally {
+        endWorldView(worldRoot);
+        renderer.setRenderTarget(previous);
+        caster?.removeFromParent();
+      }
+      await nextFrame();
+    }
+  } finally {
+    caster?.removeFromParent();
+    renderer.setRenderTarget(previous);
+    target.dispose();
+    updateDetailCull(camera, renderScale.dyn);
+    if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
   }
   await warmupWater(renderer, camera, scene);
   if (gameState.settings.graphics !== 'low') {
@@ -1005,9 +1059,7 @@ function animate(now) {
   if (gameState.settings?.renderDistance !== undefined) {
     setRenderDistance(gameState.settings.renderDistance);
   }
-  // Ease the fog boundary between tiers without changing the saved distance.
-  distanceScale += (renderScale.dyn ** 1.5 - distanceScale) * (1 - Math.exp(-dt * 3));
-  const rdEff = updateRenderDistanceUniform(flyingNow, distanceScale);
+  const rdEff = updateRenderDistanceUniform(flyingNow);
   setCullMaxDist(rdEff * 1.03);
   if (!flyingNow) {
     const farGround = Math.max(FAR_GROUND_MIN, Math.ceil(rdEff * 1.06));
@@ -1039,7 +1091,7 @@ function animate(now) {
     skyEnv?.refresh();
   }
   syncWaterAtmosphere(elapsed);
-  if (gameState.screen === 'playing') projectActionPrompts();
+  if (gameState.screen === 'playing') projectActionPrompts(flyingNow);
   airUniforms.uAirOutdoor.value = skyGroup.visible && !AT.on ? 1 : 0;
   if (scene.fog) airUniforms.uAirColor.value.copy(scene.fog.color);
   if (vignettePass) {
@@ -1085,6 +1137,8 @@ function animate(now) {
     }
   }
   const sunlight=sunLight.intensity, skylight=hemiLight.intensity;
+  sunLight.intensity *= 1-.81*bio.canopy;
+  hemiLight.intensity *= 1-.57*bio.canopy;
   if(gameState.factoryBlackout){sunLight.intensity=0;hemiLight.intensity=.035;}
   try {
   beginWorldView(worldRoot, camera, shadows ? sunLight : null);
@@ -1179,6 +1233,7 @@ async function updateLoadingProgress(percent, status) {
 }
 
 async function boot() {
+  void initOcclusion();
 
   await updateLoadingProgress(5, 'Initializing graphics');
   try {
@@ -1265,6 +1320,12 @@ async function boot() {
   skyEnv.refresh();
   await yieldToMain();
   await lastTextures;
+  // Finish queued image decodes and CPU bump-map generation before gameplay.
+  // Yield between batches so the loader can still paint.
+  while (hasTextureUpgrades()) {
+    await stepProgressiveTextures(3);
+    await yieldToMain();
+  }
   await applySurfacePBRDetailAsync(scene, { allowMaps: true, onProgress: (done, total) => updateLoadingProgress(91 + Math.round((done / Math.max(total, 1)) * 4), 'Tuning surface materials') });
   if (gameState.settings?.graphics !== 'low') applySmoothShading(scene, gameState.settings.graphics);
   registerPerfSources({worldBoxes,npcs,vehicles,streamStats});
