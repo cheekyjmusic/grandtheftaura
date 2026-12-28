@@ -31,6 +31,8 @@ const parts = [];
 parts.doors = [];
 const solids = [];
 furnishHouse(parts, solids, 10, 9, .62);
+assert.equal(parts.filter(p=>p.m==='oakFloor' && p.recv).length,2,'Bedroom and living room planks');
+assert.equal(parts.filter(p=>p.m?.texType==='tile' && p.recv).length,2,'Bathroom and kitchen tile');
 for (const name of ['bed','sofa','armchair','toilet','bath_sink','kitchen_sink','sink_counter','mirror','television','fridge','stove','rug','plant']) {
   const geometries = new Set(interiorParts(name).map(p=>p.geometry));
   assert(parts.some(p=>geometries.has(p.geometry)), 'House placement: '+name);

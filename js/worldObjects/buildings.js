@@ -1,4 +1,5 @@
 import { propMesh } from '../propModels.js';
+import { plankMaterial } from './planks.js';
 import { loadTexture, syncBrightnessBump } from '../assets.js';
 import { placeInterior, interiorParts } from '../interiorModels.js';
 import * as THREE from 'three';
@@ -12,7 +13,7 @@ import { buildSportsCarMesh, buildMotorcycleMesh } from '../vehicleAssets.js';
 import {
   flatRoof, foundY, gableRoof, hexStr, mapRect, neon, shell, wallMat, wallWithWindow, zone
 } from './shell.js';
-import { leafMaterial } from './foliage.js';
+import { hedgeMesh, shrubMesh } from './trees.js';
 
 const matCache = new Map();
 const M = (hex, opts = {}) => {
@@ -90,7 +91,7 @@ export function buildWalkInHouse(o) {
     x, z, y, w, d, h, t: 0.36, doorW: 2.6, doorH: 2.85, wallMat: wm,
     name: o.label || 'Walk-in house',
     back: [2.2, 1.35, 2.0], side: [1.8, 1.35, 2.0], front: [1.45, 1.3, 2.0],
-    floorMat: M(0x926c44, { texType: 'wood', repeatX: 20, repeatY: 2, roughness: 0.82 })
+    floorMat: plankMaterial(o.cabin ? 'walnut' : 'oak')
   });
   const { g, solid, minX, maxX, minZ, maxZ } = S;
 
@@ -157,7 +158,7 @@ export function buildWalkInHouse(o) {
       B(g, .24, 2.8, .24, side * 2.3, 1.4, d/2 + 1.6, timber);
     }
     B(g, 5.3, .18, 2.1, 0, 2.8, d/2 + .85, timber);
-    B(g, 5.1, .16, 1.8, 0, 0, d/2 + .9, trim);
+    B(g, 5.1, .16, 1.8, 0, 0, d/2 + .9, plankMaterial('aged'), { recv: true });
     solid(x-2.55, x+2.55, y-.08, y+.08, maxZ, maxZ+1.8, 'cabin_porch', true);
     B(g, 1.1, 3, .8, 0, h + 1.1, -d/2+.5, M(0x91482c, {texType: 'brick'}));
     if (!placeInterior(inn, 'fireplace', [0,.08,-d/2+.65])) {
@@ -290,12 +291,7 @@ export function buildSuburbanHouseBase(o) {
   B(g, w * 0.42, 0.9, 0.06, w * 0.16, h * 0.52 + 0.75, d / 2 + 1.55, glass);
 
   B(g, w * 0.5, 0.5, 0.8, w * 0.12, 0.25, d / 2 + 1.0, M(0xa8a29e, { texType: 'concrete' }));
-  const shrub = new THREE.Mesh(
-    sharedGeo('sub_shrub_ico', () => new THREE.IcosahedronGeometry(0.6, 0)),
-    leafMaterial()
-  );
-  shrub.position.set(w * 0.3, 0.75, d / 2 + 1.0);
-  g.add(shrub);
+  g.add(shrubMesh(w*.3,.75,d/2+1,1.2,1.2,1.2));
 
   const lod = new THREE.Group();
   B(lod, 0.9, 2.4, 0.9, w * 0.28, h + 1.5, -d * 0.15,
@@ -338,20 +334,15 @@ export function embellishHouse(o) {
   const batcher = makeBoxBatcher();
   const concrete = M(0xd6d3d1, { texType: 'concrete', repeatX: 4, repeatY: 4 });
   const metal = M(0x44403c, { metalness: 0.7, roughness: 0.35 });
-  const green = leafMaterial();
   const add = (sx, sy, sz, m, px, py, pz, cast = false) => batcher.add(g, sx, sy, sz, px, py, pz, m, { cast });
 
   add(w * 0.5, 0.1, d * 0.6, concrete, -w * 0.5 - w * 0.2, 0.05, d * 0.2, false);
   add(w + 1.2, 0.5, 0.4, concrete, 0, 0.25, d / 2 + 3.6, true);
-  add(w + 0.6, 0.6, 0.5, green, 0, 0.55, d / 2 + 3.6, false);
+  g.add(hedgeMesh(0,.55,d/2+3.6,w+.6,.6,.5));
   add(0.1, 1.1, 0.1, metal, w * 0.55, 0.55, d / 2 + 2.6, false);
   add(0.45, 0.3, 0.3, metal, w * 0.55, 1.2, d / 2 + 2.6, false);
 
-  const shrub = new THREE.Mesh(
-    sharedGeo('embellish_palm_cone', () => new THREE.ConeGeometry(0.7, 2.4, 8)),
-    green
-  );
-  shrub.position.set(-w * 0.42, 1.2, d / 2 + 1.4);
+  const shrub = shrubMesh(-w*.42,1.2,d/2+1.4,1.4,2.4,1.4);
   shrub.castShadow = true;
   g.add(shrub);
 
@@ -872,17 +863,7 @@ export function buildCarDealership(x, z) {
     goldMat
   );
   planterBand.position.set(loungeX - 5.0, 0.78, loungeZ - 4.9);
-  const foliageLow = new THREE.Mesh(
-    sharedGeo('dealer_foliage_low', () => new THREE.DodecahedronGeometry(0.62, 1)),
-    leafMaterial()
-  );
-  foliageLow.position.set(loungeX - 5.0, 1.15, loungeZ - 4.9);
-  const foliageHigh = new THREE.Mesh(
-    sharedGeo('dealer_foliage_high', () => new THREE.DodecahedronGeometry(0.45, 1)),
-    leafMaterial()
-  );
-  foliageHigh.position.set(loungeX - 4.9, 1.62, loungeZ - 4.8);
-  inn.add(planterPot, planterBand, foliageLow, foliageHigh);
+  inn.add(planterPot, planterBand, shrubMesh(loungeX-5,1.43,loungeZ-4.9,1.24,1.3,1.24));
 
   const lampX = loungeX - 5.05, lampZ = loungeZ - 3.6;
   const lampBase = new THREE.Mesh(
@@ -942,13 +923,10 @@ export function buildCarDealership(x, z) {
 
   const entryPotGeo = sharedGeo('dealer_entry_pot', () => new THREE.CylinderGeometry(0.4, 0.3, 0.8, 12));
   const entryPotMat = M(0x0f172a, { metalness: 0.8 });
-  const entryPlantGeo = sharedGeo('dealer_entry_plant', () => new THREE.DodecahedronGeometry(0.65, 1));
   for (const [px, pz] of [[-12, d / 2 - 3], [12, d / 2 - 3]]) {
     const pot = new THREE.Mesh(entryPotGeo, entryPotMat);
     pot.position.set(px, 0.4, pz);
-    const plant = new THREE.Mesh(entryPlantGeo, leafMaterial());
-    plant.position.set(px, 1.1, pz);
-    inn.add(pot, plant);
+    inn.add(pot, shrubMesh(px,1.2,pz,1.3,1.1,1.3));
   }
 
   batcher.flush();
@@ -1604,7 +1582,7 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
   const glass = M(0x86c9d4, { transparent: true, opacity: 0.3, depthWrite: false, roughness: 0.27 });
   const suite = shell({ x, z: z - 2, y: y + h, w: w - 7, d: 9, h: 3.6,
     name: name + ' PENTHOUSE', wallMat: stone, front: 'auto', side: [4, 2, 0.8],
-    door: false, floorMat: wood });
+    door: false, floorMat: plankMaterial('walnut') });
   flatRoof(suite, stone, { over: 2 });
   const g = new THREE.Group();
   g.position.set(x, y, z);
@@ -1634,7 +1612,7 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
       z+cz-bd/2, z+cz+bd/2, tag, tag !== 'wall'));
   };
   const half = w / 2, stairX = -half + 1.75;
-  const upholstery = M(0xe7d5ba), floorMat = M(0xd2b693, { texType: 'wood', roughness: 0.92 });
+  const upholstery = M(0xe7d5ba), floorMat = plankMaterial('oak');
   const light = WARM_GLOW();
   solid(w, 0.12, d, 0, -0.06, 0, floorMat, 'floor');
   solid(0.3, h, d, -half+0.15, h/2, 0, stone);
@@ -1644,9 +1622,10 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
     const base = floor * 3.6, top = base + 3.6;
     // Leave the same opening in every slab, including the roof. The outer
     // strip lands beside the suite, clear of its walls and front entrance.
-    solid(w-3.2, 0.24, d, 1.6, top-0.12, 0, floorMat, 'floor');
+    const landing = floor === floors - 1 ? plankMaterial() : floorMat;
+    solid(w-3.2, 0.24, d, 1.6, top-0.12, 0, landing, 'floor');
     for (const side of [-1, 1]) {
-      solid(3.2, 0.24, 4.5, -half+1.6, top-0.12, side*6.75, floorMat, 'floor');
+      solid(3.2, 0.24, 4.5, -half+1.6, top-0.12, side*6.75, landing, 'floor');
       const gap = floor === 0 ? 1.65 : 0;
       const span = half-gap, cx = side*(gap+span/2);
       solid(span, 0.62, 0.28, cx, base+0.31, 8.86, stone);
@@ -1664,7 +1643,7 @@ function buildPenthouse({ at: [x, z], w, d, floors, name, accent }) {
     // below the character controller's step limit in both directions.
     for (let i = 0; i < 18; i++) {
       const rise = base + (i+1)*0.2, run = 4.25-i*0.5;
-      solid(2.9, 0.2, 0.5, stairX, rise-0.1, run, wood, 'stair');
+      solid(2.9, 0.2, 0.5, stairX, rise-0.1, run, floorMat, 'stair');
       if (i % 3 === 0) box(0.07, 0.9, 0.07, -half+3.12, rise+0.45, run, trim);
     }
     box(0.11, 0.1, Math.hypot(9,3.6), -half+3.12, base+2.8, 0, trim, { rx: Math.atan(0.4) });
@@ -1738,7 +1717,7 @@ function buildSurfShop({ at: [x, z], w, d }) {
   const name = 'HIGH TIDE SURF SHOP', y = 0.2;
   const timber = M(0xb97442), aqua = M(0x007e83, { texType: 'wood', wallDetail: true, wallGrime: 0.24, wallBump: 0.42 });
   const S = shell({ x, z, y, w, d, h: 4.4, name, wallMat: aqua, front: 'auto',
-    side: [5, 2, 0.8], door: false, doorW: 3, floorMat: timber });
+    side: [5, 2, 0.8], door: false, doorW: 3, floorMat: plankMaterial('oak') });
   const { g, boxes, solid } = S;
   flatRoof(S, M(0xfff2ce), { over: 1.6 });
   for (let i = -7; i <= 7; i++)

@@ -28,6 +28,71 @@ function buffer() {
   };
 }
 
+// The broadleaf atlas holds two complete shoots, including stems, cutouts
+// and folded leaf normals. Keep the foot of each shoot at v=0 for the wind.
+export function buildShrubGeometry(kind, distant = false) {
+  const leaves = buffer();
+  let seed = 278;
+  const rand = () => (seed = Math.imul(seed,1664525) + 1013904223 >>> 0) / 4294967296;
+  function shoot(base, tip, across, outward) {
+    const tile = rand() < .5 ? 0 : .5;
+    const dip = (rand()-.5) * (kind === 'shrub' ? .09 : .18);
+    for (const end of [0,1]) for (const side of [-1,1]) {
+      const p = (end ? tip : base).clone().addScaledVector(across, side * (end ? .53 : .47));
+      p.y += dip * side;
+      if (kind !== 'shrub' && Math.abs(p.x) > .54) {
+        // Turn the tips around the ends so they stay clear of the gate.
+        p.z *= .57;
+        p.x = Math.sign(p.x)*(.54+.3*(Math.abs(p.x)-.54));
+      }
+      const n = outward.clone().addScaledVector(across, side * .9);
+      n.y += .28 + .42 * end;
+      const k = leaves.vertex(p,n.normalize(),tile+.25+.245*side,.01+.98*end);
+      if (end && side === 1) leaves.quad(k-3,k-2,k-1,k);
+    }
+  }
+  if (kind === 'shrub') {
+    // Arch out from the pot, with a more upright flush of young leaves.
+    const count = distant ? 6 : 12;
+    for (let i=0; i<count; i++) {
+      const angle = i*2.4, t = i/(count-1);
+      shoot(radial(angle,.06,-.54+t*.22), radial(angle,.55-.46*t,.08+.46*t+rand()*.07),
+            radial(angle+Math.PI/2,.72-.15*t,0), radial(angle,1,0));
+    }
+  } else {
+    // Stagger shoots along both faces of a trimmed hedge. Cross shoots fill
+    // the interior and break up end-on views without an opaque backing.
+    const tall = kind === 'tall';
+    const rows = tall ? (distant ? 2 : 3) : 1, cols = distant ? 2 : 3;
+    const gap = 1/cols;
+    for (let row=0; row<rows; row++) {
+      const y0 = (row-.24)/rows-.5, y1 = (row+1.12)/rows-.5;
+      for (let i=0; i<cols; i++) {
+        const x = (i+.5)*gap-.5;
+        for (const side of [-1,1]) {
+          const dx = (rand()-.5)*.26;
+          const z = side*(.31 + rand()*.17);
+          const lean = (rand()-.5)*.36;
+          shoot(new V(x-dx,Math.max(-.6,y0),side*(.12+rand()*.23)),
+                new V(x+dx,y1+rand()*.04,z),
+                new V(gap*(1.57+.22*rand()),-dx*.69,lean), new V(dx*3,0,side));
+        }
+        if (!distant && i!==1) {
+          const sign = Math.sign(x);
+          shoot(new V(.39*sign,Math.max(-.6,y0),-.04), new V(.49*sign,y1-.03,.05),
+                new V((rand()-.5)*.17,0,1.02), new V(sign,0,0));
+        }
+      }
+    }
+    for (let i=0; i<cols; i++) {
+      const x = (i+.5)*gap-.5, side = i%2 ? 1 : -1;
+      shoot(new V(x,.36,side*-.55), new V(x+.08,.5+rand()*.04,side*.58),
+            new V(gap*1.86,0,.14), new V(0,1,0));
+    }
+  }
+  return leaves.finish(false);
+}
+
 export function buildTreeGeometry(variant, distant = false) {
   const wood = buffer(), leaves = buffer(), roots = [];
   const pine = variant >= 2;

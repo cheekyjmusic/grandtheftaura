@@ -19,6 +19,7 @@ import { interiorMesh } from './interiorModels.js';
 // `yaw` rotates that frame into the world (three.js rotation.y).
 // =============================================================================
 import * as THREE from 'three';
+import { chamferBox } from './trimGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { worldRoot } from './engine.js';
 import { addSolidBox, removeSolidBox } from './worldkit.js';
@@ -51,7 +52,7 @@ const _glassMat = new THREE.MeshStandardMaterial({
 });
 
 function bx(w, h, d, x, y, z, hex) {
-  const g = new THREE.BoxGeometry(w, h, d);
+  const g = chamferBox(w, h, d);
   g.translate(x, y, z);
   const c = new THREE.Color(hex);
   const n = g.attributes.position.count;
@@ -65,11 +66,15 @@ function shade(hex, k) {
   c.multiplyScalar(k);
   return c.getHex();
 }
-function doorMat() {
-  let m = _matCache.get('door');
+function doorMat(style) {
+  const finish = style === 'wood' ? 'wood' : 'brushedsteel';
+  let m = _matCache.get(finish);
   if (!m) {
-    m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.06, flatShading: true });
-    _matCache.set('door', m);
+    const wood = finish === 'wood';
+    m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: wood ? .54 : .43, metalness: wood ? 0 : .56 });
+    m.userData.finish = finish;
+    m.userData.localFinish = true;
+    _matCache.set(finish, m);
   }
   return m;
 }
@@ -229,7 +234,7 @@ function buildMesh(d) {
   const g = new THREE.Group();
   g.position.set(d.x, d.y, d.z);
   g.rotation.y = d.yaw;
-  const mat = doorMat();
+  const mat = doorMat(d.style);
   const leaves = [];
   const mk = (style, w, hingeSign, xPos) => {
     const model = style === "wood" ? interiorMesh("door", d.color) : null;

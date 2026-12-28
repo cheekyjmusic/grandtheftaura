@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { levelData, colorToHex } from './levelData.js';
+import { syncSurface } from './surfaceDetail.js';
 
 export const ASSET_OVERRIDES_KEY = 'gta_aura_studio_assets';
 const assetOverrides = new Map();
@@ -114,7 +115,7 @@ function tintForPath(path) {
   return TYPE_TINT.default;
 }
 
-function makePlaceholderTint(hex) {
+function makePlaceholderTint(hex, alpha = 255) {
   const c = document.createElement('canvas');
   c.width = 4;
   c.height = 4;
@@ -127,7 +128,7 @@ function makePlaceholderTint(hex) {
     img.data[i] = r;
     img.data[i + 1] = g;
     img.data[i + 2] = b;
-    img.data[i + 3] = 255;
+    img.data[i + 3] = alpha;
   }
   ctx.putImageData(img, 0, 0);
   return c;
@@ -349,7 +350,8 @@ export function bumpFromBrightness(map) {
   const key = `${map.wrapS}|${map.wrapT}|${map.repeat.x}|${map.repeat.y}|${map.offset.x}|${map.offset.y}|${map.rotation}`;
   let b = entry.byKey.get(key);
   if (!b) {
-    b = new THREE.Texture(entry.canvas);
+    // UV variants share the underlying GPU allocation and mip chain.
+    b = entry.base ? entry.base.clone() : (entry.base = new THREE.Texture(entry.canvas));
     b.colorSpace = THREE.NoColorSpace;
     b.wrapS = map.wrapS; b.wrapT = map.wrapT;
     b.repeat.copy(map.repeat); b.offset.copy(map.offset);
@@ -363,59 +365,14 @@ export function bumpFromBrightness(map) {
   return b;
 }
 
-// Neutral, seamless finishes for painted props, brushed metal and rough solids.
-// The same grayscale sample supplies color variation and height.
-const finishes = new Map();
-function surfaceFinish(kind) {
-  if (finishes.has(kind)) return finishes.get(kind);
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const pixels = ctx.createImageData(size, size);
-  let seed = 1729;
-  const noise = () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296) - 0.5;
-  for (let y = 0; y < size; y++) {
-    const stripe = noise() * 12;
-    for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4;
-      const u = x * Math.PI * 2 / size, v = y * Math.PI * 2 / size;
-      const value = kind === 'metal' ? 243 + stripe + noise() * 10
-        : kind === 'rough' ? 232 + 8 * Math.sin(3*u + Math.sin(5*v)) * Math.cos(4*v + u) + noise() * 30
-        : 248 + noise() * 14;
-      pixels.data[i] = pixels.data[i+1] = pixels.data[i+2] = value;
-      pixels.data[i+3] = 255;
-    }
-  }
-  ctx.putImageData(pixels, 0, 0);
-  const map = new THREE.CanvasTexture(canvas);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(4, 4);
-  map.userData.surfaceFinish = true;
-  finishes.set(kind, map);
-  return map;
-}
-
 export function detailSurface(mat) {
   if (!mat || !(mat.isMeshStandardMaterial || mat.isMeshPhongMaterial || mat.isMeshLambertMaterial)) return;
-  if (!brightnessBumpEnabled) {
-    if (mat.map?.userData.surfaceFinish) {
-      if (mat.bumpMap === mat.map) mat.bumpMap = null;
-      mat.map = null;
-      mat.needsUpdate = true;
-    }
-    syncBrightnessBump(mat);
-    return;
-  }
   if (mat.userData.noBump || mat.map?.userData.tierSurface) return;
-  if (!mat.map && !mat.transparent && !mat.alphaMap && !mat.emissiveMap && !mat.normalMap && !mat.bumpMap) {
-    const kind = mat.metalness >= 0.5 ? 'metal' : mat.roughness >= 0.68 ? 'rough' : 'paint';
-    mat.map = mat.bumpMap = surfaceFinish(kind);
-    mat.bumpScale = kind === 'rough' ? 0.065 : 0.025;
-    mat.needsUpdate = true;
-  } else {
-    syncBrightnessBump(mat);
+  if (!mat.map && !mat.transparent && !mat.alphaMap && !mat.emissiveMap && !mat.normalMap &&
+      !mat.bumpMap && !mat.userData.authoredPBR && !mat.userData.finish && mat.isMeshStandardMaterial) {
+    mat.userData.finish = mat.metalness >= 0.5 ? 'metal' : mat.roughness >= 0.68 ? 'plaster' : 'paint';
   }
+  syncBrightnessBump(mat);
 }
 
 /**
@@ -425,6 +382,7 @@ export function detailSurface(mat) {
  */
 export function syncBrightnessBump(mat) {
   if (!mat || !(mat.isMeshStandardMaterial || mat.isMeshPhongMaterial || mat.isMeshLambertMaterial)) return false;
+  if (syncSurface(mat, brightnessBumpEnabled, loadTexture)) return true;
   // Our bump textures are recognised by a flag on the TEXTURE (never stored in material.userData:
   // materials get JSON-cloned, which would try to serialise a texture).
   const ours = mat.bumpMap && mat.bumpMap.userData && mat.bumpMap.userData.lumaBump ? mat.bumpMap : null;
@@ -436,7 +394,7 @@ export function syncBrightnessBump(mat) {
   }
   if (mat.bumpMap && mat.bumpMap !== ours) return false;
   // The engine manages the scale of procedural textures itself.
-  if (mat.map.userData.tierSurface || mat.map.userData.surfaceFinish) return false;
+  if (mat.map.userData.tierSurface) return false;
   const b = bumpFromBrightness(mat.map);
   if (!b) return false;
   if (mat.bumpMap !== b) {
@@ -455,7 +413,8 @@ export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1, colorSpac
 
   const src = getAssetSource(pathOrDataUrl);
   const tint = tintForPath(pathOrDataUrl);
-  const placeholder = makePlaceholderTint(/_nor_gl[.]png$/i.test(pathOrDataUrl) ? 0x8080ff : tint);
+  const packed = pathOrDataUrl.startsWith('assets/textures/surfaces/');
+  const placeholder = makePlaceholderTint(packed || /_nor_gl[.]png$/i.test(pathOrDataUrl) ? 0x8080ff : tint, packed ? 140 : 255);
 
   const tex = new THREE.Texture(placeholder);
   tex.colorSpace = colorSpace;
@@ -515,6 +474,10 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
     }
 
     const opts = { imageOrientation: 'flipY' };
+    if (tex.colorSpace === THREE.NoColorSpace) {
+      opts.premultiplyAlpha = 'none';
+      opts.colorSpaceConversion = 'none';
+    }
 
     started++;
     inFlightDecodes++;

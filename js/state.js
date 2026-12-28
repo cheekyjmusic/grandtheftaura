@@ -200,6 +200,12 @@ export const worldBoxes = [];
 export const driveableRamps = [];
 export const mapShapes = [];
 export const enterableZones = [];
+// Multi-level interiors can share a footprint, including the lab beneath
+// Redrock. Legacy zones keep their original street-level limits.
+export function insideRoom(room, maxY=12) {
+  return player.x>=room.minX && player.x<=room.maxX && player.z>=room.minZ && player.z<=room.maxZ
+    && player.y>=(room.minY ?? -1) && player.y<(room.maxY ?? maxY);
+}
 export const smashableCrates = [];
 export const hazardBarrels = [];
 export const worldPickups = [];
@@ -779,6 +785,11 @@ const UNDER_EXIT_HYSTERESIS = 400;
 const SEWER_CEILING = SFY + 4.6;
 
 export function under() {
+  // The lift changes floors instantly. Only ladder travel needs hysteresis.
+  if(player.x>=790 && player.x<=820 && player.z>=-1356 && player.z<=-1332) {
+    _underCandidateSince=0;
+    return _underState=player.y<SEWER_CEILING;
+  }
   const t = now();
   const belowSewer = player.y < SEWER_CEILING && sewerOK(player.x, player.z, 0.2);
   if (belowSewer) {

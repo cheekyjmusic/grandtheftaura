@@ -41,7 +41,9 @@ function terrainTiles() {
     const channel = intersects(-30, 110, -1010, -580) || intersects(-950, -850, -620, -420)
       || intersects(860, 1035, -710, 300) || intersects(235, 325, 140, 160);
     const streets = intersects(-130,475,-550,-210) || intersects(-350,-210,450+LOS_AURA_DZ,950+LOS_AURA_DZ) || intersects(-330,435,825+LOS_AURA_DZ,950+LOS_AURA_DZ);
-    const cells = channel ? 128 : land ? 64 : 4;
+    const rim = intersects(1490,3760,-2110,-1810);
+    const fringe = PLAN.landSDF(cx,cz)<-40 || (cz < -460 && cx > 1650 && !intersects(1490,3760,-1730,-1210));
+    const cells = channel ? 128 : !land ? 4 : fringe && !streets && !rim ? 32 : 64;
     out.push({
       id: `gnd/w_${i}_${j}`, prefab: 'terrain_heightfield', at: [cx, 0, cz], w: tw, d: td,
       seg: [cells, streets ? 128 : cells], mode: 'world', roughness: 0.95,
@@ -50,11 +52,12 @@ function terrainTiles() {
   }
   for (let i = 0; i < out.length; i++) {
     const row = out[i];
-    if (row.seg[1] !== 128) continue;
+    if (row.seg[1] < 64) continue;
     row.matchEdges = [i - TILES_Z, i + TILES_Z, i - 1, i + 1]
       .map((j,k) => {
         const axis = k < 2 ? 1 : 0;
-        return row.seg[axis] === 128 && out[j]?.seg[axis] === 64;
+        const neighbor=out[j]?.seg[axis];
+        return neighbor >= 32 && row.seg[axis] > neighbor ? row.seg[axis]/neighbor : 0;
       });
   }
   return out;

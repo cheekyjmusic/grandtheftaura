@@ -1,4 +1,5 @@
 import { resetStops } from './junctions.js';
+import { plankMaterial } from './worldObjects/planks.js';
 import { addStopSigns, pavementWear } from './roadDetails.js';
 import { coverRect, coverRoad } from './groundCover.js';
 import { loadTexture, syncBrightnessBump } from './assets.js';
@@ -7,7 +8,7 @@ import * as THREE from 'three';
 import {
   I88, ahRy, ahRz, aviationBeacons, mapShapes, roadC, terrainH
 } from './state.js';
-import { makeMat, worldRoot, procTextures } from './engine.js';
+import { makeMat, worldRoot } from './engine.js';
 import {
   UNIT_BOX, addRamp, addSolidBox, dist2, geo, groundMat, inst, makeBox,
   reserveFootprint, rngFor, signBoxMaterials
@@ -28,14 +29,14 @@ function pavement(kind, hex) {
   return cached(kind + hex, () => {
     const stripe = kind === 'stripe';
     const mat = new THREE.MeshStandardMaterial({
-      color: hex, roughness: stripe ? 0.79 : 0.96, metalness: 0,
+      color: hex, roughness: stripe ? 0.62 : 0.87, metalness: 0,
       map: loadTexture('assets/textures/' + (kind === 'deck' ? 'concrete' : 'road') + '.png'),
       polygonOffset: stripe, polygonOffsetFactor: stripe ? -1 : 0,
       polygonOffsetUnits: stripe ? -1 : 0
     });
     mat.userData.authoredPBR = true;
     if (kind === 'road') mat.color.lerp(new THREE.Color(0xffffff), 0.34);
-    syncBrightnessBump(mat);
+    if (mat.map) mat.map.anisotropy = Math.max(mat.map.anisotropy, 4);
     applyWetnessShader(mat, kind === 'deck' ? 'concrete' : 'asphalt');
     const wet = mat.onBeforeCompile, key = mat.customProgramCacheKey;
     mat.customProgramCacheKey = () => key() + '|pavement-' + kind;
@@ -54,9 +55,13 @@ function pavement(kind, hex) {
         shader.fragmentShader = 'uniform sampler2D uPavementWear;\n' + shader.fragmentShader.replace('#include <map_fragment>',`
           #include <map_fragment>
           vec2 asphaltUV = mat2(.93,.37,-.37,.93) * vWetWorldPos.xz / 14.7;
-          float fracture = texture2D(uPavementWear, asphaltUV).r;
-          fracture *= 1. - smoothstep(10., 48., length(vViewPosition));
-          diffuseColor.rgb *= 1. - .71 * fracture;
+          vec4 wear = texture2D(uPavementWear, asphaltUV);
+          float wearFade = 1. - smoothstep(12., 58., length(vViewPosition));
+          float fracture = wear.r * wearFade;
+          diffuseColor.rgb *= 1. - .67 * fracture + (wear.a - .5) * .48;
+        `).replace('#include <roughnessmap_fragment>', `
+          #include <roughnessmap_fragment>
+          roughnessFactor = clamp(roughnessFactor + .12 * fracture + .22 * (.5 - wear.a), .35, 1.);
         `).replace('#include <normal_fragment_maps>', `
           #ifdef USE_BUMPMAP
             // Recess the same cracks that darken the pavement, before puddle ripples.
@@ -64,6 +69,10 @@ function pavement(kind, hex) {
             normal = perturbNormalArb(-vViewPosition, normal, dHdxy_fwd() - 0.85 * crackSlope, faceDirection);
           #else
             #include <normal_fragment_maps>
+            #ifdef USE_NORMALMAP_TANGENTSPACE
+              vec2 slope = mat2(.93,-.37,.37,.93) * (wear.gb * 2. - 1.);
+              normal = normalize(normal + (tbn[0] * slope.x + tbn[1] * slope.y) * wearFade * .65);
+            #endif
           #endif
         `);
       }
@@ -74,6 +83,7 @@ function pavement(kind, hex) {
           diffuseColor.rgb *= 0.48 + 0.52 * smoothstep(0.12, 0.53, aggregate);
         #endif`);
     };
+    syncBrightnessBump(mat);
     return mat;
   });
 }
@@ -471,7 +481,7 @@ export function buildRoadRibbon(row) {
   if (pts.length < 2) return { object: g, boxes };
 
   const mat = surfaceMat({ ...row, surface: row.surface || 'asphalt' }, halfW * 2, 40);
-  const mountain = row.path === 'mountain';
+  const mountain = row.path === 'mountain' || row.highway;
   const drape = mountain || row.path === 'hills' || !row.path && Array.isArray(row.pts);
   const cols = mountain ? Array.from({length: 21}, (_, i) => i / 10 - 1)
     : drape ? [-1,-.75,-.5,-.25,0,.25,.5,.75,1] : undefined;
@@ -911,7 +921,7 @@ export function buildBridgeDeck(row) {
   const [x, z] = row.at;
   const w = row.w, d = row.d, y = num(row.y, 0.29);
   coverRect(x, z, w, d, y);
-  const mat = row.mat === 'stone' ? stoneMat(4, 2) : woodMat(4, 2, row.color ?? 0x78350f);
+  const mat = row.mat === 'stone' ? stoneMat(4, 2) : plankMaterial('aged', row.color);
   const parent = P(row);
   const g = new THREE.Group();
   g.userData.studioName = row.name || 'Bridge deck';

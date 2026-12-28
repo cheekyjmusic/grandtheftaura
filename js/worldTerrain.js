@@ -1,4 +1,6 @@
 import { prepareTerrainLod } from './terrainLod.js';
+import { loadTexture } from './assets.js';
+import { finishRockGeometry, fractureTexture, stoneMaterial, stoneReliefGLSL } from './rock.js';
 import { airFogUniforms, waterAir } from './renderDistance.js';
 import { clearCover, coverRect } from './groundCover.js';
 import * as THREE from 'three';
@@ -17,6 +19,7 @@ import {
 } from './worldkit.js';
 import { spawnParticles } from './items.js';
 import { barkMaterial } from './worldObjects/foliage.js';
+import { plankMaterial } from './worldObjects/planks.js';
 import { weatherUniforms } from './weather.js';
 import PLAN from './worldPlan.js';
 
@@ -751,7 +754,7 @@ function getSculptedRockGeo(variant = 'slab') {
     pos.setXYZ(i, x, y, z);
   }
   pos.needsUpdate = true;
-  geo.computeVertexNormals();
+  finishRockGeometry(geo);
   if (isSlab) _cliffSlabGeo = geo;
   else _boulderGeo = geo;
   return geo;
@@ -803,20 +806,7 @@ function getReedTuftGeo() {
 }
 
 function getCliffRockMaterial() {
-  if (_cliffRockMat) return _cliffRockMat;
-  const rockTex = groundTexture('rock');
-  _cliffRockMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: rockTex || null,
-    bumpMap: rockTex || null,
-    bumpScale: 0.16,
-    roughness: 0.96,
-    metalness: 0.0,
-    envMapIntensity: 0.14
-  });
-  _cliffRockMat.userData.shared = true;
-  _cliffRockMat.userData.noBump = true;
-  return _cliffRockMat;
+  return _cliffRockMat ||= stoneMaterial(0xffffff, groundTexture('rock'));
 }
 
 function getReedMaterial() {
@@ -978,7 +968,8 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
     shader.uniforms.uRock = { value: rTex };
     shader.uniforms.uSand = { value: sTex };
     shader.uniforms.uConcrete = { value: cTex };
-    // Using native full-resolution ground textures directly (faster load & sharper detail)
+    shader.uniforms.uGroundSlopes = { value: loadTexture('assets/textures/ground_slopes.png', { colorSpace: THREE.NoColorSpace }) };
+    shader.uniforms.uFracture = { value: fractureTexture() };
     shader.uniforms.uStrataLUT = { value: getStrataLutTexture() };
     shader.uniforms.uMacroDetail = { value: getMacroDetailTexture() };
     shader.uniforms.uGrassScale = { value: new THREE.Vector2(0.12, 0.12) };
@@ -1017,7 +1008,8 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         uniform sampler2D uRock;
         uniform sampler2D uSand;
         uniform sampler2D uConcrete;
-        // Native samplers drive both albedo and crisp tangent-projected relief
+        uniform sampler2D uGroundSlopes;
+        ${stoneReliefGLSL}
         uniform sampler2D uStrataLUT;
         uniform sampler2D uMacroDetail;
         uniform vec2 uGrassScale;
@@ -1060,56 +1052,40 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           return vnoise(p) * 0.65 + vnoise(p * 2.13 + vec2(11.7, 5.3)) * 0.35;
         }
 
-        vec3 sampleAntiTile(sampler2D tex, vec2 uv, float antiAmt) {
-          vec3 colA = texture2D(tex, uv).rgb;
+        vec3 sampleAntiTile(sampler2D tex, vec2 uv, vec2 dx, vec2 dy, float antiAmt) {
+          vec3 colA = textureGrad(tex, uv, dx, dy).rgb;
           if (antiAmt <= 0.04) return colA;
           mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
-          vec3 colB = texture2D(tex, rot * uv * 0.29 + vec2(0.37, 0.71)).rgb;
-          float m = smoothstep(0.28, 0.72, fbm2(uv * 0.14)) * 0.48 * antiAmt;
-          return mix(colA, colB, m);
+          vec3 colB = textureGrad(tex, rot * uv * .29 + vec2(.37, .71), rot * dx * .29, rot * dy * .29).rgb;
+          return mix(colA, colB, antiAmt);
         }
 
-        vec3 sampleTriplanarRock(sampler2D tex, vec3 worldPos, vec3 worldNorm, vec2 scale, float antiAmt) {
-          vec3 an = pow(max(abs(worldNorm), vec3(0.001)), vec3(4.0));
-          an /= (an.x + an.y + an.z);
+        vec3 sampleTriplanarRock(vec3 p, vec3 dx, vec3 dy, vec3 w, float antiAmt) {
           vec3 col = vec3(0.0);
-          float wSum = 0.0;
-          if (an.x > 0.06) { col += sampleAntiTile(tex, worldPos.zy * scale, antiAmt) * an.x; wSum += an.x; }
-          if (an.y > 0.06) { col += sampleAntiTile(tex, worldPos.xz * scale, antiAmt) * an.y; wSum += an.y; }
-          if (an.z > 0.06) { col += sampleAntiTile(tex, worldPos.xy * scale, antiAmt) * an.z; wSum += an.z; }
-          return col / max(wSum, 0.0001);
+          if (w.x > 0.) col += sampleAntiTile(uRock, p.zy, dx.zy, dy.zy, antiAmt) * w.x;
+          if (w.y > 0.) col += sampleAntiTile(uRock, p.xz, dx.xz, dy.xz, antiAmt) * w.y;
+          if (w.z > 0.) col += sampleAntiTile(uRock, p.xy, dx.xy, dy.xy, antiAmt) * w.z;
+          return col;
         }
 
-        // Direct full-res micro-height with fine rock fracture grain & dominant triplanar axis
-        float evalMicroHeightFast(vec3 wp, vec3 wn, vec4 wSplat, float wConc) {
-          float h = 0.0;
-          if (wSplat.x > 0.02) {
-            float gTex = dot(texture2D(uGrass, wp.xz * uGrassScale).rgb, LUMA_W);
-            float gFine = vnoise(wp.xz * 2.15);
-            h += (gTex * 0.74 + gFine * 0.26) * wSplat.x * 0.78;
-          }
-          if (wSplat.y > 0.02) {
-            float dTex = dot(texture2D(uDirt, wp.xz * uDirtScale).rgb, LUMA_W);
-            float dGrit = vnoise(wp.xz * 2.85);
-            h += (dTex * 0.72 + dGrit * 0.28) * wSplat.y * 0.96;
-          }
-          if (wSplat.z > 0.02) {
-            vec3 an = abs(wn);
-            vec2 rUv = (an.y >= an.x && an.y >= an.z) ? wp.xz
-                     : (an.x >= an.z ? wp.zy : wp.xy);
-            float rBase = dot(texture2D(uRock, rUv * uRockScale).rgb, LUMA_W);
-            float rFine = dot(texture2D(uRock, rUv * uRockScale * 2.65 + vec2(0.17, 0.43)).rgb, LUMA_W);
-            h += (rBase * 0.65 + rFine * 0.35) * wSplat.z * 1.38;
-          }
-          if (wSplat.w > 0.02) {
-            float sTex = dot(texture2D(uSand, wp.xz * uSandScale).rgb, LUMA_W);
-            h += sTex * wSplat.w * 0.72;
-          }
-          if (wConc > 0.02) {
-            float cTex = dot(texture2D(uConcrete, wp.xz * uConcreteScale).rgb, LUMA_W);
-            h += cTex * wConc * 0.42;
-          }
-          return clamp(h, 0.0, 1.45);
+        // Ground tiles have 16 wrapped guard texels on each side. Take
+        // derivatives before fract() and branches to keep mip selection stable.
+        vec3 groundRelief(vec2 p, vec2 dx, vec2 dy, vec2 scale, vec2 cell) {
+          vec2 uv = cell * .5 + (16. + 480. * fract(p * scale)) / 1024.;
+          vec2 s = scale * (480. / 1024.);
+          return textureGrad(uGroundSlopes, uv, dx * s, dy * s).rgb;
+        }
+
+        // Parallax is limited to shallow slopes, so a horizontal projection
+        // suffices here. Reuse the same heights that produce the normals.
+        float groundHeight(vec2 p, vec2 dx, vec2 dy, vec4 w, float concrete) {
+          float h = .5;
+          if (w.x > .02) h += (groundRelief(p, dx, dy, uGrassScale, vec2(0,0)).b - .5) * w.x;
+          if (w.y > .02) h += (groundRelief(p, dx, dy, uDirtScale, vec2(1,0)).b - .5) * w.y;
+          if (w.z > .02) h += (textureGrad(uFracture, p * .235, dx * .235, dy * .235).b - .5) * w.z;
+          if (w.w > .02) h += (groundRelief(p, dx, dy, uSandScale, vec2(0,1)).b - .5) * w.w * .45;
+          if (concrete > .02) h += (groundRelief(p, dx, dy, uConcreteScale, vec2(1,1)).b - .5) * concrete * .28;
+          return h;
         }
 
         vec2 wetTerrainRipples(vec2 xz, float t) {
@@ -1134,6 +1110,8 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
       .replace('#include <map_fragment>', `
         #include <map_fragment>
         vec3 wNormBase = normalize(vGroundNormW);
+        vec3 dpX = dFdx(vGroundPosW), dpY = dFdy(vGroundPosW);
+        vec2 dx = dpX.xz, dy = dpY.xz;
         float steepSlope = 1.0 - clamp(wNormBase.y, 0.0, 1.0);
         float camDist = length(vGroundToCam);
         vec3 V_w = vGroundToCam / max(camDist, 0.001);
@@ -1147,6 +1125,11 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         float macroN = fbm2(vGroundPosW.xz * 0.011);
         float detailN = vnoise(vGroundPosW.xz * 0.065);
         float fineN = vnoise(vGroundPosW.xz * 0.24);
+        // One continuous mask shared by all layers, including cliff axes.
+        antiTileAmt *= .43 * smoothstep(.28, .72, macroN * .74 + detailN * .26);
+        float coarseMip = max(dot(dx, dx), dot(dy, dy));
+        float reliefFade = microFade * (1. - smoothstep(.012, .055, coarseMip));
+        parallaxFade *= reliefFade;
         float edgeWarp = (detailN - 0.5) * 0.14 + (macroN - 0.5) * 0.08;
 
         float totalW = vSplat.x + vSplat.y + vSplat.z + vSplat.w + vConcrete + 0.0001;
@@ -1178,11 +1161,11 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           vec2 stepUV = viewSlopeXZ * (maxP / 3.0);
           vec2 curUV = vGroundPosW.xz;
           float layerH = 1.0;
-          float prevH = evalMicroHeightFast(vec3(curUV.x, vGroundPosW.y, curUV.y), wNormBase, wNormSplat, wConc);
+          float prevH = groundHeight(curUV, dx, dy, wNormSplat, wConc);
           for (int stepIdx = 0; stepIdx < 3; stepIdx++) {
             layerH -= 0.333;
             curUV -= stepUV;
-            float curH = evalMicroHeightFast(vec3(curUV.x, vGroundPosW.y, curUV.y), wNormBase, wNormSplat, wConc);
+            float curH = groundHeight(curUV, dx, dy, wNormSplat, wConc);
             if (curH >= layerH) {
               float denom = max((curH - prevH) + 0.333, 0.001);
               curUV += stepUV * clamp((curH - layerH) / denom, 0.0, 1.0);
@@ -1198,32 +1181,41 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
 
         // Weight-gated native full-res texture fetches
         vec3 grassCol = vec3(0.0), dirtCol = vec3(0.0), rockCol = vec3(0.0), sandCol = vec3(0.0), concCol = vec3(0.0);
+        vec3 gDetail = vec3(.5), dDetail = vec3(.5), sDetail = vec3(.5), cDetail = vec3(.5);
+        vec4 fracture = vec4(0., 0., 0., .5);
         if (wNormSplat.x > 0.015) {
-          grassCol = sampleAntiTile(uGrass, groundUV * uGrassScale, antiTileAmt);
+          grassCol = sampleAntiTile(uGrass, groundUV * uGrassScale, dx * uGrassScale, dy * uGrassScale, antiTileAmt);
+          if (reliefFade > .01) gDetail = groundRelief(groundUV, dx, dy, uGrassScale, vec2(0,0));
           // Crisp underfoot blade & clump micro-contrast
           grassCol *= mix(0.86, 1.12, vnoise(groundUV * 2.15) * microFade + 0.5 * (1.0 - microFade));
         }
         if (wNormSplat.y > 0.015) {
-          dirtCol = sampleAntiTile(uDirt, groundUV * uDirtScale, antiTileAmt);
+          dirtCol = sampleAntiTile(uDirt, groundUV * uDirtScale, dx * uDirtScale, dy * uDirtScale, antiTileAmt);
+          if (reliefFade > .01) dDetail = groundRelief(groundUV, dx, dy, uDirtScale, vec2(1,0));
           // Fine pebble/soil grit break-up
           dirtCol *= mix(0.84, 1.14, vnoise(groundUV * 2.85) * microFade + 0.5 * (1.0 - microFade));
         }
         if (wNormSplat.z > 0.015) {
-          rockCol = sampleTriplanarRock(uRock, shiftedPos, wNormBase, uRockScale, antiTileAmt);
-          // Multi-octave rock fracture grain (crisp close up + broad blocks afar)
-          vec3 rBroad = sampleTriplanarRock(uRock, shiftedPos, wNormBase, uRockScale * 0.34, 0.0);
-          rockCol = mix(rockCol, rockCol * (0.68 + 0.64 * dot(rBroad, LUMA_W)), 0.42);
-          if (microFade > 0.02) {
-            vec3 rFine = sampleTriplanarRock(uRock, shiftedPos + vec3(3.1, 1.7, -2.3), wNormBase, uRockScale * 2.65, 0.0);
-            rockCol *= mix(1.0, mix(0.76, 1.20, dot(rFine, LUMA_W)), microFade * 0.62);
-          }
+          vec3 axes = stoneWeights(wNormBase);
+          float scale = uRockScale.x;
+          rockCol = sampleTriplanarRock(shiftedPos * scale, dpX * scale, dpY * scale, axes, antiTileAmt);
+          // Broad scree still reads from a distance. Fracture depth replaces
+          // the third albedo octave on close slopes.
+          scale *= .34;
+          vec3 rBroad = sampleTriplanarRock(shiftedPos * scale, dpX * scale, dpY * scale, axes, 0.);
+          rockCol *= .91 + .64 * dot(rBroad, LUMA_W);
+          if (microFade > .01)
+            fracture = stoneRelief(shiftedPos * .235, dpX * .235, dpY * .235, axes);
         }
         if (wNormSplat.w > 0.015) {
-          sandCol = sampleAntiTile(uSand, groundUV * uSandScale, antiTileAmt);
+          sandCol = sampleAntiTile(uSand, groundUV * uSandScale, dx * uSandScale, dy * uSandScale, antiTileAmt);
+          if (reliefFade > .01) sDetail = groundRelief(groundUV, dx, dy, uSandScale, vec2(0,1));
           sandCol *= mix(0.90, 1.10, fineN);
         }
         if (wConc > 0.015) {
-          concCol = sampleAntiTile(uConcrete, groundUV * uConcreteScale, antiTileAmt) * mix(0.86, 1.08, detailN);
+          concCol = sampleAntiTile(uConcrete, groundUV * uConcreteScale, dx * uConcreteScale, dy * uConcreteScale, antiTileAmt)
+                  * mix(0.86, 1.08, detailN);
+          if (reliefFade > .01) cDetail = groundRelief(groundUV, dx, dy, uConcreteScale, vec2(1,1));
         }
 
         // Clumpy golden dry chaparral mixed with olive scrub (live sun direction)
@@ -1252,14 +1244,17 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         vec3 mossCol = vec3(0.34, 0.42, 0.25);
         rockCol = mix(rockCol, mossCol * (0.7 + 0.5 * dot(rockCol, LUMA_W)), shadeFace * rockMask * 0.24 * (1.0 - smoothstep(0.42, 0.70, steepSlope)));
         rockCol *= mix(vec3(1.0), vec3(1.08, 1.02, 0.92), sunFacing * rockMask * 0.24 * smoothstep(.02,.3,uSunDir.y));
+        float redBasin = smoothstep(415.,670.,vGroundPosW.x) * (1.-smoothstep(-960.,-690.,vGroundPosW.z));
+        float sandstone = smoothstep(.30,.57, sin(beds*1.7) + .37*cos(beds*5.3));
+        rockCol *= mix(vec3(1.),mix(vec3(1.65,.69,.38),vec3(1.8,1.18,.78),sandstone),redBasin);
         float dStrataY = (strataSample.a * 2.0 - 1.0) * 0.72 + ledge * .34 * sin(bedding);
 
-        // Crisp height-based blending using true full-res luminance + crevice contact AO
-        float hG = dot(grassCol, LUMA_W) * 0.92;
-        float hD = dot(dirtCol,  LUMA_W) * 0.88;
-        float hR = dot(rockCol,  LUMA_W) * 1.22;
-        float hS = dot(sandCol,  LUMA_W) * 0.82;
-        float hC = dot(concCol,  LUMA_W) * 0.72;
+        // Relief interrupts the biome boundaries and deepens puddles in joints.
+        float hG = dot(grassCol, LUMA_W) * .92 + (gDetail.b - .5) * reliefFade * .45;
+        float hD = dot(dirtCol,  LUMA_W) * .88 + (dDetail.b - .5) * reliefFade * .54;
+        float hR = dot(rockCol,  LUMA_W) * 1.22 + (fracture.a - .5) * microFade * .78;
+        float hS = dot(sandCol,  LUMA_W) * .82 + (sDetail.b - .5) * reliefFade * .22;
+        float hC = dot(concCol,  LUMA_W) * .72 + (cDetail.b - .5) * reliefFade * .17;
 
         float blendDepth = 0.28;
         float mG = wNormSplat.x > 0.015 ? (wNormSplat.x + hG * 0.72) : -10.0;
@@ -1276,6 +1271,9 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         float bSum = bG + bD + bR + bS + bC + 0.0001;
         bG /= bSum; bD /= bSum; bR /= bSum; bS /= bSum; bC /= bSum;
 
+        // Counter the double tint of the scree photograph and the biome
+        // vertex colors without losing the lit strata or alpine snow tint.
+        rockCol = rockCol * 1.42 + vec3(.041, .038, .034);
         vec3 blendedGround = grassCol * bG + dirtCol * bD + rockCol * bR + sandCol * bS + concCol * bC;
         // Let the distant grass texture converge with the meadow card albedo.
         float meadowFade = bG * smoothstep(40.0, 145.0, camDist);
@@ -1310,9 +1308,14 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
                          * uPuddleLevel * clamp(bC + bR * 0.8 + bD * 0.6 + bS * 0.35, 0.0, 1.0);
         blendedGround *= mix(1.0, 0.80, rainPuddle);
 
-        // Strong crisp 3D tangent-projected micro-gradient (restores full pebble/grass/rock relief)
-        vec3 microGradW = vec3(0.0);
-        float soil = (bD + .63*bC + .42*bR + .16*bG) * (1.0 - smoothstep(7.0, 30.0, camDist));
+        // A single filtered gradient per visible layer replaces three or four
+        // full height evaluations. Blend by the final height-tested coverage.
+        vec3 layerDetail = (gDetail - .5) * bG + (dDetail - .5) * bD
+                         + (sDetail - .5) * bS + (cDetail - .5) * bC;
+        vec3 microGradW = vec3(layerDetail.r, 0., layerDetail.g) * 1.85 * reliefFade
+                        + fracture.xyz * (.93 * bR * microFade);
+        microGradW -= wNormBase * dot(microGradW, wNormBase);
+        float soil = (bD + .63*bC + .16*bG) * (1.0 - smoothstep(7.0, 30.0, camDist));
         vec2 soilUV = groundUV * .34 + vec2(fineN, detailN) * .46;
         vec2 soilDx = dFdx(soilUV), soilDy = dFdy(soilUV);
         vec3 fissureGrad = vec3(0.0);
@@ -1324,16 +1327,6 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           blendedGround *= 1.0 - 0.62 * crack * strength;
           fissureGrad = vec3(crack-cx, 0.0, crack-cz) * strength * 0.55;
           fissureGrad -= wNormBase * dot(fissureGrad, wNormBase);
-        }
-        if (microFade > 0.01) {
-          float eps = 0.045;
-          float hc = evalMicroHeightFast(shiftedPos, wNormBase, wNormSplat, wConc);
-          float hx = evalMicroHeightFast(shiftedPos + vec3(eps, 0.0, 0.0), wNormBase, wNormSplat, wConc);
-          float hy = steepSlope < .035 ? hc : evalMicroHeightFast(shiftedPos + vec3(0.0, eps, 0.0), wNormBase, wNormSplat, wConc);
-          float hz = evalMicroHeightFast(shiftedPos + vec3(0.0, 0.0, eps), wNormBase, wNormSplat, wConc);
-          float bumpGain = uMicroDepth * 16.5 * microFade;
-          vec3 rawG = vec3((hx - hc) / eps, (hy - hc) / eps, (hz - hc) / eps) * bumpGain;
-          microGradW = rawG - wNormBase * dot(rawG, wNormBase);
         }
 
         // Subtle wind-blown ripples on flat sandy beaches & dunes
@@ -1351,7 +1344,13 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         // Tight shoreline wetness strictly at the waterline (keeps y >= 0.14 plateaus dry & matte)
         float shoreWetMask = (1.0 - smoothstep(0.03, 0.14, vGroundPosW.y)) * smoothstep(-1.2, -0.02, vGroundPosW.y);
         float wetSurface = shoreWetMask * clamp(bS + bD * 0.75 + bR * 0.45, 0.0, 1.0);
+        wetSurface *= 1.0 - redBasin;
         blendedGround *= mix(1.0, 0.64, wetSurface);
+        // Light sandstone dust catches the sun even on the darker rock texture.
+        blendedGround += redBasin * (1.-wConc) * (.65+.6*macroN+.26*detailN)
+          * mix(vec3(.26,.235,.17),vec3(.22,.155,.112)*(.6+sandstone),cliffMask);
+        float jointShade = mix(.26, 1., smoothstep(.055, .49, fracture.a));
+        blendedGround *= mix(1., jointShade * (.60 + .8 * fracture.a), bR * microFade);
 
         // Preserve rich original biome vertex-color contrast (no sqrt washout)
         float ventDist = distance(vGroundPosW.xz, vec2(${PLAN.VOLCANO.x.toFixed(1)}, ${PLAN.VOLCANO.z.toFixed(1)}));
@@ -1361,11 +1360,11 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         totalEmissiveRadiance += lava * vec3(2.8, 0.32, 0.012) * (0.35 + 1.7 * detailN + fineN);`)
       .replace('#include <roughnessmap_fragment>', `
         #include <roughnessmap_fragment>
-        float baseMatRough = bG * 0.96 + bD * 0.98 + bR * 0.93 + bS * 0.97 + bC * 0.91;
-        float ridgeRoughOffset = (0.5 - clamp(hCenter, 0.0, 1.0)) * 0.08 * microFade;
+        float baseMatRough = bG * .94 + bD * .92 + bR * .82 + bS * .91 + bC * .80;
+        float ridgeRoughOffset = -layerDetail.b * .37 * reliefFade + (.5 - fracture.a) * .55 * bR * microFade;
         float distRoughLift = smoothstep(45.0, 260.0, camDist) * 0.06;
-        float dryRough = clamp(max(roughnessFactor, 0.92) * baseMatRough + ridgeRoughOffset + distRoughLift, 0.86, 1.0);
-        float wetRough = bG * 0.76 + bD * 0.64 + bR * 0.56 + bS * 0.60 + bC * 0.52;
+        float dryRough = clamp(max(roughnessFactor, .92) * baseMatRough + ridgeRoughOffset + distRoughLift, .58, 1.);
+        float wetRough = bG * .76 + bD * .61 + bR * .40 + bS * .54 + bC * .43 + ridgeRoughOffset * .38;
         float wetAmt = clamp(max(wetSurface * 0.85, rainSoak), 0.0, 1.0);
         roughnessFactor = mix(dryRough, wetRough, wetAmt);
         if (rainPuddle > 0.02) {
@@ -1392,9 +1391,9 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         }`)
       .replace('#include <lights_fragment_end>', `
         #include <lights_fragment_end>
-        float drySpecKeep = mix(0.16, 1.0, clamp(rainPuddle * 0.85 + rainSoak * 0.22, 0.0, 1.0));
+        float drySpecKeep = mix(.38 + .36 * (bR + bC), 1., clamp(rainPuddle + wetAmt * .70, 0., 1.));
         reflectedLight.directSpecular *= drySpecKeep;
-        reflectedLight.indirectSpecular *= mix(0.10, 0.85, clamp(rainPuddle * 0.85 + wetSurface * 0.12, 0.0, 1.0));
+        reflectedLight.indirectSpecular *= mix(.34, .89, clamp(rainPuddle + wetAmt * .80, 0., 1.));
         if (rainPuddle > 0.04) {
           vec3 reflV = reflect(-normalize(vViewPosition), normal);
           vec3 reflW = normalize(vec3(
@@ -1407,7 +1406,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
           reflectedLight.indirectSpecular += skyEnv * (rainPuddle * (0.04 + 0.20 * wetF));
         }`);
   };
-  mat.customProgramCacheKey = () => 'aura-terrain-blend-v8';
+  mat.customProgramCacheKey = () => 'aura-terrain-blend-v9';
   mat.userData.noBump = true;   // terrain splat computes full-res parallax & micro-relief
   mat.userData.shared = true;
   blendCache.set(key, mat);
@@ -1757,7 +1756,7 @@ const MODES = {
       // desert
       if (R.desert > 0.01) {
         _c3.copy(groundPalette.cd9b878).lerp(_c2.copy(groundPalette.ccfa465), n).lerp(_c2.copy(groundPalette.ce6cf9a), n2 * 0.6);
-        _c3.lerp(_c2.copy(groundPalette.ca8603a), sstep(8, 38, h) * 0.8 + sstep(0.45, 0.9, sl) * 0.5);
+        _c3.lerp(_c2.copy(groundPalette.ca8603a), sstep(8, 38, h) * 0.28 + sstep(0.45, 0.9, sl) * 0.52);
         c.lerp(_c3, R.desert);
       }
       if (R.jungle > 0.01) {
@@ -2220,7 +2219,7 @@ void main() {
 
   // Depth absorption matching water.js coastal teal -> deep slate-navy
   vec3 shallowRich = mix(vec3(0.012, 0.295, 0.305), uShallowColor, 0.58);
-  vec3 deepRich = mix(vec3(0.004, 0.029, 0.062), uDeepColor, 0.62);
+  vec3 deepRich = vec3(.005,.026,.052);
   float effDepth = clamp(dShore * 0.28, 0.0, 22.0);
   vec3 transmittance = exp(-vec3(1.32, 0.50, 0.26) * effDepth);
   vec3 baseOcean = mix(deepRich, shallowRich, clamp(transmittance, vec3(0.0), vec3(1.0)));
@@ -2233,7 +2232,7 @@ void main() {
   float backDot = max(dot(V_o, -activeLightDir + N_o * 0.58), 0.0);
   float backScatter = pow(max(backDot, 1e-5), 2.3);
   float ambientCrest = (0.36 + 0.64 * (dot(N_o, activeLightDir) * 0.5 + 0.5)) * crestThinness;
-  vec3 sssTint = mix(vec3(0.014, 0.34, 0.32), vec3(0.06, 0.52, 0.44), crestThinness);
+  vec3 sssTint = mix(vec3(.011,.075,.10), vec3(.034,.15,.18), crestThinness);
   vec3 sssCol = sssTint * (ambientCrest * 0.68 + backScatter * crestThinness * 0.92)
     * mix(vec3(0.35, 0.52, 0.68), activeLightCol, 0.78) * (0.25 + 0.85 * dayAmt)
     * smoothstep(750.0, 140.0, viewDistO);
@@ -2578,7 +2577,7 @@ export function buildTerrainPlane(row) {
 // Optional baked Float32 heights. Studio edits, material weights, colliders
 // and runtime sampling still run through the original live pipeline.
 let tileData=null, tileIndex=null;
-export const terrainReady=fetch(new URL('../assets/terrain.bin?v=verdant',import.meta.url))
+export const terrainReady=fetch(new URL('../assets/terrain.bin?v=marsh',import.meta.url))
   .then(r=>{if(!r.ok) throw Error(r.status);return r.arrayBuffer();})
   .then(buf=>{
     const size=new DataView(buf).getUint32(0,true);
@@ -2611,16 +2610,17 @@ function buildSingleHeightfieldTile({ row, mode, cx, cy, cz, w, d, sx, sz, paren
   // Odd vertices on a fine tile must lie on the neighboring coarse edge.
   if (row.matchEdges) {
     const [left, right, top, bottom] = row.matchEdges;
-    const stitch = (start, stride, cells) => {
-      for (let j = 1; j < cells; j += 2) {
+    const stitch = (start, stride, cells, step) => {
+      for (let j = 0; j < cells; j += step) {
         const k = start + j * stride;
-        pos.setY(k, .5 * (pos.getY(k - stride) + pos.getY(k + stride)));
+        const a=pos.getY(k), b=pos.getY(k+step*stride);
+        for(let i=1;i<step;i++) pos.setY(k+i*stride,a+(b-a)*i/step);
       }
     };
-    if (left) stitch(0, sx + 1, sz);
-    if (right) stitch(sx, sx + 1, sz);
-    if (top) stitch(0, 1, sx);
-    if (bottom) stitch(sz * (sx + 1), 1, sx);
+    if (left) stitch(0, sx + 1, sz, left);
+    if (right) stitch(sx, sx + 1, sz, right);
+    if (top) stitch(0, 1, sx, top);
+    if (bottom) stitch(sz * (sx + 1), 1, sx, bottom);
   }
 
   if (mode.color && mode !== MODES.world) {
@@ -3079,7 +3079,9 @@ void main() {
     finalCol += sunGlint * (1.0 - totalFoam * 0.90);
 
     float edgeFade = 1.0 - smoothstep(0.86, 1.0, bankEdge) * 0.56;
-    alpha = clamp(max(0.82, totalFoam * 0.94) * edgeFade, 0.0, 1.0);
+    // Clear gravel shallows give way to stronger reflections at grazing angles.
+    float tint = mix(.39, .17, bankEdge) + .36 * fresnel + .12 * smoothstep(35.0,120.0,viewDistR);
+    alpha = max(tint, totalFoam * .94) * edgeFade;
   } else {
     float NdotV = max(dot(N_r, V_r), 0.0);
     vec3 snellSky = mix(naturalRiver, uAirTop, 0.50) * (0.35 + 0.65 * dayAmt);
@@ -3307,7 +3309,7 @@ export function buildRiverRow(row) {
 export function buildRiverBridge(parent, cx, z, deckY, span, { stone = false, deckW = 4.4 } = {}) {
   const mat = stone
     ? makeMat(0x9aa0a6, { texType: 'cobblestone', repeatX: 5, repeatY: 2, roughness: 0.9 })
-    : makeMat(0x78350f, { texType: 'wood', repeatX: 5, repeatY: 2 });
+    : plankMaterial('aged');
 
   makeBox(parent, span, 0.26, deckW, cx, deckY - 0.13, z, mat, {
     cast: true, recv: true, name: stone ? 'Stone arch bridge' : 'River footbridge',
@@ -3333,7 +3335,7 @@ export function buildRiverBridge(parent, cx, z, deckY, span, { stone = false, de
     }
   } else {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.6, 7), mat);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.6, 12), resolveMat('pierPiling'));
       post.position.set(cx + sx * span * 0.33, deckY - 0.8, z + sz * (deckW / 2 - 0.3));
       parent.add(post);
     }

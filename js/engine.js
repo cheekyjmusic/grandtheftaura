@@ -4,6 +4,7 @@ import { gameState } from './state.js';
 import { applyWetnessShader } from './weather.js';
 import { isBrightnessBumpEnabled, setBrightnessBumpEnabled, syncBrightnessBump, detailSurface, bumpFromBrightness, loadTexture, onTextureUpgrade } from './assets.js';
 import { applyWallDetail, applyGlassDetail, setWallDetailQuality } from './wallDetail.js';
+import { hasSurface } from './surfaceDetail.js';
 
 export const PIXEL_RENDER_SCALE = 1.0;
 
@@ -1331,6 +1332,8 @@ export function makeMat(hex, opts = {}) {
     ? new THREE.MeshPhysicalMaterial(params)
     : new THREE.MeshStandardMaterial(params);
 
+  const finish = opts.wallKind || (opts.texType === 'road' ? 'asphalt' : opts.texType);
+  if (hasSurface(finish)) mat.userData.finish = finish;
   if (opts.texType) {
     const defaultBumpScales = {
       asphalt: 0.05,
@@ -1449,12 +1452,11 @@ function quantizeRepeat(v) {
   return TIER_REPEAT_STEPS[TIER_REPEAT_STEPS.length - 1];
 }
 
-// Procedural texture types that are replaced by a real image from assets/textures/. These are
-// mapped from WORLD SPACE (see wallDetail.js), so their repeat is irrelevant and one shared
-// texture object serves every material. Brightness drives a bump map exactly like dirt.png does
-// (assets.js syncBrightnessBump), so brick walls get real mortar relief in raking light.
+// World-projected photos share a single source across all building sizes.
 const ASSET_TEXTURE_TYPES = {
   asphalt: { path: 'assets/textures/road.png', tint: 0.34 },
+  marble: { path: 'assets/textures/marble.png', tint: 0 },
+  fabric: { path: 'assets/textures/cloth.png', tint: 0 },
   brick: { path: 'assets/textures/brick.png', tint: 0.62 }   // tint: how far the wall colour is pulled toward white
 };
 export const isAssetTexType = (t) => Object.prototype.hasOwnProperty.call(ASSET_TEXTURE_TYPES, t);
@@ -1472,7 +1474,7 @@ function assetBase(texType) {
 
 function tierTexture(texType, repeatX, repeatY, anisotropy) {
   const isAsset = isAssetTexType(texType);
-  if (isAsset && texType !== 'asphalt') { repeatX = 1; repeatY = 1; }
+  if (isAsset) { repeatX = 1; repeatY = 1; }
   else { repeatX = quantizeRepeat(repeatX); repeatY = quantizeRepeat(repeatY); }
   const key = texType + '|' + repeatX + '|' + repeatY;
   let tex = tierTexCache.get(key);
@@ -1531,13 +1533,11 @@ export function applyGraphicsTier(tier) {
 
     // World-projected concrete owns a matched albedo and tangent normal pair.
     if (mat.__concreteWall) continue;
-    // Unregistered texture names use detailSurface's shared finish. Keep it
-    // across textured tiers or the first draw needs a mapless shader variant.
-    if (useTextures && mat.map?.userData.surfaceFinish && !PROC_TEXTURE_SET.has(entry.texType)) continue;
-    const wantMap = useTextures && PROC_TEXTURE_SET.has(entry.texType)
+    const assetBacked = isAssetTexType(entry.texType);
+    const relief = hasSurface(entry.texType);
+    const wantMap = useTextures && (assetBacked || (!relief && PROC_TEXTURE_SET.has(entry.texType)))
       ? tierTexture(entry.texType, entry.repeatX, entry.repeatY, targetAniso)
       : null;
-    const assetBacked = isAssetTexType(entry.texType);
     // Asset-backed textures get their bump from the brightness pass below (like dirt), not from
     // the colour map itself.
     // Keep shader defines stable between textured tiers. Strength is a uniform.
@@ -1547,8 +1547,8 @@ export function applyGraphicsTier(tier) {
     const wantFlat = !entry.keepSmooth && !(useTextures && _smoothTracked.has(mat));
 
     let changed = false;
+    if (assetBacked || relief) assetEntries.push(mat);
     if (assetBacked) {
-      assetEntries.push(mat);
       // The photo already carries brick colour: pull the wall tint toward white so the two do not
       // multiply into mud. Flat (low tier) keeps the full tint. Original is remembered once.
       // (own property, not userData: userData is JSON-cloned with the material and Colors do not survive that)
@@ -1572,14 +1572,16 @@ export function applyGraphicsTier(tier) {
   if (isBrightnessBumpEnabled() !== useTextures) {
     setBrightnessBumpEnabled(useTextures);
     if (scene.userData.bumpPassDone) {
+      const materials = new Set();
       scene.traverse((o) => {
-        const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
-        for (const m of ms) detailSurface(m);
+        if (Array.isArray(o.material)) {
+          for (const m of o.material) materials.add(m);
+        } else if (o.material) materials.add(o.material);
       });
+      for (const m of materials) detailSurface(m);
     }
   }
-  // Brick (and any other asset-backed procedural type): (re)derive the brightness bump from the
-  // texture that was just assigned. Cheap + idempotent; also strips it again on the low tier.
+  // Resolve matched relief after colour maps and tier state have settled.
   for (let i = 0; i < assetEntries.length; i++) syncBrightnessBump(assetEntries[i]);
 
   const wantGlassClearcoat = isHigh ? 1.0 : (useTextures ? 0.45 : 0.0);

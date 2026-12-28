@@ -1,8 +1,8 @@
 import { trackTrees, clearTreeDamage } from './treeDamage.js';
 import * as THREE from 'three';
-import { buildTreeGeometry } from './treeGeometry.js';
+import { buildTreeGeometry, buildShrubGeometry } from './treeGeometry.js';
 
-const variants = new Map(), materials = new Map();
+const variants = new Map(), materials = new Map(), shrubs = new Map();
 export const treeTime = { value: 0 };
 let bark=null, depth;
 const atlases = new Map();
@@ -40,13 +40,17 @@ function sprigMap(pine) {
       const profile=stem ? 1 : Math.sin(Math.PI*u)**.72*(1.1-.25*u);
       if(Math.abs(v)>profile) continue;
       const k=4*(j*W+i);
-      const vein=Math.abs(v)<.052 || (!pine && Math.abs(Math.sin(19*u-2.8*Math.abs(v)))<.07);
-      const gain=tint*(.79+.26*u+.11*v+(vein?.16:0));
-      rgb[k]=(stem?101:pine?109:140)*gain;
+      // Fade side veins across the leaf width rather than aliasing a thin
+      // line into dotted highlights. Give paired blades different maturity.
+      const rib = (19*u-2.8*Math.abs(v))/Math.PI;
+      const vein = pine ? (Math.abs(v)<.052 ? 1 : 0) :
+        Math.max(0,1-8*Math.abs(v),(.85-Math.abs(v))*Math.max(0,1-9*Math.abs(rib-Math.round(rib))));
+      const gain=tint*(.79+.26*u+.11*v+.16*vein);
+      rgb[k]=(stem?101:pine?109:120+52*tilt)*gain;
       rgb[k+1]=(stem?81:pine?157:173)*gain;
-      rgb[k+2]=(stem?48:pine?83:66)*gain;
+      rgb[k+2]=(stem?48:pine?83:71-29*tilt)*gain;
       rgb[k+3]=255;
-      const fold=roll+.31*v+.19*Math.sign(v);
+      const fold=roll+.31*v+.19*(pine ? Math.sign(v) : Math.max(-1,Math.min(1,6*v)));
       normals[k]=128+92*(c*tilt-s*fold);
       normals[k+1]=128-92*(s*tilt+c*fold);
       normals[k+2]=224; normals[k+3]=255;
@@ -134,12 +138,25 @@ function leafShader(shader) {
     #ifdef USE_INSTANCING
       phase += dot(instanceMatrix[3].xz,vec2(.19,.12));
     #endif
-    vLeafTint = .5 + .5*sin(phase + 1.8*sin(phase*.33));
-    float outer = smoothstep(.64,1.8,length(position.xz));
-    vExposure = .43 + .33*outer + .24*smoothstep(2.,4.8,position.y);
-    float sway = sin(treeTime*.93 + phase) * smoothstep(1.5,5.,position.y);
-    transformed.xz += vec2(.035,.018)*sway + vec2(.041,-.014)*outer*uv.y*
-      sin(2.45*treeTime + phase + position.y*1.8 + position.x);`);
+    #ifdef SHRUB
+      phase += dot(modelMatrix[3].xz,vec2(.19,.12));
+      float tip = uv.y * uv.y;
+      float gust = sin(.93 * treeTime + phase);
+      float branch = dot(position,vec3(7.,5.,11.));
+      float flutter = sin(3.1 * treeTime + phase + branch);
+      float rake = sin(phase*12.2+branch);
+      transformed += tip * vec3(.011*gust+.007*flutter+.032*rake,
+        .005*flutter+.014*rake, .017*gust-.011*flutter-.035*rake);
+      vExposure = .22 + .36*uv.y + .27*clamp(position.y+.5,0.,1.)
+        + .25*smoothstep(.1,.5,abs(position.z)) + .08*rake;
+    #else
+      float outer = smoothstep(.64,1.8,length(position.xz));
+      vExposure = .43 + .33*outer + .24*smoothstep(2.,4.8,position.y);
+      float sway = sin(treeTime*.93 + phase) * smoothstep(1.5,5.,position.y);
+      transformed.xz += vec2(.035,.018)*sway + vec2(.041,-.014)*outer*uv.y*
+        sin(2.45*treeTime + phase + position.y*1.8 + position.x);
+    #endif
+    vLeafTint = .5 + .5*sin(phase + 1.8*sin(phase*.33));`);
   shader.fragmentShader = 'varying float vExposure, vLeafTint;\n' + shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
     #ifdef SEASONAL
       diffuseColor.rgb = diffuse * dot(texture2D(map,vMapUv).rgb,vec3(.6,1.8,.2));
@@ -206,6 +223,11 @@ function material(kind) {
     m = new THREE.MeshStandardMaterial({...atlases.get(pine),alphaTest:.39,
       side:THREE.DoubleSide,roughness:.72,normalScale:new THREE.Vector2(.85,.85)});
     if (kind === 'snow') m.defines = {...m.defines, SNOW_CAP: 1};
+    if (kind === 'shrub') {
+      m.defines = {...m.defines, SHRUB: 1};
+      m.color.setHex(0xa2c1a9);
+      m.userData.authoredPBR = true;
+    }
     if(typeof kind==='number'){
       m.color.setHex(kind);
       m.defines={...m.defines,SEASONAL:1};
@@ -273,7 +295,57 @@ export function plantTree(inst,id,x,y,z,width,height,yaw,tint){
   for(const part of parts) inst(part.geometry,part.m,x,y,z,...part.s,0,yaw,0,part);
 }
 
+function shrubGeometry(kind) {
+  if (!shrubs.has(kind)) {
+    const geometry = buildShrubGeometry(kind);
+    geometry.distant = buildShrubGeometry(kind,true);
+    shrubs.set(kind,geometry);
+  }
+  return shrubs.get(kind);
+}
+
+export function shrubPart(x,y,z,w,h,d,yaw=0) {
+  return {geometry:shrubGeometry('shrub'),m:material('shrub'),p:[x,y,z],s:[w,h,d],r:[0,yaw,0],recv:true};
+}
+
+export function shrubMesh(x,y,z,w,h,d) {
+  const part = shrubPart(x,y,z,w,h,d);
+  const mesh = new THREE.Mesh(part.geometry,part.m);
+  mesh.position.fromArray(part.p);
+  mesh.scale.fromArray(part.s);
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+// One segment geometry per height class, for both prefab and legacy batches.
+export function hedgeParts(parts,x,y,z,w,h,d,cast=true) {
+  const alongZ = d>w, length = Math.max(w,d), width = Math.min(w,d);
+  const n = Math.ceil(length/2.5), strips = Math.ceil(width/1.45);
+  const geometry = shrubGeometry(h>2 ? 'tall' : 'low');
+  for (let j=0; j<strips; j++) for (let i=0; i<n; i++) {
+    const u = length*((i+.5)/n-.5), v = width*((j+.5)/strips-.5);
+    const yaw = (alongZ ? Math.PI/2 : 0) + ((i+j)%2)*Math.PI;
+    const p = [x+(alongZ?v:u),y,z+(alongZ?u:v)];
+    parts.push({geometry,m:material('shrub'),p,s:[length/n,h,width/strips],r:[0,yaw,0],cast,recv:true});
+  }
+}
+
+export function hedgeMesh(x,y,z,w,h,d) {
+  const parts = [];
+  hedgeParts(parts,x,y,z,w,h,d);
+  const mesh = new THREE.InstancedMesh(parts[0].geometry,parts[0].m,parts.length);
+  const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
+  parts.forEach(({p,s,r},i) => {
+    matrix.makeRotationY(r[1]).scale(scale.fromArray(s)).setPosition(...p);
+    mesh.setMatrixAt(i,matrix);
+  });
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
 export function disposeTrees() {
+  for (const g of shrubs.values()) { g.distant.dispose(); g.dispose(); }
+  shrubs.clear();
   for (const {wood,leaves} of variants.values()) {
     for (const g of [wood,leaves]) { g.distant.dispose(); g.dispose(); }
   }

@@ -62,6 +62,9 @@ export function addBuildingShell(parts, solids, o) {
     const xCuts = unique(xs), yCuts = unique(ys);
     const z = alongX ? edge : 0, x = alongX ? 0 : edge;
     const wallDepth = 0.24;
+    // Keep the original collision cells around openings. Draw contiguous
+    // horizontal runs as one wall so there are no hidden internal faces.
+    const runs = [];
     for (let xi = 0; xi < xCuts.length - 1; xi++) for (let yi = 0; yi < yCuts.length - 1; yi++) {
       const x0 = xCuts[xi], x1 = xCuts[xi + 1], y0 = yCuts[yi], y1 = yCuts[yi + 1];
       if (x1 - x0 < 0.01 || y1 - y0 < 0.01) continue;
@@ -70,7 +73,17 @@ export function addBuildingShell(parts, solids, o) {
       if (cut) continue;
       const center = alongX ? [cx, cy, z] : [x, cy, cx];
       const size = alongX ? [x1 - x0, y1 - y0, wallDepth] : [wallDepth, y1 - y0, x1 - x0];
-      parts.push(box(wall, center, size, { cast: true, recv: true }));
+      const axis = alongX ? 0 : 2;
+      const run = runs[yi];
+      if (run && run.end === x0) {
+        run.end = x1;
+        run.part.p[axis] = (run.start + x1) / 2;
+        run.part.s[axis] = x1 - run.start;
+      } else {
+        const part = box(wall, center, size, { cast: true, recv: true });
+        runs[yi] = { start:x0, end:x1, part };
+        parts.push(part);
+      }
       solids.push({ b: [center[0] - size[0] / 2, center[0] + size[0] / 2, y0, y1, center[2] - size[2] / 2, center[2] + size[2] / 2], tag: 'building_wall', climb: false });
     }
 
@@ -211,7 +224,8 @@ const bld_house = {
   build(ctx) {
     const w = num(ctx.w, 10), d = num(ctx.d, 9), fl = num(ctx.floors, 1), H = fl * 3.0;
     const wall = { hex: ctx.wall ?? HOUSE_WALLS[0], texType: 'siding', repeatX: 3, repeatY: 2, roughness: 0.9, wallDetail: true };
-    const roof = ctx.roof ?? HOUSE_ROOFS[0], v = ctx.variant || 'gable';
+    const v = ctx.variant || 'gable';
+    const roof = { hex: ctx.roof ?? HOUSE_ROOFS[0], texType: v === 'flat' ? 'concrete' : 'shingles', roughness: .84 };
     const parts = [], solids = [], frontCount = Math.max(2, Math.round(w / 3.6));
     const front = [], back = [], sides = [];
     for (let floor = 0; floor < fl; floor++) {
@@ -328,7 +342,7 @@ const bld_warehouse = {
     const parts = [], solids = [], wall = { hex: ctx.wall ?? 0x9aa3ad, texType: 'concrete', repeatX: 8, repeatY: 2, roughness: 0.9, wallDetail: true };
     if (ctx.kingpinHideout) {
       const darkBrick = { hex: 0x403332, texType: 'brick', roughness: 0.94, wallDetail: true };
-      addBuildingShell(parts, solids, { w, d, h, wall: darkBrick, floor: 0x656665,
+      addBuildingShell(parts, solids, { w, d, h, wall: darkBrick, floor: { hex: 0x656665, texType: 'concrete' },
         doors: [{ face: 'f', x: 0, w: 1.5, h: 2.5, style: 'rustySteel', color: 0x655d53 }], frame: 0x433d36 });
       parts.push({ g: 'prism', m: 0x6c7580, p: [0, h + 0.9, 0], s: [d + 0.6, 1.8, w + 0.6], r: [0, Math.PI / 2, 0], cast: true });
       const officeStart = -d / 2 + 9;
@@ -376,7 +390,9 @@ const bld_warehouse = {
     const windows = store
       ? { f: [{ x: -w * 0.35, y: 2.1, w: 5.6, h: 2.8 }, { x: w * 0.35, y: 2.1, w: 5.6, h: 2.8 }], l: [{ x: 0, y: 2.1, w: 3.4, h: 2.6 }], r: [{ x: 0, y: 2.1, w: 3.4, h: 2.6 }] }
       : { b: addWindowRow(Math.max(2, Math.floor(w / 8)), w, h - 1.4, 2.2, 0.9, 6) };
-    addBuildingShell(parts, solids, { w, d, h, wall, floor: store ? 0xd6d3d1 : 0x9ca3af, doors, windows, frame: store ? 0x475569 : 0x334155, doorStyle: store ? 'glass' : 'garage', doorColor: 0xc9ced4 });
+    const floor = store ? { hex: 0xd6d3d1, texType: 'tile', roughness: 0.42 }
+      : { hex: 0x9ca3af, texType: 'concrete', roughness: 0.74 };
+    addBuildingShell(parts, solids, { w, d, h, wall, floor, doors, windows, frame: store ? 0x475569 : 0x334155, doorStyle: store ? 'glass' : 'garage', doorColor: 0xc9ced4 });
     parts.push({ g: 'prism', m: 0x6c7580, p: [0, h + 0.9, 0], s: [d + 0.6, 1.8, w + 0.6], r: [0, Math.PI / 2, 0], cast: true });
     // Continuous ceiling, with exposed purlins on the factory floor.
     const ceiling = store ? Math.min(h-.3, 5.1) : h-.2;
@@ -557,7 +573,7 @@ const bld_adobe = {
     const w = num(ctx.w, 9), d = num(ctx.d, 8), H = 3.4 * num(ctx.floors, 1);
     const wall = ctx.wall ?? 0xd5a874, parts = [], solids = [];
     addBuildingShell(parts, solids, {
-      w, d, h: H, wall: { hex: wall, roughness: 1, wallDetail: true, wallKind: 'earth' }, floor: 0xc8a578, frame: 0x5b3b24,
+      w, d, h: H, wall: { hex: wall, roughness: 1, wallDetail: true, wallKind: 'earth' }, floor: { hex: 0xc8a578, texType: 'earth', roughness: 0.92 }, frame: 0x5b3b24,
       doors: [{ face: 'f', x: w * 0.2, w: 1.0, h: 2.2 }],
       windows: { f: [{ x: -w * 0.25, y: 1.7, w: 1.3, h: 1.2 }], b: [{ x: 0, y: 1.7, w: 1.4, h: 1.2 }] }
     });
@@ -639,14 +655,14 @@ const bld_stilt_hut = {
     const w = num(ctx.w, 6), d = num(ctx.d, 6), lift = 1.8, H = 2.5;
     const parts = [], solids = [];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push({ g: 'cyl', m: 0x5b3b24, p: [sx * (w / 2 - 0.3), lift / 2, sz * (d / 2 - 0.3)], s: [0.38, lift, 0.38] });
-    parts.push(box(0x7c5a3a, [0, lift + 0.08, 0], [w + 0.6, 0.16, d + 0.6]));
+    parts.push(box('deckWood', [0, lift + 0.08, 0], [w + 0.6, 0.16, d + 0.6], { recv: true }));
     addBuildingShell(parts, solids, {
-      w, d, h: H, wall: { hex: 0xa07848, texType: 'wood', repeatX: 2, repeatY: 1 }, floor: 0x8b7355, frame: 0x5b3b24,
+      w, d, h: H, wall: { hex: 0xa07848, texType: 'wood', repeatX: 2, repeatY: 1 }, floor: 'oakFloor', frame: 0x5b3b24,
       doors: [{ face: 'f', x: 0, w: 1.0, h: 2.0 }],
       windows: { f: [{ x: -1.5, y: 1.55, w: 1.0, h: 1.0 }, { x: 1.5, y: 1.55, w: 1.0, h: 1.0 }], l: [{ x: 0, y: 1.55, w: 1.4, h: 1.0 }], r: [{ x: 0, y: 1.55, w: 1.4, h: 1.0 }] }
     });
     parts.push({ g: 'pyr', m: ctx.thatch ?? 0xb08d4f, p: [0, H + 1.2, 0], s: [w * 1.5, 2.4, d * 1.5], cast: true });
-    parts.push(box(0x7c5a3a, [0, 0.9, d / 2 + 1.1], [1.2, 0.12, 2.2], { r: [-0.45, 0, 0] }));
+    parts.push(box('deckWood', [0, 0.9, d / 2 + 1.1], [1.2, 0.12, 2.2], { r: [-0.45, 0, 0], recv: true }));
     return { parts, solids, doors: parts.doors };
   }
 };

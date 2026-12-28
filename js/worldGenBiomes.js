@@ -1,4 +1,4 @@
-import PLAN, { addZone, planHeight as H, FUJI } from './worldPlan.js';
+import PLAN, { marsh, marshRadius, addZone, planHeight as H, FUJI, desertRoutes, GHOST_TOWN } from './worldPlan.js';
 import { Out, A, mk, hashStr, pick, r1, zonedGrid, gridRoad, SIDEWALK, LAWN, ASPHALT, CONCRETE, PAVER } from './worldGenCities.js';
 
 const PI = Math.PI;
@@ -96,7 +96,6 @@ function desert() {
     { z: 40, r: 9 }, { z: -96, r: 12 }
   ];
   const scat = [
-    { id: 'sc/dz_cactus', prefab: 'prop_cactus', bounds: [176, -640, 930, 300], count: 520, tries: 4000, s: [0.8, 1.5], filter: { hMin: 0.2, slopeMax: 0.4, groveMin: 0.3, groveFreq: 0.02, avoid } },
     { id: 'sc/dz_boulders', prefab: 'prop_boulder', bounds: [176, -640, 930, 300], count: 360, tries: 3000, s: [0.8, 3.4], yScale: [0.6, 0.9], filter: { hMin: 0.2, avoid } },
     { id: 'sc/dz_mesarocks', prefab: 'prop_boulder', bounds: [176, -640, 930, 300], count: 220, tries: 3000, s: [1.5, 4.5], yScale: [0.8, 1.2], filter: { hMin: 6, slopeMin: 0.25, avoid } }
   ];
@@ -182,17 +181,39 @@ function jungle() {
     filter:{hMin:.36,slopeMax:.77,jungle:true,avoidRoads:true,avoid:clear},...extra
   });
   const scat = [
-    forest('kapok','prop_kapok',4300,[1.12,2.82],2,{keepout:2.4}),
+    forest('kapok','prop_kapok',4190,[1.12,2.82],2,{keepout:2.4}),
     forest('understory','prop_tree',2450,[1.45,2.58],1.2,{variant:'oak',every:{4:'prop_palm'}}),
-    forest('ferns','prop_heliconia',8250,[.43,1.53],.5,{every:{9:'prop_boulder'}}),
+    forest('ferns','prop_heliconia',8040,[.43,1.53],.5,{every:{9:'prop_boulder'}}),
     forest('outcrops','prop_boulder',360,[1.65,4.2],3,{yScale:[.6,1.35]}),
     { id: 'sc/jungle_palms', prefab: 'prop_palm', bounds: [905, 230, 1535, 335], count: 220, tries: 2500, s: [0.9, 1.4], filter: { hMin: 0.2, hMax: 6, avoidRoads:true, avoid: clear } }
   ];
+  // Concentrate part of the existing vegetation budget along the water.
+  addZone('Cypress Marsh',marsh.x-80,marsh.x+80,marsh.z-62,marsh.z+62,12);
+  for (let i=0;i<105;i++) {
+    const a=i*2.4, dx=marsh.rx*Math.cos(a), dz=marsh.rz*Math.sin(a);
+    let r=1;
+    for(let j=0;j<4;j++) r+=.6*(1-marshRadius(marsh.x+r*dx,marsh.z+r*dz));
+    const tree=i%5===0;
+    r+=tree ? .045 : rng()*.1-.08;
+    const x=marsh.x+r*dx,z=marsh.z+r*dz;
+    o.prop(tree?'prop_kapok':'prop_heliconia',x,z,g(x,z)-.1,a,{s:tree?1.6:1.1+rng()*.5});
+    if(i%3===0) {
+      const px=marsh.x+.79*dx,pz=marsh.z+.79*dz;
+      if(g(px,pz)<marsh.y-.14) o.prop('prop_lilies',px,pz,marsh.y+.027,a);
+    }
+    if(i%13===0) o.prop('prop_boulder',x,z,g(x,z)-.16,-a,{kind:'log',r:.29});
+  }
   for (const river of [PLAN.channels.jadeRiverX, PLAN.channels.jungleRiverX]) {
-    for (let z=river.start+8;z<river.end-6;z+=6+rng()*12) {
+    for (let z=river.start+8;z<river.end-6;z+=5+rng()*7) {
       if (Math.abs(z-(river.width===14 ? -55 : 40))<13) continue;
-      const x=river.x(z)+(rng()<.5?-1:1)*(river.width+rng()*2-1);
-      o.prop('prop_boulder',x,z,g(x,z)-.14,rng()*PI,{r:.38+rng()*1.43,mat:'riverrock'});
+      const side=rng()<.5?-1:1, x=river.x(z)+side*(river.width*.86+rng()*1.5);
+      const radius=1.2+rng()*2.6;
+      o.prop('prop_boulder',x,z,g(x,z)-.25,rng()*PI,{r:radius,sy:.64+rng()*.37,mat:'graniteBank'});
+      const tx=x+side*(radius+2.1);
+      if (Math.abs(z)>65 || river.width===14)
+        o.prop(rng()<.42?'prop_kapok':'prop_heliconia',tx,z,g(tx,z)-.12,rng()*PI,{s:1.25+rng()*.7});
+      const bx=river.x(z)+side*river.width*rng()*.64;
+      o.prop('prop_boulder',bx,z,g(bx,z)-.1,rng()*PI,{r:.32+rng()*.82,sy:.64,mat:'graniteBank'});
     }
   }
   return { rows: o.rows, roads, bridge, scat };
@@ -420,8 +441,21 @@ export function genBiomes() {
     ribbon('rd/i88_exit18_port', [[163, 640], [170, 642], [179, 648], [186, 659], [192, 674], [203, 680]], { halfW: 5.5, dy: 0.16, center: 0xfacc15, name: 'I-88 Port District Exit 18' }),
     ribbon('rd/la_port_arterial', [[190, 564], [194, 605], [198, 650], [203, 680], [220, 700], [270, 716], [340, 727], [432, 732], [548, 732]], { halfW: 6.5, dy: 0.16, center: 0xfacc15, name: 'Los Aura Airport and Port Arterial' })
   ];
-  const ROADS = [...d.roads, ...j.roads, j.bridge, ...t.roads, ...cityLinks];
+  addZone('MERCY • GHOST TOWN',GHOST_TOWN.x-71,GHOST_TOWN.x+71,GHOST_TOWN.z-95,GHOST_TOWN.z+95,4);
+  addZone('COPPER NARROWS',1500,3750,-2220,-1700,3);
+  addZone('REDROCK AIR BASE',604,978,-1386,-1194,4);
+  const extensions = desertRoutes.map(({name,width,pts},i)=>{
+    const length=pts.reduce((s,[x,z],j)=>j?s+Math.hypot(x-pts[j-1][0],z-pts[j-1][1]):0,0);
+    const road=ribbon('rd/desert_range_'+i,pts.map(([x,z])=>[x,z]),{
+      halfW:width,name,samples:Math.ceil(length/1.7),dy:i?.075:.12,color:i?0xba895b:0x383639
+    });
+    return i ? {...road,surface:'dirt',repeat:[2,2]} : {...road,highway:true};
+  });
+  const ROADS = [...d.roads, ...j.roads, j.bridge, ...t.roads, ...cityLinks, ...extensions];
   const WATER = [{
+    id:'wat/marsh', prefab:'water_surface', bounds:[marsh.x-76,marsh.x+76,marsh.z-55,marsh.z+55],
+    y:marsh.y,landAware:true,bed:H,wave:.045,seg:3,shallow:0x767341,deep:0x273822,foam:0xb9ba8a
+  },{
     id:'wat/verdant_river_jade', prefab:'river_system', center:'jadeRiverX', z:[-665,300],
     halfW:14, wave:.16, current:[0,1.35], flow:.87, step:2, shallow:0x56ba9b, deep:0x104843, foam:0xcdf4db
   },{

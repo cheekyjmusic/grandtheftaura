@@ -90,6 +90,7 @@ export const airUniforms = {
   uAirSun: { value: new THREE.Vector3(0.42, 0.68, 0.59).normalize() },
   uAirGlow: { value: new THREE.Color(0xfff8eb) },
   uAirOutdoor: { value: 1 },
+  uMirage: { value: new THREE.Vector2() },
   uAirDay: { value: 1 }
 };
 
@@ -113,6 +114,7 @@ export const airFogUniforms = { ...airUniforms, uRDFade: RD_UNIFORM, uRainMist: 
 const airFog = `
   ${skyRadiance}
   uniform float uAirOutdoor, uRainMist;
+  uniform vec2 uMirage;
   uniform vec4 uRDFade;
 
   vec3 applyAir(vec3 surface, vec3 delta, float density) {
@@ -134,6 +136,13 @@ const airFog = `
     float grazing = 1.0 - smoothstep(0.015, 0.12, abs(ray.y));
     optical += range * 0.003 * lowAir * grazing * smoothstep(35.0, 180.0, range);
     optical += range * uRainMist * (0.0016 + 0.005 * lowAir);
+    // Heat over hot ground also reads on the direct-render graphics tier.
+    if (uMirage.x > .001 && grazing > 0.) {
+      float wave = sin(ray.y*325. + 3.*sin(ray.x*19.+uMirage.y) + uMirage.y*2.);
+      float heat = uMirage.x * grazing * smoothstep(35.,160.,range);
+      optical += heat * (.14 + .035 * wave);
+      surface += heat * vec3(.039,.021,.007);
+    }
     float transmittance = exp(-optical * (0.82 + 0.28 * optical));
 
     // Soften the culling boundary separately from the physical distance curve.

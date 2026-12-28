@@ -2,7 +2,7 @@
 import {deflateSync, crc32} from 'node:zlib';
 import {writeFileSync} from 'node:fs';
 import {state,world,ground} from './terrain-check.mjs';
-import PLAN,{EXTENT as e,sstep,vnoise} from '../js/worldPlan.js';
+import PLAN,{marsh,EXTENT as e,sstep,vnoise,GHOST_TOWN} from '../js/worldPlan.js';
 
 const w=1024,h=888,dx=(e.maxX-e.minX)/w,dz=(e.maxZ-e.minZ)/h;
 const pixels=Buffer.alloc(w*h*4), heights=new Float32Array(w*h);
@@ -16,6 +16,9 @@ function paint(i,j,c,alpha=255){
 for(let j=0;j<h;j++)for(let i=0;i<w;i++) heights[j*w+i]=ground(X(i),Z(j));
 for(let j=1;j<h-1;j++)for(let i=1;i<w-1;i++){
   const k=j*w+i,y=heights[k],x=X(i),z=Z(j);
+  if(Math.abs(x-marsh.x)<76 && Math.abs(z-marsh.z)<55 && y<marsh.y){
+    paint(i,j,[57,79,61]); continue;
+  }
   if(y<PLAN.SEA){
     if(y>-6.4)paint(i,j,[50,154,166],205*(1-sstep(-.2,6.4,-y)));
     continue;
@@ -28,7 +31,8 @@ for(let j=1;j<h-1;j++)for(let i=1;i<w-1;i++){
   c=mix(c,[209,168,104],R.desert);
   c=mix(c,mix([111,136,126],[220,230,222],sstep(43,53,y+noise*4)),R.alpine);
   c=mix(c,[112,105,90],Math.max(sstep(.45,1.3,slope),sstep(112,163,y)));
-  c=mix(c,[225,232,226],sstep(R.jp?106:155,R.jp?148:192,y+noise*13)*(1-sstep(.7,1.6,slope)));
+  c=mix(c,[178,91,55],R.desert*sstep(38,145,y));
+  c=mix(c,[225,232,226],(1-R.desert)*sstep(R.jp?106:155,R.jp?148:192,y+noise*13)*(1-sstep(.7,1.6,slope)));
   c=mix(c,[222,203,153],R.shore);
   const light=.85+(.53*a+.38*b+.1)/Math.hypot(1,a,b)+(grain-.5)*.19;
   paint(i,j,c.map(v=>v*light));
@@ -91,6 +95,10 @@ for(const r of world.PLACEMENTS){
 const base=PLAN.AIRFIELD;
 rect((base.rx0+base.rx1)/2,base.rz,base.rx1-base.rx0,2*base.rh,street);
 rect(base.spawnX,base.rz,48,45,[132,138,140]);
+for(const [x,z] of [[650,-1233],[919,-1347]])rect(x,z,50,44,[132,138,140]);
+for(const x of [721,763,805])rect(x,-1348,33,16,[109,112,104]);
+for(let j=-2;j<=2;j++)for(const s of [-1,1])
+  rect(GHOST_TOWN.x+s*22,GHOST_TOWN.z+j*27,16,16,[103,62,34]);
 rect(PLAN.VOLCANO.x,PLAN.VOLCANO.z,38,32,[222,91,31]);
 for(let z=PLAN.mountainRoad.to;z<=PLAN.mountainRoad.from;z++)rect(state.roadC(z),z,2*PLAN.mountainRoad.halfW,6,road);
 for(let x=-470;x<=-196;x++)rect(x,state.ahRz(x),6,6,road);

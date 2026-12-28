@@ -275,9 +275,12 @@ vec3 wdPerturb(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection) {
 }
 `;
 
-// Injected right after #include <bumpmap_pars_fragment> so `map` and `bumpMap` samplers are already declared.
+// Inject after the map, bump and tangent normal sampler declarations.
 const FRAG_HEIGHT_FN = /* glsl */ `
 float wdTexHeight(vec2 uv) {
+  #ifdef AURA_RELIEF
+    return texture2D(normalMap, uv).a;
+  #else
   float h = 0.5;
   #ifdef USE_BUMPMAP
     h = texture2D(bumpMap, uv).r;
@@ -299,6 +302,7 @@ float wdTexHeight(vec2 uv) {
     }
   #endif
   return smoothstep(0.04, 0.92, clamp(h, 0.0, 1.0));
+  #endif
 }
 `;
 
@@ -315,10 +319,10 @@ vec3 wdBaseMapSample = vec3(1.0);
 if (uWdDetail > 0.001) {
   float wdCamDist = length(cameraPosition - vWdPos);
   wdPomFade = 1.0 - smoothstep(5.0, 26.0, wdCamDist);
-  #ifdef USE_MAP
-    wdBaseMapSample = texture2D(map, vMapUv).rgb;
-  #endif
   if (uWdParallax > 0.0001 && wdPomFade > 0.005) {
+    #ifdef USE_MAP
+      wdBaseMapSample = texture2D(map, vMapUv).rgb;
+    #endif
     wdPomActive = 1.0;
     vec3 wdN0, wdTu0, wdBu0;
     wdBasis(wdN0, wdTu0, wdBu0);
@@ -453,7 +457,7 @@ if (uWdDetail > 0.001 && wdPatMask > 0.01) {
 // After normal_fragment_maps: texture edge bevels + architectural pattern bevels + procedural micro relief.
 const FRAG_NORMAL = /* glsl */ `
 if (uWdDetail > 0.001) {
-  #if defined(USE_MAP) || defined(USE_BUMPMAP)
+  #if (defined(USE_MAP) || defined(USE_BUMPMAP)) && !defined(AURA_RELIEF)
   float wdTexFade = 1.0 - smoothstep(8.0, 32.0, length(vViewPosition));
   if (uWdTexBump > 0.001 && wdTexFade > 0.005) {
     vec3 wdNw, wdTu, wdBu;
@@ -498,11 +502,13 @@ if (uWdDetail > 0.001) {
       if (dot(wdPNOut, wdPNOut) > 1e-6) normal = normalize(wdPNOut);
     }
   }
+  #ifndef AURA_RELIEF
   vec2 wdQ2 = wdPlane();
   float wdH = wdHeight(wdQ2);
   float wdNear2 = 1.0 - smoothstep(14.0, 40.0, length(vViewPosition));
   vec2 wdG = vec2(dFdx(wdH), dFdy(wdH)) * uWdBump * uWdDetail * wdNear2 * 0.45;
   if (dot(wdG, wdG) > 1e-10) normal = wdPerturb(-vViewPosition, normal, wdG, faceDirection);
+  #endif
 }
 `;
 
@@ -530,6 +536,7 @@ export function applyWallDetail(mat, opts = {}) {
   if (!mat || !(mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial)) return mat;
   if (mat.__wallDetail) return mat;      // own property: Material.clone() must not inherit "already patched"
   mat.__wallDetail = true;
+  mat.userData.finish ??= opts.kind;
   if (opts.kind === 'concrete') {
     mat.__concreteWall = true;
     mat.map = loadTexture('assets/textures/concreteWall.png');
@@ -586,7 +593,7 @@ export function applyWallDetail(mat, opts = {}) {
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + FRAG_DECL + '\nuniform float uWdBump;\nuniform float uWdBaseY;')
-      .replace('#include <bumpmap_pars_fragment>', '#include <bumpmap_pars_fragment>\n' + FRAG_HEIGHT_FN)
+      .replace('#include <normalmap_pars_fragment>', '#include <normalmap_pars_fragment>\n' + FRAG_HEIGHT_FN)
       .replace('#include <map_fragment>', FRAG_MAP_PRE + '\n#include <map_fragment>\n' + FRAG_MAP_POST)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + FRAG_ALBEDO)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + FRAG_ROUGH)

@@ -7,7 +7,7 @@ registerHooks({
   }
 });
 const THREE = await import('three');
-const {treeParts,disposeTrees,setTreeBark} = await import('../js/worldObjects/trees.js');
+const {treeParts,disposeTrees,setTreeBark,treeTime,shrubPart,hedgeParts,hedgeMesh} = await import('../js/worldObjects/trees.js');
 const {buildTreeGeometry} = await import('../js/worldObjects/treeGeometry.js');
 
 // Only geometry and terrain fitting are tested here. Canvas rendering is a browser check.
@@ -73,6 +73,41 @@ for(let id=0;id<4;id++){
   mesh.dispose();
   console.log({id,triangles,far:parts.reduce((sum,p)=>sum+p.geometry.distant.index.count/3,0)});
 }
+// A twenty-metre boundary used to need a core box and thirteen box / dodeca
+// pairs. Verify the replacement is a single cutout batch in both orientations.
+const hedge=hedgeMesh(0,1.825,0,20,3.65,1.25), crossing=[];
+hedgeParts(crossing,4,1.825,7,1.25,3.65,20);
+assert(hedge.isInstancedMesh && hedge.count===crossing.length);
+assert(crossing.every(part=>part.geometry===hedge.geometry && part.m===hedge.material));
+assert(Math.abs(crossing.reduce((sum,p)=>sum+p.s[0],0)-20)<1e-5);
+assert(crossing.every(p=>Math.abs(Math.cos(p.r[1]))<1e-5 && p.p[0]===4));
+assert(hedge.geometry.index.count/3*hedge.count < 12+13*(12+36));
+const shrub=shrubPart(0,0,0,1,1,1), bed=hedgeMesh(0,.45,0,4.2,.9,6.2);
+assert.equal(shrub.m,hedge.material);
+assert.equal(bed.material,hedge.material);
+for(const g of [shrub.geometry,hedge.geometry,bed.geometry]){
+  assert(g.userData.shared && g.distant.index.count < g.index.count);
+  for(const level of [g,g.distant]){
+    for(const attr of Object.values(level.attributes)) assert(attr.array.every(Number.isFinite));
+    assert(level.attributes.uv.array.every(v=>v>=0 && v<=1));
+    assert(level.index.array.every(i=>i<level.attributes.position.count));
+  }
+}
+const {m}=shrub, broadleaf=treeParts(0,1,1,height)[1].m;
+assert(m.alphaTest>0 && !m.transparent && m.depthWrite && m.side===THREE.DoubleSide);
+assert.equal(m.map,broadleaf.map);
+assert.equal(m.normalMap,broadleaf.normalMap);
+const atlas=m.map.image.data;
+let coverage=0;
+for(let i=3;i<atlas.length;i+=4) if(atlas[i]>=255*m.alphaTest) coverage++;
+assert(coverage>atlas.length*.08 && coverage<atlas.length*.18);
+const foliageShader={...THREE.ShaderLib.standard,uniforms:{}};
+m.onBeforeCompile(foliageShader);
+assert(m.defines.SHRUB && foliageShader.uniforms.treeTime===treeTime);
+hedge.dispose();
+bed.dispose();
+console.log('Hedge cutouts, atlas reuse, instancing and geometry budgets passed');
+
 const {hitTree,blastTrees,updateTreeDamage,clearTreeDamage}=await import('../js/worldObjects/treeDamage.js');
 clearTreeDamage();
 for(const id of [4,5,0,3]){

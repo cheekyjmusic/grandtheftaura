@@ -1,5 +1,6 @@
 // ./water.js
 import * as THREE from 'three';
+import { updateAlligator, resetAlligator } from './water/alligator.js';
 import { oceanGrid, oceanDepthField } from './water/oceanGrid.js';
 import { airFogUniforms, getCurrentEffectiveRD } from './renderDistance.js';
 import { withRefractionCull } from './perfCull.js';
@@ -42,6 +43,7 @@ import {
   OCEAN_HIGHLIGHT,
   OCEAN_SWELL_GAIN,
   oceanSwellFactor,
+  swellBands,
   WATER_VERTEX_SHADER,
   WATER_FRAGMENT_SHADER
 } from './water/shaders.js';
@@ -469,17 +471,33 @@ if (typeof onGraphicsTier === 'function') {
 }
 
 // CPU wave vertical profile synced 1:1 with GPU FFT (Band 0 orbital) or Gerstner fallback
-export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 99.0) {
+export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 99.0, ocean = true) {
   if (scale <= 0.001) return 0;
   const shoreAtten = depth < 1.4 ? smoothstep(0.0, 1.4, Math.max(0, depth)) : 1.0;
-  if (shoreAtten <= 0.0001) return 0;
+  // Match the vertex shader's shore reflection and offshore dispersion.
+  let runup = 0, offshore = 0;
+  if (ocean) {
+    const a = swellBands[0], b = swellBands[1];
+    const phase = x * a.kx + z * a.kz - a.omega * time;
+    if (depth < 1.6) {
+      const envelope = smoothstep(-0.55, -0.12, depth) * (1 - smoothstep(0.35, 1.6, depth));
+      runup = envelope * (0.24 * Math.sin(phase - 2.8 * depth)
+        + 0.09 * Math.sin(phase + 2.8 * depth - 0.65)
+        + 0.12 * Math.sin(-0.35 * x + 0.24 * z - 3.9 * depth - b.omega * time));
+    }
+    if (depth > 1) {
+      offshore = smoothstep(1, 5.8, depth) * (a.amplitude * Math.sin(phase)
+        + b.amplitude * Math.sin(x * b.kx + z * b.kz - b.omega * time));
+    }
+  }
+  if (shoreAtten <= 0.0001) return scale * runup;
 
   const swell = oceanSwellFactor(depth);
-  const crossSea = depth > 4 ? 0.22 * smoothstep(4, 12, depth)
+  const crossSea = ocean ? offshore : depth > 4 ? 0.22 * smoothstep(4, 12, depth)
     * Math.sin(0.47 * x - 0.31 * z - 2.35 * time) : 0;
   if (spectrum?.isFFT) {
     spectrum.sampleBuoyancy(x, z, time, _buoyOut, { windBlend, invertOrbit: true });
-    return (_buoyOut.height * swell + crossSea) * scale * shoreAtten;
+    return scale * (runup + (_buoyOut.height * swell + crossSea) * shoreAtten);
   }
 
   let h = 0;
@@ -487,7 +505,7 @@ export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 
     const w = OCEAN_WAVES[i];
     h += Math.sin((x * w.dx + z * w.dz) * w.k - time * w.spd) * w.amp * (i < 2 ? swell : 1);
   }
-  return (h + crossSea) * scale * shoreAtten;
+  return scale * (runup + (h + crossSea) * shoreAtten);
 }
 
 // The seabed is part of the world heightfield (worldPlan), so the bed IS the terrain.
@@ -514,7 +532,7 @@ export function getWaterHeightAt(x, z, time = waterElapsed) {
   if (!wb) return null;
   const bed = wb.bedFn ? wb.bedFn(x, z) : wb.bedY;
   const stillDepth = Math.max(0, waterLevel(wb, z) - bed);
-  return waterLevel(wb, z) + sampleOceanWave(x, z, time, wb.waveScale, stillDepth);
+  return waterLevel(wb, z) + sampleOceanWave(x, z, time, wb.waveScale, stillDepth, !!wb.field);
 }
 
 export function getWaterBedAt(x, z) {
@@ -528,7 +546,7 @@ export function getWaterDepthAt(x, z, time = waterElapsed) {
   if (!wb) return 0;
   const bed = wb.bedFn ? wb.bedFn(x, z) : wb.bedY;
   const stillDepth = Math.max(0, waterLevel(wb, z) - bed);
-  const surf = waterLevel(wb, z) + sampleOceanWave(x, z, time, wb.waveScale, stillDepth);
+  const surf = waterLevel(wb, z) + sampleOceanWave(x, z, time, wb.waveScale, stillDepth, !!wb.field);
   return Math.max(0, surf - bed);
 }
 
@@ -610,6 +628,7 @@ function createOceanWaterMaterial({
     uPlayerWake: { value: _playerWakeVec.clone() },
     uPropWakes: { value: _propWakeVecs },
     uSea: { value: isOcean ? 1 : 0 },
+    uMarsh: { value: 0 },
     uFlow: { value: new THREE.Vector4(flowDirX, flowDirZ, flowSpeed, isFlowing) },
     uBodyBounds: { value: new THREE.Vector4(minX, minZ, maxX, maxZ) },
     uNearHole: { value: new THREE.Vector4(1e9, 1e9, -1e9, -1e9) },
@@ -834,6 +853,7 @@ export function createWaterSurface({
     useNearHole: useNearPatch,
     clipBody: false
   });
+  if (id === 'wat/marsh') baseUniforms.uMarsh.value = 1;
   const mesh = new THREE.Mesh(geo, baseMat);
   mesh.position.set(cx, surfaceY, cz);
   mesh.receiveShadow = false;
@@ -870,6 +890,7 @@ export function createWaterSurface({
   };
 
   if (ocean) {
+    baseMat.defines.OCEAN_GRID = 1;
     const field = body.field = oceanDepthField(body);
     mesh.frustumCulled = false;
     baseUniforms.uOceanDepth.value = field.texture;
@@ -1248,7 +1269,7 @@ function updatePlayerSwimming(dt, elapsed) {
 
   const bedY = wb.bedFn ? wb.bedFn(player.x, player.z) : wb.bedY;
   const stillDepth = Math.max(0, waterLevel(wb, player.z) - bedY);
-  const surfaceY = waterLevel(wb, player.z) + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale, stillDepth);
+  const surfaceY = waterLevel(wb, player.z) + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale, stillDepth, !!wb.field);
 
   const totalWaterDepth = Math.max(0, surfaceY - bedY);
   let submersion = surfaceY - player.y;
@@ -1426,7 +1447,7 @@ function updatePlayerSwimming(dt, elapsed) {
 
   const newBedY = wb.bedFn ? wb.bedFn(player.x, player.z) : wb.bedY;
   const newStillDepth = Math.max(0, waterLevel(wb, player.z) - newBedY);
-  const newSurfaceY = waterLevel(wb, player.z) + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale, newStillDepth);
+  const newSurfaceY = waterLevel(wb, player.z) + sampleOceanWave(player.x, player.z, elapsed, wb.waveScale, newStillDepth, !!wb.field);
 
   if (swimState.y < newBedY) {
     swimState.y = newBedY;
@@ -1461,7 +1482,7 @@ function updatePlayerSwimming(dt, elapsed) {
 
   if (riding) {
     const angle = swimState.yaw;
-    const nose = sampleOceanWave(player.x - Math.sin(angle), player.z - Math.cos(angle), elapsed, wb.waveScale, newStillDepth);
+    const nose = sampleOceanWave(player.x - Math.sin(angle), player.z - Math.cos(angle), elapsed, wb.waveScale, newStillDepth, !!wb.field);
     const tilt = nose - (newSurfaceY - waterLevel(wb, player.z));
     ridingBoard.position.set(player.x, newSurfaceY + 0.035, player.z);
     ridingBoard.rotation.set(Math.max(-0.24, Math.min(0.24, tilt)), angle, -moveRight * 0.12, 'YXZ');
@@ -1522,7 +1543,7 @@ function updateVehicleWaterPhysics(dt, elapsed) {
 
     const bedY = wb.bedFn ? wb.bedFn(v.x, v.z) : wb.bedY;
     const stillDepth = Math.max(0, waterLevel(wb, v.z) - bedY);
-    const surfaceY = waterLevel(wb, v.z) + sampleOceanWave(v.x, v.z, elapsed, wb.waveScale, stillDepth);
+    const surfaceY = waterLevel(wb, v.z) + sampleOceanWave(v.x, v.z, elapsed, wb.waveScale, stillDepth, !!wb.field);
     const submersion = surfaceY - v.y;
 
     if (submersion <= 0.15) {
@@ -1618,9 +1639,10 @@ function updateFloatingProps(elapsed) {
     const baseY = wb ? waterLevel(wb, fp.z) : 0.20;
     const scale = wb ? wb.waveScale : 1.0;
 
-    const hC = sampleOceanWave(fp.x, fp.z, elapsed, scale);
-    const hX = sampleOceanWave(fp.x + 1.2, fp.z, elapsed, scale);
-    const hZ = sampleOceanWave(fp.x, fp.z + 1.2, elapsed, scale);
+    const depth = wb?.field ? baseY - wb.bedFn(fp.x, fp.z) : 99;
+    const hC = sampleOceanWave(fp.x, fp.z, elapsed, scale, depth, !!wb?.field);
+    const hX = sampleOceanWave(fp.x + 1.2, fp.z, elapsed, scale, depth, !!wb?.field);
+    const hZ = sampleOceanWave(fp.x, fp.z + 1.2, elapsed, scale, depth, !!wb?.field);
 
     fp.object.position.y = baseY + fp.baseOffset + hC;
     fp.object.rotation.z = Math.atan2(hC - hX, 1.2) * fp.pitchScale;
@@ -1714,6 +1736,7 @@ export function updateWater(dt, elapsed) {
   updateSwimBubbles(safeDt);
 
   collectWakeActors();
+  updateAlligator(elapsed, camera.position, worldRoot, pushWakeActor, _propWakeVecs);
   pendingWakeDt = Math.min(0.1, pendingWakeDt + safeDt);
   lastFocusX = camX;
   lastFocusZ = camZ;
@@ -2093,6 +2116,7 @@ export async function warmupWater(renderer = engineRenderer, activeCam = camera,
 }
 
 export function resetWaterSystem() {
+  resetAlligator();
   jetFrame = -1;
   ski.heave = null;
   ski.turbo = false;

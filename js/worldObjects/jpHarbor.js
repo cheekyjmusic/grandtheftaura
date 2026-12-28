@@ -1054,10 +1054,11 @@ export function jp_pier(row, k) {
     k.makeBox(g, w, 0.3, 0.3, 0, 3.0, sz, mPiling, { cast: true });
   }
 
-  // Deck
-  k.makeBox(g, w, 0.3, d, 0, h + 0.15, 0, mDeck, { cast: true, recv: true });
-  // Wet section at end
-  k.makeBox(g, w, 0.3, 10, 0, h + 0.15, d/2 - 5, mDeckWet, { cast: true, recv: true });
+  // Split the deck at the tide line to avoid coplanar wet and dry boards.
+  const wetLength = Math.min(10, d);
+  if (d > wetLength) k.makeBox(g, w, 0.3, d - wetLength, 0, h + 0.15, -wetLength / 2,
+    mDeck, { cast: true, recv: true });
+  k.makeBox(g, w, 0.3, wetLength, 0, h + 0.15, (d - wetLength) / 2, mDeckWet, { cast: true, recv: true });
 
   // Railings
   k.makeBox(g, w - 0.5, 1.0, 0.1, 0, h + 0.8, -d/2 + 0.5, mRail, { cast: true });

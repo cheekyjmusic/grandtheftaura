@@ -1111,7 +1111,7 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
       // Avoid a synchronous full-world render/readback when the stock
       // capture is missing. The existing vector map remains interactive.
       image.onerror=()=>{_snapshotScheduled=false;useShapeMap=true;};
-      image.src=new URL('../assets/relief.png?v=verdant',import.meta.url).href;
+      image.src=new URL('../assets/relief.png?v=redrock',import.meta.url).href;
       return;
     }
   }
@@ -2265,7 +2265,8 @@ export function buildAuraUI() {
 
 const MAP_REGION_LABELS = [
   ['AURA HILLS', -470, -250], ['SOUTHERN RANGE', 205, -1100], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1390, -540], ['CANOPY COURT', 1740, -602], ['SUN TEMPLE',984,-70],
-  ['SUNNYVALE', -30, -300], ['EASTGATE', 340, -340], ['REDROCK DESERT', 1100, -1100], ['REDROCK AIR BASE', 796, -1290], ['VERDANT JUNGLE', 1220, -40],
+  ['SUNNYVALE', -30, -300], ['EASTGATE', 340, -340], ['REDROCK DESERT', 2350, -1100], ['REDROCK AIR BASE', 796, -1290], ['VERDANT JUNGLE', 1220, -40],
+  ['COPPER NARROWS', 2500, -1960], ['MERCY', 3650, -850],
   ['FROSTPINE', -860, -530], ['GOLDEN GATE', 152, 300 + LOS_AURA_DZ / 2], ['LOS AURA', 20, 640 + LOS_AURA_DZ], ['PORT', 640, 650 + LOS_AURA_DZ], ['AURA HEIGHTS', -250, 1180 + LOS_AURA_DZ],
   ['AURA BAY', 1400, 520], ['TOKYO', 2340, 640], ['MT. AURAFUJI', 2770, 640], ['KYOTO', 2562, 1000], ['JAPAN', 2670, 1560], ['MT. AKARI', 2690, 1940]
 ];

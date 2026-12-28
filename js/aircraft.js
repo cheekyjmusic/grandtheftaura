@@ -1,13 +1,15 @@
 import { hitTree, blastTrees, updateTreeDamage } from './worldObjects/treeDamage.js';
-import { removeSolidBox } from './worldkit.js';
+import { querySolidBoxes, removeSolidBox } from './worldkit.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { rigFighter } from './fighterRig.js';
+import { frontierModel } from './redrockModels.js';
+import { PAD, addSiteSolid, buildSites, clearSites, nearbyLift, rideLift } from './redrockSites.js';
 import { createPlume } from './particles.js';
 import { blastWindows, hitWindow } from './glass.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
 import PLAN, { LOS_AURA_DZ } from './worldPlan.js';
-import { AIRFIELD, AO, addWorldBox, aura, collidesHorizontally, computeSupportFloor, flashEdge, gameState, hooks, inputState, keys, meteorDrop, npcs, player, pushFeed, terrainH, worldBoxes } from './state.js';
+import { AIRFIELD, AO, aura, collidesHorizontally, computeSupportFloor, flashEdge, gameState, hooks, inputState, keys, meteorDrop, npcs, player, pushFeed, terrainH, worldBoxes } from './state.js';
 
 function getRapierCtx() {
   const R = Physics.RAPIER || globalThis.RAPIER;
@@ -81,6 +83,10 @@ const JET_MAX_SPEED_NORMAL = 500 / JET_KMH_FACTOR;
 const JET_AB_SPEED_NORMAL = 700 / JET_KMH_FACTOR;
 const JET_MAX_SPEED_GOLD = 1000 / JET_KMH_FACTOR;
 const JET_AB_SPEED_GOLD = 1300 / JET_KMH_FACTOR;
+const SOUND_SPEED = 343; // m/s, approximate sea-level conditions
+export function supersonicBlend(jet) {
+  return jet.type === 'jet' ? THREE.MathUtils.smoothstep(jet.speed, SOUND_SPEED - 10, SOUND_SPEED + 8) : 0;
+}
 const JET_WARP_DISTANCE = 140;          
 const JET_WARP_DURATION = 0.48;
 const GEAR = 1.6, STALL = 32, ROTATE = 28;
@@ -101,6 +107,12 @@ const Z_FORWARD = new THREE.Vector3(0, 0, 1), X_LEFT = new THREE.Vector3(1, 0, 0
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 const AIRCRAFT_SPECS = {
+  kestrel: {
+    id:'kestrel', name:'KESTREL HELICOPTER', gearHeight:1.6,
+    camDist:17, camHeight:5.3, cockpitOffset:[0,.48,4.5],
+    halfSpan:1.45, halfLength:5.7, halfHeight:1.12, boardRadius:5.8,
+    maxSpeed:62, afterburnerSpeed:62, hasWeapons:false, canStall:false, stallSpeed:0
+  },
   jet: {
     id: 'jet',
     name: 'STRIKE JET',
@@ -181,6 +193,7 @@ const _e0 = new THREE.Euler();
 
 let initialized = false;
 let bunker = null;
+let updateSites = null;
 let jet = null;
 let boeing = null;
 let activeAircraft = null;
@@ -688,6 +701,7 @@ function isWaterSurface(x, z) {
 }
 
 function groundHeight(x, z, refY = null) {
+  if(Math.abs(x-PAD.x)<12.5 && Math.abs(z-PAD.z)<12.5)return .22;
   if (onAirstrip(x,z)) return AIRFIELD.y+.2;
   if (x >= 180 && x <= 468 && z >= LAX_AIRPORT.minZ && z <= LAX_AIRPORT.maxZ) return 0.24;
 
@@ -741,10 +755,6 @@ function addInstancedBoxes(parent, mat, items) {
   inst.instanceMatrix.needsUpdate = true;
   parent.add(inst);
   return inst;
-}
-
-function solid(x0, x1, y0, y1, z0, z1) {
-  return addWorldBox(x0, x1, y0, y1, z0, z1, 'solid', false);
 }
 
 function getSolidWhiteTex() {
@@ -970,12 +980,12 @@ function buildBunker() {
   const paint = material(0xf3f4f6), yellow = material(0xf5c518);
   const floor = material(0x70757c, { roughness: 0.75 });
   const lamp=basic(0xfff4c8), red=basic(0xff2a2a);
-  const steel=material(0x46504b), sand=material(0xb9aa8d), glass=material(0x244657);
+  const steel=material(0x46504b);
   const {rx0,rx1,rh,hangerX0:left,hangerX1:right}=AIRFIELD;
   const mid=(rx0+rx1)/2, len=rx1-rx0;
   const block=(mat,x,z,w,d,h,b=0)=>{
     box(bunker,mat,x,fy+b+h/2,z,w,h,d);
-    solid(x-w/2,x+w/2,fy+b,fy+b+h,z-d/2,z+d/2);
+    addSiteSolid(x-w/2,x+w/2,fy+b,fy+b+h,z-d/2,z+d/2);
   };
   const lights=[], markings=[], panels=[];
   box(bunker,asphalt,mid,fy+.1,rz,len,.2,2*rh);
@@ -1002,21 +1012,8 @@ function buildBunker() {
     block(steel,x,z,51,47,1.2,11.7);
     for(const offset of [-10,0,10])lights.push([x,fy+11.5,z+offset,43,.15,.7]);
   }
-  for(const x of [721,763,805]) {
-    block(sand,x,rz-58,33,16,6);
-    block(steel,x,rz-58,34,17,.45,6);
-    for(let j=-3;j<=3;j++) box(bunker,j?glass:steel,x+j*4,fy+(j?3.6:1.7),rz-49.9,2.5,j?1.8:3.4,.15);
-  }
-  // Glazed control room, roof antenna and entrance checkpoint.
-  block(concrete,851,rz+50,10,10,20);
-  block(steel,851,rz+50,17,15,1,20);
-  block(glass,851,rz+50,15,13,5,21);
-  block(steel,851,rz+50,17,15,.7,26);
-  block(steel,851,rz+50,.3,.3,8,26.7);
+  updateSites=buildSites(bunker);
   for(const side of [-1,1]){
-    block(sand,801+side*16,rz+86,9,8,4);
-    block(steel,801+side*16,rz+86,10,9,.4,4);
-    box(bunker,glass,801+side*16,fy+2.5,rz+90.1,7,1.4,.2);
     const a=side<0?605:812,b=side<0?790:978;
     block(concreteDark,(a+b)/2,rz+95,b-a,.55,2.5);
     block(concreteDark,978,rz+side*57,.55,76,2.5);
@@ -3297,6 +3294,7 @@ function loadRecordToJetState(ac) {
   jetState.nukes = ac.nukes;
   jetState.dead = ac.dead;
   jetState.speed = 0;
+  jetState.sonicKick = 0;
   jetState.throttle = 0;
   jetState.afterburner = false;
   jetState.sink = 0;
@@ -3442,11 +3440,13 @@ function engineAudio(on) {
   if (!a) return;
   const t = a.ctx.currentTime;
   const isBoeing = jetState.type === 'boeing';
-  const basePitch = isBoeing ? 30 : 40;
+  const heli=jetState.type==='kestrel';
+  const basePitch = isBoeing ? 30 : heli ? 14 : 40;
   const fr = basePitch + jetState.throttle * (isBoeing ? 44 : 60) + (jetState.afterburner ? 16 : 0);
   a.o1.frequency.setTargetAtTime(fr, t, 0.08); a.o2.frequency.setTargetAtTime(fr * 0.5, t, 0.08);
   a.filter.frequency.setTargetAtTime(200 + jetState.throttle * (isBoeing ? 520 : 700), t, 0.1);
-  a.gain.gain.setTargetAtTime(0.03 + jetState.throttle * 0.05, t, 0.1);
+  const beat=heli ? 1+.5*Math.sin(t*102) : 1;
+  a.gain.gain.setTargetAtTime((0.03 + jetState.throttle * 0.05)*beat, t, heli?.012:.1);
   a.noiseFilter.frequency.setTargetAtTime(520 + jetState.speed * 5, t, 0.1);
   a.noiseGain.gain.setTargetAtTime(0.01 + jetState.throttle * 0.05 + jetState.speed * 0.0002 + (jetState.afterburner ? 0.04 : 0), t, 0.1);
 }
@@ -3485,7 +3485,8 @@ export function boardJet() {
 
   sfx.unlock(); startEngineAudio();
   const hud = hudEls.root || document.getElementById('jet-hud'); if (hud) hud.style.display = 'block';
-  pushFeed(`${targetAc.specs.name} READY — W/S THROTTLE, MOUSE DOWN = PITCH UP, A/D ROLL`, 'border-l-sky-400');
+  pushFeed(targetAc.id==='kestrel' ? 'KESTREL   •   SPACE / C LIFT & DESCEND   •   W/S FLY   •   A/D TURN   •   F EXIT'
+    : `${targetAc.specs.name} READY — W/S THROTTLE, MOUSE DOWN = PITCH UP, A/D ROLL`, 'border-l-sky-400');
   if (targetAc.id === 'jet') hooks.mpWorldEvent({ t: 'jet_board' });
   return true;
 }
@@ -3647,7 +3648,7 @@ export function leaveJet() {
     return;
   }
   const ac = activeAircraft || aircraftFleet[0];
-  const exitOffset = ac.id === 'boeing' ? 9.5 : 7;
+  const exitOffset = ac.id === 'boeing' ? 9.5 : ac.id==='kestrel'?3.2:7;
   if (jetState.ground && jetState.speed < 12) {
     endJetFlight(); jetState.speed = 0; jetState.throttle = 0;
     _vLeft.copy(X_LEFT).applyQuaternion(jetState.q);
@@ -3776,7 +3777,7 @@ function crash(message, airlinerImpact = false) {
   if (!jetState.flying) return;
   const ac = activeAircraft || aircraftFleet[0];
   const crashSite = jetState.pos.clone();
-  if (ac.id === 'jet' || airlinerImpact) crashExplosion(crashSite);
+  if (ac.id !== 'boeing' || airlinerImpact) crashExplosion(crashSite);
   endJetFlight();
   ac.mesh.visible = false;
   ac.dead = 6;
@@ -3785,6 +3786,8 @@ function crash(message, airlinerImpact = false) {
   jetState.crashCamTimer = 2.2;
   if (ac.id === 'boeing') {
     pushFeed(`${message} — AIRLINER CRASHED! NEW AIRLINER WILL ARRIVE AT LAX.`, 'border-l-rose-500');
+  } else if(ac.id==='kestrel') {
+    pushFeed(message+' — KESTREL RETURNING TO REDROCK','border-l-rose-500');
   } else {
     pushFeed(`${message} — JET CRASHED! NEW JET WILL BE READY AT THE BUNKER.`, 'border-l-rose-500');
     hooks.mpWorldEvent({ t: 'jet_crash', x: crashSite.x, y: crashSite.y, z: crashSite.z, explosive: true });
@@ -4954,7 +4957,64 @@ function updateDetachedWings(dt) {
   }
 }
 
+// Collective controls lift independently of horizontal speed. Releasing the
+// controls levels the rotor disc, brakes translation and holds a hover.
+function flyKestrel(dt) {
+  const ac=activeAircraft, j=jetState, pos=j.pos;
+  const key=code=>keysJet[code]?1:0;
+  const lift=key('Space')-key('KeyC');
+  const drive=key('KeyW')-key('KeyS');
+  const steer=clamp(key('KeyD')-key('KeyA')+j.sx,-1,1);
+  const lateral=key('KeyQ')-key('KeyE');
+  const response=1-Math.exp(-dt*4);
+  j.sx*=Math.exp(-dt*6);
+  j.warning='';
+  j.throttle=ac.rpm;
+  if(j.ground && (lift<=0 || ac.rpm<.6)) {
+    j.speed=j.verticalSpeed=0;
+    if(lift>0)j.warning='ROTOR SPOOLING UP';
+    return;
+  }
+  j.ground=false;
+  j.verticalSpeed+=((lift>0?16:9)*lift-j.verticalSpeed)*response;
+  j.speed+=clamp((drive>0?j.specs.maxSpeed:19)*drive-j.speed,-22*dt,18*dt);
+  j.rollRate+=(steer-j.rollRate)*response;
+  j.pitchRate+=(drive-j.pitchRate)*response;
+  j.sink+=(lateral*12-j.sink)*response;
+  _vForward.copy(Z_FORWARD).applyQuaternion(j.q);
+  const yaw=Math.atan2(_vForward.x,_vForward.z)-j.rollRate*dt*1.24;
+  j.q.setFromEuler(_e0.set(.19*j.pitchRate,yaw,.24*j.rollRate+.012*j.sink,'YXZ'));
+  const s=Math.sin(yaw),c=Math.cos(yaw);
+  const motion=_vBombMove.set(s*j.speed+c*j.sink,j.verticalSpeed,c*j.speed-s*j.sink).multiplyScalar(dt);
+  const x=clamp(pos.x+motion.x,AIRSPACE.minX,AIRSPACE.maxX);
+  const z=clamp(pos.z+motion.z,AIRSPACE.minZ,AIRSPACE.maxZ);
+  const pad=8+motion.length();
+  const solids=querySolidBoxes(pos.x-pad,pos.x+pad,pos.z-pad,pos.z+pad);
+  const points=[-6,-3,-1,1,3].map(d=>new THREE.Vector3(s*d,0,c*d));
+  const blades=[-6,-3,0,3,6].map(d=>new THREE.Vector3(c*d,1.9,-s*d));
+  for(const b of solids) {
+    if(b.solid===false || b.maxY<pos.y-1.4 || b.minY>pos.y+3)continue;
+    if(aircraftImpact(points,pos,motion,b,1.08) || aircraftImpact(blades,pos,motion,b,.36)){
+      if(motion.length()>dt*14)return crash('KESTREL COLLISION');
+      j.speed=j.verticalSpeed=j.sink=0;
+      j.warning='OBSTACLE';
+      return;
+    }
+  }
+  const ground=groundHeight(x,z,pos.y-j.specs.gearHeight);
+  const y=Math.min(AIRSPACE.ceiling,pos.y+motion.y);
+  j.agl=y-ground-j.specs.gearHeight;
+  if(j.agl<=0 && j.verticalSpeed<=0) {
+    if(terrainH(x,z)<PLAN.SEA || j.agl < -1.6 || Math.abs(j.speed)>18)return crash('KESTREL HARD LANDING');
+    j.ground=true;
+    j.speed=j.verticalSpeed=j.sink=j.agl=0;
+    j.q.setFromAxisAngle(Y_UP,yaw);
+  }
+  pos.set(x,Math.max(y,ground+j.specs.gearHeight),z);
+}
+
 function jetUpdate(dt) {
+  if(jetState.type==='kestrel')return flyKestrel(dt);
   if (typeof jetState !== 'undefined' && jetState.type === 'jet') syncJetSpeedCaps();
   const sp = jetState.specs;
   _vForward.copy(Z_FORWARD).applyQuaternion(jetState.q);
@@ -4983,7 +5043,9 @@ function jetUpdate(dt) {
   const target = jetState.throttle * sp.maxSpeed + (jetState.afterburner ? sp.afterburnerSpeed - sp.maxSpeed : 0);
   const deceleration = jetState.ground ? (key('KeyS') && jetState.throttle < 0.02 ? 72 : 4) : (isJetHoverCapable && key('KeyS') ? 65 : 7);
   const climbDrag = (isJetHoverCapable && jetState.throttle <= 0.01 && jetState.speed < 2) ? 0 : (_vForward.y * 9 * dt);
+  const previousSpeed = jetState.speed;
   jetState.speed = clamp(jetState.speed + clamp(target - jetState.speed, -deceleration * dt, (jetState.afterburner ? sp.abAccelRate : sp.accelRate) * dt) - climbDrag, 0, sp.absMaxSpeed);
+  if (previousSpeed < SOUND_SPEED && jetState.speed >= SOUND_SPEED) jetState.sonicKick = 1;
   if (isJetHoverCapable && jetState.throttle <= 0.01 && key('KeyS') && jetState.speed < 1.5) jetState.speed = 0;
 
   const authority = isJetHoverCapable ? Math.min(1, 0.8 + jetState.speed / 50) : Math.min(1, 0.55 + jetState.speed / 50);
@@ -5189,7 +5251,9 @@ function jetCamera(dt) {
   );
   camera.lookAt(_vLookTarget);
   const fovRef = jetState.type === 'jet' ? 315 : 210;
-  const targetFov = 70 + Math.min(1.16, jetState.speed / fovRef) * 18 + (jetState.afterburner ? 4 : 0);
+  jetState.sonicKick = Math.max(0, (jetState.sonicKick || 0) - dt * 2.5);
+  const targetFov = 70 + Math.min(1.16, jetState.speed / fovRef) * 18 + (jetState.afterburner ? 4 : 0)
+    + 5 * supersonicBlend(jetState) + 10 * jetState.sonicKick;
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
   camera.near = jetState.cameraMode ? 0.2 : 0.4;
   camera.far = 1800;
@@ -5224,6 +5288,12 @@ function syncAircraftVisuals(ac, elapsed) {
   }
   ac.mesh.position.copy(pos);
   ac.mesh.quaternion.copy(q);
+  if(ac.id==='kestrel'){
+    const delta=clamp(elapsed-(ac.lastSpin ?? elapsed),0,.1);
+    ac.lastSpin=elapsed;
+    ac.rpm+=(Number(isFlown || !!ac.bailout)-ac.rpm)*(1-Math.exp(-delta*3));
+    ac.rotor.rotation.y+=delta*ac.rpm*28;
+  }
   syncAircraftRapierBody(ac, pos, q, ac.dead <= 0 && ac.mesh.visible);
   const down = ground || (agl < 16 && speed < 95);
   const fighter = ac.mesh.userData.fighter;
@@ -5291,9 +5361,11 @@ function jetVisuals(elapsed) {
 
 export function getAircraftInteractionHint(pin) {
   if (jetPassenger || jetState.flying) return '';
+  const lift=nearbyLift();
+  if(lift){pin?.at(lift,1);return '[F] LIFT TO '+lift.label;}
   const nearest = findNearestBoardableAircraft();
   if (nearest) pin?.at(nearest.pos, 1);
-  if (nearest) return '[F] DRIVE';
+  if (nearest) return nearest.id==='kestrel'?'[F] FLY KESTREL':'[F] DRIVE';
   return '';
 }
 
@@ -5317,7 +5389,14 @@ export function initAircraft() {
 
   const strikeJetRecord = createAircraftRecord(AIRCRAFT_SPECS.jet, jet, { x: AIRFIELD.spawnX, z: AIRFIELD.rz, yaw: Math.PI / 2 });
   const boeingRecord = createAircraftRecord(AIRCRAFT_SPECS.boeing, boeing, { x: LAX_AIRPORT.x, z: LAX_AIRPORT.z, yaw: LAX_AIRPORT.yaw });
-  aircraftFleet.push(strikeJetRecord, boeingRecord);
+  const heli=new THREE.Group();
+  const rotor=frontierModel('Rotor');
+  heli.add(frontierModel('Kestrel'),rotor);
+  heli.userData.muzzle=[];
+  scene.add(heli);
+  const kestrel=createAircraftRecord(AIRCRAFT_SPECS.kestrel,heli,{...PAD,yaw:Math.PI/2});
+  Object.assign(kestrel,{rotor,rpm:0});
+  aircraftFleet.push(strikeJetRecord, boeingRecord, kestrel);
   loadRecordToJetState(strikeJetRecord);
 
   buildHUD();
@@ -5343,6 +5422,7 @@ export function initAircraft() {
     keysJet[event.code] = true;
     if (event.code === 'KeyF') {
       if (jetState.flying || jetPassenger) { event.stopImmediatePropagation(); event.preventDefault(); if (!event.repeat) leaveJet(); }
+      else if (nearbyLift()) { event.stopImmediatePropagation(); event.preventDefault(); if(!event.repeat)rideLift(nearbyLift()); }
       else if (nearJet()) { event.stopImmediatePropagation(); if (!event.repeat) boardJet(); }
       return;
     }
@@ -5457,6 +5537,7 @@ function updateCrashCamera(dt, elapsed, stepPlayer) {
 
 export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   if (!initialized) initAircraft();
+  updateSites(camera.position,elapsed);
   dt = clamp(dt || 0, 0, 0.1);
 
 
@@ -5504,6 +5585,8 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
         resetAircraft(ac);
         if (ac.id === 'boeing') {
           pushFeed('A NEW BOEING AIRLINER ARRIVED AT LAX', 'border-l-sky-400');
+        } else if(ac.id==='kestrel') {
+          pushFeed('KESTREL READY ON THE HELIPAD','border-l-sky-400');
         } else {
           pushFeed('A NEW STRIKE JET WAS WHEELED OUT AT THE REDROCK AIR BASE', 'border-l-sky-400');
         }
@@ -5725,11 +5808,12 @@ function disposeObjectTree(root) {
   const geos = new Set();
   const mats = new Set();
   root.traverse(obj => {
-    if (obj.geometry) geos.add(obj.geometry);
+    if (obj.geometry && !obj.geometry.userData.shared) geos.add(obj.geometry);
+    if (obj.isInstancedMesh) obj.dispose();
     if (obj.material) {
       const list = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of list) {
-        if (m) mats.add(m);
+        if (m && !m.userData.shared) mats.add(m);
       }
     }
   });
@@ -5751,10 +5835,13 @@ export function disposeAircraft() {
   windowListeners.length = 0;
 
   for (const ac of aircraftFleet) removeAircraftRapierBody(ac);
+  clearSites();
   disposeObjectTree(bunker);
   for (const texture of jet?.userData.fighterTextures ?? []) texture?.dispose();
   disposeObjectTree(jet);
   disposeObjectTree(boeing);
+  disposeObjectTree(aircraftFleet.find(a=>a.id==='kestrel')?.mesh);
+  updateSites=null;
   disposeObjectTree(chute);
   bunker = null;
   jet = null;

@@ -3,6 +3,11 @@ import { registerMirrorSurface } from './bathroomMirrors.js';
 
 const models = new Map();
 const variants = new Map();
+const finishes = {
+  Walnut: 'wood', 'Tint cabinet': 'wood', 'Dark trim': 'paint', 'Black plastic': 'paint',
+  Linen: 'fabric', 'Tint fabric': 'fabric', Porcelain: 'porcelain', Terracotta: 'plaster',
+  Soil: 'earth', 'Brushed metal': 'brushedsteel', Brass: 'metal'
+};
 const names = [
   'sofa', 'armchair', 'bed', 'nightstand', 'table_lamp', 'floor_lamp', 'wardrobe',
   'tv_stand', 'television', 'coffee_table', 'dining_table', 'chair', 'stool',
@@ -23,9 +28,12 @@ if (typeof window !== 'undefined') {
       scene.traverse(mesh => {
         if (!mesh.isMesh) return;
         const geometry = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-        // These assets have solid PBR materials; primitive UV layouts are unnecessary.
+        // Some primitives have no UVs. Project continuously in the merged
+        // furniture's local frame, including across submesh boundaries.
         geometry.deleteAttribute("uv");
         const material = mesh.material;
+        material.userData.localFinish = true;
+        material.userData.finish = finishes[material.name] || 'paint';
         if (name === "mirror" && material.name === "Mirror surface") {
           material.userData.mirrorSurface = "front";
           material.userData.authoredPBR = true;

@@ -22,8 +22,9 @@ import {
   UNIT_BOX, addSolidBox, batchStaticGroup, flushInstances, footprintClear, geo, makeBox, xform
 } from '../worldkit.js';
 import { neon } from './shell.js';
+import { plankMaterial } from './planks.js';
 import { registerSeller } from '../worldSystems/interceptor.js';
-import * as foliage from './foliage.js';
+import { shrubMesh } from './trees.js';
 import { applyWallDetail } from '../wallDetail.js';
 
 export const TOWER_WALL_T = 0.48;
@@ -51,7 +52,6 @@ export function towerFloorY(baseY, i, m) {
 const towerGeos = [], towerMats = [];
 const matCache = new Map();
 const decoTierCache = new Map();
-let cachedLeafMat = null;
 
 const tGeo = (g) => { g.userData.shared = true; towerGeos.push(g); return g; };
 const tMat = (m) => { m.userData.shared = true; towerMats.push(m); return m; };
@@ -508,58 +508,6 @@ const marbleMat = () => plainMat(0xf8fafc, {
   texType: 'marble', repeatX: 6, repeatY: 6, roughness: 0.18, clearcoat: 0.85, flatShading: false,
   wd: { kind: 'marble', grime: 0.04, horizVar: 0.36, pattern: 1, panelX: 1.8, panelY: 1.8, panelStrength: 0.22 }
 });
-
-/** Resolves leaf material / leaf texture from worldObjects/foliage.js. */
-function getFoliageLeafMaterial() {
-  if (cachedLeafMat) return cachedLeafMat;
-  const mod = foliage?.default && typeof foliage.default === 'object'
-    ? { ...foliage.default, ...foliage }
-    : foliage;
-
-  const matKeys = [
-    'leafMaterial', 'leavesMaterial', 'foliageMaterial', 'bushMaterial',
-    'shrubMaterial', 'canopyMaterial', 'plantMaterial',
-    'getLeafMaterial', 'getLeavesMaterial', 'makeLeafMaterial', 'makeLeavesMaterial'
-  ];
-  for (const key of matKeys) {
-    const entry = mod?.[key];
-    if (!entry) continue;
-    const mat = typeof entry === 'function' ? entry() : entry;
-    if (mat && mat.isMaterial) {
-      cachedLeafMat = mat;
-      return cachedLeafMat;
-    }
-  }
-
-  const texKeys = [
-    'leafTexture', 'leavesTexture', 'foliageTexture', 'leafTex', 'leavesTex',
-    'getLeafTexture', 'getLeavesTexture', 'loadLeafTexture'
-  ];
-  for (const key of texKeys) {
-    const entry = mod?.[key];
-    if (!entry) continue;
-    const tex = typeof entry === 'function' ? entry() : entry;
-    if (tex && tex.isTexture) {
-      cachedLeafMat = tMat(new THREE.MeshStandardMaterial({
-        map: tex,
-        alphaTest: 0.35,
-        side: THREE.DoubleSide,
-        roughness: 0.78,
-        metalness: 0.02
-      }));
-      return cachedLeafMat;
-    }
-  }
-
-  cachedLeafMat = tMat(makeMat(0x2d6a4f, {
-    texType: 'leaves',
-    repeatX: 2,
-    repeatY: 2,
-    roughness: 0.78,
-    side: THREE.DoubleSide
-  }));
-  return cachedLeafMat;
-}
 
 const tbx = (p, m, x, y, z, sx, sy, sz, cast = true) =>
   makeBox(p, sx, sy, sz, x, y, z, m, { cast, recv: true });
@@ -1247,9 +1195,10 @@ const CROWNS = {
 // Generates visual geometry + exact matching world-space AABB colliders,
 // and batches non-solid props into InstancedMeshes for minimal draw calls.
 // -----------------------------------------------------------------------------
-function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
+function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0, slabTop = 0.09) {
   const specs = [];
   const decorBatches = new Map();
+  const floorMaterials = new Set();
   const T = TOWER_WALL_T;
   const effW = sk.w * footprintScale;
   const effD = sk.d * footprintScale;
@@ -1298,10 +1247,17 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
     return mesh;
   }
 
+  // Lobby paving reaches 9 cm and upper slabs reach 10 cm. Expose a thin
+  // finish above the slab without adding a second walking surface.
+  function floorFinish(x, z, w, d, mat) {
+    floorMaterials.add(mat);
+    box(x, slabTop - 0.01, z, w, 0.04, d, mat, { solid: false });
+  }
+
   /** Flushes all batched decorative interior boxes into 1 InstancedMesh per material. */
   function flush() {
     for (const [mat, transforms] of decorBatches.entries()) {
-      flushInstances(g, UNIT_BOX, mat, transforms, { cast: false });
+      flushInstances(g, UNIT_BOX, mat, transforms, { cast: false, recv: floorMaterials.has(mat) });
     }
     decorBatches.clear();
   }
@@ -1422,10 +1378,8 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
     }
   }
 
-  /** Lush indoor potted bush/plant using leaf textures loaded from foliage.js. */
   function addPottedPlant(px, pz, scale = 1.0) {
     const potMat = plainMat(0x78350f, { texType: 'wood', roughness: 0.55 });
-    const leafMat = getFoliageLeafMaterial();
 
     const potH = 0.62 * scale;
     const potRTop = 0.46 * scale;
@@ -1435,23 +1389,7 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
     pot.position.set(px, baseOffsetY + potH * 0.5 + 0.04, pz);
     pot.receiveShadow = true;
 
-    const bushGroup = new THREE.Group();
-    bushGroup.position.set(px, baseOffsetY + potH + 0.26 * scale, pz);
-
-    const lobes = [
-      [0, 0.18, 0, 0.52],
-      [-0.24, 0.04, 0.18, 0.38],
-      [0.24, 0.06, -0.16, 0.36],
-      [0.14, 0.02, 0.24, 0.34]
-    ];
-    for (const [lx, ly, lz, lr] of lobes) {
-      const lobe = new THREE.Mesh(tGeo(new THREE.IcosahedronGeometry(lr * scale, 0)), leafMat);
-      lobe.position.set(lx * scale, ly * scale, lz * scale);
-      lobe.rotation.set(lx * 2.1, lz * 3.4, ly * 1.7);
-      bushGroup.add(lobe);
-    }
-
-    g.add(pot, bushGroup);
+    g.add(pot, shrubMesh(px,baseOffsetY+potH+.44*scale,pz,1.18*scale,scale,1.18*scale));
   }
 
   /** Fully furnished public restroom with generous doorways and snag-free stalls. */
@@ -1487,7 +1425,7 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
     const rcz = (rz0 + rz1) / 2;
     const doorH = Math.min(2.75, wallH - 0.22);
 
-    box(rcx, 0.05, rcz, rw - 0.1, 0.04, rd - 0.1, tileFloor, { solid: false });
+    floorFinish(rcx, rcz, rw - 0.1, rd - 0.1, tileFloor);
 
     const doorPos = doorZ ?? (rz0 + Math.min(2.3, rd * 0.28));
     if (doorSide === 'east') {
@@ -1558,10 +1496,7 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
       roughness: 0.72,
       wd: { kind: 'drywall', grime: 0.08, grain: 0.65, pattern: 4, panelX: 1.2, panelY: 2.8, panelStrength: 0.55 }
     });
-    const woodFloor = plainMat(0x92400e, {
-      texType: 'wood', repeatX: 4, repeatY: 8, roughness: 0.42,
-      wd: { kind: 'wood', grime: 0.04, horizVar: 0.32, pattern: 1, panelX: 0.90, panelY: 0.22, panelStrength: 0.34 }
-    });
+    const woodFloor = plankMaterial('walnut');
     const tableTop = plainMat(0x78350f, {
       texType: 'wood', repeatX: 2, repeatY: 2, roughness: 0.3,
       wd: { kind: 'wood', grime: 0.0, bump: 0.42 }
@@ -1594,7 +1529,7 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
     const dcz = (dz0 + dz1) / 2;
     const doorH = Math.min(2.85, wallH - 0.22);
 
-    box(dcx, 0.05, dcz, dw - 0.1, 0.04, dd - 0.1, woodFloor, { solid: false });
+    floorFinish(dcx, dcz, dw - 0.1, dd - 0.1, woodFloor);
 
     const doors = doorPositions.length
       ? doorPositions.map((z) => ({ at: z, w: 2.8 }))
@@ -1695,7 +1630,7 @@ function createInteriorBuilder(sk, g, baseOffsetY = 0, footprintScale = 1.0) {
     if (buildNorthWall && lz0 > zMin + 0.3) wallX(lx0, lx1, lz0, wallH, 0.22, wall);
     if (lz1 < zMax - 0.3) wallX(lx0, lx1, lz1, wallH, 0.22, wall);
 
-    box(lcx, 0.05, lcz, Math.min(4.2, lw - 1.4), 0.03, Math.min(4.6, ld - 1.6), rug, { solid: false });
+    floorFinish(lcx, lcz, Math.min(4.2, lw - 1.4), Math.min(4.6, ld - 1.6), rug);
 
     const sofaSpan = Math.min(2.5, lw - 2.2);
     if (sofaSpan > 1.1) {
@@ -1958,7 +1893,7 @@ export function makeTowerFloor(sk, floorIndex, group, { baseOffsetY = 0 } = {}) 
     ? decoTierScaleAtY(actualOffsetY, lobbyH, totalH, floorH)
     : 1.0;
 
-  const b = createInteriorBuilder(sk, group, baseOffsetY, tierScale);
+  const b = createInteriorBuilder(sk, group, baseOffsetY, tierScale, 0.10);
   const wallH = Math.max(2.7, floorH - 0.16);
   const corridorHalfW = Math.max(3.4, Math.min(5.4, b.inW * 0.24));
   const variant = Math.abs(floorIndex) % 3;
@@ -2421,7 +2356,6 @@ export function disposeTowerInteriors() {
 export function resetTowerSystem() {
   matCache.clear();
   decoTierCache.clear();
-  cachedLeafMat = null;
   if (glassUvTex) { glassUvTex.dispose(); glassUvTex = null; }
   unitPlaneGeo = null;
   for (const g of towerGeos) g.dispose();

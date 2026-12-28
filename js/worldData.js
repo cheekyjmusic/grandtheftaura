@@ -450,10 +450,6 @@ const L_PLACEMENTS = [
   { id: 'rr/mesa_2', prefab: 'mesa', at: [295, -85], w: 34, d: 28, h: 11.0 },
   { id: 'rr/mesa_3', prefab: 'mesa', at: [225, 125], w: 28, d: 24, h: 8.5 },
   { id: 'rr/mesa_4', prefab: 'mesa', at: [285, 178], w: 32, d: 26, h: 10.0 },
-  ...[[184, -18], [196, 18], [210, 62], [238, 16], [268, -28],
-      [282, 64], [308, 12], [332, 68], [192, 92], [255, 148]]
-    .map(([x, z], i) => ({ id: `rr/cactus_${i + 1}`, prefab: 'prop_cactus',
-      at: [x, z], y: 0.02, h: 2.6 + (i % 3) * 0.55 })),
   ...[[188, 56], [244, -14], [274, 24], [322, -24], [265, 95]]
     .map(([x, z], i) => ({ id: `rr/boulder_${i + 1}`, prefab: 'prop_boulder',
       at: [x, z], y: 0.4, r: 1.45, mat: 'redrock' })),
@@ -535,7 +531,7 @@ const L_PLACEMENTS = [
   ].map(([x,z,w,d], i) => ({
     id: 'sv/esplanade_' + i, prefab: 'slab', at: [x,z], w, d,
     y: i < 4 ? 0.245 : 0.22, h: 0.06, solid: false, reserve: false,
-    mat: { hex: i < 4 ? 0xf6e4c7 : 0xd5a574, texType: i < 4 ? 'concrete' : 'planks',
+    mat: { hex: i < 4 ? 0xb4a99b : 0xd5a574, texType: i < 4 ? 'sidewalk' : 'planks',
       repeatX: w / 3, repeatY: d / 3 }
   })),
   ...[-1, 1].flatMap((side, i) => [

@@ -35,6 +35,14 @@ export function oceanSwellFactor(depth) {
   return 1.0 + OCEAN_SWELL_GAIN * (t * t * (3.0 - 2.0 * t));
 }
 
+// Long swell and crossing wind sea. Keep frequency constant along each
+// wave train, using finite-depth dispersion at the offshore shelf.
+export const swellBands = [[0.18, 0.12, 0.52], [0.47, -0.31, 0.24]].map(([kx, kz, amplitude]) => {
+  const k = Math.hypot(kx, kz);
+  const omega = Math.sqrt(9.81 * k * Math.tanh(k * 6.6));
+  return {kx, kz, amplitude, omega};
+});
+
 export const WATER_VERTEX_SHADER = `
 uniform float uTime;
 uniform float uWaveScale;
@@ -48,20 +56,21 @@ uniform vec4 uWakeBounds;     // xy = originXZ, z = worldSize, w = active
 uniform float uUseShadowMap;
 uniform mat4 uShadowMatrix;
 
+#ifdef OCEAN_GRID
+const bool WORLD_SEA = true;
+#else
+const bool WORLD_SEA = false;
+#endif
 uniform sampler2D uOceanDepth;
 uniform vec4 uDepthTransform;
 attribute float aDepth;
 
 varying float vDepth;
-varying float vShoreAtten;
 varying float vWaveDisp;
 varying float vCrestPinch;
-varying float vWakeHeight;
-varying float vSwell;
 varying vec2 vBaseXZ;
 varying vec3 vWorldPosW;
 varying vec3 vWorldMacroNormal;
-varying vec3 vToCam;
 varying vec4 vClipPos;
 varying vec4 vShadowCoord;
 
@@ -102,8 +111,18 @@ void addGerstnerWave(
 void main() {
   vec4 baseWorld = modelMatrix * vec4(position, 1.0);
   vec2 baseXZ = baseWorld.xz;
+  float meshWeight = 1.0 - smoothstep(65.0, 92.0, length(baseWorld.xyz - cameraPosition));
+  // Skip wave evaluation outside the view. Allow for adjacent triangles,
+  // orbital displacement and vertices moving into the frustum.
+  if (WORLD_SEA && meshWeight > 0.0) {
+    vec3 eye = (viewMatrix * baseWorld).xyz;
+    vec2 projectionScale = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+    if (any(greaterThan((abs(eye.xy) - 9.0) * projectionScale, vec2(9.0 - eye.z)))) {
+      meshWeight = 0.0;
+    }
+  }
   float depth = aDepth;
-  if (uDepthTransform.z > 0.0) {
+  if (WORLD_SEA && meshWeight > 0.0) {
     vec2 uv = (baseXZ-uDepthTransform.xy)*uDepthTransform.zw;
     depth = texture2D(uOceanDepth,uv).r * (255.0/16.0) - 2.0;
   }
@@ -113,6 +132,7 @@ void main() {
 
   // Fade finest chop smoothly before the 100 m near-mesh seam
   float camDistXZ = length(baseXZ - cameraPosition.xz);
+  if (meshWeight <= 0.0) s = 0.0;
   float fineFade = 1.0 - smoothstep(55.0, 88.0, camDistXZ);
 
   vec3 disp = vec3(0.0);
@@ -167,7 +187,34 @@ void main() {
     pinch = clamp((0.72 - jacobian) * 1.25, 0.0, 1.0) * smoothstep(0.05, 0.48 * max(swell, 1.0), disp.y);
   }
 
-  if (depth > 4.0 && camDistXZ < 92.0) {
+  if (WORLD_SEA && meshWeight > 0.0) {
+    // Depth increases offshore. Incoming fronts slow and turn along the
+    // contours, then meet a weaker outgoing reflection in the shallows.
+    if (depth > -0.55 && depth < 1.6) {
+      float envelope = smoothstep(-0.55, -0.12, depth) * (1.0 - smoothstep(0.35, 1.6, depth));
+      float phase = dot(baseXZ, vec2(0.19, 0.13)) - ${swellBands[0].omega.toFixed(7)} * uTime;
+      float incoming = sin(phase - 2.8 * depth);
+      float returning = sin(phase + 2.8 * depth - 0.65);
+      float crossing = sin(dot(baseXZ, vec2(-0.35, 0.24)) - 3.9 * depth - ${swellBands[1].omega.toFixed(7)} * uTime);
+      float runup = 0.24 * incoming + 0.09 * returning + 0.12 * crossing;
+      disp.y += envelope * uWaveScale * runup;
+      pinch = max(pinch, envelope * smoothstep(0.12, 0.38, runup));
+    }
+    if (depth > 1.0) {
+      float strength = smoothstep(1.0, 5.8, depth) * s;
+      vec2 slope = vec2(0.0);
+      ${swellBands.map(({kx,kz,amplitude,omega}) => `
+      {
+        vec2 k = vec2(${kx}, ${kz});
+        float phase = dot(baseXZ, k) - ${omega.toFixed(7)} * uTime;
+        float a = ${amplitude} * strength;
+        disp.y += a * sin(phase);
+        slope += k * a * cos(phase);
+      }`).join('')}
+      macroN.xz -= macroN.y * slope;
+      macroN = normalize(macroN);
+    }
+  } else if (!WORLD_SEA && depth > 4.0 && meshWeight > 0.0) {
     vec2 k = vec2(0.47, -0.31);
     float phase = dot(baseXZ, k) - 2.35 * uTime;
     float amp = 0.22 * smoothstep(4.0, 12.0, depth) * s;
@@ -177,7 +224,7 @@ void main() {
   }
 
   // Persistent wake simulation wavelet vertex displacement (jet ski / surfboard / splashes)
-  if (uWakeBounds.w > 0.5 && uQuality > 0.5) {
+  if (meshWeight > 0.0 && uWakeBounds.w > 0.5 && uQuality > 0.5) {
     vec2 wUv = (baseXZ - uWakeBounds.xy) / uWakeBounds.z;
     if (wUv.x > 0.0 && wUv.x < 1.0 && wUv.y > 0.0 && wUv.y < 1.0) {
       vec2 edgeD = min(wUv, 1.0 - wUv);
@@ -187,21 +234,19 @@ void main() {
     }
   }
 
-  // Both grids meet at rest, regardless of tessellation and snap offset.
-  disp *= 1.0 - smoothstep(65.0, 92.0, camDistXZ);
+  // Coarse outer triangles cannot resolve individual crests or slopes.
+  disp *= meshWeight;
+  macroN = mix(vec3(0., 1., 0.), macroN, meshWeight);
+  pinch *= meshWeight;
   vec3 worldPos = baseWorld.xyz + disp;
   vec4 clipPos = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
 
   vDepth = depth;
-  vShoreAtten = shoreAtten;
   vWaveDisp = disp.y;
   vCrestPinch = pinch;
-  vWakeHeight = wakeH;
-  vSwell = swell;
   vBaseXZ = baseXZ;
   vWorldPosW = worldPos;
   vWorldMacroNormal = macroN;
-  vToCam = cameraPosition - worldPos;
   vClipPos = clipPos;
   vShadowCoord = uUseShadowMap > 0.5 ? (uShadowMatrix * vec4(worldPos, 1.0)) : vec4(0.0);
 
@@ -210,6 +255,13 @@ void main() {
 `;
 
 export const WATER_FRAGMENT_SHADER = `
+#ifdef OCEAN_GRID
+const bool WORLD_SEA = true;
+#else
+const bool WORLD_SEA = false;
+#endif
+uniform sampler2D uOceanDepth;
+uniform vec4 uDepthTransform;
 uniform float uTime;
 uniform float uWaveScale;
 uniform float uQuality;
@@ -257,7 +309,13 @@ uniform vec3 uSunColor;
 uniform vec4 uPlayerWake;
 uniform vec4 uPropWakes[4];
 uniform float uSea;
+#ifdef OCEAN_GRID
+const float uMarsh = 0.0;
+const vec4 uFlow = vec4(0.0);
+#else
+uniform float uMarsh;
 uniform vec4 uFlow;
+#endif
 uniform vec4 uBodyBounds;
 uniform vec4 uNearHole;
 uniform float uUseNearHole;
@@ -265,15 +323,11 @@ uniform float uClipBody;
 
 
 varying float vDepth;
-varying float vShoreAtten;
 varying float vWaveDisp;
 varying float vCrestPinch;
-varying float vWakeHeight;
-varying float vSwell;
 varying vec2 vBaseXZ;
 varying vec3 vWorldPosW;
 varying vec3 vWorldMacroNormal;
-varying vec3 vToCam;
 varying vec4 vClipPos;
 varying vec4 vShadowCoord;
 
@@ -421,7 +475,8 @@ float getWaterShadow() {
 }
 
 // Multi-scale surface normal synthesis (returns full slope in .xy, long-band slope in .zw)
-vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float shoreAtten, float waveScale, out vec2 headBias) {
+vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float bedDepth, float swell, float waveScale, out vec2 headBias) {
+  float shoreAtten = smoothstep(0.0, 1.4, bedDepth);
   float ripScale = mix(0.45, 1.0, clamp(waveScale, 0.0, 1.25)) * (0.42 + 0.58 * shoreAtten);
   float fadeMid = smoothstep(260.0, 18.0, viewDist);
   float fadeFine = smoothstep(130.0, 6.0, viewDist);
@@ -449,12 +504,11 @@ vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float shoreAtten, fl
   }
 
   if (uUseFFT > 0.5) {
-    // 1. Shoal-warped long band (26.4 m)
-    float shoalStretch = mix(1.22, 1.0, shoreAtten);
-    vec2 uvLong = baseXZ * INV_BAND0 * shoalStretch;
+    // Keep phase locked to the displacement field. Depth scales amplitude only.
+    vec2 uvLong = baseXZ * INV_BAND0;
     float longLodBias = smoothstep(90.0, 280.0, viewDist) * 1.8;
     vec4 g01 = texture2D(uGradTex, uvLong, longLodBias);
-    vec2 gLong = g01.rg * (0.92 * vSwell);
+    vec2 gLong = g01.rg * (0.92 * swell);
 
     // 2. Short wind-capillary band (5.82 m), gently advected with wind heading
     vec2 uvShort = baseXZ * INV_BAND1 + uWindDir * (uTime * 0.032);
@@ -481,7 +535,7 @@ vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float shoreAtten, fl
       worldXZ.x * 0.8829 + worldXZ.y * 0.4695,
       -worldXZ.x * 0.4695 + worldXZ.y * 0.8829
     ) * 0.19 + vec2(-uTime * 0.024, uTime * 0.031);
-    float ramp = 1.0 + 0.18 * smoothstep(0.4, 4.0, max(vDepth, 0.0));
+    float ramp = 1.0 + 0.18 * smoothstep(0.4, 4.0, bedDepth);
     vec2 aSlope = (texture2D(uSurfaceAtlas, oblUv * 0.65 + vec2(0.0, ramp * 0.04)).rg * 2.0 - 1.0) * (0.14 * fadeCap);
     // Subtle wind-gust streak modulation along wind direction
     vec2 gustUv = vec2(dot(worldXZ, uWindDir) * 0.018 - uTime * 0.016, dot(worldXZ, vec2(-uWindDir.y, uWindDir.x)) * 0.052);
@@ -693,7 +747,7 @@ vec3 riverMirror(vec3 V, vec3 wNorm, vec3 procSky, float waveRough) {
 
   vec3 mirrorCol = sanitizeHDR(texture2D(uReflectionTex, reflUv).rgb);
   // Subtle darkening in occluded rapid troughs
-  vec3 outCol = mix(procSky, mirrorCol, edgeFade*uPlanarWeight*(1.0-smoothstep(60.0,130.0,length(vToCam))));
+  vec3 outCol = mix(procSky, mirrorCol, edgeFade*uPlanarWeight*(1.0-smoothstep(60.0,130.0,length(cameraPosition - vWorldPosW))));
   return outCol * mix(0.76, 1.0, troughOcc);
 }
 
@@ -712,9 +766,20 @@ void main() {
     ) discard;
   }
 
+  vec3 vToCam = cameraPosition - vWorldPosW;
   float viewDistW = length(vToCam);
   vec3 V_w = vToCam / max(viewDistW, 1e-4);
-  float vDepthPos = max(vDepth, 0.0);
+  // Sample the fixed coastline per pixel, independent of camera grid snapping.
+  float bedDepth = vDepth;
+  if (WORLD_SEA) {
+    vec2 bedUv = (vWorldPosW.xz - uDepthTransform.xy) * uDepthTransform.zw;
+    bedDepth = texture2D(uOceanDepth, bedUv).r * (255.0 / 16.0) - 2.0;
+  }
+  // Use the moving surface for contact, including run-up onto dry sand.
+  float contactDepth = bedDepth + (WORLD_SEA ? vWaveDisp : 0.0);
+  if (WORLD_SEA && contactDepth < -0.08 && gl_FrontFacing) discard;
+  float vDepthPos = max(contactDepth, 0.0);
+  float swell = 1.0 + ${OCEAN_SWELL_GAIN.toFixed(2)} * smoothstep(1.6, 6.4, bedDepth);
   vec2 screenUv = (vClipPos.xy / max(vClipPos.w, 1e-4)) * 0.5 + 0.5;
   float waterLinearZ = linearizeDepth(gl_FragCoord.z);
 
@@ -726,7 +791,7 @@ void main() {
 
   // Multi-scale wind waves (full slope .xy, long slope .zw)
   vec2 headBias = vec2(0.0);
-  vec4 windSlopes = surfaceWind(vBaseXZ, vWorldPosW.xz, viewDistW, vShoreAtten, uWaveScale, headBias);
+  vec4 windSlopes = surfaceWind(vBaseXZ, vWorldPosW.xz, viewDistW, vDepthPos, swell, uWaveScale, headBias);
   vec2 capGrad = windSlopes.xy;
   vec2 longGrad = windSlopes.zw;
 
@@ -774,7 +839,8 @@ void main() {
   }
 
   float propFoam = 0.0;
-  if (wakeEdgeMask < 0.5) {
+  if (wakeEdgeMask < 0.5 && max(max(uPropWakes[0].w, uPropWakes[1].w),
+                                max(uPropWakes[2].w, uPropWakes[3].w)) > 0.01) {
     float detProp = texture2D(uFrothMap, vWorldPosW.xz * 0.22).r;
     for (int i = 0; i < 4; i++) {
       vec4 pw = uPropWakes[i];
@@ -787,6 +853,7 @@ void main() {
           float collar = exp(-pow(abs(dist - pw.z * 0.85), 2.0) * 1.65);
           float trail = exp(-max(dist - pw.z, 0.0) * 0.85) * smoothstep(pw.z * 0.35, pw.z, dist);
           float ripple = sin(dist * 5.8 - uTime * 3.6 + float(i) * 1.7) * 0.5 + 0.5;
+          capGrad += d * ((ripple - .5) * trail * pw.w * .48 / max(.12, dist)) * uMarsh;
           propFoam = max(propFoam, (collar * 0.82 + trail * ripple * 0.36) * pw.w * (0.52 + 0.58 * detProp));
         }
       }
@@ -794,16 +861,17 @@ void main() {
   }
 
   // Normalized height & froth foam synthesis (early-out friendly clearLake check)
-  float effScale = max(uWaveScale, 0.22) * max(vSwell, 1.0);
+  float effScale = max(uWaveScale, 0.22) * max(swell, 1.0);
   float waveNormRange = uUseFFT > 0.5 ? 0.24 : 0.48;
   float waveHNorm = smoothstep(-waveNormRange, waveNormRange, vWaveDisp / effScale);
-  float swash = (
+  float swash = WORLD_SEA ? 0.0 : (
     sin(uTime * 1.75 + vWorldPosW.x * 0.08 + vWorldPosW.z * 0.04) * 0.055 +
     cos(uTime * 1.15 - vWorldPosW.z * 0.07 + vWorldPosW.x * 0.05) * 0.032
   ) * (1.0 - uFlow.w * 0.72);
-  float effDepth = max(0.0, vDepth + swash);
+  float effDepth = max(0.0, contactDepth + swash);
 
-  float foamPotential = (1.0 - smoothstep(0.0, 2.2, effDepth)) + vCrestPinch + wakeFoam + propFoam + simAir;
+  float foamPotential = (1.0 - smoothstep(0.0, 2.2, effDepth) + vCrestPinch) * (1.0-uMarsh)
+    + wakeFoam + propFoam + simAir;
   float totalFoam = 0.0;
   float foamRough = 0.0;
   float frothLace = 0.0;
@@ -826,13 +894,20 @@ void main() {
     } else {
       float warpedDepth = effDepth + (frothLace - 0.48) * 0.48;
       float surfMask = 1.0 - smoothstep(0.02, 1.65, effDepth);
-      float lapA = sin(warpedDepth * 10.5 - uTime * 2.35 + frothA.r * 2.8) * 0.5 + 0.5;
+      float lapA = sin(warpedDepth * 10.5 + (WORLD_SEA ? 2.35 : -2.35) * uTime + frothA.r * 2.8) * 0.5 + 0.5;
       float lapB = cos(warpedDepth * 6.5 - uTime * 1.55 - frothB.r * 3.2) * 0.5 + 0.5;
       float surfWeb = smoothstep(0.50, 0.86, lapA * 0.46 + lapB * 0.26 + frothLace * 0.58);
       float contactEdge = (1.0 - smoothstep(0.0, 0.24, effDepth)) * smoothstep(0.22, 0.74, frothLace * 0.7 + frothGrain * 0.45);
       shoreFoam = clamp((surfMask * surfWeb * 0.80 + contactEdge * 0.68) * clamp(0.48 + uWaveScale * 0.52, 0.48, 1.0), 0.0, 1.0);
     }
 
+    if (WORLD_SEA) {
+      // Break up the leading edge and let foam thin as the sheet drains.
+      float fringe = (frothLace - 0.5) * 0.1 + (frothGrain - 0.5) * 0.045;
+      effDepth = max(0.0, contactDepth + fringe * (1.0 - smoothstep(0.0, 0.35, effDepth)));
+      shoreFoam *= smoothstep(0.0, 0.14, effDepth) * mix(0.54, 1.0, waveHNorm);
+    }
+    shoreFoam *= 1.0-uMarsh;
     float crestMask = smoothstep(0.28, 0.78, vCrestPinch + waveHNorm * 0.16)
       * smoothstep(0.42, 2.0, vDepthPos)
       * clamp(uWaveScale, 0.0, 1.0)
@@ -874,20 +949,29 @@ void main() {
     macroN.z - longGrad.y * 0.65 * faceSign
   ));
 
-  // Two-biome extinction colors (coastal ocean vs turbid river flow)
+  // The ocean heightfield bottoms out around 6.6 metres.
+  float clearCrest = 1.0 - uMarsh;
   vec3 wetSand = mix(vec3(0.16, 0.16, 0.11), uShallowColor, 0.48);
   vec3 shallowRich = mix(vec3(0.012, 0.295, 0.305), uShallowColor, 0.58);
   vec3 deepRich = mix(vec3(0.004, 0.029, 0.062), uDeepColor, 0.62);
   if (uSea > 0.5) {
     float tropics = smoothstep(-420.0, 520.0, vBaseXZ.x + 0.42 * vBaseXZ.y);
-    float offshore = smoothstep(2.5, 13.5, vDepthPos);
+    float offshore = smoothstep(2.5, 6.2, vDepthPos);
+    float desert = smoothstep(280.0, 600.0, vBaseXZ.x) * smoothstep(580.0, 1040.0, -vBaseXZ.y);
     vec3 coast = mix(vec3(0.015, 0.29, 0.52), vec3(0.025, 0.72, 0.80), tropics);
-    vec3 abyss = mix(vec3(0.003, 0.025, 0.16), vec3(0.004, 0.078, 0.26), tropics);
+    coast = mix(coast, vec3(.138,.175,.145), desert);
+    clearCrest = 1.0 - .72 * max(desert,offshore);
+    vec3 abyss = vec3(.005,.026,.052);
     shallowRich = mix(coast, abyss, offshore);
     deepRich = mix(coast * 0.53, abyss, offshore);
   }
   vec3 sigmaExt = mix(vec3(0.22, 0.075, 0.045), vec3(0.39, 0.22, 0.29), uFlow.w);
 
+  if (uMarsh > .5) {
+    shallowRich = uShallowColor;
+    deepRich = uDeepColor;
+    sigmaExt = vec3(1.3,1.1,1.9);
+  }
   vec3 waterCol = vec3(0.0);
   float alpha = 1.0;
 
@@ -898,14 +982,15 @@ void main() {
     bool didRefract = false;
 
     // Single-pass screen-space bed refraction (Sierra bedRay + bedCorrection)
-    if (uUseRefraction > 0.5 && uQuality > 0.5) {
+    if (uUseRefraction > 0.5 && uQuality > 0.5 && viewDistW < 95.0) {
       vec3 rayT = refract(-V_w, wNorm, ETA_AIR_WATER);
       float rawCenterD = texture2D(uRefractionDepth, clamp(screenUv, vec2(0.001), vec2(0.999))).r;
       float centerLinZ = linearizeDepth(rawCenterD);
       float approxThickness = rawCenterD >= 0.999999 ? 24.0 : max(0.0, centerLinZ - waterLinearZ);
 
       // Project refraction offset scaled smoothly by edge compression (monotonic, zero UV inversion)
-      float refractReach = clamp(approxThickness * 0.048, 0.0, 0.055) * smoothstep(0.0, 0.35, vDepthPos);
+      float refractReach = min(0.055, min(approxThickness, vDepthPos) / max(20.0, waterLinearZ))
+                         * smoothstep(0.0, 0.65, vDepthPos);
       vec2 rawOff = (mat3(viewMatrix) * (rayT + V_w)).xy * refractReach * (1.0 - totalFoam * 0.7);
       // Slight aspect correction
       rawOff.x *= uResolution.y / max(uResolution.x, 1.0);
@@ -939,9 +1024,9 @@ void main() {
 
         // Receiver-space analytical caustics projected onto the real submerged bed
         float caust = 0.0;
-        if (uUseFFT > 0.5) {
+        if (uMarsh < .5 && uUseFFT > 0.5) {
           caust = bedFocus(bedWorld, activeLightDir, bedDepth, shadowVal);
-        } else {
+        } else if (uMarsh < .5) {
           float cFade = smoothstep(0.08, 0.40, bedDepth) * (1.0 - smoothstep(1.4, 4.5, bedDepth));
           float vCell = texture2D(uSurfaceAtlas, bedWorld.xz * 0.24 + vec2(uTime * 0.04, uTime * 0.03)).a;
           caust = pow(max(1.0 - vCell * 1.45, 0.0), 2.6) * cFade * shadowVal;
@@ -976,7 +1061,7 @@ void main() {
 
       float caustFade = smoothstep(0.08, 0.40, vDepthPos) * (1.0 - smoothstep(1.25, 3.8, vDepthPos));
       float caustDist = 1.0 - smoothstep(12.0, 140.0, viewDistW);
-      if (caustFade * caustDist > 0.0) {
+      if (uMarsh < .5 && caustFade * caustDist > 0.0) {
         float v1 = 1.0 - texture2D(uSurfaceAtlas, vWorldPosW.xz * 0.16 + vec2(uTime * 0.04, uTime * 0.025)).a * 1.5;
         float v2 = 1.0 - texture2D(uSurfaceAtlas, vWorldPosW.xz * 0.27 - vec2(uTime * 0.03, -uTime * 0.035)).a * 1.5;
         float caustNet = pow(max(v1, 0.0) * max(v2, 0.0) * 2.2, 1.4);
@@ -999,7 +1084,7 @@ void main() {
     vec3 sssTint = mix(vec3(0.010, 0.14, 0.15), vec3(0.032, 0.30, 0.28), crestThin);
     vec3 sssCol = sssTint * (ambientCrest * 0.26 + backScatter * crestThin * 0.68)
       * mix(vec3(0.35, 0.52, 0.68), activeLightCol, 0.78) * depthMaskSSS * (0.25 + 0.85 * dayAmt) * mix(0.42, 1.0, shadowVal);
-    waterCol += sssCol * (1.0 - totalFoam * 0.78);
+    waterCol += sssCol * clearCrest * (1.0 - totalFoam * 0.78);
 
     // Subsurface entrained bubble cloud (aerated scattering from wake solver)
     if (simAir > 0.01) {
@@ -1034,10 +1119,15 @@ void main() {
     finalCol += sunGlint * (1.0 - totalFoam * 0.92) * smoothstep(0.05, 0.25, vDepthPos) * shadowVal;
 
     float edgeAlpha = smoothstep(0.004, 0.18, effDepth);
+    if (WORLD_SEA) {
+      // The captured bed can be closer than the depth atlas on steep banks.
+      float film = mix(effDepth, min(effDepth, refrPath), localBed);
+      edgeAlpha = smoothstep(0.0, 0.21, film);
+    }
     float pathLength = effDepth / max(abs(V_w.y), 0.18);
-    float depthAlpha = mix(0.15, 0.98, 1.0 - exp(-pathLength * mix(0.105, 0.28, uFlow.w)));
+    float depthAlpha = mix(0.15, 0.98, 1.0 - exp(-pathLength * (mix(0.105, 0.28, uFlow.w) + uMarsh * .95)));
     alpha = mix(max(mix(depthAlpha, 0.96, fresnel * 0.72), totalFoam * 0.95) * edgeAlpha,
-                max(edgeAlpha, totalFoam * 0.95), localBed);
+                WORLD_SEA ? edgeAlpha : max(edgeAlpha, totalFoam * 0.95), localBed);
 
     // Apply scene fog manually
     finalCol = waterAtmosphere(finalCol, -vToCam);

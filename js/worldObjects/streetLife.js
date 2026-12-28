@@ -15,7 +15,7 @@ import { plantSpray } from './foliage.js';
 import { definePrefabs } from '../worldkit.js';
 
 const b = (m, p, s, extra = {}) => ({ g: 'box', m, p, s, ...extra });
-const small = (m, p, s, extra = {}) => b(m, p, s, { tier: 'detail', ...extra });
+const small = (m, p, s, extra = {}) => b(m, p, s, { g:'trimBox', tier: 'detail', ...extra });
 const cyl = (m, p, s, extra = {}) => ({ g: 'cyl', m, p, s, tier: 'detail', ...extra });
 const GLASS = { hex: 0x9ed0f0, metalness: 0.1, roughness: 0.08, transparent: true, opacity: 0.28, depthWrite: false, glass: true, envMapIntensity: 1.5 };
 const AD = { hex: 0xfefefe, emissive: 0xffe9b8, emissiveIntensity: 1.0, roughness: 0.5 };
@@ -62,7 +62,7 @@ const prop_busstop = {
         b(GLASS, [-1.62, 1.3, -0.2], [0.04, 2.1, 1.3]),                                       // side glass
         b(AD, [1.2, 1.35, -0.8], [0.95, 1.6, 0.06]),                                          // lit advert
         b(0x1f2937, [1.2, 2.2, -0.76], [1.0, 0.1, 0.05]),
-        small(0x6b4a2f, [-0.2, 0.5, -0.55], [2.2, 0.07, 0.5]),                                // bench
+        small({hex:0x6b4a2f,texType:'wood'}, [-0.2, 0.5, -0.55], [2.2, 0.07, 0.5]),             // bench
         small(0x374151, [-1.1, 0.25, -0.55], [0.07, 0.5, 0.45]), small(0x374151, [0.7, 0.25, -0.55], [0.07, 0.5, 0.45]),
         b(0x6b7280, [1.95, 1.7, 0.7], [0.07, 3.4, 0.07]),                                     // stop pole
         b(c, [1.95, 3.2, 0.7], [0.5, 0.5, 0.05]), b(0xf8fafc, [1.95, 3.2, 0.73], [0.34, 0.34, 0.01]),

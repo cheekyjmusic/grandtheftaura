@@ -7,6 +7,7 @@ import {
   resolveMat, rngFor, xform
 } from '../worldkit.js';
 import { mapRect, neon, zone } from './shell.js';
+import { plankMaterial } from './planks.js';
 
 const M = (hex, opts) => makeMat(hex, opts);
 
@@ -105,7 +106,8 @@ export function buildConcertHall(row) {
   const carpetBalcony = makeCarpetMat(0x581c24, 14, 3);     
   const seatMat      = makeCarpetMat(0x991b1b, 2, 2);      
   const firWood      = M(0xb47b44, { texType: 'wood', repeatX: 8, repeatY: 6, roughness: 0.45 });
-  const stageWood    = M(0x784822, { texType: 'wood', repeatX: 8, repeatY: 6, roughness: 0.55 });
+  const stageWood    = plankMaterial('walnut');
+  const firFloor     = plankMaterial('oak');
   const pianoBlack   = M(0x09090b, { roughness: 0.08, metalness: 0.15, clearcoat: 1.0 });
   const organ        = M(0xdbeafe, { texType: 'brushedsteel', metalness: 0.94, roughness: 0.18, flatShading: false });
   const warmGlow     = M(0xfef3c7, { emissive: 0xfbbf24, emissiveIntensity: 1.7, roughness: 0.2 });
@@ -254,7 +256,7 @@ export function buildConcertHall(row) {
   for (let i = 0; i < 2; i++) {
     const stepH = (i + 1) * 0.34;
     const sz = -8.35 - i * 0.42;
-    B(inn, 3.4, stepH, 0.42, HA_CX, 0.10 + stepH / 2, sz, firWood, { recv: true });
+    B(inn, 3.4, stepH, 0.42, HA_CX, 0.10 + stepH / 2, sz, firFloor, { recv: true });
     S(HA_CX - 1.7, HA_CX + 1.7, 0.10, 0.10 + stepH, sz - 0.21, sz + 0.21, 'stage_stair', true);
   }
 
@@ -328,7 +330,7 @@ export function buildConcertHall(row) {
   const BALC_Z1 = HALL_A_SOUTH;
   const BALC_D  = BALC_Z1 - BALC_Z0;
   const BALC_CZ = (BALC_Z0 + BALC_Z1) / 2;
-  B(inn, BALC_W, 0.32, BALC_D, BALC_CX, 7.84, BALC_CZ, firWood, { recv: true, name: 'Balcony deck' });
+  B(inn, BALC_W, 0.32, BALC_D, BALC_CX, 7.84, BALC_CZ, firFloor, { recv: true, name: 'Balcony deck' });
   B(inn, BALC_W, 0.02, BALC_D, BALC_CX, 8.01, BALC_CZ, carpetBalcony, { recv: true });
   S(BALC_X0, BALC_X1, 7.70, 8.00, BALC_Z0, BALC_Z1, 'balcony_deck', true);
   B(inn, 14.45, 0.40, 1.15, -0.975, 8.20, 4.175, carpetBalcony, { recv: true });

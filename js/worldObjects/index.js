@@ -4,8 +4,9 @@ import { propPart, propMesh } from '../propModels.js';
 import { coverRect } from '../groundCover.js';
 import { addKeepout, addKeepoutPath, clearKeepouts, allKeepouts, keepoutClear } from './keepouts.js';
 import { plankMaterial } from './planks.js';
+import { outcropGeometry, stoneMaterial } from '../rock.js';
 import {
-  definePalette, definePrefab, definePrefabs, registerBuilder,
+  defineGeo, defineMaterial, definePalette, definePrefab, definePrefabs, registerBuilder, groundTexture,
   makeBox, resolveMat, groundMat, signBoxMaterials, signMaterials,
   addSolidBox, reserveFootprint, rngFor, pickFrom, rangeFrom
 } from '../worldkit.js';
@@ -18,7 +19,7 @@ import './palmHeights.js';
 import './northAura.js';
 import './streetLife.js';
 import { trackTrees } from './treeDamage.js';
-import { treeParts } from './trees.js';
+import { shrubPart, treeParts } from './trees.js';
 import { registerFoliage } from './foliage.js';
 import { groundYForProp } from '../worldTerrain.js';
 import { makeSlicer } from '../yield.js';
@@ -84,7 +85,6 @@ definePalette({
   amber:        { hex: 0xf59e0b, roughness: 0.5 },
   wood:         { hex: 0x78350f, texType: 'wood', repeatX: 2, repeatY: 2 },
   woodLight:    { hex: 0xb45309, texType: 'wood', repeatX: 2, repeatY: 2 },
-  woodDeck:     { hex: 0x926c44, texType: 'wood', repeatX: 20, repeatY: 2, roughness: 0.82 },
   brick:        { hex: 0xb45309, texType: 'brick', repeatX: 4, repeatY: 2, bumpScale: 0.02 },
   siding:       { hex: 0xe2e8f0, texType: 'siding', repeatX: 3, repeatY: 2 },
   glass:        { hex: 0x38bdf8, metalness: 0.85, roughness: 0.08, transparent: true, opacity: 0.26, flatShading: false },
@@ -173,8 +173,6 @@ definePalette({
   bambooDark:   { hex: 0x5a7d5a, texType: 'bamboo', repeatX: 1, repeatY: 6, roughness: 0.65 },
   bambooYoung:  { hex: 0xa8d5a8, texType: 'bamboo', repeatX: 1, repeatY: 8, roughness: 0.55 },
   bambooDead:   { hex: 0x8a7d5a, texType: 'bamboo', repeatX: 1, repeatY: 4, roughness: 0.7 },
-  deckWood:     { hex: 0x8b7355, texType: 'wood', repeatX: 20, repeatY: 2, roughness: 0.82 },
-  deckWoodWet:  { hex: 0x6b5a45, texType: 'wood', repeatX: 20, repeatY: 2, roughness: 0.75, metalness: 0.1 },
   pierPiling:   { hex: 0x4a3a2a, texType: 'wood', repeatX: 1, repeatY: 8, roughness: 0.9 },
   fender:       { hex: 0x2a2a2a, texType: 'rubber', repeatX: 1, repeatY: 4, roughness: 0.9 },
   moss:         { hex: 0x4a6b3a, roughness: 0.98, flatShading: true },
@@ -215,9 +213,6 @@ definePalette({
   foliage:      { hex: 0x16a34a, roughness: 0.88, flatShading: true },
   foliageDark:  { hex: 0x166534, roughness: 0.88, flatShading: true },
   snow:         { hex: 0xf2f6fa, roughness: 0.9 },
-  rock:         { hex: 0x5a554d, roughness: 1, flatShading: true },
-  snowrock:     { hex: 0x6b6560, roughness: 1, flatShading: true },
-  riverrock:    { hex: 0x4b5563, texType: 'cobblestone', repeatX: 2, repeatY: 2, roughness: 0.95 },
   redrock:      { hex: 0x9a3412, texType: 'redrock', repeatX: 3, repeatY: 2, roughness: 0.92 },
   sand:         { hex: 0xe8d3a2, texType: 'sand', repeatX: 6, repeatY: 6, roughness: 0.96 },
   ice:          { hex: 0x9bdcf5, metalness: 0.5, roughness: 0.08, transparent: true, opacity: 0.7 },
@@ -236,6 +231,16 @@ definePalette({
   neonWhite:      { hex: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2.0 },
   woodDark:       { hex: 0x4a3322, texType: 'wood', repeatX: 2, repeatY: 2, roughness: 0.8 },
 }, { override: true });          
+defineMaterial('oakFloor', plankMaterial('oak'));
+defineMaterial('walnutFloor', plankMaterial('walnut'));
+defineMaterial('woodDeck', plankMaterial());
+defineMaterial('deckWood', plankMaterial());
+defineMaterial('deckWoodWet', plankMaterial('wet'));
+const outcrop = defineGeo('outcrop', outcropGeometry);
+outcrop.distant = defineGeo('outcropFar', () => outcropGeometry(true));
+for (const [name, tint] of Object.entries({
+  rock: 0x8b847b, snowrock: 0xa8a7a2, graniteBank: 0xb8b6a8, riverrock: 0x767978, sandstone: 0xbf754c
+})) defineMaterial(name, stoneMaterial(tint, groundTexture('rock')));
 registerFoliage();
 
 const DESK_POD = {
@@ -316,7 +321,8 @@ function floorCore(w, d) {
 function floorShell(w, d, floorMat = 'carpet') {
   return {
     parts: [
-      { g: 'box', m: floorMat,  p: [0, 0.05, 0], s: [w - 0.6, 0.10, d - 0.6], recv: true },
+      // Lift the finish 1 cm clear of the permanent first-storey slab.
+      { g: 'box', m: floorMat,  p: [0, 0.055, 0], s: [w - 0.6, 0.11, d - 0.6], recv: true },
       { g: 'box', m: 'ceiling', p: [0, 3.30, 0], s: [w - 0.6, 0.12, d - 0.6] },
       ...[-1, 1].map((s) => ({
         g: 'box', m: 'stripLight', p: [s * w * 0.26, 3.18, 0], s: [1.0, 0.10, Math.max(1, d - 3.0)]
@@ -359,7 +365,7 @@ const FLOOR_RESIDENTIAL = {
   doc: 'Four apartments off a central corridor.',
   build(ctx) {
     const w = ctx.w || 16, d = ctx.d || 16;
-    const shell = floorShell(w, d, 'woodLight'), core = floorCore(w, d);
+    const shell = floorShell(w, d, 'oakFloor'), core = floorCore(w, d);
     const parts = [...shell.parts, ...core.parts];
     const solids = [...shell.solids, ...core.solids];
     parts.push({ g: 'box', m: 'partition', p: [0, 1.60, 1.2], s: [w - 1.4, 3.20, 0.20], cast: true });
@@ -415,7 +421,7 @@ const FLOOR_PENTHOUSE = {
   doc: 'Top-floor suite: bar, lounge, terrace glazing.',
   build(ctx) {
     const w = ctx.w || 16, d = ctx.d || 16;
-    const shell = floorShell(w, d, 'woodDeck'), core = floorCore(w, d);
+    const shell = floorShell(w, d, 'walnutFloor'), core = floorCore(w, d);
     return {
       parts: [...shell.parts, ...core.parts,
         { g: 'box', m: 'wood',    p: [-w / 2 + 3.0, 0.60, 2.0], s: [3.20, 1.20, 1.10], cast: true },
@@ -528,12 +534,16 @@ definePrefabs({
 
   kit_sidewalk_planter: {
     kind: 'prop', validate: false, params: ['at', 'ry', 's'], footprint: [1.4, 1.4],
-    parts: [
-      { g: 'box', m: 'concreteDark', p: [0, 0.34, 0], s: [1.30, 0.68, 1.30], cast: true },
-      { g: 'box', m: 'wood',         p: [0, 0.70, 0], s: [1.16, 0.08, 1.16] },
-      { g: 'ico', m: 'foliageDark',  p: [0, 1.16, 0], s: [1.30, 1.10, 1.30], cast: true }
-    ],
-    solids: [{ b: [-0.65, 0.65, 0, 0.72, -0.65, 0.65], tag: 'planter', climb: true }]
+    build() {
+      return {
+        parts: [
+          { g: 'box', m: 'concreteDark', p: [0, 0.34, 0], s: [1.30, 0.68, 1.30], cast: true },
+          { g: 'box', m: 'wood', p: [0, 0.70, 0], s: [1.16, 0.08, 1.16] },
+          {...shrubPart(0,1.16,0,1.3,1.1,1.3),cast:true}
+        ],
+        solids: [{ b: [-0.65, 0.65, 0, 0.72, -0.65, 0.65], tag: 'planter', climb: true }]
+      };
+    }
   },
 
   kit_street_bench: {
@@ -626,12 +636,13 @@ prop_kapok: {
     doc: 'kind:"log" = fallen trunk. cluster/spacing = group. scatterAlong = polyline.',
     build(ctx) {
       const parts = [], solids = [];
-      const mat = ctx.mat || 'rock';
+      const mat = ctx.mat === 'redrock' ? 'sandstone' : ctx.mat || 'rock';
       const sy = Number.isFinite(ctx.sy) ? ctx.sy : 1;
       const rock = (x, y, z, r) => {
         parts.push({
-          g: 'dodeca', m: mat, p: [x, y + r * 0.35 * sy, z],
-          s: [r * 2, r * 1.4 * sy, r * 2], cast: true
+          g: 'outcrop', m: mat, p: [x, y + r * 0.35 * sy, z],
+          r: [0, Math.sin((ctx.xf.x+x)*3.1 + (ctx.xf.z+z)*7.7)*Math.PI, 0],
+          s: [r * 2, r * 1.4 * sy, r * 2], cast: true, recv: true
         });
         solids.push({
           b: [x - r * 0.8, x + r * 0.8, y, y + r * 1.1, z - r * 0.8, z + r * 0.8],
@@ -685,6 +696,18 @@ prop_kapok: {
       };
     }
   },
+  prop_lilies: {
+    kind:'prop',validate:false,params:['at'],
+    build(ctx) {
+      const parts=[];
+      for(let i=0;i<12;i++) {
+        const a=i*2.4, d=.32*Math.sqrt(i), w=.23+ctx.rng()*.23;
+        parts.push({g:'cyl',m:i%3?'moss':'foliageDark',p:[d*Math.cos(a),.004*(i%3),d*Math.sin(a)],
+          s:[w,.016,w*.86],r:[0,a,0],tier:'detail',cast:false});
+      }
+      return {parts};
+    }
+  },
   prop_heliconia: {
     kind:'prop',validate:false,params:['at','s'], footprint:[1.4,1.4],
     build() {
@@ -694,16 +717,18 @@ prop_kapok: {
   },
   prop_fern: {
     kind: 'prop', validate: false, params: ['at', 's'], footprint: [1.4, 1.4],
-    parts: [{ g: 'cone', m: 'foliage', p: [0, 0.55, 0], s: [2.80, 1.10, 2.80], recv: true }]
+    build() { return {parts: [shrubPart(0,.55,0,2.8,1.1,2.8)]}; }
   },
 
   prop_mushroom: {
     kind: 'prop', validate: false, params: ['at'], footprint: [0.6, 0.6],
-    parts: [
-      { g: 'ico',    m: 'foliageDark', p: [0, 0.55, 0],     s: [1.40, 1.05, 1.40] },
-      { g: 'cyl',    m: 'white',       p: [1.4, 0.30, 0.4], s: [0.14, 0.22, 0.14] },
-      { g: 'sphere', m: 'red',         p: [1.4, 0.42, 0.4], s: [0.40, 0.28, 0.40] }
-    ]
+    build() {
+      return {parts: [
+        shrubPart(0,.55,0,1.4,1.05,1.4),
+        { g: 'cyl', m: 'white', p: [1.4, 0.30, 0.4], s: [0.14, 0.22, 0.14] },
+        { g: 'sphere', m: 'red', p: [1.4, 0.42, 0.4], s: [0.40, 0.28, 0.40] }
+      ]};
+    }
   },
 
   prop_bloom: {
@@ -786,7 +811,7 @@ registerBuilder('slab', (row, k) => {
   const w = row.w || 10, d = row.d || 10, h = row.h || 0.12, y = row.y ?? 0.18;
   coverRect(row.at[0],row.at[1],w,d,y,row.surface === 'grass');
   const rep = row.repeat || [Math.max(1, Math.round(w / 3)), Math.max(1, Math.round(d / 3))];
-  const mat = row.mat?.texType === 'planks' ? plankMaterial(w, d) : row.surface
+  const mat = row.mat?.texType === 'planks' ? plankMaterial() : row.surface
     ? groundMat(row.surface, {
         color: row.color ?? 0xffffff, repeatX: rep[0], repeatY: rep[1],
         roughness: row.roughness ?? 0.9

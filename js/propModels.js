@@ -5,6 +5,13 @@ import { loadTexture } from './assets.js';
 // Headless world tools and failed downloads retain the procedural fallbacks.
 const models = new Map();
 const tentVariants = new Map();
+const finishes = {
+  bench: 'wood', crate_stack: 'wood', crate_top: 'wood', cereal: 'paint',
+  hydrant: 'paint', trashcan: 'metal', newspaper_box: 'paint', fire_barrel: 'metal',
+  shopping_cart: 'brushedsteel', homeless_tent: 'fabric', sleeping_bag: 'fabric',
+  maya_wrap: 'fabric', maya_sash: 'fabric', graffiti_wall: 'concrete',
+  road_barrier: 'concrete', traffic_cone: 'paint'
+};
 if (typeof window !== 'undefined') {
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const loader = new GLTFLoader();
@@ -19,7 +26,9 @@ if (typeof window !== 'undefined') {
       const mesh = scene.getObjectByName(name);
       if (!mesh?.geometry?.attributes.color) throw new Error('Missing painted mesh');
       mesh.geometry.userData.shared = mesh.material.userData.shared = true;
-      mesh.material.metalness = { hydrant: 0.32, trashcan: 0.25 }[name] ?? 0;
+      mesh.material.userData.localFinish = true;
+      mesh.material.userData.finish = finishes[name];
+      mesh.material.metalness = { hydrant: 0.32, trashcan: 0.25, shopping_cart: .81, fire_barrel: .52 }[name] ?? 0;
       mesh.material.roughness = ['bench', 'hydrant', 'trashcan', 'cereal'].includes(name) ? 0.64 : 0.82;
       if (typeof document !== 'undefined' && ['cardboard_house', 'cardboard_bed', 'discarded_cardboard'].includes(name)) {
         mesh.material.map = loadTexture('assets/textures/cardboard.png');

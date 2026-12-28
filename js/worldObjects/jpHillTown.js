@@ -124,7 +124,7 @@ function engawa(k, x, y, z, w, d, ry = 0) {
   g.rotation.y = ry;
   k.parent.add(g);
   // Deck boards
-  k.makeBox(g, w, 0.06, d, 0, 0.03, 0, m, { cast: true, recv: true });
+  k.makeBox(g, w, 0.06, d, 0, 0.03, 0, k.resolveMat('deckWood'), { cast: true, recv: true });
   // Support beams
   for (const sx of [-w/2 + 0.3, w/2 - 0.3]) {
     k.makeBox(g, 0.12, 0.3, d, sx, 0.15, 0, m, { cast: true });
@@ -343,7 +343,7 @@ export function shop_cafe(row, k) {
 
   const mWall = k.resolveMat('shikkui');
   const mFrame = k.resolveMat('hinoki');
-  const mFloor = k.resolveMat('woodLight');
+  const mFloor = k.resolveMat('oakFloor');
   const mAccent = k.resolveMat('vermillion');
 
   // Foundation
@@ -559,7 +559,7 @@ export function shop_izakaya(row, k) {
 
   const mWall = k.resolveMat('shikkuiDark');
   const mFrame = k.resolveMat('sugi');
-  const mFloor = k.resolveMat('wood');
+  const mFloor = k.resolveMat('walnutFloor');
   const mAccent = k.resolveMat('vermillion');
   const mLantern = k.resolveMat('norenRed');
 
@@ -744,7 +744,7 @@ export function onsen(row, k) {
 
   const mWall = k.resolveMat('shikkui');
   const mFrame = k.resolveMat('hinoki');
-  const mFloor = k.resolveMat('woodLight');
+  const mFloor = k.resolveMat('oakFloor');
   const mTile = k.resolveMat({ hex: 0x2a5a7a, texType: 'tile', repeatX: 6, repeatY: 6, roughness: 0.3 });
   const mWater = k.resolveMat({ hex: 0x4aa8d8, metalness: 0.05, roughness: 0.9, transparent: true, opacity: 0.7, emissive: 0x2a5a7a, emissiveIntensity: 0.3 });
   const mSteam = k.resolveMat({ hex: 0xe0e8f0, transparent: true, opacity: 0.15 });

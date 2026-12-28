@@ -29,8 +29,7 @@ const LIGHT = { hex: 0xfff3d1, emissive: 0xffe6a8, emissiveIntensity: 1.5, rough
 const TV = { hex: 0x0b1220, emissive: 0x2d6cb5, emissiveIntensity: 0.9, roughness: 0.2 };
 const LAMP_SHADE = { hex: 0xf6e7bf, emissive: 0xffd27a, emissiveIntensity: 0.9, roughness: 0.8 };
 const COOLER_GLASS = { hex: 0x9fd8ff, emissive: 0x3f8fd0, emissiveIntensity: 0.7, roughness: 0.15, transparent: true, opacity: 0.55 };
-const WOOD_FLOOR = { hex: 0xa9794a, texType: 'wood', repeatX: 3, repeatY: 3, roughness: 0.55 };
-const TILE_FLOOR = { hex: 0xd6dde0, roughness: 0.35 };
+const TILE_FLOOR = { hex: 0xd6dde0, texType: 'tile', roughness: 0.35 };
 const FABRICS = [0x4a6fa5, 0x9a4a4a, 0x5f8a6a, 0x8a7a5a, 0x6a5a8a, 0x3f4a56, 0xb07a4a];
 const BLANKETS = [0x5a7bb0, 0xb05a5a, 0x6aa07a, 0xd4b86a, 0x8a6ab0];
 const PLANT_GREEN = [0x2f7a3a, 0x3f8a46, 0x4a9a50];
@@ -371,10 +370,10 @@ export function furnishHouse(parts, solids, w, d, seed = 0, removableTV = false)
   const n = Math.floor(seed * 100);
 
   // floors
-  parts.push(box(WOOD_FLOOR, [(-hw + xv1) / 2, 0.078, (-hd + pz) / 2], [xv1 + hw, 0.012, pz + hd], { recv: true }));
-  parts.push(box(WOOD_FLOOR, [0, 0.078, (pz + hd) / 2], [hw * 2, 0.012, hd - pz], { recv: true }));
+  parts.push(box('oakFloor', [(-hw + xv1) / 2, 0.078, (-hd + pz) / 2], [xv1 + hw, 0.012, pz + hd], { recv: true }));
+  parts.push(box('oakFloor', [0, 0.078, (pz + hd) / 2], [hw * 2, 0.012, hd - pz], { recv: true }));
   parts.push(box(TILE_FLOOR, [(xv1 + xv2) / 2, 0.078, (-hd + pz) / 2], [xv2 - xv1, 0.012, pz + hd], { recv: true }));
-  parts.push(box({ hex: 0xcdbf9f, roughness: 0.4 }, [(xv2 + hw) / 2, 0.078, (-hd + pz) / 2], [hw - xv2, 0.012, pz + hd], { recv: true }));
+  parts.push(box({ hex: 0xcdbf9f, texType: 'tile', roughness: 0.4 }, [(xv2 + hw) / 2, 0.078, (-hd + pz) / 2], [hw - xv2, 0.012, pz + hd], { recv: true }));
 
   // partitions — bedroom + bathroom doorways carry real openable doors
   wallAlongX(parts, solids, pz, -hw, xv2, [
@@ -446,7 +445,7 @@ export function furnishBlockGround(parts, solids, w, d, gH, lobby, seed = 0) {
     solids.push({ b: [cx - 0.25, cx + 0.25, 0, gH, cz - 0.25, cz + 0.25], tag: 'building_wall', climb: false });
   }
   if (lobby) {
-    parts.push(box({ hex: 0xb9b4a6, roughness: 0.25 }, [0, 0.078, 0], [w - 0.4, 0.012, d - 0.4], { recv: true }));
+    parts.push(box({ hex: 0xb9b4a6, texType: 'tile', roughness: 0.25 }, [0, 0.078, 0], [w - 0.4, 0.012, d - 0.4], { recv: true }));
     rug(parts, 0, 0.07, d * 0.12, w * 0.45, d * 0.22, 0x8a3a3a, 0xd6c8a0);
     // elevator bank on the back wall
     for (const ex of [-1.2, 1.2]) {
@@ -465,7 +464,7 @@ export function furnishBlockGround(parts, solids, w, d, gH, lobby, seed = 0) {
     wallArt(parts, -w * 0.3, 2.2, -hd + 0.03, 0, 1.6, 0.9, n);
     wallArt(parts, w * 0.3, 2.2, -hd + 0.03, 0, 1.6, 0.9, n + 4);
   } else {
-    parts.push(box({ hex: 0xd9d4c6, roughness: 0.35 }, [0, 0.078, 0], [w - 0.4, 0.012, d - 0.4], { recv: true }));
+    parts.push(box({ hex: 0xd9d4c6, texType: 'tile', roughness: 0.35 }, [0, 0.078, 0], [w - 0.4, 0.012, d - 0.4], { recv: true }));
     // drink coolers down the left wall
     const cn = Math.max(2, Math.floor((d - 5) / 1.5));
     for (let i = 0; i < cn; i++) {
@@ -524,7 +523,7 @@ export function furnishStrip(parts, solids, w, d, n, h, seed = 0) {
     const cx = (i - (n - 1) / 2) * unit;
     const kind = stripShopKinds(w, d, n)[i];                          // 0 cafe, 1 clothing, 2 general
     // floor tint per unit
-    parts.push(box(kind === 0 ? { hex: 0xb89a74, texType: 'wood', repeatX: 3, repeatY: 3, roughness: 0.6 } : { hex: kind === 1 ? 0xcfc9bb : 0xbfc4c8, roughness: 0.4 },
+    parts.push(box(kind === 0 ? 'oakFloor' : { hex: kind === 1 ? 0xcfc9bb : 0xbfc4c8, texType: 'tile', roughness: 0.4 },
       [cx, 0.078, 0], [unit - 0.4, 0.012, d - 0.4], { recv: true }));
     ceilingLights(parts, h - 0.15, unit, d, 1, 2, 1.0, 1.6, cx);
     if (i < n - 1) {

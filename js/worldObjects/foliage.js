@@ -1,4 +1,4 @@
-import { treeTime, disposeTrees, setTreeBark, transmit } from './trees.js';
+import { treeTime, disposeTrees, setTreeBark, shrubPart, transmit } from './trees.js';
 import * as THREE from 'three';
 import { loadTexture, bumpFromBrightness } from '../assets.js';
 import { onGraphicsTier } from '../engine.js';
@@ -318,12 +318,7 @@ function refreshBarkRelief(tier, force) {
 
 let frondM = null;
 export function plantSpray(parts,x,y,z,h=1,seed=0,tier) {
-  parts.push({g:'cyl',m:'bark',p:[x,y+.31*h,z],s:[.042,.62*h,.042],tier});
-  for (let i=0;i<7;i++) {
-    const a=i*2.4+seed*.9, reach=.198-i*.019, lean=1.12-i*.14;
-    const p=[x+Math.sin(a)*reach,y+(.33+i*.069)*h,z+Math.cos(a)*reach];
-    parts.push({g:'ico',m:i%3?'leaf':'foliageDark',p,s:[.213,.62*h,.15],r:[lean*Math.cos(a),0,-lean*Math.sin(a)],tier});
-  }
+  parts.push({...shrubPart(x,y+.48*h,z,.84,h,.84,seed*.9),tier});
 }
 export function registerFoliage() {
   if (!barkM) {

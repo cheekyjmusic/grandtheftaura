@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { hitWindow } from './glass.js';
 import { getNearestDoor, doorPromptText } from './doors.js';
 import PLAN, { STARTER_HOME, LOS_AURA_DZ } from './worldPlan.js';
+import { insideRoom, sewerOK } from './state.js';
 import { levelData } from './levelData.js';
 import { onFreeway, AO, MAX_HOTDOG_AMMO, SFY, WORLD_BOUNDS, aura, aviationBeacons, biomeAt, climb, collidesHorizontally, computeSupportFloor, driveableRamps, enterableZones, flashEdge, gameState, hazardBarrels, hooks, inputState, isInWater, keys, lampPosts, manholeCovers, manholeOpen, manholes, meteorDrop, npcs, particleBursts, player, pushFeed, resolvePlayerOverlap, sausageRefillZones, sewerLights, skyscrapers, smashableCrates, surfaceGrip, terrainH, under, worldBoxes, worldPickups } from './state.js';
 import { AT, camera, hemiLight, meteorCore, meteorGroup, meteorReticle, scene, skyGroup, sunLight, uLight, worldRoot } from './engine.js';
@@ -833,7 +834,8 @@ function swimDiving() {
 
 function animateSwimRig(dt, elapsed) {
   const wb = getWaterBodyAt(player.x, player.z);
-  const wave = wb ? sampleOceanWave(player.x, player.z, elapsed, wb.waveScale) : 0;
+  const depth = wb?.field ? wb.surfaceY - wb.bedFn(player.x, player.z) : 99;
+  const wave = wb ? sampleOceanWave(player.x, player.z, elapsed, wb.waveScale, depth, !!wb.field) : 0;
   const ph = swimState.strokePhase;
   const moving = swimInputActive();
   const diving = swimDiving();
@@ -2699,7 +2701,7 @@ export function updateZoneAndPrompts(force = false) {
   let zone = 'SUNNYVALE CITY';
   for (let i = 0; i < enterableZones.length; i++) {
     const ez = enterableZones[i];
-    if (player.x >= ez.minX && player.x <= ez.maxX && player.z >= ez.minZ && player.z <= ez.maxZ && player.y < 5.0) {
+    if (insideRoom(ez,5)) {
       zone = ez.name;
       break;
     }
@@ -2721,7 +2723,8 @@ export function updateZoneAndPrompts(force = false) {
   }
   if (swimState.active) {
     const wb = getWaterBodyAt(player.x, player.z);
-    zone = wb && wb.isOcean ? 'OPEN WATER' : 'RIVER SWIM';
+    zone = PLAN.planZone(player.x,player.z)==='COPPER NARROWS' ? 'COPPER NARROWS'
+      : wb && wb.isOcean ? 'OPEN WATER' : 'RIVER SWIM';
   }
   gameState.zoneName = zone;
   const blocked = gameState.kingpinDialogueActive || meteorDrop.active || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen ||
@@ -3292,6 +3295,8 @@ export function stepSimulation(dt, elapsed) {
     return;
   }
   for(const key of actionTimers) if(player[key]>0)player[key]=Math.max(0,player[key]-dt);
+  // Movement resolves this frame's sprint after the camera targets are set.
+  const wasSprinting = player.sprinting;
   player.sprinting = false;
   if(gameState.inCar || meteorDrop.active || cinematicRespawnActive || legBreak.active || swimState.active || climb.on || player.ragdoll || gameState.hp<=0){
     player.stepTime=player.combo=0;
@@ -3624,7 +3629,7 @@ export function stepSimulation(dt, elapsed) {
   const punchFovPull = _punch.charging ? (_punch.windup * 3.8 + _punch.charge * 2.0) : 0;
   const targetFov = (!gameState.inCar && gameState.isAiming && aimingWeapon?.isRanged)
     ? (gameState.activeRightWeapon === 'hotdog_shooter' ? 34 : gameState.activeRightWeapon === 'ak47' ? 46 : 52)
-    : ((gameState.inCar ? 76 + speedFov : 72) - batFovPull - punchFovPull);
+    : ((gameState.inCar ? 76 + speedFov : wasSprinting ? 73.5 : 72) - batFovPull - punchFovPull);
   if (Math.abs(camera.fov - targetFov) > 0.15) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
     camera.updateProjectionMatrix();
@@ -4023,7 +4028,7 @@ export function stepSimulation(dt, elapsed) {
       }
       if (player.grounded) {
         const groundY = terrainH(player.x, player.z);
-        if (groundY > -90 && player.y < groundY) {
+        if (groundY > -90 && player.y < groundY && !(player.y < -1 && sewerOK(player.x,player.z,.2))) {
           player.y = groundY;
           player.vy = 0;
         }

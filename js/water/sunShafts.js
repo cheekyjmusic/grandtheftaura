@@ -20,7 +20,8 @@ export function createSunShafts(scene, direction) {
       uniform vec3 sun;
       uniform float light, clock;
       attribute vec3 beam;
-      varying vec3 shaft;
+      varying vec4 shaft;
+      varying vec3 toEye;
       void main() {
         vec2 offset = mod(beam.xy * 36. - cameraPosition.xz + 18., 36.) - 18.;
         float phase = clock * .69 + beam.z * 68.;
@@ -30,21 +31,26 @@ export function createSunShafts(scene, direction) {
         p -= slope * (depth * 26.);
         vec3 across = normalize(vec3(viewMatrix[0][0],0.,viewMatrix[2][0]) + vec3(.00001,0.,0.));
         // Leave room for scattered light to spread as it travels down.
-        p += across * position.x * (1.25 + 2.45 * beam.z + depth * 6.);
+        float width = 2.4 + 3.2 * beam.z + depth * 9.;
+        p += across * position.x * width;
         float fade = 1. - smoothstep(11., 18., length(offset));
-        shaft = vec3(uv.x, depth, fade * light * (.63 + .3 * sin(phase * 1.4)));
+        // Interpolate physical offsets to avoid a diagonal seam on the tapered quad.
+        shaft = vec4(position.x * width, width, depth, fade * light * (.63 + .3 * sin(phase * 1.4)));
+        toEye = cameraPosition - (modelMatrix * vec4(p,1.)).xyz;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
       }`,
     fragmentShader: `
-      varying vec3 shaft;
+      varying vec4 shaft;
+      varying vec3 toEye;
       void main() {
-        float x = shaft.x * 2. - 1.;
-        float depth = shaft.y;
-        float core = exp(-24. * x*x);
-        float haze = exp(-4.5 * x*x) * (1. - smoothstep(.72, 1., abs(x)));
-        float scatter = mix(core, haze, .42 + .48 * depth);
-        float fade = (1. - depth) * (1. - depth);
-        gl_FragColor = vec4(.44,.89,1., .115 * scatter * fade * shaft.z);
+        float x = 2. * shaft.x / shaft.y;
+        float depth = shaft.z;
+        float haze = exp(-3. * x*x);
+        float scatter = mix(haze * haze * haze, haze, .65 + .35 * depth);
+        scatter *= 1. - smoothstep(.65, 1., abs(x));
+        float fade = smoothstep(0., .025, depth) * (1. - depth) * (1. - depth);
+        fade *= smoothstep(.2, 1.6, length(toEye)) * exp(-.0021 * dot(toEye,toEye));
+        gl_FragColor = vec4(.44,.89,1., .068 * scatter * fade * shaft.w);
       }`
   });
   const mesh = new THREE.Mesh(geometry, material);

@@ -28,7 +28,8 @@ import { createPlume } from '../particles.js';
 import { sfx } from '../audio.js';
 import { spawnParticles } from '../items.js';
 import { vehicles } from '../vehicles.js';
-import { geo, addSolidBox, dist2, makeBox, signBoxMaterials } from '../worldkit.js';
+import { geo, defineGeo, addSolidBox, dist2, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
+import { cliffGeometry } from '../rock.js';
 import { buildGantry } from '../worldRoads.js';
 import { groundYForProp } from '../worldTerrain.js';
 import { treeParts } from './trees.js';
@@ -515,7 +516,7 @@ export function buildPier(row, k) {
   g.userData.studioName = row.name || (big ? 'Santa Aura Pier' : 'Cove pier');
   P(row, k).add(g);
   makeBox(g, w, thick, d, 0, y - thick / 2, 0,
-    plankMaterial(w, d),
+    plankMaterial(),
     { recv: true });
   const boxes = [addSolidBox(x - w / 2, x + w / 2, y - (big ? 0.37 : 0.35), y,
     z - d / 2, z + d / 2, big ? 'santa_aura_pier' : 'pier', true)];
@@ -568,12 +569,15 @@ export function buildCampfire(row, k) {
   g.position.set(x, 0, z);
   g.userData.studioName = 'Campfire';
   P(row, k).add(g);
-  const stone = sm(0x78716c);
+  const ring = new THREE.InstancedMesh(geo('outcropFar'), resolveMat('riverrock'), 8);
+  const matrix = new THREE.Matrix4();
   for (let a = 0; a < 8; a++) {
-    const s = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), stone);
-    s.position.set(Math.cos(a * 0.785) * 0.7, 0.3, Math.sin(a * 0.785) * 0.7);
-    g.add(s);
+    const angle = a * Math.PI / 4;
+    matrix.makeRotationY(2.4*a).scale(new THREE.Vector3(.47,.36+.08*Math.sin(a*4),.41));
+    ring.setMatrixAt(a, matrix.setPosition(Math.cos(angle)*.7,.28,Math.sin(angle)*.7));
   }
+  ring.receiveShadow = true;
+  g.add(ring);
   const fire = new THREE.Mesh(new THREE.ConeGeometry(0.4, 1.1, 6), smBasic(0xfb923c));
   fire.position.y = 0.8;
   const inner = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.8, 6), smBasic(0xfde047));
@@ -740,9 +744,10 @@ export function buildCliff(row, k) {
   g.position.set(x, base, z);
   g.userData.studioName = 'Jungle cliff';
   P(row, k).add(g);
-  makeBox(g, w, h, d, 0, h / 2 - 0.5, 0,
-    sm(0x475569, { texType: 'redrock', repeatX: 4, repeatY: 3, roughness: 0.92 }),
-    { cast: true, recv: true });
+  const face = new THREE.Mesh(cliffGeometry(w, h, d), resolveMat('riverrock'));
+  face.position.y = h / 2 - .5;
+  face.castShadow = face.receiveShadow = true;
+  g.add(face);
   const box = addSolidBox(x - w / 2, x + w / 2, base, base + h - 0.5, z - d / 2, z + d / 2, 'jungle_cliff', false);
   let fallSheet = null, mistPool = null;
   if (row.waterfall) {
@@ -789,24 +794,55 @@ export function buildDumpster(row, k) {
   g.userData.studioName = 'Armory dumpster';
   P(row, k).add(g);
   const body = sm(0x15803d, { texType: 'corrugated', repeatX: 4, repeatY: 2, metalness: 0.6, roughness: 0.55 });
-  const dark = sm(0x14532d, { roughness: 0.7 });
-  const shell = makeBox(g, 3.6, 1.5, 2.2, 0, 0.85, 0, body, { cast: true, recv: true });
-  const inner = makeBox(g, 3.3, 1.2, 1.9, 0, 1.05, 0, sm(0x0a0f0a, { roughness: 1 }));
-  const lid = makeBox(g, 3.7, 0.12, 2.3, 0, 1.68, -0.75, dark, { cast: true, rx: -0.85 });
-  const wheelMat = sm(0x1c1917);
+  const dark = sm(0x14532d, { texType:'metal', roughness: .57 });
+  // Four folded steel sides leave the mouth open. Hinge the lid at the back rim.
+  const shell = new THREE.InstancedMesh(geo('trimBox'), body, 4);
+  const panel = new THREE.Matrix4();
+  for (let j=0; j<2; j++) {
+    const side = j ? 1 : -1;
+    shell.setMatrixAt(j,panel.makeScale(3.6,1.35,.1).setPosition(0,.925,side*1.05));
+    shell.setMatrixAt(j+2,panel.makeScale(.1,1.35,2).setPosition(side*1.75,.925,0));
+  }
+  shell.castShadow = shell.receiveShadow = true;
+  g.add(shell);
+  const inner = makeBox(g, 3.4, .89, 2, 0, .66, 0, sm(0x18231d, { roughness: .88 }), { recv:true });
+  const lid = makeBox(g, 3.7, .12, 2.3, 0, 1.6+1.15*Math.sin(.85), -1.1+1.15*Math.cos(.85), dark, { cast: true, recv:true, rx: -.85 });
+  lid.geometry = geo('trimBox');
+  const wheelMat = sm(0x1c1917, {texType:'rubber'});
+  const wheels = new THREE.InstancedMesh(geo('cyl'), wheelMat, 4);
+  const pose = new THREE.Object3D();
+  pose.rotation.z = Math.PI / 2;
+  pose.scale.set(.32,.12,.32);
+  let wheel = 0;
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 8), wheelMat);
-    wheel.rotation.z = Math.PI / 2;
-    wheel.position.set(sx * 1.5, 0.16, sz * 0.85);
-    g.add(wheel);
+    pose.position.set(sx * 1.5, .16, sz * .85);
+    pose.updateMatrix();
+    wheels.setMatrixAt(wheel++, pose.matrix);
   }
-  const bagMat = sm(0x1c1917, { roughness: 0.95 });
+  const sack = defineGeo('refuseSack', () => {
+    const mesh = new THREE.SphereGeometry(1, 12, 8);
+    const p = mesh.attributes.position;
+    for (let i=0; i<p.count; i++) {
+      const x=p.getX(i), y=p.getY(i), z=p.getZ(i);
+      const fold = Math.sin(5*Math.atan2(z,x)+y);
+      const neck = THREE.MathUtils.smoothstep(y,.34,.94);
+      const width = 1 + .09*fold - .65*neck;
+      p.setXYZ(i,x*width+.18*neck,y+.17*neck,z*width);
+    }
+    mesh.computeVertexNormals();
+    return mesh;
+  });
+  const bags = new THREE.InstancedMesh(sack, sm(0x232425, { roughness: .42, flatShading:false }), 3);
   for (let i = 0; i < 3; i++) {
-    const bag = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34 + i * 0.05, 0), bagMat);
-    bag.position.set(-0.9 + i * 0.85, 1.35, 0.15 * (i - 1));
-    bag.scale.y = 0.8;
-    g.add(bag);
+    const r=.34+i*.05;
+    pose.position.set(-.9+i*.85,1.35,.15*(i-1));
+    pose.rotation.set(.13*i,i*2.4,.18-.23*i);
+    pose.scale.set(r,.8*r,r);
+    pose.updateMatrix();
+    bags.setMatrixAt(i,pose.matrix);
   }
+  bags.receiveShadow=true;
+  g.add(wheels,bags);
   neon(g, 'AURA DISPOSAL', 0, 0.95, 1.13, '#14532d', '#bbf7d0', 2.6, 0.5);
   let hammer = null;
   if (row.hammer) {

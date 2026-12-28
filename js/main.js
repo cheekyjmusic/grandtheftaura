@@ -1,6 +1,8 @@
 import { updatePawn } from './pawn.js';
 import { prepareAmbulanceFleet, prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
-import { STARTER_HOME } from './worldPlan.js';
+import { STARTER_HOME, basinWeight } from './worldPlan.js';
+import { loadRedrockModels } from './redrockModels.js';
+import { seedDesert } from './redrock.js';
 import { prepareHideout } from './worldSystems/kingpin.js';
 import './renderDistance.js';
 import { terrainReady } from './worldTerrain.js';
@@ -34,10 +36,10 @@ import { updatePropPlacement } from './propPlacement.js';
 import { updateBathroomMirror, showBathroomMirror, hideBathroomMirror } from './bathroomMirrors.js';
 import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
-import { getJetState, initAircraft, updateAircraft, isAircraftFlying } from './aircraft.js';
+import { getJetState, initAircraft, updateAircraft, isAircraftFlying, supersonicBlend } from './aircraft.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist } from './perfCull.js';
 import { filterViewDraws, initOcclusion } from './occlusion.js';
-import { airUniforms, filmicGrade, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
+import { airUniforms, filmicGrade, rainMist, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { nextFrame, yieldToMain, makeSlicer } from './yield.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
@@ -279,6 +281,7 @@ let fxaaPass = null;
 let vignettePass = null;
 let skyEnv = null;
 let envTimer = 0;
+let desert;
 const FAR_GROUND_MIN = 520;           
 let _skyFlagTick = 0;
 const _sizeV = new THREE.Vector2();
@@ -420,7 +423,9 @@ function buildGradedOutputPass() {
     uniform highp sampler2D uSceneDepth;
     uniform vec4 uDepthParams;
     uniform vec2 uPixel, uFocal;
+    uniform vec2 uHeat;
     uniform vec3 uTurn, uTravel;
+    uniform vec3 uMotion; // peripheral gain, pixel limit, distant parallax floor
     uniform bool uMoving;
     // Opposite horizon samples cancel the slope of a flat surface. Limit
     // occlusion to nearby geometry so silhouettes don't darken distant sky.
@@ -429,9 +434,11 @@ function buildGradedOutputPass() {
       return uDepthParams.x / (1.0 - z * uDepthParams.y);
     }
     // Reject samples across silhouettes, including near hands and cockpit trim.
-    vec4 motionTap(vec2 uv, float z, float weight) {
-      float gap = abs(viewDepth(uv) - z);
-      weight *= 1.0 - smoothstep(0.08, 0.24, gap / z);
+    vec4 motionTap(vec2 uv, float depthScale, float weight) {
+      // Compare reciprocal depths without linearizing each tap.
+      float d = texture2D(uSceneDepth, uv).x;
+      float ratio = (1.0 - d * uDepthParams.y) * depthScale;
+      weight *= 1.0 - smoothstep(0.08, 0.24, abs(ratio - 1.0));
       return vec4(texture2D(tDiffuse, uv).rgb, 1.0) * weight;
     }
     float horizon(float dz, float width) {
@@ -464,25 +471,46 @@ function buildGradedOutputPass() {
     ${filmicGrade}
     uniform float uGrain;
     float sanChan(float x) { return (x >= 0.0 && x <= 10.0) ? x : (x > 10.0 ? 10.0 : 0.22); }
-    float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }`);
-  fs = fs.replace(a, `vec4 src = texture2D( tDiffuse, vUv );
+    // Interleaved gradient noise distributes shutter samples across neighbors.
+    float hash12(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }`);
+  fs = fs.replace(a, `float rawDepth = texture2D(uSceneDepth, vUv).x;
+      float sceneZ = uDepthParams.x / (1.0 - rawDepth * uDepthParams.y);
+      vec2 sampleUV = vUv;
+      if (uHeat.x > .001) {
+        float shimmer = uHeat.x * smoothstep(22.,115.,sceneZ) * (1.-smoothstep(.07,.34,abs(vUv.y-.44)));
+        float drift = 31.*vUv.x - uHeat.y*1.4;
+        float ripple = sin(183.*vUv.y+sin(drift)*2.+3.*uHeat.y)
+                     + .55*sin(355.*vUv.y+drift*2.-uHeat.y*4.);
+        sampleUV += shimmer * vec2(.00055*cos(drift+ripple), .00185*ripple);
+      }
+      vec4 src = texture2D( tDiffuse, sampleUV );
       vec3 hdr = vec3(sanChan(src.r), sanChan(src.g), sanChan(src.b));
-      float sceneZ = viewDepth(vUv);
+      float noiseValue = hash12(gl_FragCoord.xy) - 0.5;
       if (uMoving) {
         // Project camera velocity onto the image plane, protecting the subject.
-        vec2 ray = (vUv - 0.5) / uFocal;
-        vec3 delta = cross(uTurn, vec3(ray, -1.0)) + uTravel / sceneZ;
+        vec2 offset = vUv - 0.5;
+        vec2 ray = offset / uFocal;
+        float side = smoothstep(0.14, 0.50, abs(offset.x));
+        // Sky at infinity responds to rotation only.
+        float parallax = rawDepth < 1.0 ? max(1.0 / sceneZ, uMotion.z) : 0.0;
+        vec3 delta = cross(uTurn, vec3(ray, -1.0)) + uTravel * parallax;
         vec2 streak = (delta.xy + ray * delta.z) * uFocal;
-        streak *= smoothstep(0.85, 2.8, sceneZ) * smoothstep(0.09, 0.42, length(vUv - 0.5));
+        streak *= smoothstep(0.85, 2.8, sceneZ) * smoothstep(0.09, 0.42, length(offset))
+                * (1.0 + side * uMotion.x);
         float pixels = length(streak / uPixel);
         if (pixels > 1.0) {
-          float limit = clamp(0.014 / uPixel.y, 7.0, 15.0);
-          vec2 stepUV = streak * (0.25 * min(1.0, limit / pixels));
+          // Spread long exposures over adjoining pixels without more taps.
+          float jitter = smoothstep(6.0, 16.0, pixels);
+          vec2 stepUV = streak * (0.25 * min(1.0, uMotion.y / pixels));
+          float depthScale = sceneZ / uDepthParams.x;
+          float spread = smoothstep(5.0, 8.0, pixels);
+          vec2 inner = stepUV * (1.35 - 0.35 * spread + noiseValue * jitter);
           vec4 taps = vec4(hdr, 1.0);
-          taps += motionTap(vUv + stepUV, sceneZ, 0.85) + motionTap(vUv - stepUV, sceneZ, 0.85);
-          if (pixels > 4.0) {
-            float w = 0.52 * smoothstep(4.0, 7.0, pixels);
-            taps += motionTap(vUv + 2.0 * stepUV, sceneZ, w) + motionTap(vUv - 2.0 * stepUV, sceneZ, w);
+          taps += motionTap(sampleUV + inner, depthScale, 0.85) + motionTap(sampleUV - inner, depthScale, 0.85);
+          if (pixels > 5.0) {
+            float w = 0.66 * spread;
+            vec2 outer = stepUV * (2.0 + (fract(noiseValue) - 0.5) * jitter);
+            taps += motionTap(sampleUV + outer, depthScale, w) + motionTap(sampleUV - outer, depthScale, w);
           }
           vec3 filtered = taps.rgb / taps.a;
           hdr = mix(hdr, vec3(sanChan(filtered.r),sanChan(filtered.g),sanChan(filtered.b)), smoothstep(1.0, 3.0, pixels));
@@ -503,12 +531,14 @@ function buildGradedOutputPass() {
   fs = fs.replace(/(\t*)\}\`?\s*$/, '$1}');
   const endIdx = fs.lastIndexOf('}');
   if (endIdx < 0) return null;
-  fs = fs.slice(0, endIdx) + '  gl_FragColor.rgb += (hash12(gl_FragCoord.xy) - 0.5) * (uGrain / 255.0);\n  }' + fs.slice(endIdx + 1);
+  fs = fs.slice(0, endIdx) + '  gl_FragColor.rgb += noiseValue * (uGrain / 255.0);\n  }' + fs.slice(endIdx + 1);
   m.fragmentShader = fs;
   Object.assign(pass.uniforms, {
     uSceneDepth: { value: null }, uDepthParams: { value: new THREE.Vector4() },
     uPixel: { value: new THREE.Vector2() },
     uTurn: { value: new THREE.Vector3() }, uTravel: { value: new THREE.Vector3() },
+    uMotion: { value: new THREE.Vector3() },
+    uHeat: airUniforms.uMirage,
     uFocal: { value: new THREE.Vector2() }, uMoving: { value: false },
     uAltitude: { value: 0 }, uVigInt: { value: 0.18 }, uVigSm: { value: 0.45 },
     uGrain: { value: 0.85 }
@@ -564,8 +594,11 @@ function updateMotion(dt, flying) {
     turn.set(localRotation.x, localRotation.y, localRotation.z)
       .multiplyScalar(-Math.sign(localRotation.w) * 0.006 / dt).clampLength(0, 0.010);
     const speed = Math.abs(jet ? jet.speed : car ? car.speed : 0);
-    const shutter = jet ? 0.002 + 0.002 * THREE.MathUtils.smoothstep(speed, 145, 345)
-      : 0.002 + 0.008 * THREE.MathUtils.smoothstep(speed, 8, 70);
+    const fast = jet ? THREE.MathUtils.smoothstep(speed, 65, 235) : THREE.MathUtils.smoothstep(speed, 8, 70);
+    const sonic = jet ? supersonicBlend(jet) : 0;
+    const shutter = 0.002 + (jet ? 0.008 : 0.013) * fast + 0.007 * sonic;
+    const limit = THREE.MathUtils.clamp(composer.renderTarget2.height * 0.014, 7, 15);
+    u.uMotion.value.set(0.25 + fast * 0.65 + sonic * 0.4, limit * (1 + fast * 0.6 + sonic), sonic / 420);
     travel.multiplyScalar(shutter / dt).clampLength(0, (speed + 9) * shutter);
   } else {
     turn.setScalar(0);
@@ -1026,6 +1059,7 @@ function animate(now) {
   } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
     stepPhysics(dt);
     updateAircraft(dt, elapsed);
+    desert.update(dt,elapsed,camera.position,vehicles);
     updateMissionNavigation();
     updateStreet(dt);
     updateCityTraffic(dt);
@@ -1093,6 +1127,10 @@ function animate(now) {
   syncWaterAtmosphere(elapsed);
   if (gameState.screen === 'playing') projectActionPrompts(flyingNow);
   airUniforms.uAirOutdoor.value = skyGroup.visible && !AT.on ? 1 : 0;
+  const eye=camera.position;
+  const heat=eye.y<0 ? 0 : basinWeight(eye.x,eye.z)*airUniforms.uAirDay.value
+    * (1-THREE.MathUtils.smoothstep(eye.y,210,380))*(1-THREE.MathUtils.clamp(rainMist.value,0,1));
+  airUniforms.uMirage.value.set(heat,elapsed);
   if (scene.fog) airUniforms.uAirColor.value.copy(scene.fog.color);
   if (vignettePass) {
     const camY = Number.isFinite(camera.position.y) ? camera.position.y : 0;
@@ -1267,7 +1305,7 @@ async function boot() {
     })
     .finally(() => clearTimeout(physicsTimeoutId));
   await updateLoadingProgress(30, 'Building Sunnyvale');
-  await terrainReady;
+  await Promise.all([terrainReady,loadRedrockModels()]);
   await buildWorldAsync(levelData, {
     register: true,
     afterStatic: () => applyGraphicsTier(gameState.settings?.graphics || 'medium'),
@@ -1286,6 +1324,7 @@ async function boot() {
   registerGasPumps(Array.from(allPlacements().values()).flatMap(rec => rec.anchors.pumpPoints ?? []));
   await buildCityTrafficAsync({ onProgress: (done, total) => updateLoadingProgress(74 + Math.round((done / Math.max(total, 1)) * 7), 'Spawning city traffic') });
   await spawnStarterBicycle();
+  desert=seedDesert(scene);
   initAircraft();
   await updateLoadingProgress(82, 'Preparing aircraft');
   buildSewerRats();

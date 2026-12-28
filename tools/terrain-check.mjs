@@ -1,7 +1,7 @@
 import {registerHooks} from 'node:module';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import PLAN from '../js/worldPlan.js';
+import PLAN, { canyonZ, GHOST_TOWN } from '../js/worldPlan.js';
 
 // Exercise the game meshes in Node with only the browser services stubbed.
 const stubs = {
@@ -111,6 +111,22 @@ for(let x=2000;x<3300;x+=5)for(let z=0;z<2750;z+=5){
   if(ground(x,z)>PLAN.SEA) islandArea+=25;
 }
 assert(Math.abs(islandArea/1168650-2)<.03);
+// Dry, playable Redrock area on the same 10 m grid as the original map.
+let desertArea=0, canyonPeak=0;
+for(let x=340;x<4100;x+=10)for(let z=-2700;z<-250;z+=10){
+  if(PLAN.planBiome(x,z)==='desert' && ground(x,z)>PLAN.SEA) desertArea+=100;
+}
+assert(desertArea>=5*998700,'Redrock shrank below five times its original area');
+for(let x=1610;x<3690;x+=5){
+  const z=canyonZ(x);
+  assert(ground(x,z)<PLAN.SEA,'Dry canyon at '+x);
+  canyonPeak=Math.max(canyonPeak,ground(x,z-180));
+}
+assert(canyonPeak>170);
+for(const dx of [-45,0,45])for(const dz of [-80,0,80]){
+  assert(Math.abs(ground(GHOST_TOWN.x+dx,GHOST_TOWN.z+dz)-GHOST_TOWN.h)<.1,'Mercy foundations');
+}
+console.log({desertArea,canyonPeak});
 const {x:vx,z:vz}=PLAN.VOLCANO;
 for(let i=0;i<16;i++){
   const a=i*Math.PI/8;
@@ -143,7 +159,9 @@ for(const row of world.ROADS.filter(r=>/^rd\/(sv_grid|eg_grid|la_west|la_nsub[12
     assert(Math.abs(points.getY(i)-y-.085)<.002,row.id);
   }
 }
-for(const row of world.ROADS.filter(r=>['rd/jx_pass','rd/jx_paddy','rd/eg_redrock','rd/frost_access','rd/westside_row','rd/hills_villas','rd/dz_route40','rd/dz_dustbowl'].includes(r.id))){
+const rangeRoads=world.ROADS.filter(r=>r.id.startsWith('rd/desert_range_'));
+assert.equal(rangeRoads.length,5);
+for(const row of world.ROADS.filter(r=>rangeRoads.includes(r)||['rd/jx_pass','rd/jx_paddy','rd/eg_redrock','rd/frost_access','rd/westside_row','rd/hills_villas','rd/dz_route40','rd/dz_dustbowl'].includes(r.id))){
   const {pts}=buildRoadRibbon(row);
   for(let i=1;i<pts.length;i++){
     const a=pts[i-1], b=pts[i];

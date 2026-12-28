@@ -104,11 +104,14 @@ export function gableRoof(parent, w, d, y, roofH, overhang, mat) {
   shape.lineTo(w / 2 + overhang, 0);
   shape.lineTo(0, roofH);
   shape.closePath();
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: d + overhang * 2, bevelEnabled: false });
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: d + overhang * 2, bevelThickness: .018, bevelSize: .018, bevelSegments: 1
+  });
   geo.translate(0, 0, -(d / 2 + overhang));
   const m = new THREE.Mesh(geo, mat);
   m.position.y = y;
   m.castShadow = true;
+  m.receiveShadow = true;
   parent.add(m);
   return m;
 }
@@ -418,7 +421,7 @@ export function applySurfacePBRDetail(root, { allowMaps = false } = {}) {
       // Road markings (bright white/yellow lines) get very low envMapIntensity
       // to prevent the "neon glow" effect while keeping roads properly lit
       m.envMapIntensity = isBright ? 0.25 : 0.5;
-      if (allowMaps && !m.roughnessMap && m.map) {
+      if (allowMaps && !m.roughnessMap && m.map && !m.normalMap?.userData.surfaceNormal) {
         m.roughnessMap = getPBRNoiseTex();
         m.needsUpdate = true;
       }
@@ -473,7 +476,7 @@ export async function applySurfacePBRDetailAsync(root, { allowMaps = false, onPr
         m.envMapIntensity = 1.15;
       } else if (roughness >= 0.68) {
         m.envMapIntensity = isBright ? 0.25 : 0.5;
-        if (allowMaps && !m.roughnessMap && m.map) {
+        if (allowMaps && !m.roughnessMap && m.map && !m.normalMap?.userData.surfaceNormal) {
           m.roughnessMap = getPBRNoiseTex();
           m.needsUpdate = true;
         }

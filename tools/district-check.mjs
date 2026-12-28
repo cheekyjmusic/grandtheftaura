@@ -90,6 +90,7 @@ waterZones.push({minX:-2650,maxX:4150,minZ:-2750,maxZ:3150});
 const {reserveFootprint}=await import('../js/worldkit.js');
 const {Group}=await import('three');
 const {buildTower,makeTowerLobby,makeTowerFloor}=await import('../js/worldObjects/towers.js');
+const {plankMaterial}=await import('../js/worldObjects/planks.js');
 for(const {ns,ew} of ROADS.filter(r=>r.id.startsWith('rd/jx_')&&r.ns)){
   for(const x of ns.at) reserveFootprint(x-ns.w/2-1,x+ns.w/2+1,ns.c-ns.d/2-1,ns.c+ns.d/2+1);
   for(const z of ew.at) reserveFootprint(ew.c-ew.d/2-1,ew.c+ew.d/2+1,z-ew.w/2-1,z+ew.w/2+1);
@@ -102,6 +103,10 @@ for(const row of PLACEMENTS.filter(r=>r.prefab==='tower'&&r.noScale)){
   makeTowerLobby(tower,lobby);
   makeTowerFloor(tower,2,upper);
   assert(lobby.children.length && upper.children.length,row.id+' interior');
+  const wood=upper.children.find(m=>m.material===plankMaterial('walnut'));
+  assert(wood?.isInstancedMesh && wood.receiveShadow,row.id+' dining floor');
+  const xf=wood.instanceMatrix.array;
+  assert(xf[13]+xf[5]/2>.10,row.id+' dining finish must clear the marble slab');
 }
 console.log('Tokyo and Westside tower placement, lobbies and upper floors passed');
 
@@ -123,6 +128,11 @@ for (const row of condos) {
   const h=row.floors*3.6;
   const stairs=boxes.filter(b=>b.tag==='stair');
   assert.equal(stairs.length,18*row.floors);
+  const treads=apartments.children.filter(m=>m.material===plankMaterial('oak'));
+  assert.equal(treads.length,1,'A single plank batch covers the whole stairwell');
+  assert.equal(treads[0].count,stairs.length);
+  assert.equal(object.children.find(m=>m.material===plankMaterial('oak'))?.count,1+3*(row.floors-1));
+  assert.equal(object.children.find(m=>m.material===plankMaterial('deck'))?.count,3);
   assert(apartments.children.some(m=>m.geometry.userData.shared && m.count===row.floors));
   function view(x,y,z,tx,ty,tz,lower,upper) {
     viewCamera.position.set(x,y,z).add(object.position);

@@ -1,0 +1,67 @@
+<!doctype html><meta charset="utf-8"><base href="../">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}</script>
+<body>Loading
+<script type="module">
+try {
+  const T=await import('three');
+  const {WATER,PLACEMENTS}=await import('./js/worldData.js');
+  await import('./js/worldObjects/index.js');
+  const kit=await import('./js/worldkit.js');
+  const {marsh:m}=await import('./js/worldPlan.js');
+  const {buildWaterSurfaceRow,buildRiverRow}=await import('./js/worldTerrain.js');
+  const {updateAlligator,resetAlligator}=await import('./js/water/alligator.js');
+  const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
+  kit.beginBuild();
+  for(const row of [PLACEMENTS.find(r=>r.prefab==='prop_lilies'),PLACEMENTS.find(r=>r.mat==='graniteBank')]){
+    const out=kit.compilePrefab(row.prefab,kit.xfFromRow(row),{parts:[],solids:[],anchors:{},nested:[]},kit.rngFor(row.id),0,false,row);
+    assert(out.parts.length && out.parts.every(p=>p.geometry && p.material && Number.isFinite(p.y)),row.id);
+  }
+  const scene=new T.Scene(), group=new T.Group(), camera=new T.PerspectiveCamera(60,1,.1,400);
+  scene.add(group,new T.HemisphereLight(0xffffff,0x888888,2));
+  const renderer=new T.WebGLRenderer();
+  renderer.setSize(256,256);
+  let error='';
+  renderer.debug.onShaderError=(gl,p,v,f)=>{error=gl.getProgramInfoLog(p)+gl.getShaderInfoLog(v)+gl.getShaderInfoLog(f)};
+  const row=WATER.find(r=>r.id==='wat/marsh');
+  const pond=buildWaterSurfaceRow({...row,parent:scene});
+  const [l,r,t,b]=row.bounds;
+  for(let x=l;x<=r;x++)for(let z=t;z<=b;z++){
+    if(x===l||x===r||z===t||z===b)assert(pond.bedFn(x,z)>m.y,'open shore');
+  }
+  const collars=pond.mesh.material.uniforms.uPropWakes.value;
+  let wakes=0;
+  const tick=time=>updateAlligator(time,camera.position,group,()=>wakes++,collars);
+  tick(0);
+  assert(!group.children.length,'far loading');
+  camera.position.set(m.x+33,m.y+2,m.z+5);
+  camera.lookAt(m.x+29,m.y,m.z);
+  tick(0);
+  for(let i=0;i<300&&!group.children.length;i++)await new Promise(resolve=>setTimeout(resolve,30));
+  const animal=group.children[0];
+  assert(animal,'GLB load');
+  for(let i=0;i<1300;i++){
+    tick(i*.1);
+    const {x,z}=animal.position;
+    assert(pond.bedFn(x,z)<m.y-1,'dry route');
+  }
+  assert(wakes===2600 && collars[2].w>0,'wake');
+  tick(0);
+  const body=animal.children.find(o=>o.morphTargetInfluences);
+  assert(body.morphTargetInfluences[1]===1,'tail beat');
+  tick(0.4);
+  assert(body.morphTargetInfluences[0]>.9,'tail phase');
+  renderer.render(scene,camera);
+  const {calls,triangles}=renderer.info.render;
+  assert(!error,error);
+  assert(calls===3 && triangles<35000,'draw budget '+calls+' '+triangles);
+  resetAlligator();
+  assert(!group.children.length,'reset');
+  const river=buildRiverRow({...WATER.find(r=>r.id==='wat/verdant_river'),parent:scene});
+  camera.position.set(946,6,40);
+  camera.lookAt(946,1,36);
+  renderer.render(scene,camera);
+  assert(!error,error);
+  assert(river.mesh.material.transparent,'river alpha');
+  document.body.textContent='PASS '+calls+' calls '+triangles+' triangles';
+}catch(e){document.body.textContent='FAIL '+e.stack}
+</script>

@@ -7,7 +7,7 @@
 // =============================================================================
 import { jungleCover } from '../worldPlan.js';
 import * as THREE from 'three';
-import { terrainH, AIRFIELD, hooks, biomeAt, enterableZones, gameState, player, pushFeed, rnd } from '../state.js';
+import { terrainH, AIRFIELD, hooks, biomeAt, enterableZones, gameState, player, pushFeed, rnd, insideRoom } from '../state.js';
 import { camera, scene, worldRoot } from '../engine.js';
 import { getWaterHeightAt } from '../water.js';
 import { getNearestDoor } from '../doors.js';
@@ -83,19 +83,12 @@ function makeIndoorDust() {
 }
 
 function roomForPlayer() {
-  if (gameState.inCar || player.y < -1 || player.y >= 12) {
+  if (gameState.inCar) {
     indoorZone = null;
     return null;
   }
-  if (indoorZone && player.x >= indoorZone.minX && player.x <= indoorZone.maxX &&
-      player.z >= indoorZone.minZ && player.z <= indoorZone.maxZ) return indoorZone;
-  indoorZone = null;
-  for (const zone of enterableZones) {
-    if (player.x >= zone.minX && player.x <= zone.maxX && player.z >= zone.minZ && player.z <= zone.maxZ) {
-      indoorZone = zone;
-      break;
-    }
-  }
+  if (indoorZone && insideRoom(indoorZone)) return indoorZone;
+  indoorZone = enterableZones.find(zone=>insideRoom(zone)) ?? null;
   return indoorZone;
 }
 
@@ -180,7 +173,7 @@ export function updateIndoorLights(night) {
   const height = style?.height ?? (3.25 + Math.floor(Math.max(0, player.y - 0.6) / 3.6) * 3.6);
   // Third-person cameras can swing outside the room or look away from it.
   if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ || p.y > height + 1) {
-    roomBounds.min.set(minX, 0, minZ);
+    roomBounds.min.set(minX, room.minY ?? 0, minZ);
     roomBounds.max.set(maxX, height + 1, maxZ);
     sight.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     if (!sight.intersectsBox(roomBounds)) return;

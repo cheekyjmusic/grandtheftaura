@@ -7,6 +7,7 @@ import {
   resolveMat, rngFor, xform
 } from '../worldkit.js';
 import { mapRect, zone } from './shell.js';
+import { plankMaterial } from './planks.js';
 import { addKeepout } from './keepouts.js';
 import { applyWetnessShader, weatherUniforms } from '../weather.js';
 
@@ -1931,7 +1932,7 @@ export function buildCathedral(row = {}) {
   S(STAIR_X1 - 0.08, STAIR_X1 + 0.08, FLOOR_TOP, LOFT_Y + 0.9, STAIR_Z0, 16.50, 'stair_rail', false);
 
   const LOFT_Z0 = 16.50, LOFT_Z1 = FRONT_IN_Z, LOFT_D = LOFT_Z1 - LOFT_Z0, LOFT_CZ = (LOFT_Z0 + LOFT_Z1) / 2;
-  B(inn, AISLE_IN_X * 2, 0.32, LOFT_D, 0, LOFT_Y - 0.16, LOFT_CZ, darkOak, { recv: true, name: 'Organ loft deck' });
+  B(inn, AISLE_IN_X * 2, 0.32, LOFT_D, 0, LOFT_Y - 0.16, LOFT_CZ, plankMaterial('walnut'), { recv: true, name: 'Organ loft deck' });
   B(inn, AISLE_IN_X * 2, 0.025, LOFT_D - 0.2, 0, LOFT_Y + 0.012, LOFT_CZ, altarCarpet, { recv: true });
   S(-AISLE_IN_X, AISLE_IN_X, LOFT_Y - 0.32, LOFT_Y, LOFT_Z0, LOFT_Z1, 'balcony_deck', true);
 

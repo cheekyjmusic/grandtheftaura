@@ -20,7 +20,7 @@ import {
   sunLight, hemiLight, rimLight, sunDisc, AT
 } from './engine.js';
 import { kingpinFactory } from './worldGenCities.js';
-import { biomeAt, enterableZones, gameState, player, terrainH } from './state.js';
+import { biomeAt, enterableZones, gameState, player, terrainH, insideRoom } from './state.js';
 import { dayNightBase, timeUniforms } from './timeCycle.js';
 
 // Shared uniforms referenced directly by terrain, ground, and world materials.
@@ -1187,19 +1187,12 @@ function roomForPlayer() {
     return weather.indoorZone = lairZone;
   }
   if (weather.indoorZone === lairZone) weather.indoorZone = null;
-  if (gameState.inCar || player.y < -1 || player.y >= 12) {
+  if (gameState.inCar) {
     weather.indoorZone = null;
     return null;
   }
-  if (weather.indoorZone && player.x >= weather.indoorZone.minX && player.x <= weather.indoorZone.maxX &&
-      player.z >= weather.indoorZone.minZ && player.z <= weather.indoorZone.maxZ) return weather.indoorZone;
-  weather.indoorZone = null;
-  for (const zone of enterableZones) {
-    if (player.x >= zone.minX && player.x <= zone.maxX && player.z >= zone.minZ && player.z <= zone.maxZ) {
-      weather.indoorZone = zone;
-      break;
-    }
-  }
+  if (weather.indoorZone && insideRoom(weather.indoorZone)) return weather.indoorZone;
+  weather.indoorZone=enterableZones.find(zone=>insideRoom(zone)) ?? null;
   return weather.indoorZone;
 }
 

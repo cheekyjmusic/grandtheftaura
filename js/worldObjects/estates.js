@@ -1,4 +1,4 @@
-import { plantTree } from './trees.js';
+import { plantTree, hedgeParts, shrubMesh } from './trees.js';
 import { placeInterior } from '../interiorModels.js';
 import * as THREE from 'three';
 import { aura, enterableZones, hillsH } from '../state.js';
@@ -6,40 +6,40 @@ import { makeMat, worldRoot } from '../engine.js';
 import { addSolidBox, inst, footprintClear, makeBox, rngFor } from '../worldkit.js';
 import { resolveRowXZ } from '../worldTerrain.js';
 import { createWaterSurface } from '../water.js';
-import { foliageDarkMaterial, leafMaterial } from './foliage.js';
 import { neon } from './shell.js';
+import { plankMaterial } from './planks.js';
 
 const matCache = new Map(), ownedMats = [];
-function em(hex, roughness = 0.9, emissive = 0, metalness = 0.05) {
-  const key = `${hex}|${roughness}|${emissive}|${metalness}`;
+function em(hex, roughness = 0.9, emissive = 0, metalness = 0.05, texType) {
+  const key = `${hex}|${roughness}|${emissive}|${metalness}|${texType}`;
   let m = matCache.get(key);
   if (!m) {
-    m = makeMat(hex, { roughness, metalness, emissive, emissiveIntensity: emissive ? 1.25 : 0 });
+    m = makeMat(hex, { texType, roughness, metalness, emissive, emissiveIntensity: emissive ? 1.25 : 0 });
     m.userData.shared = true;
     matCache.set(key, m); ownedMats.push(m);
   }
   return m;
 }
 const K = {
-  wall: em(0xf5f1e8, 0.85),
+  wall: em(0xf5f1e8, 0.85, 0, 0, 'plaster'),
   trim: em(0xe2dacb, 0.72),
-  roof: em(0x272c35, 0.78),
-  terracottaRoof: em(0x8c3b2b, 0.78),
-  floor: em(0xdce2e6, 0.45),
-  marble: em(0xf4f2ed, 0.25, 0, 0.08),
-  marbleDark: em(0x2c323b, 0.28, 0, 0.12),
-  basinTile: em(0x134e63, 0.35, 0, 0.08),
-  terrazzo: em(0xd5dce0, 0.4),
+  roof: em(0x272c35, 0.78, 0, 0, 'shingles'),
+  terracottaRoof: em(0x8c3b2b, 0.78, 0, 0, 'shingles'),
+  floor: em(0xdce2e6, 0.45, 0, 0, 'tile'),
+  marble: em(0xf4f2ed, 0.25, 0, 0, 'marble'),
+  marbleDark: em(0x2c323b, 0.28, 0, 0, 'marble'),
+  basinTile: em(0x134e63, 0.35, 0, 0, 'tile'),
+  terrazzo: em(0xd5dce0, 0.4, 0, 0, 'granite'),
   glass: em(0x7aa8c7, 0.12, 0, 0.18),
   windowLit: em(0xffe8b3, 0.25, 0xffcf70, 0.1),
   mirror: em(0xcadbe6, 0.06, 0, 0.85),
   red: em(0xdc2626, 0.6),
   redGlow: em(0xef4444, 0.4, 0xdc2626),
   white: em(0xf7f8fa, 0.75),
-  wood: em(0x6b4628, 0.65),
-  woodDark: em(0x3e2716, 0.55),
-  sofa: em(0x334155, 0.8),
-  velvet: em(0x7f1d1d, 0.78),
+  wood: em(0x6b4628, 0.65, 0, 0, 'wood'),
+  woodDark: em(0x3e2716, 0.55, 0, 0, 'wood'),
+  sofa: em(0x334155, 0.8, 0, 0, 'fabric'),
+  velvet: em(0x7f1d1d, 0.78, 0, 0, 'fabric'),
   crimson: em(0x991b1b, 0.82),
   emerald: em(0x15803d, 0.75),
   courtGreen: em(0x266343, 0.85),
@@ -51,9 +51,9 @@ const K = {
   gold: em(0xf5c542, 0.25, 0xb8860b, 0.75),
   brass: em(0xd4af37, 0.3, 0, 0.75),
   chrome: em(0xcbd5e1, 0.22, 0, 0.85),
-  stone: em(0xb8b0a2, 0.88),
-  paver: em(0x6e6a63, 0.85),
-  drive: em(0x363a40, 0.85),
+  stone: em(0xb8b0a2, 0.88, 0, 0, 'stone'),
+  paver: em(0x6e6a63, 0.85, 0, 0, 'cobblestone'),
+  drive: em(0x363a40, 0.85, 0, 0, 'asphalt'),
   metal: em(0x1e232a, 0.4, 0, 0.6),
   blue: em(0x60a5fa, 0.65),
   scrubBlue: em(0x2563eb, 0.72),
@@ -129,9 +129,6 @@ export function buildEstateHouse(row) {
   }
   mansionBuilt = true;
 
-  const leafMat = leafMaterial();
-  const hedgeMat = foliageDarkMaterial();
-
   let rotSteps = 0;             
   if (typeof row.yaw === 'number') {
     rotSteps = ((Math.round(row.yaw / (Math.PI / 2)) % 4) + 4) % 4;
@@ -167,10 +164,11 @@ export function buildEstateHouse(row) {
   };
   const mapAD = (a, d) => (rotSteps % 2 === 1 ? [d, a] : [a, d]);
 
+  const upperFloor = plankMaterial('walnut');
   const B = (p, m, lx, ly, lz, a, b, d, cast = false) => {
     const [rx, rz] = mapXZ(lx, lz);
     const [ra, rd] = mapAD(a, d);
-    return makeBox(p, ra, b, rd, rx, ly, rz, m, { cast });
+    return makeBox(p, ra, b, rd, rx, ly, rz, m, { cast, recv: m === upperFloor || m === K.marble || m === K.marbleDark });
   };
   const S = (lx, ly, lz, a, b, d) => {
     const [rx, rz] = mapXZ(lx, lz);
@@ -219,15 +217,11 @@ export function buildEstateHouse(row) {
     p.add(mesh);
     return mesh;
   };
-  const CanopyBlob = (p, m, lx, ly, lz, rxScale, ryScale, rzScale) => {
-    const [rx, rz] = mapXZ(lx, lz);
-    const [sx, sz] = mapAD(rxScale, rzScale);
-    const geo = sharedGeo('foliage_icosa_1', () => new THREE.IcosahedronGeometry(1, 1));
-    const mesh = new THREE.Mesh(geo, m);
-    mesh.position.set(rx, ly, rz);
-    mesh.scale.set(sx, ryScale, sz);
-    p.add(mesh);
-    return mesh;
+  const hedge = (lx,lz,w,h,d) => {
+    const [rx,rz] = mapXZ(lx,lz), [a,b] = mapAD(w,d);
+    const parts = [];
+    hedgeParts(parts,cx+rx,Y+h/2,cz+rz,a,h,b,false);
+    for (const part of parts) inst(part.geometry,part.m,...part.p,...part.s,...part.r,part);
   };
   const HipRoof = (p, m, lx, ly, lz, w, h, d) => {
     const [rx, rz] = mapXZ(lx, lz);
@@ -249,7 +243,7 @@ export function buildEstateHouse(row) {
   };
 
   const stucco=row.stucco ? em(row.stucco) : K.wall;
-  const roofTile=row.roofTint ? em(row.roofTint) : K.terracottaRoof;
+  const roofTile=row.roofTint ? em(row.roofTint,.79,0,0,'shingles') : K.terracottaRoof;
   const MW = 36, MD = 24, MH = 7.8, F2 = 4.0, T = 0.45;
 
   B(g, K.stone, 0, 0.12, 0, MW + 1.6, 0.24, MD + 1.6);
@@ -392,15 +386,19 @@ export function buildEstateHouse(row) {
   B(g, K.white, tcx + 5.2, 0.115, tcz, 0.12, 0.02, 20.6);
   B(g, K.white, tcx, 0.115, tcz, 0.1, 0.02, 12.8);
   BS(g, K.white, tcx, 0.52, tcz, 11.2, 0.9, 0.08);
-  BS(g, hedgeMat, tcx - 7.2, 0.65, tcz, 0.8, 1.3, 25.0);
-  BS(g, hedgeMat, tcx, 0.65, tcz + 12.8, 15.2, 1.3, 0.8);
-  BS(g, hedgeMat, tcx, 0.65, tcz - 12.8, 15.2, 1.3, 0.8);
+  hedge(tcx-7.2,tcz,.8,1.3,25);
+  S(tcx-7.2,.65,tcz,.8,1.3,25);
+  for (const z of [tcz+12.8,tcz-12.8]) {
+    hedge(tcx,z,15.2,1.3,.8);
+    S(tcx,.65,z,15.2,1.3,.8);
+  }
 
   const egx = 27.5, egz = 4.0;
   B(g, K.paver, egx, 0.05, egz, 13.0, 0.1, 22.0);
   for (const [hxOff, hzOff] of [[-3.5, -5.5], [3.5, -5.5], [-3.5, 5.5], [3.5, 5.5]]) {
-    B(g, hedgeMat, egx + hxOff, 0.45, egz + hzOff, 4.2, 0.9, 6.2);
-    CanopyBlob(g, leafMat, egx + hxOff, 1.15, egz + hzOff, 0.85, 0.65, 0.85);
+    hedge(egx+hxOff,egz+hzOff,4.2,.9,6.2);
+    const [x,z] = mapXZ(egx+hxOff,egz+hzOff);
+    g.add(shrubMesh(x,1.15,z,1.7,1.3,1.7));
   }
   B(g, K.marble, egx, 0.12, egz, 5.4, 0.24, 5.4);
   B(g, K.woodDark, egx, 3.2, egz, 5.8, 0.22, 5.8);
@@ -531,12 +529,13 @@ export function buildEstateHouse(row) {
   BS(inn, K.marble, -4.0, 0.45, -5.5, 0.9, 0.9, 0.9);
   const sculpture = B(inn, K.gold, -4.0, 1.25, -5.5, 0.45, 0.7, 0.45);
   BS(inn, K.marble, 4.0, 0.45, -5.5, 0.9, 0.9, 0.9);
-  CanopyBlob(inn, leafMat, 4.0, 1.38, -5.5, 0.55, 0.55, 0.55);
+  const [plantX,plantZ] = mapXZ(4,-5.5);
+  inn.add(shrubMesh(plantX,1.38,plantZ,1.1,1.1,1.1));
   B(inn, K.lamp, 0, 3.88, -5.5, 2.4, 0.1, 4.0);
 
-  BS(inn, K.wood, -11.9, F2 - 0.1, 0, 11.7, 0.2, MD - 0.5);
-  BS(inn, K.wood, 11.9, F2 - 0.1, 0, 11.7, 0.2, MD - 0.5);
-  BS(inn, K.wood, 0, F2 - 0.1, -4.75, 12.1, 0.2, 14.1);
+  BS(inn, upperFloor, -11.9, F2 - 0.1, 0, 11.7, 0.2, MD - 0.5);
+  BS(inn, upperFloor, 11.9, F2 - 0.1, 0, 11.7, 0.2, MD - 0.5);
+  BS(inn, upperFloor, 0, F2 - 0.1, -4.75, 12.1, 0.2, 14.1);
 
   BS(inn, K.brass, -3.75, F2 + 0.52, 2.35, 4.1, 1.04, 0.16);
   BS(inn, K.brass, 3.75, F2 + 0.52, 2.35, 4.1, 1.04, 0.16);
@@ -660,7 +659,6 @@ export function buildHospital(row) {
   }
   if (!found) { console.warn('[estates] no hospital lot found'); return null; }
 
-  const leafMat = leafMaterial();
   const sx = W / 42, sz = D / 30;
   const g = new THREE.Group();
   g.position.set(hx, HY, hz);
@@ -781,13 +779,9 @@ export function buildHospital(row) {
       BS(inn, K.sofa, wx, 0.42, wz, 1.1, 0.84, 0.9);
     }
   }
-  const plantGeo = sharedGeo('foliage_icosa_1', () => new THREE.IcosahedronGeometry(1, 1));
   for (const [px, pz] of [[-19.5 * sx, 5.2 * sz], [-10.2 * sx, 13.8 * sz], [8.4 * sx, 13.8 * sz]]) {
     BS(inn, K.terracotta, px, 0.32, pz, 0.75, 0.64, 0.75);
-    const pm = new THREE.Mesh(plantGeo, leafMat);
-    pm.position.set(px, 1.12, pz);
-    pm.scale.set(0.58, 0.62, 0.58);
-    inn.add(pm);
+    inn.add(shrubMesh(px,1.12,pz,1.16,1.24,1.16));
   }
   BS(inn, K.blue, -19.8 * sx, 1.1, 10.0 * sz, 1.1, 2.2, 1.4);
   BS(inn, K.red, -19.8 * sx, 1.1, 12.0 * sz, 1.1, 2.2, 1.4);

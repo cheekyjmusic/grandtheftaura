@@ -5,12 +5,15 @@ import { addBuildingShell } from './cityKit.js';
 import { bed, wardrobe, sofa, coffeeTable, diningTable, counterRun, fridge, bathSink, toilet,
   bookshelf, rug, plant, tvUnit, ceilingLights, wallAlongX, partition } from './interiors.js';
 import { northMeshes } from './northMeshes.js';
+import { hedgeParts, shrubPart } from './trees.js';
 import { registerGate } from '../worldSystems/interceptor.js';
 
 const water = new THREE.MeshStandardMaterial({color:0xc3eaf5,roughness:.14,transparent:true,opacity:.68,side:THREE.DoubleSide});
 const fanGlass = new THREE.MeshStandardMaterial({color:0x799ba3,metalness:.38,roughness:.12,transparent:true,opacity:.62,side:THREE.DoubleSide});
-const stone = 0xeee6d8, iron = 0x242629, brass = 0xc49650;
-const oak = {hex:0x966948, texType:'wood', repeatX:6, repeatY:4};
+const stone = {hex:0xeee6d8,texType:'concrete',roughness:.73};
+const iron = {hex:0x242629,texType:'metal',metalness:.65,roughness:.4};
+const brass = {hex:0xc49650,texType:'brushedsteel',metalness:.84,roughness:.31};
+const flooring = 'walnutFloor';
 for (const [key,[points,indices]] of Object.entries(northMeshes)) {
   defineGeo(key,()=>{
     let g = new THREE.BufferGeometry();
@@ -106,7 +109,7 @@ function manor({xf,wall,roof,drive,span,rear,rng}) {
   const windows=(xs,width)=>[0,3.6].flatMap(base=>xs.map(x=>({x,y:base+1.77,w:width,h:2.72})));
   const sides=windows([-5,0,5],2.15);
   addBuildingShell(parts,solids,{w,d,h:7.2,wall:{hex:wall,wallDetail:true,wallKind:'plaster'},
-    floor:oak,frame:stone,doorStyle:'glass',doorColor:0x553520,
+    floor:flooring,frame:stone,doorStyle:'glass',doorColor:0x553520,
     doors:[{face:'f',x:0,w:2.65,h:3}],windows:{
       f:[...windows([-6.2,6.2],3.1), ...[-1.92,1.92].map(x=>({x,y:1.55,w:.72,h:2.9})),{x:0,y:5.42,w:2.7,h:2.6}],
       b:windows([-6.5,-2,2,6.5],2.5),l:sides,r:sides}});
@@ -126,9 +129,9 @@ function manor({xf,wall,roof,drive,span,rear,rng}) {
   rug(parts,-5.5,.08,3,5,4,0x774342);
   plant(parts,solids,3,.08,6,3,1.6);
   // Flight rises toward the street. Leave a walk-around landing at both ends.
-  block(oak,-1.8,3.43,0,15.4,.24,14.8);
-  for(const z of [-6.35,6.35]) block(oak,7.65,3.43,z,3.5,.24,2.1);
-  for(let i=0;i<20;i++) block(oak,7.65,.08,-5.035+i*.53,3.48,(i+1)*.1795,.53,'stairs');
+  block(flooring,-1.8,3.43,0,15.4,.24,14.8);
+  for(const z of [-6.35,6.35]) block(flooring,7.65,3.43,z,3.5,.24,2.1);
+  for(let i=0;i<20;i++) block(flooring,7.65,.08,-5.035+i*.53,3.48,(i+1)*.1795,.53,'stairs');
   block(iron,5.92,3.67,0,.08,.94,10.6,'rail',false);
   for(const x of [-5.4,1.9]) {
     bed(parts,solids,x,3.67,-5.9,0,Math.floor(rng()*12));
@@ -143,7 +146,7 @@ function manor({xf,wall,roof,drive,span,rear,rng}) {
   block(stone,0,7.2,0,19.8,.25,15.8);
   add({hex:roof,texType:'shingles'},0,7.45,0,1,1,1,'mansard');
   for(const x of [-6.2,6.2]) {
-    add(roof,x,7.03,8.12,1,1,1,'dormerHood');
+    add({hex:roof,texType:'shingles'},x,7.03,8.12,1,1,1,'dormerHood');
     add(stone,x,7.03,8.15,1,1,1,'arch');
     add(stone,x,7.035,8.15,3.21,.09,.26);
     add(fanGlass,x,7.03,8.07,1,1,1,'fanPane');
@@ -166,17 +169,17 @@ function manor({xf,wall,roof,drive,span,rear,rng}) {
     for(const [cx,h] of [[4.36,8.8],[8.55,7.9]]) {
       for(let j=0;j<6;j++) {
         const size=1.45-j*.145;
-        add(j%2?'foliageDark':'leaf',s*cx,h*(j+1)/7,8.41,size,h*.36,size,'hcanopy');
+        parts.push({...shrubPart(s*cx,h*(j+1)/7,8.41,size,h*.36,size,j*2.4),cast:true});
       }
-      add('foliageDark',s*cx,h*.93,8.41,.79,h*.27,.82,'hcone');
+      parts.push({...shrubPart(s*cx,h*.93,8.41,.79,h*.27,.82),cast:true});
     }
     for(let j=0;j<8;j++) {
-      add('foliageDark',s*(1.98+rng()*1.74),4.21+j*.4,7.69,1.36,1.36,.54,'hcanopy');
-      add('leaf',s*(2.84+rng()*.66),4.21+j*.4,7.67,1.24,1.51,.57,'hcanopy');
+      parts.push({...shrubPart(s*(1.98+rng()*1.74),4.21+j*.4,7.69,1.36,1.36,.54),cast:true});
+      parts.push({...shrubPart(s*(2.84+rng()*.66),4.21+j*.4,7.67,1.24,1.51,.57,Math.PI),cast:true});
     }
     add(stone,s*3.05,.43,8.24,.74,.74,.74,'cyl');
     add(stone,s*3.05,.81,8.24,.96,.16,.96,'cyl');
-    add('leaf',s*3.05,1.23,8.24,1.12,1.08,1.12,'hcanopy');
+    parts.push({...shrubPart(s*3.05,1.23,8.24,1.12,1.08,1.12),cast:true});
     add(iron,s*2.7,2.27,7.84,.34,.64,.29);
     add({hex:0xffedba,emissive:0xf4b952,emissiveIntensity:.6},s*2.7,2.27,8,.24,.47,.07);
     add(brass,s*2.7,2.64,7.85,.44,.15,.44,'cone');
@@ -217,15 +220,8 @@ function manor({xf,wall,roof,drive,span,rear,rng}) {
   add(water,-6,.62,11.2,1,1,1,'fountainJets');
   add(stone,-6,.66,11.2,.23,.23,.23,'sphere');
   const hedge=(x,z,a,c)=>{
-    block(0x19321b,x,0,z,a,3.65,c,'estate_hedge',false);
-    const n=Math.ceil(Math.max(a,c)/1.65);
-    for(let i=0;i<n;i++) {
-      const t=(i+.5)/n-.5;
-      const px=x+t*(a>c?a:0),pz=z+t*(c>a?c:0);
-      add('foliageDark',px,1.82,pz,a>c?1.95:1.39,3.72,c>a?1.95:1.39);
-      add(i%3?'leaf':'foliageDark',px,3.37,pz,
-        a>c?2.65:1.48,1+rng()*.55,c>a?2.65:1.48,'dodeca');
-    }
+    solid(x,0,z,a,3.65,c,'estate_hedge',false);
+    hedgeParts(parts,x,1.825,z,a,3.65,c);
   };
   hedge(0,-rear,span,1.25);
   for(const s of [-1,1]) {

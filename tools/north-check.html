@@ -29,7 +29,16 @@ try {
   for(const [i,r] of houses.entries()) {
     const {parts,solids,doors}=compile(r);
     assert(doors.length===3 && solids.filter(s=>s.tag==='stairs').length===20,'manor access');
+    const stairs=parts.filter(p=>p.sx===3.48 && p.sz===.53);
+    assert(stairs.length===20 && stairs.every(p=>p.material===stairs[0].material &&
+      p.material.map?.userData.src==='assets/textures/planks.png' &&
+      p.material.normalMap?.userData.surfaceNormal),'plank treads');
     assert(solids.filter(s=>s.tag==='window_glass').length===27,'panes');
+    const boundary=solids.filter(s=>s.tag==='estate_hedge');
+    assert(boundary.length===5 && boundary.every(s=>!s.climb),'perimeter colliders');
+    const hedge=parts.filter(p=>p.sy===3.65 && p.sz===1.25);
+    assert(hedge.length>5 && hedge.every(p=>p.material.alphaTest>0 && p.material.normalMap &&
+      p.geometry.distant && p.geometry===hedge[0].geometry),'perimeter cutout foliage');
     assert(parts.some(p=>p.material.normalMap && p.material.bumpMap),'paving');
     assert(Math.abs(r.at[1]+Math.cos(r.ry)*r.drive-gates[i].at[1])<.01,'gate alignment');
   }

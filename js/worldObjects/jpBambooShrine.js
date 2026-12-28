@@ -247,7 +247,7 @@ function addShojiScreen(b, x, y, z, w, h) {
 }
 
 function addEngawa(b, x, y, z, w, d) {
-  b.box('sugi', x, y + 0.03, z, w, 0.06, d, 0, true);
+  b.box('deckWood', x, y + 0.03, z, w, 0.06, d, 0, true);
   for (const sx of [-w / 2 + 0.3, w / 2 - 0.3]) {
     b.box('sugi', x + sx, y - 0.15, z, 0.12, 0.3, d, 0, true);
   }
@@ -595,7 +595,7 @@ export function shrine(row, k) {
   }
 
   // Raised floor & joists
-  b.box('woodLight', 0, 0.4, 0, w - 0.5, 0.15, d - 0.5, 0, true);
+  b.box('oakFloor', 0, 0.4, 0, w - 0.5, 0.15, d - 0.5, 0, true);
   for (let i = 0; i < 4; i++) {
     const sz = -d / 2 + 0.5 + (i * (d - 1)) / 3;
     b.box('sugi', 0, 0.32, sz, w - 0.5, 0.15, 0.12, 0, true);
@@ -617,7 +617,7 @@ export function shrine(row, k) {
   b.box('shikkui', w / 2 - 0.06, (h - 0.5) / 4 + 0.4, 0, 0.12, (h - 0.5) / 2, d - 2, 0, true);
 
   // Honden (inner sanctuary) & sacred mirror
-  b.box('woodLight', 0, 0.6, -d / 2 + 1.5, w - 2, 0.2, 2, 0, true);
+  b.box('oakFloor', 0, 0.6, -d / 2 + 1.5, w - 2, 0.2, 2, 0, true);
   b.box('shikkui', 0, 1.35, -d / 2 + 1.5, w - 2.5, 1.5, 1.5, 0, true);
   b.box('goldLeaf', 0, 1.35, -d / 2 + 0.72, 0.6, 0.8, 0.05, 0, false);
 

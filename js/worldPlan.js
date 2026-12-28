@@ -79,7 +79,9 @@ function sdSouth(x, z) {
   const south = z - S_SOUTH + 180 * Math.sin(x * .0038 + 1)
     + 94 * Math.sin(x * .008 - .4) + wob;
   const cape = sdEllipse(x, z, -1180, -1090, 590, 805);
-  return Math.max(sdEllipse(x,z,1570,-641,471,545), cape, sdBox(x,z,960,-1200,640,680,240), Math.min(west, east, north, south,
+  const redrock = sdBox(x,z,2270,-1510,1740,1080,355) + wob
+    - 410*(1-sstep(1850,2450,x))*sstep(-1300,-650,z);
+  return Math.max(redrock, sdEllipse(x,z,1570,-641,471,545), cape, sdBox(x,z,960,-1200,640,680,240), Math.min(west, east, north, south,
     south + west - 310, south + east - 390, north + east - 145));
 }
 const N_WEST = -1450, N_EAST = 1000, N_NORTH = 1940;
@@ -157,15 +159,84 @@ export const jungleRiverX = (z) => 946
   + 70 * Math.sin(z * 0.011) * sstep(-190, -420, z)
   + 26 * Math.sin(z * 0.03 + 1) * sstep(232, 290, z);
 
-export const DESERT = { x0: 585, x1: 1350, z0: -1660, z1: -720 };
+export const DESERT = { x0: 420, x1: 4100, z0: -2680, z1: -340 };
+export const GHOST_TOWN = {x:3650, z:-850, h:32};
+export const canyonZ = x => -1960 + 92*Math.sin(x*.008) + 37*Math.cos(x*.023) + 11*Math.sin(x*.057);
+
+// Centreline control points include the finished grade. World generation uses
+// the same paths for the pavement, map and vegetation clearances.
+export const desertRoutes = [
+  {name:'Redrock Highway 40', width:8, pts:[
+    [1320,-970,.02],[1430,-993,5],[1560,-1100,16],[1690,-1325,40],
+    [1880,-1440,58],[2120,-1500,76],[2310,-1440,82],[2510,-1360,69],
+    [2730,-1370,55],[2950,-1500,62],[3160,-1520,78],[3330,-1440,65],
+    [3490,-1270,48],[3650,-1220,35],[3820,-1350,30],[3830,-1590,42]]},
+  {name:'Narrows Trail', width:3.5, pts:[
+    [1880,-1440,58],[1820,-1570,67],[1670,-1680,54],[1500,-1710,39],
+    [1390,-1810,23],[1430,-1930,9],[1520,-1980,3]]},
+  {name:'Eagle Rim', width:4, pts:[
+    [2310,-1440,82],[2420,-1540,97],[2580,-1590,114],[2680,-1670,127],
+    [2790,-1760,136],[2760,-1815,142]]},
+  {name:'Salt Wash', width:3.5, pts:[
+    [2510,-1360,69],[2550,-1130,44],[2670,-920,21],[2860,-860,11],
+    [3070,-980,28],[3110,-1260,52],[3160,-1520,78]]},
+  {name:'Mercy Road', width:4.6, pts:[
+    [3650,-1220,35],[3570,-1060,38],[3650,-940,32],[3650,-850,32],[3650,-747,32]]}
+];
+
+const grades = desertRoutes.flatMap(({pts,width}) => pts.slice(1).map(([x,z,y],i)=>{
+  const [a,b,h]=pts[i], dx=x-a, dz=z-b;
+  return {a,b,h,dx,dz,dy:y-h,inv:1/(dx*dx+dz*dz),width,
+    minX:Math.min(a,x)-105,maxX:Math.max(a,x)+105,minZ:Math.min(b,z)-105,maxZ:Math.max(b,z)+105};
+}));
+function routeGrade(x,z,h) {
+  let closest=Infinity, y=h, width=0;
+  for (const s of grades) {
+    if(x<s.minX || x>s.maxX || z<s.minZ || z>s.maxZ) continue;
+    const u=x-s.a,v=z-s.b,t=clamp((u*s.dx+v*s.dz)*s.inv,0,1);
+    const d=(u-t*s.dx)**2+(v-t*s.dz)**2;
+    if(d>=closest)continue;
+    closest=d;
+    width=s.width;
+    y=s.h+t*s.dy;
+  }
+  return lerp(y,h,sstep(width+27,98,Math.sqrt(closest)));
+}
+
+function redrockHeight(x,z,old) {
+  const mix=sstep(1310,1590,x)+sstep(-1660,-1910,z);
+  if(mix<=0) return old;
+  const broad=fbm(x*.0033,z*.0033,4), fine=ridge(x*.016,z*.016,3);
+  const shelves=sstep(.42,.51,broad)*31+sstep(.55,.59,broad)*47+sstep(.62,.66,broad)*32;
+  let h=12+39*broad+10*fine+shelves+old*.68;
+  // A narrow flooded slot opening into successive talus slopes and cliffs.
+  const r=Math.hypot(z-canyonZ(x),Math.max(1580-x,x-3710,0));
+  if(r<540) {
+    const ledge=r+(fine-.52)*45+(broad-.45)*90;
+    const wall=4 + sstep(24,42,ledge)*44 + sstep(60,81,ledge)*54
+      + sstep(105,129,ledge)*51 + sstep(155,171,ledge)*31
+      + Math.min(1,r/80)*(fine*18+50*(broad-.4));
+    const bed=lerp(-4.5,2.5,sstep(8,25,r+5*(fine-.5)));
+    h=lerp(lerp(bed,wall,sstep(23,40,r)),h,sstep(190,515,r));
+  }
+  return lerp(old,h,Math.min(1,mix));
+}
 export const JUNGLE = { x0: 555, x1: 2110, z0: -1240, z1: 340 };
 
 // Share the same light gaps and irregular forest margin across scatter, terrain and fog.
+export const marsh = {x:1800,z:-890,y:18,rx:64,rz:46};
+export function marshRadius(x,z) {
+  const u=x-marsh.x, v=z-marsh.z;
+  return Math.hypot(u/marsh.rx,v/marsh.rz)
+    + .09*Math.sin(u*.13+v*.07) + .065*Math.cos(v*.2-u*.05);
+}
+
 export function jungleCover(x,z) {
   if (x<JUNGLE.x0 || x>JUNGLE.x1 || z<JUNGLE.z0 || z>JUNGLE.z1) return 0;
   if (x>=1700 && z>=0) return 0;
   const edge = sstep(555,955,x+biomeDrift(x,z)) * (1-basinWeight(x,z))
     * sstep(-735-520*sstep(1330,1630,x),-530-510*sstep(1330,1630,x),z) * sstep(338,245,z);
+  if (Math.abs(x-marsh.x)<85 && Math.abs(z-marsh.z)<64 && marshRadius(x,z)<1.04) return 0;
   const grove = .23 + .77*sstep(.22,.66,fbm(x*.012,z*.012,3));
   let cover=edge*grove;
   // Keep sunlit plazas and the gaps between trees in the settlements.
@@ -177,6 +248,7 @@ export function jungleCover(x,z) {
 }
 
 export const PADS = [
+  { n:'Mercy', ...GHOST_TOWN, rx:72, rz:95, bl:85 },
   { n:'canopy court', x:1740,z:-602,rx:45,rz:46,h:42,bl:84 },
   { n:'base', x:794, z:-1290, rx:201, rz:101, h:.02, bl:55 },
   { n:'mesa', x:687, z:-977, rx:128, rz:185, h:.02, bl:50 },
@@ -476,8 +548,8 @@ export function planHeight(x, z) {
 function localPlanHeight(x, z, north) {
   // Beyond these conservative island bounds even maximum shoreline warp
   // leaves more than 48 m of open sea. The depth blend is saturated there.
-  const offshore = x < -1970 || x > 3400 || z < -2270 || z > 2800
-    || (x > 2190 && (z < -60 || z > 2800));
+  const offshore = x < -1970 || x > 4140 || z < -2730 || z > 2800
+    || (x > 3400 && z > -200);
   const d = offshore ? -48 : originalLandSDF(x, z, north);
   if (d <= 0) {
     const t = sstep(0, 48, -d);
@@ -528,7 +600,8 @@ function localPlanHeight(x, z, north) {
   const dry = basinWeight(x,z);
   if (dry>0) {
     const u=x-REDROCK.dx, v=z-REDROCK.dz;
-    h=lerp(h,desertH(u,v,desertCalm(u,v)),dry);
+    h=lerp(h,redrockHeight(x,z,desertH(u,v,desertCalm(u,v))),dry);
+    if(x>1210) h=routeGrade(x,z,h);
   }
   // The road crosses the foothills through a low saddle east of Eastgate.
   if (x>400 && x<700 && z<-540 && z>-980) {
@@ -582,6 +655,13 @@ function localPlanHeight(x, z, north) {
   let out = lerp(beach, h, interior);
   const river = localChannel(x, z);
   if (river) out = channelHeight(out, x, z, river);
+  if (Math.abs(x-marsh.x)<135 && Math.abs(z-marsh.z)<100) {
+    const r=marshRadius(x,z);
+    const mud=marsh.y-2.1+.24*Math.sin(x*.19)*Math.cos(z*.17);
+    const bank=lerp(mud,marsh.y+.85,sstep(.6,1.12,r));
+    const edge=Math.max(Math.abs(x-marsh.x)/76,Math.abs(z-marsh.z)/55);
+    out=lerp(bank,out,sstep(1.04,1.62,edge));
+  }
   if (x > 230 && x < 330 && z > 138 && z < 162) {
     const r = Math.hypot(Math.max(244 - x, x - 316, 0), z - 150);
     out = lerp(lerp(-1.18, .17, sstep(.9, 3.1, r)), out, sstep(4, 10, r));
@@ -634,10 +714,13 @@ export function fullMapTransform(W, H) {
   return { scale: Math.min((W - 24) / spanX, (H - 24) / spanZ), refX: (EXTENT.minX + EXTENT.maxX) / 2, refZ: (EXTENT.minZ + EXTENT.maxZ) / 2 };
 }
 
-function basinWeight(x,z) {
-  if(x<340 || x>1600 || z<-1880 || z>-490) return 0;
+export function basinWeight(x,z) {
+  if(x<340 || x>4200 || z<-2850 || z>-160) return 0;
+  const coast=sdBox(x,z,2270,-1510,1730,1070,360)
+    - 740*(1-sstep(1800,2440,x))*sstep(-1580,-840,z);
   // Overlapping basins follow the ridge, oil fields and southern wind farm.
   const edge=Math.min(
+    48-coast,
     Math.hypot(x-964,(z+1180)*.86)-412,
     Math.hypot(x-1110,(z+1480)*.90)-212,
     Math.hypot(x-743,(z+986)*.86)-217,
@@ -664,7 +747,8 @@ export function regionWeights(x, z, h = Infinity) {
   const jungle = (1-desert)*south * sstep(555, 1040, climateX) * (1 - mountains);
   const hills = south * sstep(-170, -260, x) * (1 - mountains);
   const river = localChannel(x, z);
-  let bank = 0;
+  let bank = Math.abs(x-marsh.x)<85 && Math.abs(z-marsh.z)<64
+    ? 1-sstep(.94,1.2,marshRadius(x,z)) : 0;
   if (river && z >= river.start && z <= river.end) {
     const width = river.width;
     bank = (1 - sstep(width * .7, width + 5, Math.abs(x - river.x(z))))

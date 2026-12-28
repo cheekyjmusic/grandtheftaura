@@ -4794,7 +4794,7 @@ export const DEFAULT_LEVEL_DATA = {
   },
   "assets": {
     "textures": [
-      "assets/textures/sample_grid.png"
+      "assets/textures/planks.png"
     ],
     "audio": []
   },

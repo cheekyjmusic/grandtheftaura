@@ -1,5 +1,6 @@
 import { mayaResidents, equipGuard, guardStep, tigers, updateTigers, hurtTiger } from './verdant.js';
 import { storeLayout } from './storeLayout.js';
+import { frontierModel } from './redrockModels.js';
 import { kingpinFactory } from './worldGenCities.js';
 import { jogHeading, poseNpcGuard } from './npcMotion.js';
 import { hamlets, villages, LOS_AURA_DZ } from './worldPlan.js';
@@ -272,6 +273,13 @@ export function buildNpcMeshRaw(shirt, pants, bandana, npc = {}) {
   });
 
   if (npc.role==='maya') equipGuard(rig.tpRig.userData);
+  if (npc.role==='sentry') {
+    for(const child of rig.tpRig.children)child.visible=false;
+    const soldier=frontierModel('Sentry');
+    soldier.rotation.y=Math.PI;
+    rig.tpRig.add(soldier);
+    rig.tpRig.userData.sentry=soldier;
+  }
   const bandColor = bandana ?? npc.bandana;
   if (bandColor != null && rig.head) {
     const mat = makeClothMat(bandColor);
@@ -416,6 +424,11 @@ NPC_ROSTER.push(...makeSewerRoster());
 NPC_ROSTER.push(...makeSunnyvaleResidents());
 NPC_ROSTER.push(...makeRegionResidents());
 NPC_ROSTER.push(...mayaResidents());
+for (const [x,z,yaw] of [[793,-1198,0],[809,-1198,0],[685,-1271,1.57],
+  [692,-1245,1.57],[798,-1334,0],[812,-1334,0],[887,-1346,-1.57],[838,-1234,-1.57]]) {
+  NPC_ROSTER.push({name:'REDROCK SENTRY '+x,role:'sentry',aggro:'fighter',x,z,yaw,height:1.87,
+    shirt:0x968662,pants:0x6a6142,line:'"Airfield security. Keep your weapon holstered."'});
+}
 
 function makeNpcRecord(def, idx) {
   const clan = def.clanId ? CLAN_DEFS[def.clanId] : null;
@@ -423,7 +436,7 @@ function makeNpcRecord(def, idx) {
   return {
     id: idx, name: def.name, role: def.role, aggro: clan ? 'clan' : (def.aggro || 'passive'),
     jogRoute: def.jogRoute || null, jogWaypoint: def.jogWaypoint || 0, combatReadyTimer: 0, wasInCombat: false,
-    clanId: def.clanId || null, homeX: x, homeZ: z, x, z,
+    clanId: def.clanId || null, homeX: x, homeZ: z, homeYaw: def.yaw || 0, x, z,
     y: def.y ?? (def.sewer ? SFY + 0.02 : 0.18), yaw: def.yaw || 0,
     shirt: clan ? clan.shirt : def.shirt, pants: clan ? clan.pants : def.pants,
     bandana: clan ? clan.bandana : null, line: def.line,
@@ -859,6 +872,7 @@ function landStrike(n,t){
   }
 }
 const activeRoster = [];
+let lastSecurityWarning=-Infinity;
 export function updateNPCs(dt, elapsed) {
   const SPAWN_DIST = 82, DESPAWN_DIST = 130;
   const INTERIOR_SPAWN_DIST = 52, INTERIOR_DESPAWN_DIST = 78;
@@ -1056,6 +1070,34 @@ export function updateNPCs(dt, elapsed) {
       npc.mesh.position.set(npc.x,npc.y,npc.z);
       npc.mesh.rotation.y=smoothFacing(npc,dt);
       syncKinematicCapsule(npc,.28,.59,npc.y+.87);
+      continue;
+    }
+    if(npc.role==='sentry') {
+      const sight=distToPlayer<32 && Math.abs(tgt.y-npc.y)<5 &&
+        !traceSolid(npc.x,npc.y+1.52,npc.z,tgt.x,tgt.y+1.24,tgt.z).nearestBox;
+      if(sight)npc.yaw=Math.atan2(tgt.x-npc.x,tgt.z-npc.z);
+      else npc.yaw=npc.homeYaw+.55*Math.sin(elapsed*.75+i);
+      const armed=sight && !tgt.inCar && !meteorDrop.active && tgt.weapon && tgt.weapon!=='fists';
+      if(armed && npc.alertState==='patrol') {
+        npc.alertState='warning';
+        npc.attackCooldown=2.5;
+        if(tgt.local && elapsed-lastSecurityWarning>3) {
+          lastSecurityWarning=elapsed;
+          pushFeed('REDROCK SECURITY — HOLSTER YOUR WEAPON','border-l-amber-400');
+        }
+      }
+      if(!armed && !npc.hostile)npc.alertState='patrol';
+      if(sight && (armed || npc.hostile) && npc.attackCooldown<=0) {
+        npc.attackCooldown=1.65;
+        if(tgt.local)hooks.applyPlayerDamage(7,npc.name);
+        else hooks.mpHitPlayer(tgt.id,7,npc.name);
+        spawnParticles(npc.x+Math.sin(npc.yaw)*.74,npc.y+1.32,npc.z+Math.cos(npc.yaw)*.74,0xffca61,4,1.3);
+      }
+      u.sentry.rotation.x=.015*Math.sin(3*elapsed+i);
+      npc.mesh.position.set(npc.x,npc.y,npc.z);
+      npc.mesh.rotation.y=smoothFacing(npc,dt);
+      syncKinematicCapsule(npc,.3,.62,npc.y+.92);
+      checkVehicleStrike(npc.x,npc.y,npc.z,.3,npc,dt,(speed,yaw)=>damageNpcBase(npc,Math.round(speed*6.5),yaw));
       continue;
     }
     if (npc.phoneTimer > 0) {

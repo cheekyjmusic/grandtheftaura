@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { roadStops } from './junctions.js';
 
 let face, wear;
-// A tileable R8 height mask. Walk short overlapping segments and their forks
+// Tileable fracture mask, signed slopes and patch wear in a single lookup.
+// Walk short overlapping segments and their forks
 // once at load, keeping the pavement shader to one mip-filtered lookup.
 export function pavementWear() {
   if (wear) return wear;
@@ -26,7 +27,24 @@ export function pavementWear() {
     }
   }
   for(let i=0;i<12;i++) crack(n*random(),n*random(),random()*Math.PI*2,16+random()*52,1.23);
-  wear=new THREE.DataTexture(data,n,n,THREE.RedFormat);
+  const packed = new Uint8ClampedArray(n*n*4);
+  const field = Float32Array.from({length:32*32},random);
+  const height = (x,y) => data[(x&511) + (y&511)*n];
+  function mottling(x,y,f) {
+    const ix=x>>f, iy=y>>f, tx=(x/(1<<f))-ix, ty=(y/(1<<f))-iy;
+    const mask=(n>>f)-1;
+    const value=(u,v)=>field[(v&mask)*32+(u&mask)];
+    const row=v=>value(ix,v)*(1-tx)+value(ix+1,v)*tx;
+    return row(iy)*(1-ty)+row(iy+1)*ty;
+  }
+  for(let y=0;y<n;y++) for(let x=0;x<n;x++) {
+    const i=(y*n+x)*4;
+    packed[i]=height(x,y);
+    packed[i+1]=128+.49*(height(x+1,y)-height(x-1,y));
+    packed[i+2]=128+.49*(height(x,y+1)-height(x,y-1));
+    packed[i+3]=150*mottling(x,y,7)+75*mottling(x,y,5)+30*mottling(x,y,4);
+  }
+  wear=new THREE.DataTexture(new Uint8Array(packed.buffer),n,n);
   wear.wrapS=wear.wrapT=THREE.RepeatWrapping;
   wear.magFilter=THREE.LinearFilter;
   wear.minFilter=THREE.LinearMipmapLinearFilter;

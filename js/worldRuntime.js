@@ -368,6 +368,7 @@ const WATER_STEP = {
   'wat/emerald': 'biome:frostpine+woods+cove',
   'wat/sunset_cove': 'biome:frostpine+woods+cove',
   'wat/verdant_river': 'biome:jungle',
+  'wat/marsh': 'biome:jungle',
   'wat/tk_': 'district:tokyo_metro',
   'wat/jp_': 'district:tokyo_metro',
   'wat/': 'district:boardwalk+lax+nuclear'

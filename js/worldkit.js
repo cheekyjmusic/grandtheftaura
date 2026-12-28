@@ -31,6 +31,7 @@ import {
 } from './state.js';
 import { makeMat, worldRoot } from './engine.js';
 import { loadTexture, onTextureUpgrade, syncBrightnessBump } from './assets.js';
+import { chamferBox } from './trimGeometry.js';
 import { applyWetnessShader } from './weather.js';
 import { registerDoors, resetDoors } from './doors.js';
 import { registerMirrorSurface, unregisterMirrorSurface, resetBathroomMirrors } from './bathroomMirrors.js';
@@ -127,6 +128,7 @@ export function geo(key) {
 }
 
 defineGeo('box',     () => UNIT_BOX);
+defineGeo('trimBox', () => chamferBox(1,1,1,.012));
 defineGeo('plane',   () => new THREE.PlaneGeometry(1, 1));
 defineGeo('cyl',     () => new THREE.CylinderGeometry(0.5, 0.5, 1, 12));
 defineGeo('cone',    () => new THREE.ConeGeometry(0.5, 1, 12));
@@ -295,18 +297,15 @@ function isExcludedFromBatch(obj, stopAt) {
 
 function mergeNormalizedGeometries(entries) {
   const prepared = [];
-  let totalVertices = 0;
+  let totalVertices = 0, totalIndices = 0;
 
   for (let i = 0; i < entries.length; i++) {
     const { geometry, matrix } = entries[i];
     let g = geometry.clone();
     g.applyMatrix4(matrix);
-    if (g.index) {
-      const nonIndexed = g.toNonIndexed();
-      g.dispose();
-      g = nonIndexed;
-    }
     if (!g.attributes.normal) {
+      // Keep face normals on unshaded input, as in the unindexed path.
+      if (g.index) g = g.toNonIndexed();
       g.computeVertexNormals();
     }
     const pos = g.attributes.position;
@@ -316,6 +315,7 @@ function mergeNormalizedGeometries(entries) {
     }
     prepared.push(g);
     totalVertices += pos.count;
+    totalIndices += g.index?.count ?? pos.count;
   }
 
   if (!prepared.length || totalVertices === 0) return null;
@@ -350,6 +350,18 @@ function mergeNormalizedGeometries(entries) {
   }
 
   const merged = new THREE.BufferGeometry();
+  // Retain shared vertices and UV seams when batching. For instance a box
+  // still transforms 24 vertices, and a chamfered one avoids expanding to 132.
+  if (prepared.some(g => g.index)) {
+    const indices = totalVertices >= 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+    let start = 0, offset = 0;
+    for (const g of prepared) {
+      const count = g.index?.count ?? g.attributes.position.count;
+      for (let j=0;j<count;j++) indices[offset++] = start + (g.index ? g.index.getX(j) : j);
+      start += g.attributes.position.count;
+    }
+    merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  }
 
   for (const { name, itemSize, normalized } of finalAttrs) {
     const outArray = new Float32Array(totalVertices * itemSize);
@@ -581,12 +593,10 @@ export function groundMat(kind, { color = 0xffffff, repeatX = 1, repeatY = 1, ro
   tex.needsUpdate = true;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  // Relief for EVERY ground kind now comes from the texture's own brightness (previously only sand
-  // had a bump, via a second decode of sand.png as a separate NoColorSpace texture).
   const m = new THREE.MeshStandardMaterial({ color, map: tex, roughness, metalness, bumpScale });
   m.userData.authoredPBR = true;
-  syncBrightnessBump(m);
   applyWetnessShader(m, kind);
+  syncBrightnessBump(m);
   m.userData.shared = true;
   groundMatCache.set(key, m);
 
