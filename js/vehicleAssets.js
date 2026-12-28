@@ -73,7 +73,7 @@ async function loadTemplate(id) {
 }
 
 const fleet = new Map(await Promise.all([
-  'coupe', 'mustang', 'sedan', 'traffic', 'supercar', 'bus', 'tractor', 'daycab', 'trailer', 'motorcycle', 'jetski'
+  'mustang', 'traffic', 'supercar', 'bus', 'tractor', 'daycab', 'trailer', 'motorcycle', 'jetski'
 ].map(loadTemplate)));
 
 const finishes = new Map();
@@ -93,6 +93,7 @@ function finish(slot, color) {
 
 function spawn(id, cfg, defaultScale, body = 0xdc2626, accent = 0xf8fafc) {
   const root = fleet.get(id).clone();
+  root.userData.carModel = id;
   const parts = JSON.parse(root.userData.spec);
   const { x = 0, y, z = 0, yaw = 0, scale } = cfg;
   parts.name = root.userData.studioName = cfg.name ?? parts.name;
@@ -153,9 +154,10 @@ function spawn(id, cfg, defaultScale, body = 0xdc2626, accent = 0xf8fafc) {
 }
 
 export function buildSportsCarMesh(cfg = {}) {
-  if (cfg.model === 'traffic') return spawn('traffic', cfg, DEFAULT_SCALE);
   if (cfg.model === 'mustang') return spawn('mustang', cfg, DEFAULT_SCALE);
-  return spawn(cfg.isSupercar ? 'supercar' : cfg.isCoupe === false ? 'sedan' : 'coupe', cfg, DEFAULT_SCALE);
+  if (cfg.isSupercar) return spawn('supercar', cfg, DEFAULT_SCALE);
+  // The Toyota Camry is the common body for traffic and parked cars.
+  return spawn('traffic', cfg, DEFAULT_SCALE);
 }
 export function buildBusMesh(cfg = {}) {
   return spawn('bus', cfg, BUS_DEFAULT_SCALE, 0xf59e0b, 0x0f172a);

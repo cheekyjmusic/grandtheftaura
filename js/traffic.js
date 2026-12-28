@@ -525,6 +525,14 @@ function seatTrafficDriver(vehicle, driverMesh, colorIndex) {
   return driverMesh;
 }
 
+export function resetTrafficDriver(vehicle, driver) {
+  const index = ejectedDrivers.indexOf(driver);
+  if (index !== -1) ejectedDrivers.splice(index, 1);
+  driver.ejected = false;
+  vehicle.driver = driver;
+  seatTrafficDriver(vehicle, driver.mesh);
+}
+
 function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorIndex) {
   applyRealVehicleGlass(vehicle);
   vehicle.isTraffic = true;

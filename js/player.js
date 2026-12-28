@@ -3624,12 +3624,13 @@ export function stepSimulation(dt, elapsed) {
   }
   const aimingWeapon = RIGHT_WEAPONS[gameState.activeRightWeapon];
   const ridden = gameState.inCar && vehicles[gameState.activeCarIndex];
-  const speedFov = ridden ? 13 * THREE.MathUtils.smoothstep(Math.abs(ridden.speed), 6, 78) : 0;
+  const speedFov = ridden ? 23 * THREE.MathUtils.smoothstep(Math.abs(ridden.speed), 4, 68) : 0;
+  const nitroFov = ridden?.nitroActive && !gameState.isPassenger ? 12 : 0;
   const batFovPull = _bat.charging ? (_bat.windup * 4.5 + _bat.charge * 1.5) : 0;
   const punchFovPull = _punch.charging ? (_punch.windup * 3.8 + _punch.charge * 2.0) : 0;
   const targetFov = (!gameState.inCar && gameState.isAiming && aimingWeapon?.isRanged)
     ? (gameState.activeRightWeapon === 'hotdog_shooter' ? 34 : gameState.activeRightWeapon === 'ak47' ? 46 : 52)
-    : ((gameState.inCar ? 76 + speedFov : wasSprinting ? 73.5 : 72) - batFovPull - punchFovPull);
+    : ((gameState.inCar ? 76 + speedFov + nitroFov : wasSprinting ? 73.5 : 72) - batFovPull - punchFovPull);
   if (Math.abs(camera.fov - targetFov) > 0.15) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
     camera.updateProjectionMatrix();

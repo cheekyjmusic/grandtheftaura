@@ -1,0 +1,63 @@
+body.mechanic-active > :not(#game-canvas):not(#mechanic) { visibility:hidden !important }
+#mechanic {
+  position:fixed; inset:0; z-index:9999; border-top:12vh solid black; border-bottom:16vh solid black;
+  box-sizing:border-box; pointer-events:auto; cursor:default; user-select:none;
+  color:#f4f8ff; font:700 clamp(11px,1.5vh,16px) 'Chakra Petch',Arial,sans-serif;
+}
+#mechanic .orbit { position:absolute; inset:0; cursor:grab; touch-action:none }
+#mechanic .orbit:active {cursor:grabbing}
+#mechanic:not(.ready) .orbit {pointer-events:none}
+#mechanic .cash {
+  position:absolute; top:1.6vh; right:2vw; pointer-events:none;
+  color:#a6ffb8; font:700 clamp(22px,3.3vh,40px)/1.2 'Chakra Petch',Arial,sans-serif;
+  font-variant-numeric:tabular-nums; text-shadow:0 2px 3px #000,0 0 7px #000;
+}
+#mechanic:not(.ready) .cash {visibility:hidden}
+#mechanic .choices small {display:block;color:#a6ffb8;font-size:1em}
+#mechanic .choices button[aria-pressed=true] small {color:#126638}
+#mechanic .choices button:disabled {opacity:.55;cursor:not-allowed;background:#02091538}
+#mechanic aside {
+  position:absolute; inset:1.6vh auto 1.6vh 2vw; box-sizing:border-box; width:min(34vw,43vh,395px);
+  display:flex; flex-direction:column; overflow:auto; border:1px solid #ffffff38;
+  background:linear-gradient(135deg,#b9daff21,transparent 38%),linear-gradient(180deg,#090b1688,#08132469) !important;
+  backdrop-filter:blur(9px) saturate(165%); box-shadow:inset 0 1px #ffffff57,0 8px 28px #0005;
+  transition:opacity .3s,transform .3s;
+}
+#mechanic:not(.ready) aside {opacity:0;transform:translateX(-20px);pointer-events:none;visibility:hidden}
+#mechanic aside * {border-radius:0}
+#mechanic strong {font:italic 900 3.8vh/1.45 Georgia,serif;letter-spacing:-.06em;text-align:center;
+  background:linear-gradient(112deg,#9d2259a8,#2b19329c 48%,#114c8db5),linear-gradient(#ffffff40,transparent 55%);
+  text-shadow:0 2px 4px #0008; border-bottom:1px solid #ffffff47}
+#mechanic i {color:#a4dcff}
+#mechanic .custom-title {padding:.58vh 1.3vh;text-transform:uppercase;letter-spacing:.09em;font-size:1.25vh;color:#80cfff;background:#040711ce}
+#mechanic .custom-title span {float:right;color:white}
+#mechanic nav {display:flex;flex-direction:column}
+#mechanic footer,#mechanic .choices:is([data-mode=wing],[data-mode=rim],[data-mode=nitro]) {
+  display:grid; grid-template-columns:1fr 1fr; gap:1px;
+}
+#mechanic button {
+  font:inherit; color:white;cursor:pointer; padding:.65vh 1.4vh; border:0;
+  background:linear-gradient(180deg,#ffffff0a,transparent),#02091538;
+}
+#mechanic nav button {text-align:left;font:600 1.8vh/1.12 'Archivo Narrow',Arial,sans-serif;border-bottom:1px solid #ffffff12}
+#mechanic nav button::after {content:'\203A';float:right}
+#mechanic button:hover {background:#82bfff44}
+#mechanic button[aria-pressed=true] {background:linear-gradient(#fff,#dfe8f5);color:#0a1528;box-shadow:inset 4px 0 #ee387e}
+#mechanic footer {margin-top:auto}
+#mechanic footer button {padding:1.1vh;background:#050918ab;text-transform:uppercase;letter-spacing:.08em}
+#mechanic button[data-exit] {background:linear-gradient(110deg,#1e619eb8,#183d88b8);border-top:1px solid #73c1ff}
+#mechanic button[data-exit]:hover {background:#176aba}
+#mechanic .choices {border-top:1px solid #c5dcff36;padding:1vh}
+#mechanic .choices button {font-size:.88em;padding:.4vh}
+#mechanic .choices[data-mode=nitro] button {min-height:5vh}
+#mechanic .choices[data-mode=nitro] span {grid-column:1/-1;text-align:center;padding:.8vh;color:#a4dcff}
+#mechanic .choices canvas,#mechanic em {height:6.1vh;width:100%;object-fit:contain;display:block;transform:scaleY(-1)}
+#mechanic em {font:normal 3.4vh/6vh Arial;color:#8eafd5}
+#mechanic .spectrum {position:relative;height:17vh;cursor:crosshair;touch-action:none;border-radius:0;background-image:linear-gradient(transparent,black),linear-gradient(90deg,white,transparent)}
+#mechanic .spectrum b {position:absolute;width:1.5vh;height:1.5vh;transform:translate(-50%,-50%);border-radius:100%;border:2px solid white;box-shadow:0 0 5px black}
+#mechanic input[type=range] {display:block;width:100%;margin:2vh 0;accent-color:#ff589e;cursor:pointer}
+#mechanic .spectrum+input {appearance:none;border-radius:0;height:1.5vh;background:linear-gradient(90deg,red,yellow,lime,cyan,blue,magenta,red)}
+#mechanic label {display:flex;align-items:center;gap:1vh;letter-spacing:.1em}
+#mechanic input[type=color] {cursor:pointer;width:4vh;height:3vh;border:0;background:none;padding:0}
+#mechanic .choices>output {font-size:3.5vh;color:#93d6ff}
+

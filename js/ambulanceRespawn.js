@@ -109,6 +109,12 @@ function makeParts() {
     carScale: 1, wheelRadius: .43, cameraSeat: new THREE.Vector3(-.46,1.64,1.58) };
 }
 
+// The dispatched unit is created after the initial fleet, during respawn.
+export function restoreDispatchedAmbulance(id) {
+  if (id !== JSON.stringify(['ambulance', 'AMBULANCE', stopX, dropZ])) return null;
+  return registerAmbulance(makeParts(), stopX, dropZ, Math.PI / 2);
+}
+
 function buildAmbulance() {
   const parts = makeParts();
   const { root } = parts;

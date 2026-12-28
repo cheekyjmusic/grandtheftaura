@@ -145,9 +145,13 @@ const A = {
   school(c) {
     const { o, x, z, w, d, top } = c;
     o.lot(x, z, w + 0.6, d + 0.6, SIDEWALK, top);
-    o.lot(x, z - d * 0.22, w - 1, d * 0.5, 0x5f9a45, top + 0.03, { surface: 'grass' });
-    o.lot(x, z - d * 0.22, w - 10, d * 0.38, 0xb4543a, top + 0.05);
-    o.lot(x, z - d * 0.22, w - 16, d * 0.28, 0x5f9a45, top + 0.07, { surface: 'grass' });
+    if (x===338 && z===-416) {
+      o.lot(x,z-12,70,46,CONCRETE,top+.04);
+    } else {
+      o.lot(x, z - d * 0.22, w - 1, d * 0.5, 0x5f9a45, top + 0.03, { surface: 'grass' });
+      o.lot(x, z - d * 0.22, w - 10, d * 0.38, 0xb4543a, top + 0.05);
+      o.lot(x, z - d * 0.22, w - 16, d * 0.28, 0x5f9a45, top + 0.07, { surface: 'grass' });
+    }
     o.lot(x, z + d * 0.3, w - 1, d * 0.38, ASPHALT, top + 0.03);
     o.bld('bld_block', x, z + d * 0.33, top + 0.1, { w: r1(w - 5), d: 13, floors: 2, style: 'brick', wall: 0xb0623f, awning: false, ground: 'lobby', ry: 0 });
   },
@@ -469,6 +473,10 @@ function eastgate() {
   kingpinMissionHouse = o.rows.find(row => row.prefab === 'bld_house' && Math.abs(row.at[0] - 364) <= row.w / 2 && Math.abs(row.at[1] + 359) <= row.d / 2) || null;
   // Keep this one shell independent of the district instance batches.
   if (kingpinMissionHouse) Object.assign(kingpinMissionHouse,{kingpinTarget:true,selectable:true});
+  for(const [i,color] of [[0,0x3a536b],[2,0xd7dce2],[3,0xb73424],[5,0x232326]]) {
+    o.add({id:'eg/auto_park_'+i,prefab:'vehicle',model:'traffic',name:'TOYOTA CAMRY',at:[326+6*i,-410],y:cityRise(338,-416)+.29,
+      ry:i%2?0:PI,body:color,coupe:false,validate:false});
+  }
   o.add({ id: 'eg/starter_home', prefab: 'bld_cardboard_home', at: [STARTER_HOME.x, STARTER_HOME.z], y: STARTER_HOME.y, validate: false });
   o.add({ id: 'eg/factory_mustang', prefab: 'vehicle', model: 'mustang', name: '2023 FORD MUSTANG',
     at: [STARTER_HOME.x + 16, STARTER_HOME.z - 1.7], y: STARTER_HOME.y,

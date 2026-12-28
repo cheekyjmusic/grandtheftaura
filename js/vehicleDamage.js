@@ -60,6 +60,22 @@ function refresh(geometry) {
   geometry.computeBoundingSphere();
 }
 
+export function panelRepairAnimation(chassis) {
+  const panels=[];
+  chassis.traverse(mesh=>{
+    const original=rest.get(mesh);
+    if (!original) return;
+    const position=mesh.geometry.attributes.position;
+    const start=position.array.slice();
+    panels.push(t=>{
+      for(let i=0;i<start.length;i++) position.array[i]=start[i]+(original.position.array[i]-start[i])*t;
+      position.needsUpdate=true;
+      mesh.geometry.computeVertexNormals();
+    });
+  });
+  return t=>panels.forEach(update=>update(t));
+}
+
 export function restorePanel(mesh) {
   const original = rest.get(mesh);
   if (!original) return;

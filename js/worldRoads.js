@@ -295,6 +295,7 @@ export function buildRoadGrid(row) {
       if (dash) {
         for (let t = -dash.span; t <= dash.span; t += dash.step) {
           const p = a.c + t;
+          if(row.id==='rd/eg_grid' && isNS && c===380 && Math.abs(p+432)<7) continue;
           if (other && other.at.some((o) => Math.abs(p - o) < other.w / 2 + 1.5)) continue;
           for (const offset of row.boulevard && a.w >= 24 ? [-6.8, 6.8] : [0]) {
             const mx = isNS ? c + offset : p, mz = isNS ? p : c + offset;
@@ -310,6 +311,19 @@ export function buildRoadGrid(row) {
   };
   run(row.ns, row.ew, true);
   run(row.ew, row.ns, false);
+  if (row.id==='rd/eg_grid') {
+    // Flared apron across the west shoulder, aligned to the concrete lot.
+    const apron=new THREE.PlaneGeometry(1,1,3,12).rotateX(-Math.PI/2);
+    const pos=apron.attributes.position;
+    for(let i=0;i<pos.count;i++) {
+      const t=pos.getX(i)+.5, x=373+2*t, z=-432+pos.getZ(i)*(9+5*t*t);
+      pos.setXYZ(i,x,THREE.MathUtils.lerp(3.266,height(x,z)+.012,t),z);
+    }
+    apron.computeVertexNormals();
+    const shoulder=new THREE.Mesh(apron,new THREE.MeshStandardMaterial({color:0x878787,roughness:.92}));
+    shoulder.receiveShadow=true;
+    g.add(shoulder);
+  }
   trenchDrains(g, drains);
   addStopSigns(g,row,height);
   if (paintTransforms.length) {

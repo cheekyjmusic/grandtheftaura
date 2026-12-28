@@ -45,6 +45,7 @@ function batch(count, motion, uniforms = {}) {
 export function createPlume(jet) {
   const mesh = batch(jet ? 36 : 56, `
     uniform float clockTime, power, blue;
+    uniform vec3 jetColor;
     void simulate(out vec3 center, out vec2 extent) {
       float id = float(gl_InstanceID);
       float seed = fract(id * 0.618034);
@@ -58,6 +59,9 @@ export function createPlume(jet) {
         vec3 hot = mix(vec3(3.0, 0.49, 0.05), vec3(0.08, 0.65, 3.0), blue);
         tint = vec4(mix(vec3(3.2, 2.5, 1.8), hot, smoothstep(0.0, 0.45, age)),
                     (1.0 - age) * 0.46);
+        if (dot(jetColor, jetColor) > 0.0) {
+          tint = vec4(jetColor + vec3(.14 * (1.0 - smoothstep(.0, .22, age))), (1.0 - age) * .18);
+        }
       #else
         bool smoke = id < 14.0;
         bool ember = id >= 50.0;
@@ -85,8 +89,11 @@ export function createPlume(jet) {
           tint = vec4(heat, (1.0 - age * age) * 0.74);
         }
       #endif
-    }`, { clockTime: { value: 0 }, power: { value: 0 }, blue: { value: 0 } });
-  if (jet) mesh.material.defines.EXHAUST = 1;
+    }`, { clockTime: { value: 0 }, power: { value: 0 }, blue: { value: 0 }, jetColor: { value: new THREE.Color(0) } });
+  if (jet) {
+    mesh.material.defines.EXHAUST = 1;
+    mesh.userData.slot = 'exhaust';
+  }
   mesh.visible = !jet;
   mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), jet ? 6 : 3.2);
   return mesh;
@@ -120,7 +127,8 @@ export function createBurstPool(parent) {
 
   function spawn(x, y, z, hex, count = 10, speed = 5.5, type) {
     const smallSmoke = type === 'smallSmoke';
-    const smoke = smallSmoke || type === 'smoke' || smokeColors.has(hex);
+    const tireSmoke = type === 'tireSmoke';
+    const smoke = tireSmoke || smallSmoke || type === 'smoke' || smokeColors.has(hex);
     const fire = hex === 0xf97316;
     const spark = sparkColors.has(hex);
     const drop = hex === 0xb91c1c || hex === 0x991b1b;
@@ -132,11 +140,17 @@ export function createBurstPool(parent) {
       p.dz = (Math.random() - 0.5) * spread;
       p.dy = smallSmoke ? .25 + Math.random() * .18 : smoke ? 0.65 + Math.random() : Math.random() * speed * 0.8 + 1.1;
       p.gravity = smoke ? -0.25 : fire ? 3 : 14;
-      p.remaining = p.life = (smoke ? 1.25 : fire ? 0.38 : 0.55) * (0.75 + Math.random() * 0.5);
+      p.remaining = p.life = (tireSmoke ? 0.65 : smoke ? 1.25 : fire ? 0.38 : 0.55) * (0.75 + Math.random() * 0.5);
       p.color.setHex(hex).multiplyScalar(spark || fire ? 2.2 : 1);
       p.size = smallSmoke ? .07 : smoke ? 0.45 : fire ? 0.32 : drop || spark ? 0.058 : 0.13;
       p.aspect = spark ? 2.6 : drop || fire ? 1.45 : 1;
       p.softness = smoke || fire ? 0 : 0.49;
+      if (tireSmoke) {
+        p.size = 1.18 + Math.random() * 0.25;
+        p.aspect = 0.58 + Math.random() * 0.18;
+        p.dy *= 0.65;
+      }
+      p.tireSmoke = tireSmoke;
       p.smoke = smoke;
       p.fire = fire;
     }
@@ -158,13 +172,13 @@ export function createBurstPool(parent) {
       const offset = i++ * data.stride;
       const a = data.array;
       a[offset] = p.x; a[offset + 1] = p.y; a[offset + 2] = p.z;
-      a[offset + 3] = p.size * (p.smoke ? 3 - 2 * fade : 0.35 + fade);
+      a[offset + 3] = p.size * (p.tireSmoke ? 2.1 - 1.1 * fade : p.smoke ? 3 - 2 * fade : 0.35 + fade);
       if (p.fire) {
         a[offset + 4] = 0.9 + 2.8 * fade;
         a[offset + 5] = 0.04 + 1.85 * fade * fade;
         a[offset + 6] = 0.32 * fade * fade * fade;
       } else p.color.toArray(a, offset + 4);
-      a[offset + 7] = p.smoke ? 0.26 * fade : Math.min(1, fade * 2);
+      a[offset + 7] = p.smoke ? (p.tireSmoke ? 0.21 : 0.26) * fade : Math.min(1, fade * 2);
       a[offset + 8] = p.aspect;
       a[offset + 9] = p.softness;
     }

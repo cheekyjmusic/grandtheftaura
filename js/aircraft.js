@@ -5252,8 +5252,8 @@ function jetCamera(dt) {
   camera.lookAt(_vLookTarget);
   const fovRef = jetState.type === 'jet' ? 315 : 210;
   jetState.sonicKick = Math.max(0, (jetState.sonicKick || 0) - dt * 2.5);
-  const targetFov = 70 + Math.min(1.16, jetState.speed / fovRef) * 18 + (jetState.afterburner ? 4 : 0)
-    + 5 * supersonicBlend(jetState) + 10 * jetState.sonicKick;
+  const targetFov = Math.min(114, 70 + Math.min(1.16, jetState.speed / fovRef) * 27
+    + (jetState.afterburner ? 7 : 0) + 7 * supersonicBlend(jetState) + 12 * jetState.sonicKick);
   camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
   camera.near = jetState.cameraMode ? 0.2 : 0.4;
   camera.far = 1800;

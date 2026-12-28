@@ -12,7 +12,7 @@ import {
   isInWater, keys, lampPosts, npcs, player, pushFeed, surfaceGrip, terrainH
 } from './state.js';
 import { releaseVehicleLevels } from './vehicleLod.js';
-import { camera, worldRoot } from './engine.js';
+import { camera, scene, worldRoot } from './engine.js';
 import { stepDynamics, getSpec, getDynState, resetDynState, RPM_LIMIT, G_TIRE } from './vehicleDynamics.js';
 import { getWeatherState } from './weather.js';
 import { timeUniforms } from './timeCycle.js';
@@ -106,6 +106,7 @@ function getDentPatchAssets() {
 
 const DRIFT_MARK_MAX = 180;
 const DRIFT_MARK_LIFE = 6.5;
+const TIRE_SMOKE_SPACING = 0.75;
 // One dynamic strip batch. Each quad keeps its own fade and fixed world pose.
 const driftLife = new Float32Array(DRIFT_MARK_MAX);
 let driftMarkCursor = 0;
@@ -115,55 +116,114 @@ function ensureDriftAssets() {
   if (driftMesh) return;
   const geo = new THREE.BufferGeometry();
   const pos = new THREE.BufferAttribute(new Float32Array(DRIFT_MARK_MAX * 12), 3);
-  const color = new THREE.BufferAttribute(new Float32Array(DRIFT_MARK_MAX * 16), 4);
+  const color = new THREE.BufferAttribute(new Uint8Array(DRIFT_MARK_MAX * 16), 4, true);
   const indices = [];
   for (let i = 0; i < DRIFT_MARK_MAX * 4; i += 4) {
-    indices.push(i, i + 2, i + 1, i + 1, i + 2, i + 3);
+    indices.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
     for (let j = i; j < i + 4; j++) color.setXYZW(j, 1, 1, 1, 0);
   }
   geo.setIndex(indices);
+  geo.setDrawRange(0, 0);
   geo.setAttribute('position', pos.setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('color', color.setUsage(THREE.DynamicDrawUsage));
   driftMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
     color: 0x0b0f14, transparent: true, vertexColors: true, depthWrite: false
   }));
+  driftMesh.visible = false;
   driftMesh.frustumCulled = false;
   driftMesh.renderOrder = 2;
   worldRoot.add(driftMesh);
 }
 
-function spawnDriftMark(x, y, z, yaw) {
+// Reuse each strip's last edge so adjacent segments meet even through a slide.
+const driftTracks = [{}, {}];
+
+function stopDriftTracks() {
+  driftTracks[0].active = driftTracks[1].active = false;
+}
+
+function extendDriftTrack(track, x, y, z) {
+  const dx = x - track.x, dz = z - track.z;
+  const distance = Math.hypot(dx, dz);
+  if (!track.active || distance > 5 || Math.abs(y - track.y) > 0.8) {
+    track.active = true;
+    track.x = x;
+    track.y = y;
+    track.z = z;
+    track.widthX = track.widthZ = 0;
+    track.smokeDistance = 0;
+    return;
+  }
+  if (distance < 0.45) return;
+
+  const widthX = -dz * 0.17 / distance;
+  const widthZ = dx * 0.17 / distance;
+  if (!track.widthX && !track.widthZ) {
+    track.widthX = widthX;
+    track.widthZ = widthZ;
+  }
   ensureDriftAssets();
   const slot = driftMarkCursor;
   driftMarkCursor = (slot + 1) % DRIFT_MARK_MAX;
   driftLife[slot] = DRIFT_MARK_LIFE;
-  const { position, color } = driftMesh.geometry.attributes;
-  const c = Math.cos(yaw), s = Math.sin(yaw);
-  for (let j = 0; j < 4; j++) {
-    const dx = j & 1 ? 0.16 : -0.16;
-    const dz = j & 2 ? 0.475 : -0.475;
-    position.setXYZ(slot * 4 + j, x + c * dx + s * dz, y + 0.03, z - s * dx + c * dz);
-    color.setW(slot * 4 + j, 0.5);
-  }
+  const geometry = driftMesh.geometry;
+  if (geometry.drawRange.count < DRIFT_MARK_MAX * 6) geometry.drawRange.count += 6;
+  const { position, color } = geometry.attributes;
+  const i = slot * 4;
+  position.setXYZ(i, track.x - track.widthX, track.y, track.z - track.widthZ);
+  position.setXYZ(i + 1, track.x + track.widthX, track.y, track.z + track.widthZ);
+  position.setXYZ(i + 2, x - widthX, y, z - widthZ);
+  position.setXYZ(i + 3, x + widthX, y, z + widthZ);
+  for (let j = 0; j < 4; j++) color.setW(i + j, 0.68);
+  position.addUpdateRange(i * 3, 12);
+  color.addUpdateRange(i * 4, 16);
   position.needsUpdate = color.needsUpdate = true;
   driftMesh.visible = true;
+
+  // Fill the distance travelled between frames, including at low frame rates.
+  while (track.smokeDistance <= distance) {
+    const t = track.smokeDistance / distance;
+    track.smokeDistance += TIRE_SMOKE_SPACING;
+    spawnParticles(track.x + dx * t, track.y + (y - track.y) * t + 0.16,
+      track.z + dz * t, 0xe2e8f0, 1, 1.8, 'tireSmoke');
+  }
+  track.smokeDistance -= distance;
+  track.x = x;
+  track.y = y;
+  track.z = z;
+  track.widthX = widthX;
+  track.widthZ = widthZ;
 }
 
 function updateDriftMarks(dt) {
   if (!driftMesh?.visible) return;
   const color = driftMesh.geometry.attributes.color;
-  let live = false;
-  for (let i = 0; i < DRIFT_MARK_MAX; i++) {
+  let live = false, dirty = false;
+  const count = driftMesh.geometry.drawRange.count / 6;
+  for (let i = 0; i < count; i++) {
     if (driftLife[i] <= 0) continue;
     const life = driftLife[i] = Math.max(0, driftLife[i] - dt);
     if (life > 0) live = true;
-    for (let j = 0; j < 4; j++) color.setW(i * 4 + j, 0.5 * life / DRIFT_MARK_LIFE);
+    if (life > 2) continue;
+    dirty = true;
+    for (let j = 0; j < 4; j++) color.setW(i * 4 + j, 0.34 * life);
   }
-  color.needsUpdate = true;
+  if (dirty) {
+    color.clearUpdateRanges();
+    color.addUpdateRange(0, count * 16);
+    color.needsUpdate = true;
+  }
   driftMesh.visible = live;
+  if (!live) {
+    driftMarkCursor = 0;
+    driftMesh.geometry.setDrawRange(0, 0);
+    driftMesh.geometry.attributes.position.clearUpdateRanges();
+    color.clearUpdateRanges();
+  }
 }
 
 function clearDriftMarks() {
+  stopDriftTracks();
   if (!driftMesh) return;
   driftMesh.removeFromParent();
   driftMesh.geometry.dispose();
@@ -281,10 +341,39 @@ function updateBackfire(plume, remaining, time) {
   u.power.value = Math.min(1, remaining * 10) * (0.84 + 0.16 * Math.sin(time * 93));
 }
 
-function chaseDistance(v) {
-  if (v.isBicycle) return 4.6 * (v.carScale || 1);
-  return 10.2 * (v.carScale || DEFAULT_SCALE) * (v.isBus ? 1.45 : v.isSemiTruck || v.isTrailer ? 1.7 : v.isMotorcycle ? 0.85 : 1);
+function isPassengerCar(v) {
+  return !v.isMotorcycle && !v.isBus && !v.isSemiTruck && !v.isTrailer && !v.isTank && v.model !== 'ambulance';
 }
+
+function chasePitch(v) {
+  return isPassengerCar(v) ? 0.19 : 0.25;
+}
+
+function chasePosition(v, target, moving = true) {
+  const car = isPassengerCar(v);
+  const scale = v.carScale || DEFAULT_SCALE;
+  const base = v.isBicycle ? 4.6 : car ? 6.25 : 10.2 *
+    (v.isBus ? 1.45 : v.isSemiTruck || v.isTrailer ? 1.7 : v.isMotorcycle ? 0.85 : 1);
+  const pullback = moving ? Math.min(car ? 1.2 : 2.4, Math.abs(v.speed) * (car ? 0.02 : 0.04)) : 0;
+  const dist = base * scale + pullback;
+  const horizontal = dist * Math.cos(v.cameraPitch);
+  const x = v.x + Math.sin(v.cameraYaw) * horizontal;
+  const z = v.z + Math.cos(v.cameraYaw) * horizontal;
+  const y = Math.max(v.y + 1.15 + Math.sin(v.cameraPitch) * dist, terrainH(x, z) + (car ? 1.85 : 3), 2.4);
+  return target.set(x, y, z);
+}
+
+function followVehicle(v, dt) {
+  v.cameraLookIdle = (v.cameraLookIdle || 0) + dt;
+  if (v.cameraLookIdle > 2) {
+    const followBlend = 1 - Math.exp(-dt * 1.8);
+    v.cameraYaw += wrapPi(v.yaw + Math.PI - v.cameraYaw) * followBlend;
+    v.cameraPitch += (chasePitch(v) - v.cameraPitch) * followBlend;
+  }
+  chasePosition(v, camera.position);
+  camera.lookAt(v.x, v.y + chaseLookHeight(v), v.z);
+}
+
 function chaseLookHeight(v) { return v.isBus ? 1.70 : (v.isSemiTruck ? 2.30 : v.isMotorcycle ? 1.10 : 0.95); }
 
 function footprintLayout(v) {
@@ -434,6 +523,7 @@ function isWheelMesh(v, obj) {
 function detachVehiclePart(v, part, label, worldInwardNormal) {
   if (!part || !part.parent || part.userData.detachedFromVehicle) return false;
   part.updateWorldMatrix(true, true);
+  (v.missingPanels ??= []).push({part,parent:part.parent,position:part.position.clone(),scale:part.scale.clone()});
   worldRoot.attach(part);
   part.userData.detachedFromVehicle = true;
 
@@ -768,6 +858,20 @@ export function damageVehicle(v, amount, worldContact = null, worldInwardNormal 
   }
 }
 
+export function refitPanels(v) {
+  for (const {part,parent,position,scale} of v.missingPanels || []) {
+    parent.add(part);
+    part.position.copy(position);
+    part.scale.copy(scale);
+    part.rotation.set(0,0,0);
+    delete part.userData.detachedFromVehicle;
+    v[part.userData.role]=part;
+  }
+  v.missingPanels=[];
+  v._looseVehicleParts.length=0;
+  v.doorOpenL=v.doorOpenR=v.doorTargetL=v.doorTargetR=v.trunkTimer=0;
+}
+
 export function repairVehicle(v) {
   if (!v) return;
   v.hp = v.maxHp;
@@ -1074,7 +1178,7 @@ function createVehicleRecord(cfg, parts, spawnY) {
     name,
     isSupercar: Boolean(parts.isSupercar),
     isCoupe: parts.isCoupe,
-    model: cfg.model,
+    model: parts.root.userData.carModel || cfg.model,
     isBus: Boolean(parts.isBus),
     isMotorcycle: Boolean(parts.isMotorcycle),
     isBicycle: Boolean(cfg.isBicycle),
@@ -1167,6 +1271,8 @@ function createVehicleRecord(cfg, parts, spawnY) {
   carObj._phys = null;
   carObj._physOwned = true;
 
+  // Stable across reloads and independent of the live vehicle array order.
+  carObj.saveId = JSON.stringify([carObj.model || 'bicycle', name, x, z]);
   parts.root.userData.vehicleUid = carObj.uid;
   parts.root.traverse(o => { if (o.isLight) parts.root._hasViewLight = true; });
   vehicles.push(carObj);
@@ -1355,6 +1461,10 @@ export function buildVehicle(cfg = {}) {
 
 export function resetVehicles() {
   for (const v of vehicles) {
+    if (v.lod?.custom) for (const geo of v.lod.geometries) geo.dispose();
+    v.custom?.paint.dispose();
+    v.custom?.tint.dispose();
+    v.custom?.finish?.dispose();
     clearBulletMarks(v);
     resetGlass(v);
     if (v.entryAnim) disposeEntryProxy(v.entryAnim);
@@ -1381,6 +1491,7 @@ export function resetVehicles() {
   vehicles.length = 0;
   carCollisionCooldowns.clear();
   releaseVehicleLevels();
+  updateHeadlightBeams(null);
   clearDriftMarks();
 }
 
@@ -1473,7 +1584,9 @@ function releaseLocalSeat(idx, v) {
   if (!mine) return;
   const wasDriver = mine.seat === 0;
   v.occupants = v.occupants.filter((o) => o !== mine);
+  stopDriftTracks();
   v.localSeat = -1;
+  v.nitroActive = false;
 
   if (wasDriver) {
     if (hooks.mpCarExit) hooks.mpCarExit(idx);
@@ -1683,6 +1796,44 @@ export function getNearestVehicle(maxDist = 5.2) {
   return best;
 }
 
+function occupySeat(v, idx, seat) {
+  const takingDriverSeat = seat === 0;
+  if (v.model === 'ambulance') v.claimed = true;
+  v.occupants.push({ id: localPlayerId(), seat, local: true });
+  v.localSeat = seat;
+  gameState.isPassenger = !takingDriverSeat;
+  if (v.isBicycle) v.laidDown = false;
+
+  gameState.inCar = true;
+  gameState.activeCarIndex = idx;
+  gameState.isAiming = false;
+  inputState.isPrimaryFireHeld = false;
+  player.crouching = false;
+  player.yaw = v.yaw + Math.PI;
+  player.pitch = 0;
+  v.lastCameraYaw = v.yaw;
+  v.cameraYaw = v.yaw + Math.PI;
+  v.cameraPitch = chasePitch(v);
+  v.cameraLookIdle = 2;
+
+  if (takingDriverSeat) {
+    v.gearIndex = 2;
+    v.rpm = 1100;
+  }
+  const body = ensureVehicleBody(v);
+  if (body) {
+    const halfExtents = computeVehicleHalfExtents(v);
+    body.body.setTranslation({ x: v.x, y: v.y + halfExtents.y, z: v.z }, true);
+    body.body.setRotation(yawToQuat(v.yaw), true);
+    body.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    body.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    body.setKinematic(false);
+    body.streamColliders = true;
+    body.syncPose();
+    v._physOwned = true;
+  }
+}
+
 export function enterVehicle(idx, requestedSeat = null) {
   if (hooks.isCarryingPawnItem?.()) { pushFeed('STORE OR SET DOWN THE TELEVISION FIRST', 'border-l-amber-400'); return false; }
   const v = vehicles[idx];
@@ -1717,10 +1868,7 @@ export function enterVehicle(idx, requestedSeat = null) {
       return;
     }
   }
-  if (v.model === 'ambulance') v.claimed = true;
-  v.occupants.push({ id: me, seat, local: true });
-  v.localSeat = seat;
-  gameState.isPassenger = !takingDriverSeat;
+  occupySeat(v, idx, seat);
   broadcastSeat('car_seat_enter', v, me, seat);
 
   const sideSign = seatSideSign(seat, v);
@@ -1772,36 +1920,7 @@ export function enterVehicle(idx, requestedSeat = null) {
       v.entryAnim.duration += pull.offset;
     }
   }
-  if (v.isBicycle) v.laidDown = false;
-
-  gameState.inCar = true;
-  gameState.activeCarIndex = idx;
-  gameState.isAiming = false;
-  inputState.isPrimaryFireHeld = false;
-  player.crouching = false;
-  player.yaw = v.yaw + Math.PI;
-  player.pitch = 0;
-  v.lastCameraYaw = v.yaw;
-  v.cameraYaw = v.yaw + Math.PI;
-  v.cameraPitch = 0.25;
-  v.cameraLookIdle = 2;
-
-  if (takingDriverSeat) {
-    v.gearIndex = 2;
-    v.rpm = 1100;
-  }
   sfx.shift();
-
-  const body = ensureVehicleBody(v);
-  if (body) {
-    const halfExtents = computeVehicleHalfExtents(v);
-    body.body.setTranslation({ x: v.x, y: v.y + halfExtents.y, z: v.z }, true);
-    body.body.setRotation(yawToQuat(v.yaw), true);
-    body.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    body.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    body.setKinematic(false);
-    v._physOwned = true;
-  }
 
   if (v.onFire) {
     pushFeed('WARNING: VEHICLE ON FIRE — BAIL OUT!', 'border-l-rose-500');
@@ -1947,13 +2066,7 @@ function stepVehicleEntryExitAnim(v, dt) {
         camera.quaternion.slerpQuaternions(anim.startCamQuat, endQuat, ease);
       }
     } else {
-      const aerialDist = chaseDistance(v);
-      const horizontalDist = aerialDist * Math.cos(v.cameraPitch);
-      const endCamPos = _eaEnd.set(
-        v.x + Math.sin(v.cameraYaw) * horizontalDist,
-        Math.max(v.y + 1.15 + Math.sin(v.cameraPitch) * aerialDist, terrainH(v.x, v.z) + 3.0, 2.4),
-        v.z + Math.cos(v.cameraYaw) * horizontalDist
-      );
+      const endCamPos = chasePosition(v, _eaEnd, false);
       camera.position.lerpVectors(anim.startCamPos, endCamPos, ease);
       const lookAtPos = _eaLook.set(v.x, v.y + chaseLookHeight(v), v.z);
       if (anim.pull) {
@@ -2468,7 +2581,8 @@ function sampleVehicleGround(v, excludeCollider = null) {
     contacts,
     normal: { x: nx, y: ny, z: nz },
     targetPitch,
-    targetRoll
+    targetRoll,
+    wheelHeights: ys
   };
 }
 
@@ -2501,27 +2615,50 @@ function stepPassengerRiding(v, dt, elapsed) {
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
   } else {
-    v.cameraLookIdle = (v.cameraLookIdle || 0) + dt;
-    if (v.cameraLookIdle > 2) {
-      const followYaw = v.yaw + Math.PI;
-      const yawDelta = Math.atan2(Math.sin(followYaw - v.cameraYaw), Math.cos(followYaw - v.cameraYaw));
-      const followBlend = 1 - Math.exp(-dt * 1.8);
-      v.cameraYaw += yawDelta * followBlend;
-      v.cameraPitch += (0.25 - v.cameraPitch) * followBlend;
-    }
-    const aerialDist = chaseDistance(v) + Math.min(2.4, Math.abs(v.speed) * 0.04);
-    const horizontalDist = aerialDist * Math.cos(v.cameraPitch);
-    const camX = v.x + Math.sin(v.cameraYaw) * horizontalDist;
-    const camZ = v.z + Math.cos(v.cameraYaw) * horizontalDist;
-    const camY = Math.max(v.y + 1.15 + Math.sin(v.cameraPitch) * aerialDist, terrainH(camX, camZ) + 3.0, 2.4);
-    camera.position.set(camX, camY, camZ);
-    camera.lookAt(v.x, v.y + chaseLookHeight(v), v.z);
+    followVehicle(v, dt);
   }
 }
 
 let _wetStamp = 0, _wetCache = 0;
 const _dynInp = { throttle: 0, brake: 0, handbrake: 0, steer: 0, gear: 2, capsMph: null, speedScale: 1, engineOn: true, driveEnabled: true, powerMul: 1, brakeMul: 1, steerMul: 1, gripMul: 1, absOn: true };
 const _dynEnv = { grounded: true, mu: 1, fwdSlope: 0, sideSlope: 0, slopeCos: 1, inWater: false, rollRes: 1 };
+
+export function placeVehicle(v,x,y,z,yaw) {
+  if (v === vehicles[gameState.activeCarIndex]) stopDriftTracks();
+  Object.assign(v,{x,y,z,yaw,lastCameraYaw:yaw,cameraYaw:yaw+Math.PI,cameraPitch:chasePitch(v),
+    velX:0,velZ:0,vy:0,speed:0,yawVel:0,pitch:0,roll:0,pitchSway:0,rollSway:0,steerAngle:0,rpm:900,gearIndex:2,
+    _cmd:null,sus:null,flameTimer:0,_onGas:false,nitroActive:false});
+  resetDynState(v);
+  v._groundPose=null;
+  v.water=null;
+  v._inWater=false;
+  v._dim=undefined;
+  v.root.position.set(x,y,z);
+  v.root.rotation.set(0,v.yaw,0);
+  v.chassis.rotation.set(0,0,0);
+  v.chassis.position.y=0;
+  for(const pivot of v.wheelPivots) pivot.rotation.y=0;
+  const body=v._phys;
+  if (!body) return;
+  body.body.setTranslation({x,y:y+computeVehicleHalfExtents(v).y,z},true);
+  body.body.setRotation(yawToQuat(v.yaw),true);
+  body.body.setLinvel({x:0,y:0,z:0},true);
+  body.body.setAngvel({x:0,y:0,z:0},true);
+  body.syncPose();
+}
+
+export function resumeDriving(v) {
+  const idx = vehicles.indexOf(v);
+  if (idx < 0 || v.destroyed || v.despawned || !seatCapacity(v)) return;
+  occupySeat(v, idx, 0);
+  Object.assign(player, { x: v.x, y: v.y + .06, z: v.z });
+  updateVehicleLod(v, true);
+  if (gameState.thirdPerson) followVehicle(v, 0);
+  else {
+    camera.position.copy(v.root.localToWorld(cameraSeatLocalPos(v, 0)));
+    camera.rotation.set(0, player.yaw, 0, 'YXZ');
+  }
+}
 
 export function stepVehicleDriving(dt, elapsed) {
   if (gameState.inCar) {
@@ -2569,7 +2706,8 @@ export function stepVehicleDriving(dt, elapsed) {
   const driveEnabled = !water.active && !roofDown && !v.destroyed;
 
   const animLock = Boolean(v.entryAnim);
-  const forwardPressed = Boolean(keys['KeyW'] || keys['ArrowUp']);
+  const nitro = v.custom?.values.nitro && (keys.ShiftLeft || keys.ShiftRight) && !keys.Space;
+  const forwardPressed = Boolean(keys['KeyW'] || keys['ArrowUp'] || nitro);
   const reversePressed = Boolean(keys['KeyS'] || keys['ArrowDown']);
   const wheeliePressed = v.isBicycle && !animLock && reversePressed && keys.Space;
   const direction = animLock || wheeliePressed || forwardPressed === reversePressed ? 0 : forwardPressed ? 1 : -1;
@@ -2632,6 +2770,7 @@ export function stepVehicleDriving(dt, elapsed) {
   const bikeFloor = v.isBicycle ? getVehicleSupportY(v.x, v.z, v.y + 0.35, 0.18) : null;
   const bikeOnFloor = v.isBicycle && Number.isFinite(bikeFloor) && Math.abs(v.y - bikeFloor) < 0.4;
   const grounded = (groundInfo.grounded || bikeOnFloor) && separatingSpeed < 2.5;
+  v.nitroActive = Boolean(nitro && grounded && throttleInput && direction > 0);
   const wasGrounded = v._wasGrounded !== false;
 
   if (!dynMode) {
@@ -2749,6 +2888,7 @@ export function stepVehicleDriving(dt, elapsed) {
     muSurf *= 1 - (normG >= 0.85 ? 0.22 : 0.10) * _wetCache;
     const rollRes = 1 + Math.max(0, 1 - normG) * 1.4;
     _dynInp.throttle = throttleInput;
+    _dynInp.nitro = v.nitroActive;
     _dynInp.brake = brakeInput;
     _dynInp.handbrake = handbrake;
     _dynInp.steer = steerInput;
@@ -2836,28 +2976,27 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
-  const slipSpeed = Math.abs(vLateral);
-  const isSkidding = grounded && !water.active && !roofDown && !v.destroyed && (dyn
-    ? (horizSpd > 3.5 && (dyn.skid > 0.12 || (dyn.lockedR && Math.abs(v.speed) > 4.0)))
-    : (
-      (handbrake && Math.abs(v.speed) > 4.0)
-      || (slipSpeed > 2.4 && horizSpd > 5.5)
-      || (brakeInput && Math.abs(v.speed) > 12)
-    ));
+  const isDrifting = grounded && (handbrake || slipRatio > 0.22);
+  const isSkidding = grounded && !water.active && !roofDown && !v.destroyed && horizSpd > 3.5 &&
+    (isDrifting || dyn?.skid > 0.12 || dyn?.lockedR || (!dyn && brakeInput && Math.abs(v.speed) > 12));
   if (isSkidding) {
     sfx.skid(dt);
-    const rWheelX = v.x - headX * wheelHalfZ(v) * 0.75;
-    const rWheelZ = v.z - headZ * wheelHalfZ(v) * 0.75;
-    spawnParticles(rWheelX, v.y + 0.14, rWheelZ, handbrake && v.isSupercar ? 0xf8fafc : 0xcbd5e1, 1, 1.8, 'smoke');
-
-    v._driftMarkT = (v._driftMarkT || 0) - dt;
-    if (v._driftMarkT <= 0) {
-      v._driftMarkT = 0.045;
-      const halfTrack = wheelHalfX(v) * 0.92;
-      const markY = v.y + 0.02;
-      spawnDriftMark(rWheelX + sideX * halfTrack, markY, rWheelZ + sideZ * halfTrack, v.yaw);
-      spawnDriftMark(rWheelX - sideX * halfTrack, markY, rWheelZ - sideZ * halfTrack, v.yaw);
+    const scale = v.carScale || 1;
+    for (let i = 0; i < 2; i++) {
+      const track = driftTracks[i];
+      const y = groundInfo.wheelHeights?.[i + 2];
+      if (y == null || (v.isMotorcycle && i === 1)) {
+        track.active = false;
+        continue;
+      }
+      const wheel = v.wheelPivots?.[i + 2]?.position;
+      const lateral = wheel ? wheel.x * scale : v.isMotorcycle ? 0 : wheelHalfX(v) * (i ? 1 : -1);
+      const rear = wheel ? wheel.z * scale : -wheelHalfZ(v);
+      extendDriftTrack(track, v.x + headX * rear + sideX * lateral,
+        y + 0.025, v.z + headZ * rear + sideZ * lateral);
     }
+  } else {
+    stopDriftTracks();
   }
 
   const linvel = body.body.linvel();
@@ -2868,7 +3007,6 @@ export function stepVehicleDriving(dt, elapsed) {
 
   const speedFactor = Math.min(1, horizSpd / (v.isBus ? 6.0 : v.isMotorcycle ? 5.0 : 4.2));
   const dirSign = vForward >= -0.2 ? 1 : -1;
-  const isDrifting = grounded && (handbrake || slipRatio > 0.22);
   const driftYawMult = isDrifting ? (v.isSupercar ? 1.38 : v.isMotorcycle ? 1.32 : 1.24) : 1.0;
   const airSteerMult = grounded ? 1.0 : 0.14;
   const yawRate = (water.active ? 0.35 : 1.0) * (v.isBus ? 1.55 : v.isMotorcycle ? 3.10 : 2.35);
@@ -3086,25 +3224,7 @@ export function stepVehicleDriving(dt, elapsed) {
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
   } else {
-    v.cameraLookIdle = (v.cameraLookIdle || 0) + dt;
-    if (v.cameraLookIdle > 2) {
-      const followYaw = v.yaw + Math.PI;
-      const yawDelta = Math.atan2(Math.sin(followYaw - v.cameraYaw), Math.cos(followYaw - v.cameraYaw));
-      const followBlend = 1 - Math.exp(-dt * 1.8);
-      v.cameraYaw += yawDelta * followBlend;
-      v.cameraPitch += (0.25 - v.cameraPitch) * followBlend;
-    }
-    const aerialDist = chaseDistance(v) + Math.min(2.4, Math.abs(v.speed) * 0.04);
-    const horizontalDist = aerialDist * Math.cos(v.cameraPitch);
-    const camX = v.x + Math.sin(v.cameraYaw) * horizontalDist;
-    const camZ = v.z + Math.cos(v.cameraYaw) * horizontalDist;
-    const camY = Math.max(
-      v.y + 1.15 + Math.sin(v.cameraPitch) * aerialDist,
-      terrainH(camX, camZ) + 3.0,
-      2.4
-    );
-    camera.position.set(camX, camY, camZ);
-    camera.lookAt(v.x, v.y + chaseLookHeight(v), v.z);
+    followVehicle(v, dt);
   }
 }
 
@@ -3163,25 +3283,31 @@ function setVehicleFullVisible(v, on) {
   for (const n of v._lodFull) n.visible = on;
 }
 
-function ensureVehicleHeadlightBeams(v) {
-  if (v._headlightBeams || !v.chassis) return v._headlightBeams || [];
-  const sources = [v.headlightL, v.headlightR].filter(Boolean);
-  if (!sources.length) return [];
+// Three keys lit shaders by light count. Keep both slots in the scene
+// through entry, exit and camera culling, even when their output is zero.
+const headlightBeams = Array.from({ length: 2 }, () => {
+  const light = new THREE.SpotLight(0xfff1cf, 0, 82, 0.38, 0.58, 2);
+  scene.add(light, light.target);
+  return light;
+});
 
-  v.root._hasViewLight = true;
-  v._headlightBeams = sources.map((source) => {
-    const light = new THREE.SpotLight(0xfff1cf, 75, 82, 0.38, 0.58, 2);
-    light.position.copy(source.position);
-    light.position.y += 0.025;
-    light.castShadow = false;
-    light.visible = false;
-    const target = new THREE.Object3D();
-    target.position.set(source.position.x * 0.42, source.position.y - 3.2, source.position.z + 28);
-    light.target = target;
-    v.chassis.add(light, target);
-    return light;
-  });
-  return v._headlightBeams;
+export function prepareVehicleEffects(collect) {
+  ensureDriftAssets();
+  collect(driftMesh);
+}
+
+function updateHeadlightBeams(v) {
+  const chassis = v?.chassis;
+  if (chassis) chassis.updateWorldMatrix(true, false);
+  for (let i = 0; i < 2; i++) {
+    const light = headlightBeams[i];
+    const source = chassis && (i ? v.headlightR : v.headlightL);
+    light.intensity = source ? 75 : 0;
+    if (!source) continue;
+    const { x, y, z } = source.position;
+    light.position.set(x, y + 0.025, z).applyMatrix4(chassis.matrixWorld);
+    light.target.position.set(x * 0.42, y - 3.2, z + 28).applyMatrix4(chassis.matrixWorld);
+  }
 }
 
 function updateLooseVehicleParts(v, dt) {
@@ -3250,6 +3376,7 @@ export function updateMenuVehicles() {
 
 export function suspFrame(dt, t) {
   updateDriftMarks(dt);
+  const lightsOn = isNightTime();
   if (!gameState.inCar) {
     resolveVehicleCollisions(dt);
   }
@@ -3274,18 +3401,9 @@ export function suspFrame(dt, t) {
     stepVehicleFire(v, dt, t);
     updateLooseVehicleParts(v, dt);
 
-    const lightsOn = isNightTime();
     if (v.headlightL) v.headlightL.visible = lightsOn;
     if (v.headlightR) v.headlightR.visible = lightsOn;
     const isActiveCar = gameState.inCar && gameState.activeCarIndex === vi;
-    // Use the existing filtered scene environment for mirrors. A cube capture
-    // renders the world again and can stall the main frame on dense streets.
-    const beamsOn = lightsOn && isActiveCar;
-    const beams = beamsOn ? ensureVehicleHeadlightBeams(v) : v._headlightBeams;
-    if (beams) {
-      for (const beam of beams) beam.visible = beamsOn;
-    }
-
     if (gameState.inCar && gameState.activeCarIndex === vi && !gameState.isPassenger && v._phys && v._phys.getInterpolatedPose && !(v.water && v.water.active)) {
       const pose = v._phys.getInterpolatedPose();
       const halfExtents = computeVehicleHalfExtents(v);
@@ -3470,4 +3588,6 @@ export function suspFrame(dt, t) {
       v.root.rotation.z = v.roll;
     }
   }
+  const active = lightsOn && gameState.inCar && vehicles[gameState.activeCarIndex];
+  updateHeadlightBeams(active && !active.despawned ? active : null);
 }

@@ -238,7 +238,7 @@ function stepAxle(w, drive, brake, locked, vxw, an, mu, fz, I, R, kp, h, allowNe
  * @param v      vehicle record
  * @param spec   from getSpec()
  * @param inp    { throttle, brake, handbrake, steer(-1..1, + = left), gear, capsMph, speedScale,
- *                 engineOn, driveEnabled, powerMul, brakeMul, steerMul, gripMul, absOn }
+ *                 engineOn, driveEnabled, powerMul, brakeMul, steerMul, gripMul, absOn, nitro }
  * @param env    { grounded, mu (surface 0..1), fwdSlope, sideSlope, slopeCos, inWater, rollRes }
  * @param vx0,vy0  body-frame velocity at start of frame (m/s) ; r0 extra yaw impulse folded in
  */
@@ -444,6 +444,11 @@ export function stepDynamics(v, spec, inp, env, vx0, vy0, dt) {
     const Mz = a * (FyF * cD + fF.fx * sD) - b * FyR;
 
     let ax = FxB / m + G_SLOPE * env.fwdSlope * (grounded ? 1 : 0);
+    // Taper the extra thrust near the final gear's speed limit.
+    if (inp.nitro && grounded && gear >= 2 && thrTarget && !inp.handbrake) {
+      const topSpeed = inp.capsMph[inp.capsMph.length - 1] / 2.237;
+      ax += 13 * (1 - smooth(topSpeed * 0.88, topSpeed, vx));
+    }
     let ay = FyB / m + G_SLOPE * env.sideSlope * (grounded ? 1 : 0);
     let rdot = Mz / Iz - r * A.yawDamp * (grounded ? 1 : 0.15) * (0.9 + 0.8 / (1 + vAbs * 0.25));
 

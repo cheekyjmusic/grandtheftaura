@@ -42,6 +42,7 @@
 // because armory CHAINS aura.ahF / aura.ahHint onto whatever estates left.
 // =============================================================================
 import { clearBulletMarks, clearWorldMarks } from './vehicleImpacts.js';
+import { installMechanic } from './mechanicShop.js';
 import { clearWindows, indexWindows } from './glass.js';
 import { EXTENT as PLAN_EXTENT, LOS_AURA_DZ } from './worldPlan.js';
 import * as THREE from 'three';
@@ -720,6 +721,7 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
 
   // ---- finalise ----------------------------------------------------------
   const flushed = flushWorld(worldRoot);
+  installMechanic(worldRoot);
   indexWindows(worldRoot, vehicles);
   installColliderIndex();
   applyGraphicsTier(gameState.settings.graphics);
@@ -803,6 +805,7 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
   await yieldFrame();
   const finalizeSlice = makeSlicer(7);
   const flushed = await flushWorldAsync(worldRoot);
+  installMechanic(worldRoot);
   await finalizeSlice();
   indexWindows(worldRoot, vehicles);
   await finalizeSlice();

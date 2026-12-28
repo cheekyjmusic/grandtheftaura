@@ -134,7 +134,7 @@ export function syncSurface(mat, enabled, loadTexture) {
   const scale = projected && metres ? 1 / metres : 0;
   if (mat.normalMap !== normal || mat.__finish.x !== scale || mat.bumpMap) mat.needsUpdate = true;
   mat.normalMap = normal;
-  mat.normalScale.setScalar(strength);
+  mat.normalScale.setScalar(strength * (mat.userData.reliefStrength ?? 1));
   mat.bumpMap = null;
   mat.__finish.set(scale, mat.map ? Math.min(.15, contrast) : contrast, spread, .55);
   return true;

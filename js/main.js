@@ -1,4 +1,5 @@
 import { updatePawn } from './pawn.js';
+import { mechanicFrame, prepareMechanic } from './mechanic.js';
 import { prepareAmbulanceFleet, prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
 import { STARTER_HOME, basinWeight } from './worldPlan.js';
 import { loadRedrockModels } from './redrockModels.js';
@@ -9,7 +10,7 @@ import { terrainReady } from './worldTerrain.js';
 import { getStreamCells, allPlacements } from './worldkit.js';
 import { timing, sample, skipFrame } from './sessionStats.js';
 import { worldBoxes, npcs } from './state.js';
-import { vehicles, updateMenuVehicles, spawnStarterBicycle, registerGasPumps } from './vehicles.js';
+import { vehicles, prepareVehicleEffects, updateMenuVehicles, spawnStarterBicycle, registerGasPumps } from './vehicles.js';
 import { streamStats, cullRooms, restoreRooms } from './worldStream.js';
 import { registerPerfSources } from './engine.js';             
 import * as THREE from 'three';
@@ -425,8 +426,24 @@ function buildGradedOutputPass() {
     uniform vec2 uPixel, uFocal;
     uniform vec2 uHeat;
     uniform vec3 uTurn, uTravel;
-    uniform vec3 uMotion; // peripheral gain, pixel limit, distant parallax floor
+    uniform vec4 uMotion; // peripheral gain, pixel limit, distant parallax floor, streak extension
     uniform bool uMoving;
+    uniform vec2 uWind;
+    // Divide the screen perimeter into rays without trigonometry or texture reads.
+    float windStreaks(vec2 offset) {
+      vec2 p = offset * 2.0;
+      float edge = max(abs(p.x), abs(p.y));
+      if (edge < 0.48) return 0.0;
+      bool horizontal = abs(p.x) > abs(p.y);
+      float side = horizontal ? (p.x > 0.0 ? 0.0 : 2.0) : (p.y > 0.0 ? 1.0 : 3.0);
+      float ray = (horizontal ? p.y : p.x) / edge;
+      float lane = (side * 2.0 + ray + 1.0) * 44.0;
+      float seed = fract(floor(lane) * 0.618034);
+      float width = 1.0 - smoothstep(0.025, 0.14, abs(fract(lane) - 0.5));
+      float phase = fract(edge * 1.6 - uWind.y * (0.8 + seed * 0.45) + seed * 13.7);
+      float streak = smoothstep(0.0, 0.18, phase) * (1.0 - smoothstep(0.18, 0.26, phase));
+      return width * streak * smoothstep(0.48, 0.9, edge) * seed;
+    }
     // Opposite horizon samples cancel the slope of a flat surface. Limit
     // occlusion to nearby geometry so silhouettes don't darken distant sky.
     float viewDepth(vec2 uv) {
@@ -501,7 +518,7 @@ function buildGradedOutputPass() {
         if (pixels > 1.0) {
           // Spread long exposures over adjoining pixels without more taps.
           float jitter = smoothstep(6.0, 16.0, pixels);
-          vec2 stepUV = streak * (0.25 * min(1.0, uMotion.y / pixels));
+          vec2 stepUV = streak * (0.25 * min(uMotion.w, uMotion.y / pixels));
           float depthScale = sceneZ / uDepthParams.x;
           float spread = smoothstep(5.0, 8.0, pixels);
           vec2 inner = stepUV * (1.35 - 0.35 * spread + noiseValue * jitter);
@@ -525,6 +542,9 @@ function buildGradedOutputPass() {
         float altMix = (uAltitude >= 0.0 && uAltitude <= 1.0) ? uAltitude : 0.0;
         hdr = mix(hdr, vec3(0.015, 0.02, 0.045), altMix);
       }
+      if (uWind.x > 0.0) {
+        hdr += vec3(0.72, 0.86, 1.0) * (uWind.x * windStreaks(vUv - 0.5));
+      }
       gl_FragColor = vec4(hdr, 1.0);`);
   fs = fs.replace(b, `gl_FragColor.rgb = gradeFilmic(gl_FragColor.rgb);
       ${b}`);
@@ -537,7 +557,8 @@ function buildGradedOutputPass() {
     uSceneDepth: { value: null }, uDepthParams: { value: new THREE.Vector4() },
     uPixel: { value: new THREE.Vector2() },
     uTurn: { value: new THREE.Vector3() }, uTravel: { value: new THREE.Vector3() },
-    uMotion: { value: new THREE.Vector3() },
+    uMotion: { value: new THREE.Vector4() },
+    uWind: { value: new THREE.Vector2() },
     uHeat: airUniforms.uMirage,
     uFocal: { value: new THREE.Vector2() }, uMoving: { value: false },
     uAltitude: { value: 0 }, uVigInt: { value: 0.18 }, uVigSm: { value: 0.45 },
@@ -588,6 +609,8 @@ function updateMotion(dt, flying) {
   travel.subVectors(camera.position, lastPosition).applyQuaternion(localRotation);
   localRotation.multiply(lastRotation);
   const active = gameState.screen === 'playing' && gameState.settings.graphics !== 'low';
+  const wind = u.uWind.value;
+  wind.x = 0;
   if (active && motionView === view && lastThirdPerson === gameState.thirdPerson && dt > 0 && dt < 0.12 &&
       Math.abs(localRotation.w) > 0.96 && travel.length() < 2 + dt * 430) {
     // Fixed shutter duration keeps blur independent of display refresh.
@@ -596,9 +619,16 @@ function updateMotion(dt, flying) {
     const speed = Math.abs(jet ? jet.speed : car ? car.speed : 0);
     const fast = jet ? THREE.MathUtils.smoothstep(speed, 65, 235) : THREE.MathUtils.smoothstep(speed, 8, 70);
     const sonic = jet ? supersonicBlend(jet) : 0;
+    const boost = car?.nitroActive && !gameState.isPassenger ? 1 : 0;
+    // Extend the sample spacing while keeping the original tap thresholds.
     const shutter = 0.002 + (jet ? 0.008 : 0.013) * fast + 0.007 * sonic;
-    const limit = THREE.MathUtils.clamp(composer.renderTarget2.height * 0.014, 7, 15);
-    u.uMotion.value.set(0.25 + fast * 0.65 + sonic * 0.4, limit * (1 + fast * 0.6 + sonic), sonic / 420);
+    const limit = THREE.MathUtils.clamp(composer.renderTarget2.height * 0.022, 11, 25);
+    u.uMotion.value.set(0.25 + fast * 0.65 + sonic * 0.4,
+      limit * (1 + fast * 0.8 + sonic + boost * 0.4), sonic / 420,
+      1.5 + fast * 0.45 + sonic * 0.2 + boost * 0.55);
+    const airflow = jet?.type === 'jet' || car ? fast : 0;
+    wind.x = airflow * (0.32 + 0.12 * boost + 0.16 * sonic);
+    wind.y += dt * (0.8 + 1.7 * airflow + sonic);
     travel.multiplyScalar(shutter / dt).clampLength(0, (speed + 9) * shutter);
   } else {
     turn.setScalar(0);
@@ -869,6 +899,7 @@ async function prepareFirstView() {
     if (rec.prefab === 'gas_station') rec.object?.traverse(collect);
   }
   for (const child of worldRoot.children) if (child.userData.persistentFX) collect(child);
+  prepareVehicleEffects(collect);
   collectGrassPrograms(collect);
   await prepareNearbyRigs(collect, slice);
   for (const tex of textures) {
@@ -1046,6 +1077,10 @@ function animate(now) {
   const rawDt = (now - lastTime) / 1000;
   const dt = rawDt > 0 ? Math.min(0.05, rawDt) : 0;
   lastTime = now;
+  if (mechanicFrame(renderer,camera,vehicles[gameState.activeCarIndex],dt)) {
+    skipFrame();
+    return;
+  }
   adaptResolution(now);
   const elapsed = now * 0.001;
   updateFoliage(dt);            
@@ -1372,6 +1407,7 @@ async function boot() {
   if (gameState.settings.graphics !== 'low') { animate._postTried = true; initComposer(); }
 
   await updateLoadingProgress(95, 'Preparing shaders and textures');
+  await prepareMechanic(renderer,vehicles);
   try { await prepareFirstView(); }
   catch (err) { console.warn('[boot] Falling back to on-demand preparation', err); }
   onGraphicsTier(prepareCoastTier);

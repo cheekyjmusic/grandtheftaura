@@ -11,6 +11,7 @@ import { sfx } from './audio.js';
 import { addDynamite, addLeftItemToBag, LEFT_ITEMS, RIGHT_WEAPONS, buildLeftItemMesh, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
 import { giveDetonator } from './worldSystems/demolition.js';
 import { exitCurrentCar, vehicles, saveBicycleState, restoreBicycleState } from './vehicles.js';
+import { rememberVehicleSpawns, saveVehicles, restoreVehicles } from './vehicleSaves.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
 import { fpRight, fpLeft, syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding, starterSpawn, startWakeup } from './player.js';
 
@@ -1973,10 +1974,11 @@ export function closeMapModal() {
 function captureSave() {
   return {
     title: 'Grand Theft Aura',
-    version: 9,
+    version: 10,
     timestamp: new Date().toISOString(),
     player: { x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch },
     bicycle: saveBicycleState(),
+    vehicles: saveVehicles(),
     state: {
       hp: gameState.hp,
       stamina: gameState.stamina,
@@ -2119,7 +2121,6 @@ async function importSaveFromFile(file) {
 }
 function loadWorld(data) {
   if (gameState.inCar) exitCurrentCar(true);
-  restoreBicycleState(data.bicycle);
   meteorDrop.active = false;
   meteorGroup.visible = false;
   meteorReticle.visible = false;
@@ -2219,6 +2220,8 @@ function loadWorld(data) {
     if (savedTier !== gameState.settings.graphics) applyGraphicsTier(savedTier);
   }
 
+  restoreVehicles(data.vehicles);
+  if (!gameState.inCar || !vehicles[gameState.activeCarIndex]?.isBicycle) restoreBicycleState(data.bicycle);
   syncEquippedMeshes();
   setScreen('playing');
 }
@@ -2375,6 +2378,7 @@ export function renderMapCanvas(cv, center) {
 
 export function initUI() {
   buildAuraUI();
+  rememberVehicleSpawns();
   initialSave = JSON.parse(JSON.stringify(captureSave()));
   setInterval(persistWorld, 5000);
   window.addEventListener('pagehide', persistWorld);
@@ -2513,6 +2517,8 @@ export function initUI() {
 
   getEl('btn-pause-exit').onclick = () => {
     sfx.uiClick();
+    persistWorld();
+    activeWorld = null;
     if (gameState.inCar) exitCurrentCar(true);
     hooks.mpShutdown();
     meteorDrop.active = false;

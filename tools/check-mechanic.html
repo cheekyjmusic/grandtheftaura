@@ -1,0 +1,191 @@
+<!doctype html>
+<meta charset="utf-8">
+<base href="../">
+<title>Eastgate Auto integration check</title>
+<script type="importmap">
+{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}
+</script>
+<link rel="stylesheet" href="styles/glass.css"><link rel="stylesheet" href="styles/mechanic.css">
+<canvas id="game-canvas"></canvas>
+<pre id="hud" style="position:fixed;top:0;background:white;color:black">Loading</pre>
+<script type="module">
+const report=document.querySelector('#hud');
+function check(ok,message) { if(!ok) throw Error(message); }
+try {
+  const V=await import('./js/vehicles.js');
+  const S=await import('./js/state.js');
+  const P=await import('./js/physics.js');
+  const {initEngine}=await import('./js/engine.js');
+  const {installColliderIndex}=await import('./js/worldkit.js');
+  const {bay,installMechanic}=await import('./js/mechanicShop.js');
+  const {mechanicFrame,prepareMechanic}=await import('./js/mechanic.js');
+  const {buildPlayerRigMesh}=await import('./js/characterModels.js');
+  const saves=await import('./js/vehicleSaves.js');
+  const {customize,setupCar,refreshLevels}=await import('./js/mechanicParts.js');
+  const {renderer,camera,worldRoot}=await initEngine();
+  await P.initPhysics();
+  installMechanic(worldRoot);
+  const walls=worldRoot.getObjectByName('Eastgate Auto').children.filter(o=>o.userData.brickFace);
+  check(walls.length===8 && walls.every(o=>o.material.normalMap?.userData.src.endsWith('surfaces/brick.png')
+    && o.material.normalScale.x>2),'wall relief');
+  walls[0].geometry.computeBoundingBox();
+  check(walls[0].geometry.boundingBox.max.z>.03,'raised bricks');
+  installColliderIndex();
+  const cfg={x:363,y:bay.y+.02,z:-432,yaw:-Math.PI/2,name:'QA'};
+  for (const opts of [{},{isCoupe:false},{model:'traffic'},{isSupercar:true},{model:'mustang'}]) {
+    const v=V.buildSportsCar({...cfg,...opts});
+    const c=setupCar(v);
+    const existing=v.chassis.getObjectByName('factoryExhaust');
+    const count=v.chassis.children.length;
+    const expected=opts.isSupercar?'supercar':opts.model==='mustang'?'mustang':'traffic';
+    check(v.model===expected && v.root.userData.carModel===expected,'vehicle model '+expected);
+    check(c.factory.length===(expected==='traffic'?0:opts.isSupercar?3:1),'factory spoiler '+expected);
+    for (const [key,value] of Object.entries({paint:'#ff7711',tint:76,size:104,rim:2,exhaust:'#ac33ff'})) customize(v,key,value);
+    check(existing.material.color.getHexString()==='ac33ff' && count===v.chassis.children.length,'original outlets');
+    for (const i of [2,3,4,5,1,0,2]) {
+      customize(v,'wing',i);
+      if(i>=2) {
+        check(c.wing.rotation.y===Math.PI,'wing direction');
+        check(c.wing.material.map?.userData.src.endsWith('carbonfiber.png') &&
+          c.wing.geometry.attributes.uv.count===c.wing.geometry.attributes.position.count,'carbon fiber');
+      }
+      check(c.factory.every(o=>o.visible===(i===0)) && Boolean(c.wing.parent)===(i>=2),'wing '+i);
+    }
+    refreshLevels(v);
+    check(v.wheelSpinners.every(o=>o.children[0].userData.slot==='rubber'),'tire order');
+    check(v.wheelRadius>c.radius && v.windowMaterial.opacity===.76,'size and tint');
+    if (opts.model!=='mustang') V.resetVehicles();
+  }
+  const v=V.vehicles[0];
+  const other=V.buildSportsCar({...cfg,x:326,name:'QA traffic'});
+  const driver=buildPlayerRigMesh();
+  worldRoot.add(driver.rig);
+  S.hooks.getPlayerVehicleEntryRig=()=>driver;
+  await prepareMechanic(renderer,V.vehicles);
+  saves.rememberVehicleSpawns();
+  Object.assign(S.gameState,{inCar:true,screen:'playing',activeCarIndex:0,thirdPerson:1,cash:150});
+  Object.assign(S.player,cfg);
+  P.forceChunkUpdateAt(v.x,v.z);
+  S.keys.KeyW=true;
+  const body=v.chassis.children.find(o=>o.userData.slot==="paint");
+  const original=body.geometry.attributes.position.array.slice();
+  v.root.updateMatrixWorld(true);
+  V.damageVehicle(v,38,v.root.localToWorld(v.root.position.clone().set(0,.41,2.28)));
+  const dented=()=>original.some((x,i)=>x!==body.geometry.attributes.position.array[i]);
+  check(dented(),"damage setup");
+  v.hp=45;
+  const frame=dt=>mechanicFrame(renderer,camera,v,dt);
+  check(!frame(.016),'opened outside');
+  const entrance=worldRoot.getObjectByName('Bay shutter');
+  let startedOpening=false;
+  for(let i=0;i<240;i++) {
+    P.stepPhysics(1/60);
+    V.stepVehicleDriving(1/60,i/60);
+    if(frame(1/60)) break;
+    if(entrance.userData.open>0) startedOpening=true;
+  }
+  S.keys.KeyW=false;
+  check(getComputedStyle(report).visibility==='hidden','entry at '+[v.x,v.y,v.z,v.speed]);
+  check(v.root.parent!==worldRoot && v.root.position.z<-9,'isolated drive-in');
+  const shutter=v.root.parent.getObjectByName('Bay shutter');
+  check(startedOpening && shutter.userData.open===1,'opened on approach');
+  check(v.root.position.z>bay.x-v.x && driver.rig.visible && driver.rig.parent===v.chassis,'drive-in and driver');
+  const firstZ=v.root.position.z;
+  frame(.1);
+  check(v.root.position.z>firstZ,'continuous motion');
+  frame(1);
+  check(v.hp>45 && v.hp<v.maxHp,"repair in progress");
+  frame(1);
+  check(shutter.userData.open<1,'closing after passing the entrance');
+  frame(2);
+  check(document.querySelector('#mechanic.ready') && v.root.position.z===0 && shutter.userData.open===0,'closed bay editor');
+  check(v.hp===v.maxHp && !dented(),'repaired');
+  const studioSave=saves.saveVehicles();
+  check(studioSave.driving===v.saveId && studioSave.cars[0].x===360 && studioSave.cars[0].serviced,'studio save');
+  check(document.querySelector('.spectrum'),'paint picker');
+  const cash=document.querySelector('#mechanic .cash');
+  check(cash.textContent==='$150' && cash.getBoundingClientRect().top>innerHeight*.12,'cash counter');
+  document.querySelector('[data-key=tint]').click();
+  const slider=document.querySelector('.choices input');
+  slider.value=69;
+  slider.dispatchEvent(new Event('input'));
+  check(v.windowMaterial.opacity===.69,'tint slider');
+  document.querySelector('[data-key=rim]').click();
+  check(document.querySelectorAll('.choices canvas').length===4,'rim thumbnails');
+  document.querySelector('[data-value="1"]').click();
+  check(S.gameState.cash===100 && cash.textContent==='$100','rim purchase');
+  document.querySelector('[data-key=wing]').click();
+  frame(1);
+  document.querySelector('[data-value="3"]').click();
+  check(S.gameState.cash===0 && cash.textContent==='$0','spoiler purchase');
+  document.querySelector('[data-value="4"]').click();
+  check(S.gameState.cash===0,'switch spoiler');
+  document.querySelector('[data-key=rim]').click();
+  document.querySelector('[data-value="2"]').click();
+  check(S.gameState.cash===50,'restore original rims');
+  document.querySelector('[data-key=wing]').click();
+  document.querySelector('[data-value="1"]').click();
+  check(!v.custom.wing.parent,'remove');
+  document.querySelector('[data-reset]').click();
+  check(v.custom.wing.parent && S.gameState.cash===150,'restore and refund');
+  document.querySelector('[data-key=exhaust]').click();
+  frame(1);
+  check(v.flameL.visible,'backfire preview');
+  document.querySelector('[data-exit]').click();
+  check(worldRoot===v.root.parent && !document.querySelector('#mechanic') && v.x===360,'leave');
+  check(driver.rig.parent===worldRoot && !driver.rig.visible,'driver released');
+  check(v.custom.glass.every(pane=>pane.material===v.custom.tint),'restored street glass');
+  check(!frame(.1) && v._phys.curr.x===360 && !v.flameL.visible,'physics handoff');
+  check(getComputedStyle(report).visibility==='visible','restore HUD');
+  v.velX=-3;
+  const oldCamera=camera.position.clone().sub(v.root.position);
+  const render=renderer.render;
+  let studioCamera;
+  renderer.render=function(scene,eye) {
+    studioCamera=eye;
+    return render.call(this,scene,eye);
+  };
+  check(frame(0) && Math.abs(v.root.rotation.y-Math.PI)<.1,'reverse entry');
+  renderer.render=render;
+  check(Math.abs(v.root.position.z+16)<.001,'live position at handoff');
+  const view=v.root.parent;
+  check(view.getObjectByName('Bay shutter').userData.open===1,'reverse approach shutter');
+  const offset=studioCamera.position.clone().sub(v.root.position);
+  check(offset.distanceTo(oldCamera.set(oldCamera.z,oldCamera.y,-oldCamera.x))<.001,'chase camera handoff');
+  frame(4);
+  customize(v,'tint',69);
+  S.gameState.cash=49;
+  document.querySelector('[data-key=rim]').click();
+  check(document.querySelector('[data-value="1"]').disabled,'insufficient cash');
+  document.querySelector('[data-exit]').click();
+  V.exitCurrentCar(true);
+  V.resumeDriving(other);
+  V.placeVehicle(other,370,bay.y+.02,-418,Math.PI);
+  other.fuel=4;
+  const saved=JSON.parse(JSON.stringify(saves.saveVehicles()));
+  check(saved.cars.length===2 && saved.driving===other.saveId,'saved parked and driven cars');
+  V.exitCurrentCar(true);
+  saves.restoreVehicles(undefined);
+  check(!v.serviced && other.x===326 && !S.gameState.inCar,'old save');
+  camera.position.set(0,0,0);
+  Object.assign(S.player,{x:0,y:0,z:0});
+  V.updateMenuVehicles();
+  check(!v.chassis.visible,'distant car');
+  saves.restoreVehicles(saved);
+  check(S.gameState.inCar && V.vehicles[S.gameState.activeCarIndex]===other && other.localSeat===0
+    && !other.entryAnim && other.fuel===4 && other.x===370 && other._phys.curr.x===370,'driver restored');
+  check(v.serviced && v.x===360 && v.custom.values.tint===69 && v.custom.wing.parent
+    && v.custom.values.rim===2 && v.custom.values.size===104,'custom car restored');
+  check(v.lod.geometries.every(g=>g.attributes.position.count>0),'restored silhouettes');
+  check(camera.position.distanceTo(other.root.position)<9 && camera.position.y-other.y<3,'chase camera');
+  V.exitCurrentCar(true);
+  saves.restoreVehicles(studioSave);
+  check(S.gameState.inCar && V.vehicles[S.gameState.activeCarIndex]===v && v.x===360 && v.root.parent===worldRoot,'resume from shop');
+  report.textContent='PASS';
+} catch(e) {
+  document.body.className='';
+  report.textContent='ERROR '+e.stack;
+}
+</script>
+
+
