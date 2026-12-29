@@ -5,7 +5,7 @@ import * as THREE from 'three';
 const USE_DITHER_DISCARD = false;
 
 export const RD_LIMITS = { min: 150, max: 1500, step: 25, def: 1200 };
-const FADE_START = 0.68;
+const FADE_START = 0.83;
 const INV_SQRT2 = 0.70710678;
 
 export const rainMist = { value: 0 };
@@ -103,10 +103,11 @@ export const skyRadiance = `
     vec3 sky = mix(uAirColor, blue, smoothstep(0.0, 0.38, h));
     sky += (uAirHaze - uAirColor) * (0.28 * smoothstep(0.0, 0.12, h)
       * (1.0 - smoothstep(0.12, 0.46, h)));
-    float facing = max(dot(ray, uAirSun), 0.0);
+    float facing = clamp(dot(ray, uAirSun), 0.0, 1.0);
     float lobe = facing * facing;
     lobe *= lobe * lobe;
-    return sky + uAirGlow * (0.12 * lobe + 0.32 * lobe * lobe);
+    float aureole = 1.0 / (1.0 + 64.0 * (1.0 - facing));
+    return sky + uAirGlow * lobe * (0.12 + 0.24 * lobe + 0.45 * aureole);
   }
 `;
 
@@ -126,16 +127,16 @@ const airFog = `
     }
 
     vec3 ray = delta / max(range, 0.001);
-    // Integrate the denser low layer along the sightline, including tall facades.
-    vec2 heights = max(vec2(0.0), cameraPosition.y + delta.y * vec2(0.21, 0.79));
-    vec2 layer = 1.0 / (1.0 + heights * 0.024);
+    // Two-point Gauss integration along the ray. The boundary layer has
+    // a 48 m scale height. Above it the air stays clear even over a valley.
+    vec2 heights = max(vec2(0.0), cameraPosition.y + delta.y * vec2(0.211325, 0.788675));
+    vec2 layer = exp(heights * (-1.0 / 48.0));
     float lowAir = 0.5 * (layer.x + layer.y);
-    optical *= 1.2 + 0.85 * lowAir;
-    // Grazing rays stay in the boundary layer. Fade distant turf into the
-    // horizon before its projected height falls below a pixel.
     float grazing = 1.0 - smoothstep(0.015, 0.12, abs(ray.y));
-    optical += range * 0.003 * lowAir * grazing * smoothstep(35.0, 180.0, range);
-    optical += range * uRainMist * (0.0016 + 0.005 * lowAir);
+    float dusk = 1.0 - smoothstep(0.0, 0.36, abs(uAirSun.y));
+    optical *= 0.145 + lowAir * (0.285 + 0.22 * dusk);
+    optical += range * (max(0.0, density - 0.001) * lowAir
+      + uRainMist * (0.0013 + 0.0038 * lowAir));
     // Heat over hot ground also reads on the direct-render graphics tier.
     if (uMirage.x > .001 && grazing > 0.) {
       float wave = sin(ray.y*325. + 3.*sin(ray.x*19.+uMirage.y) + uMirage.y*2.);
@@ -143,12 +144,12 @@ const airFog = `
       optical += heat * (.14 + .035 * wave);
       surface += heat * vec3(.039,.021,.007);
     }
-    float transmittance = exp(-optical * (0.82 + 0.28 * optical));
-
-    // Soften the culling boundary separately from the physical distance curve.
+    // Wavelength-dependent extinction leaves a cooler veil over ridges.
+    // Moisture shifts the scattering toward neutral grey.
+    vec3 extinction = mix(vec3(0.78, 0.98, 1.32), vec3(1.0), clamp(uRainMist,0.0,1.0));
+    vec3 transmission = exp(-optical * extinction);
     float edge = smoothstep(uRDFade.x, uRDFade.y, length(delta.xz));
-    transmittance *= 1.0 - edge;
-    return mix(skyRadiance(ray), surface, transmittance);
+    return mix(skyRadiance(ray), surface, transmission * (1.0 - edge));
   }
 `;
 
@@ -246,7 +247,7 @@ let _compileDepth = 0;
 
 let installed = false;
 export function installRenderFade() {
-  if (installed) return;
+  if (installed || THREE.WebGPURenderer) return;
   installed = true;
   const proto = THREE.Material.prototype;
   const baseHook = proto.onBeforeCompile;

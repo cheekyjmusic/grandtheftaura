@@ -20,6 +20,8 @@ import { plankMaterial } from './planks.js';
 // lazy so a later buildWorld() re-creates them cleanly.
 // =============================================================================
 import * as THREE from 'three';
+import { effectMaterial, haloNodes } from '../gpuAtmosphere.js';
+import { GPU } from '../gpu.js';
 import {
   crime, hooks, iceZones, lampPosts, mapShapes, player, terrainH
 } from '../state.js';
@@ -101,15 +103,15 @@ function lampGeos() {
 }
 
 // -----------------------------------------------------------------------------
-// One instanced pool draw for the streets and four nearby lights for moving objects.
+// WebGPU shades the actual road and vehicles. GL retains the pool impostors.
 let lampGlow = 0.12;
 let lampNight = 0;
 let lampLightRefresh = 0;
 let streetExposure = 1;
 let poolMesh = null, poolMat = null, halos = null;
 const POOL_MAX = 1024;
-const LAMP_LIGHT_COUNT = 4;
-const LAMP_LIGHT_RANGE = 24;
+const LAMP_LIGHT_COUNT = GPU ? 6 : 4;
+const LAMP_LIGHT_RANGE = GPU ? 15 : 24;
 const nearestLamps = new Array(LAMP_LIGHT_COUNT);
 const lampDistances = new Float64Array(LAMP_LIGHT_COUNT);
 const lampLights = [];
@@ -120,7 +122,8 @@ const _poolPos = new THREE.Vector3(), _poolQuat = new THREE.Quaternion(), _poolS
 function ensureLampPools() {
   if (poolMesh) return;
   for (let i = 0; i < LAMP_LIGHT_COUNT; i++) {
-    const light = new THREE.PointLight(0xffd39a, 0, LAMP_LIGHT_RANGE, 2);
+    const light = new THREE.PointLight(0xffdaa6, 0, LAMP_LIGHT_RANGE, 2);
+    light.userData.downlight = true;
     light.name = `StreetLampFill${i}`;
     light.userData.persistentFX = true;
     light.userData.studioSelectable = false;
@@ -156,7 +159,7 @@ function ensureLampPools() {
   worldRoot.add(poolMesh);
   // One camera-facing quad per lens. Share the outage and collapse mask
   // with the ground pools and let scene depth hide obstructed bulbs.
-  halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+  halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), effectMaterial(haloNodes, {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     uniforms: { brightness: { value: 0 } },
     vertexShader: `
@@ -204,7 +207,7 @@ export function restoreLamppostVisuals(lp) {
 /** Called from the time cycle. night: 0 (day) .. 1 (full night). Cheap: only touches standing lamps. */
 export function setLampNightGlow(night) {
   lampNight = THREE.MathUtils.clamp(night, 0, 1);
-  lampGlow = 0.12 + lampNight * 2.65;
+  lampGlow = 0.06 + lampNight * 5.4;
   for (let i = 0; i < lampPosts.length; i++) {
     const lp = lampPosts[i];
     if(lp.state==='standing'){
@@ -216,7 +219,8 @@ export function setLampNightGlow(night) {
   if (poolMat) {
     poolMat.opacity = lampNight * 0.16;
     halos.material.uniforms.brightness.value = lampNight;
-    halos.visible = poolMesh.visible = lampNight > 0.02 && poolMesh.count > 0;
+    halos.visible = lampNight > 0.02 && poolMesh.count > 0;
+    poolMesh.visible = !GPU && halos.visible;
   }
 }
 
@@ -234,7 +238,7 @@ function updateLampLights(dt) {
     let target = 0;
     if (lp && lp.state === 'standing' && !lp.outage && nearestLamps.includes(lp)) {
       const d2 = (player.x - lp.x) ** 2 + (player.z - lp.z - 0.62) ** 2;
-      target = 78 * lampNight * streetExposure * (1 - THREE.MathUtils.smoothstep(d2, 16 ** 2, 30 ** 2));
+      target = (GPU ? 54 : 78) * lampNight * streetExposure * (1 - THREE.MathUtils.smoothstep(d2, 24 ** 2, 42 ** 2));
     }
     light.intensity = THREE.MathUtils.damp(light.intensity, target, 15, dt);
     if (!target && light.intensity < 0.2) light.intensity = 0;
@@ -247,8 +251,8 @@ function updateLampLights(dt) {
     return;
   }
 
-  // Keep the closest four in a single scan without sorting or allocating.
-  lampDistances.fill(30 * 30);
+  // Keep the closest lights in a single scan without sorting or allocating.
+  lampDistances.fill(42 * 42);
   nearestLamps.fill(null);
   for (const lp of lampPosts) {
     if (lp.state === 'standing') {
@@ -329,7 +333,7 @@ export function knockOverLamppostBase(lp, impactYaw, impactSpeed = 6) {
   lp.boxRef.minY = 999;
   lp.boxRef.maxY = 1000;
   setLampPool(lp, false);
-  sfx.metalClang();
+  sfx.metalClang({ x: lp.x, y: lp.baseY + 1.22, z: lp.z });
   spawnParticles(lp.x, lp.baseY + 1.22, lp.z, 0xfacc15, 10, 6.0);
 }
 
@@ -353,9 +357,9 @@ export function updateLampposts(dt, elapsed) {
       if (lp.fallAngle >= Math.PI / 2 - 0.03) {
         lp.fallAngle = Math.PI / 2 - 0.03;
         lp.state = 'down';
-        sfx.hit();
-        spawnParticles(lp.x + Math.sin(lp.fallYaw) * 4.2, lp.baseY + .17,
-          lp.z + Math.cos(lp.fallYaw) * 4.2, 0xfef08a, 6, 4.0);
+        const x = lp.x + Math.sin(lp.fallYaw) * 4.2, z = lp.z + Math.cos(lp.fallYaw) * 4.2;
+        sfx.playAt('metal', { x, y: lp.baseY + .17, z }, .62, .75);
+        spawnParticles(x, lp.baseY + .17, z, 0xfef08a, 6, 4.0);
       }
       lp.pivot.rotation.order = 'YXZ';
       lp.pivot.rotation.y = lp.fallYaw;

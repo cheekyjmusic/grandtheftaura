@@ -371,19 +371,88 @@ export const I88 = Object.freeze({
   openingHalf: 8
 });
 
-export const mountainRoad = { from: I88.southEnd, to: -999, halfW: 10.4, dy: .085 };
-export function roadC(z) {
+export const mountainRoad = { from: I88.southEnd, to: -1333, halfW: 10.4, dy: .085 };
+const climbStart = -1030;
+const summitX = 192, summitH = 246;
+const entryGrade = .18;
+
+function lowerRoadC(z) {
   const t = -585 - z;
   const bend = 116 + 64 * Math.sin(t * .019) + 24 * Math.sin(t * .052 + 1);
   return lerp(I88.x, bend, sstep(-615, -650, z));
 }
+
+const switchbacks = [
+  [climbStart, lowerRoadC(climbStart)], [-1125, 35], [-1245, 255], [mountainRoad.to, summitX]
+];
+
+export function roadC(z) {
+  if (z >= climbStart) return lowerRoadC(z);
+  for (let i = 1; i < switchbacks.length; i++) {
+    const [endZ, endX] = switchbacks[i];
+    if (z < endZ) continue;
+    const [startZ, startX] = switchbacks[i - 1];
+    const t = (z - startZ) / (endZ - startZ);
+    return lerp(startX, endX, .5 - .5 * Math.cos(Math.PI * t));
+  }
+  return summitX;
+}
+
 export function roadH(z) {
+  if (z < climbStart) {
+    const i = Math.min(climbStart - z, climbHeights.length - 1);
+    const j = Math.floor(i);
+    return lerp(climbHeights[j], climbHeights[Math.ceil(i)], i - j);
+  }
   // Ease into a level forecourt at the pass, then resume the climb.
   const start = I88.groundY - mountainRoad.dy;
   if (z >= -642) return start + 5 * sstep(-605, -642, z);
   if (z >= -678) return start + 5;
   const climb = -678 - z;
-  return start + 5 + .18 * (climb < 20 ? climb * climb / 40 : climb - 10);
+  return start + 5 + entryGrade * (climb < 20 ? climb * climb / 40 : climb - 10);
+}
+
+// Grade the switchbacks by distance along the road, easing onto the summit.
+const climbHeights = [];
+const climbCenters = [];
+{
+  const start = roadH(climbStart);
+  let distance = 0;
+  for (let z = climbStart; z >= mountainRoad.to; z--) {
+    const x = roadC(z);
+    if (climbCenters.length) distance += Math.hypot(1, x - climbCenters.at(-1));
+    climbCenters.push(x);
+    climbHeights.push(distance);
+  }
+  const ease = 50;
+  const grade = (summitH - start - entryGrade * ease / 2) / (distance - ease);
+  for (let i = 0; i < climbHeights.length; i++) {
+    const d = climbHeights[i];
+    const entry = Math.min(d, ease);
+    const exit = Math.max(0, d - (distance - ease));
+    const entryRise = (entryGrade - grade) * entry * (1 - entry / (2 * ease));
+    const exitRise = grade * exit * exit / (2 * ease);
+    climbHeights[i] = start + grade * d + entryRise - exitRise;
+  }
+}
+
+// Use the closest cross-section so the pavement stays level across each bend.
+function gradeClimb(h, x, z) {
+  const run = climbStart - z;
+  let nearest = 0, distance = Infinity;
+  for (let i = Math.max(0, Math.ceil(run - 36)); i <= Math.min(climbCenters.length - 1, run + 36); i++) {
+    const d = (x - climbCenters[i]) ** 2 + (run - i) ** 2;
+    if (d < distance) {
+      distance = d;
+      nearest = i;
+    }
+  }
+  const blend = 1 - sstep(17, 36, Math.sqrt(distance));
+  const next = Math.min(nearest + 1, climbCenters.length - 1);
+  const prev = Math.max(nearest - 1, 0);
+  const slope = (climbCenters[next] - climbCenters[prev]) / (next - prev);
+  const along = (run - nearest + (x - climbCenters[nearest]) * slope) / (1 + slope * slope);
+  return lerp(h, roadH(climbStart - nearest - along), blend);
 }
 export const mountainSites = [
   { x: 121, z: -659, gas: true, rx: 21, rz: 18 },
@@ -677,13 +746,14 @@ function localPlanHeight(x, z, north) {
       out = lerp(out, grade, weight);
     }
   }
-  if (x > 0 && x < 270 && z < -555 && z > -1060) {
+  if (x > 0 && x < 270 && z < -555 && z > climbStart - 30) {
     const center = roadC(z);
     const bankX = auraRiverX(z);
-    const distance = Math.hypot(x - (z < mountainRoad.to ? roadC(mountainRoad.to) : center), Math.max(0, mountainRoad.to - z));
+    const distance = Math.abs(x - center);
     // The winding road needs a wider horizontal cut on its diagonal sections.
     const width = x < center ? Math.min(52, center - bankX - 15) : 54;
-    const pass = sstep(-570, -585, z) * (1 - sstep(width, width + 30, distance));
+    const pass = sstep(-570, -585, z) * (1 - sstep(width, width + 30, distance))
+      * sstep(climbStart - 30, climbStart, z);
     const bank = sstep(14, 21, x - bankX);
     out = lerp(out, roadH(z), pass * bank);
     // Keep the west entrance level with the last Sunnyvale block and the on-ramp.
@@ -699,6 +769,9 @@ function localPlanHeight(x, z, north) {
         : (1 - sstep(4, 14, edge)) * sstep(13, 18, x - center);
       if (blend > 0) out = lerp(out, site.h, blend);
     }
+  }
+  if (z < climbStart && z > mountainRoad.to - 36 && x > 0 && x < 290) {
+    out = gradeClimb(out, x, z);
   }
   return north ? palmHeightsGrade(x, z, out) : out;
 }

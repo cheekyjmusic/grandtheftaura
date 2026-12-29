@@ -98,15 +98,6 @@ function getVehicleDimensions(v) {
   return v._dim = { hx, hz, frontOffset: hz, wheelR };
 }
 
-function playTrafficHorn(v) {
-  if (!sfx || !sfx.enabled || typeof sfx.tone !== 'function') return;
-  const dist = Math.hypot(v.x - player.x, v.z - player.z);
-  if (dist > 45) return;
-  const vol = Math.max(0.015, 0.09 * (1 - dist / 45));
-  const pitch = v.isSemiTruck || v.isBus ? 185 : 340;
-  sfx.tone(pitch, pitch * 0.96, 0.22, 'sawtooth', vol);
-}
-
 function offsetLoop(points, offset) {
   const n = points.length;
   if (n < 3 || !offset) return points.map((p) => [p[0], p[1]]);
@@ -1509,13 +1500,25 @@ function syncProgressToPosition(vehicle, route) {
   vehicle.trafficProgress = _projOut.progress;
 }
 
-function resolveTrafficSlide(vehicle, nx, nz) {
+function resolveTrafficSlide(vehicle, nx, nz, dt) {
   if (Math.abs(nx - vehicle.x) < 1e-4 && Math.abs(nz - vehicle.z) < 1e-4) return;
   const baseY = (Number.isFinite(vehicle.y) ? vehicle.y : 0.2) + 0.45;
   const r = TRAFFIC_PROBE_RADIUS;
-  if (!isStaticBoxBlocked(nx, nz, baseY, r)) { vehicle.x = nx; vehicle.z = nz; return; }
-  if (!isStaticBoxBlocked(nx, vehicle.z, baseY, r)) { vehicle.x = nx; return; }
-  if (!isStaticBoxBlocked(vehicle.x, nz, baseY, r)) { vehicle.z = nz; return; }
+  if (!isStaticBoxBlocked(nx, nz, baseY, r)) {
+    vehicle.x = nx;
+    vehicle.z = nz;
+    vehicle._touchingWall = false;
+    return;
+  }
+  if (!isStaticBoxBlocked(nx, vehicle.z, baseY, r)) vehicle.x = nx;
+  else if (!isStaticBoxBlocked(vehicle.x, nz, baseY, r)) vehicle.z = nz;
+
+  // Only the rejected part of the movement contributes to a wall impact.
+  if (!vehicle._touchingWall) {
+    const impactSpeed = Math.hypot(nx - vehicle.x, nz - vehicle.z) / dt;
+    if (impactSpeed > 3.2) sfx.crash({ x: nx, y: baseY, z: nz }, Math.min(1, impactSpeed / 23));
+  }
+  vehicle._touchingWall = true;
 }
 
 let trafficFrame = 0;
@@ -1676,7 +1679,7 @@ export function updateCityTraffic(dt) {
     if (blocked && (vehicle._blockReason === 'player' || vehicle._oncoming)) {
       vehicle._blockTimer = (vehicle._blockTimer || 0) + stepDt;
       if (vehicle._blockTimer > 0.65 && vehicle._hornCooldown <= 0) {
-        playTrafficHorn(vehicle);
+        sfx.horn(vehicle);
         vehicle._hornCooldown = 5.0;
       }
     } else {
@@ -1794,7 +1797,7 @@ export function updateCityTraffic(dt) {
     const newFz = Math.cos(vehicle.yaw);
     const nx = vehicle.x + newFx * vehicle.speed * stepDt;
     const nz = vehicle.z + newFz * vehicle.speed * stepDt;
-    resolveTrafficSlide(vehicle, nx, nz);
+    resolveTrafficSlide(vehicle, nx, nz, stepDt);
     vehicle.trafficProgress = wrapDistance(vehicle.trafficProgress + Math.max(0, vehicle.speed) * stepDt, route.totalLength);
 
     vehicle.velX = newFx * vehicle.speed;

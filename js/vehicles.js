@@ -293,6 +293,15 @@ function tune(key, fallback = 1) {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+export function shiftManual(v, delta) {
+  if (v.entryAnim || v.destroyed) return;
+  const gear = v.gearIndex + delta;
+  if (gear < 0 || gear >= getGearCaps(v).length) return;
+  v._manualPreviousGear ??= v.gearIndex;
+  v.gearIndex = gear;
+  sfx.shift(v);
+}
+
 function updateAutomaticGear(v, direction, driveEnabled, dt) {
   v._autoShiftCooldown = Math.max(0, (v._autoShiftCooldown || 0) - dt);
   if (!driveEnabled) return;
@@ -308,7 +317,7 @@ function updateAutomaticGear(v, direction, driveEnabled, dt) {
   if (gear !== v.gearIndex) {
     v.gearIndex = gear;
     v._autoShiftCooldown = 0.22;
-    sfx.shift();
+    sfx.shift(v);
   }
 }
 
@@ -651,12 +660,13 @@ export function explodeVehicle(v) {
   spawnParticles(v.x, v.y + 1.3, v.z, 0xfacc15, 18, 9.5);
   spawnParticles(v.x, v.y + 1.6, v.z, 0x1e293b, 22, 7.0);
 
-  if (sfx.explosion) sfx.explosion();
-  else sfx.hit();
+  sfx.explosion({ x: v.x, y: v.y + 1, z: v.z });
 
   const charredMats = new Set();
   v.chassis.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
+    // Keep the animated plume materials and their live uniforms intact.
+    if (obj === v.fireGroup || obj === v.flameL || obj === v.flameR) return;
     if (isWheelMesh(v, obj)) return;
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((m, idx) => {
@@ -984,8 +994,7 @@ function updateVehicleWater(v, dt) {
 
   if (active && !w.wasActive) {
     spawnParticles(v.x, surf + 0.15, v.z, 0xbae6fd, 22, 7.0);
-    if (sfx.splash) sfx.splash();
-    else sfx.hit();
+    sfx.splash({ x: v.x, y: surf, z: v.z });
     if (gameState.inCar && vehicles[gameState.activeCarIndex] === v) {
       pushFeed('VEHICLE IN WATER — IT IS SINKING • [F] EXIT', 'border-l-sky-400');
     }
@@ -1587,6 +1596,7 @@ function releaseLocalSeat(idx, v) {
   stopDriftTracks();
   v.localSeat = -1;
   v.nitroActive = false;
+  v.driveSound = null;
 
   if (wasDriver) {
     if (hooks.mpCarExit) hooks.mpCarExit(idx);
@@ -1920,7 +1930,7 @@ export function enterVehicle(idx, requestedSeat = null) {
       v.entryAnim.duration += pull.offset;
     }
   }
-  sfx.shift();
+  sfx.shift(v);
 
   if (v.onFire) {
     pushFeed('WARNING: VEHICLE ON FIRE — BAIL OUT!', 'border-l-rose-500');
@@ -2022,7 +2032,7 @@ function stepVehicleEntryExitAnim(v, dt) {
       v.doorTargetR = 0;
       if (!anim.doorClosedSound) {
         anim.doorClosedSound = true;
-        sfx.shift();
+        sfx.shift(seatWorld);
       }
     }
     if (rawT >= 0.78 && !anim.weightDropped && v.sus) {
@@ -2100,7 +2110,7 @@ function stepVehicleEntryExitAnim(v, dt) {
       v.doorTargetR = 0;
       if (!anim.doorClosedSound) {
         anim.doorClosedSound = true;
-        sfx.shift();
+        sfx.shift(seatWorld);
       }
     }
     if (anim.proxy) {
@@ -2397,12 +2407,12 @@ function resolveVehicleCollisions(dt) {
 
           if (now - lastHit > 220 && impactSpeed > 1.8) {
             carCollisionCooldowns.set(pairKey, now);
-            sfx.hit();
             const pCount = Math.min(16, Math.max(5, Math.floor(impactSpeed * 1.6)));
             spawnParticles(contactX, contactY, contactZ, 0xfbbf24, pCount, 4.8);
 
             const baseCrashDmg = Math.max(0, (impactSpeed - 3.5) * 2.1);
             const contactVec = new THREE.Vector3(contactX, contactY, contactZ);
+            sfx.crash(contactVec, Math.min(1, impactSpeed / 23));
             damageVehicle(v1, baseCrashDmg * 2 * w1, contactVec, new THREE.Vector3(-colNormalX, 0, -colNormalZ));
             damageVehicle(v2, baseCrashDmg * 2 * w2, contactVec, new THREE.Vector3(colNormalX, 0, colNormalZ));
 
@@ -2460,7 +2470,7 @@ function resolveWorldStrikes(v, fromX, fromZ, speedMag) {
     npc._carHitT = now;
     if (npc.asleep) npc.asleep = false;
     if (hooks.damageNpc) hooks.damageNpc(npc, Math.max(18, speedMag * 4.5), v.yaw);
-    sfx.hit();
+    sfx.hit({ x: npc.x, y: npcY + 1, z: npc.z });
     spawnParticles(npc.x, npcY + 1.0, npc.z, 0xfacc15, 7, 5.0);
     v.speed *= v.isBus ? 0.96 : 0.85;
   }
@@ -2586,6 +2596,11 @@ function sampleVehicleGround(v, excludeCollider = null) {
   };
 }
 
+function engineSpeedRatio(v) {
+  const topMph = getGearCaps(v).at(-1) * (v.isTank ? 0.48 : 1);
+  return Math.min(1, Math.abs(v.speed) * 2.237 / topMph);
+}
+
 function stepPassengerRiding(v, dt, elapsed) {
   const mine = localOccupant(v);
   const seat = mine ? mine.seat : 1;
@@ -2605,8 +2620,16 @@ function stepPassengerRiding(v, dt, elapsed) {
     hooks.applyPlayerDamage(WATER_DPS * dt, 'DROWNING');
   }
 
-  const dead = Boolean((w && w.floodLatch) || v.destroyed);
-  sfx.updateEngine(!dead, dead ? 0 : (v.rpm || 900), false, false);
+  // Fall back to the vehicle transform for older peers or stale driver data.
+  const remote = v.passengerSound?.expires > performance.now() ? v.passengerSound : null;
+  const dead = Boolean(w?.active || v.destroyed || v.fuel <= 0 || remote?.rpm === 0);
+  const speed = remote?.speed ?? Math.abs(v.speed);
+  sfx.updateEngine(!dead, remote?.rpm ?? (v.rpm || 900), remote?.load ?? Math.min(0.4, speed * 0.02),
+    false, v, engineSpeedRatio(v));
+  sfx.updateDriving(v, {
+    speed: dead ? 0 : speed, brake: remote?.brake ?? 0, drift: remote?.drift ?? 0,
+    nitro: !dead && Boolean(remote?.nitro), grounded: !dead && (remote?.grounded ?? !roofDownFactor(v))
+  });
 
   if (!gameState.thirdPerson) {
     player.yaw += wrapPi(v.yaw - (v.lastCameraYaw ?? v.yaw));
@@ -2710,8 +2733,13 @@ export function stepVehicleDriving(dt, elapsed) {
   const forwardPressed = Boolean(keys['KeyW'] || keys['ArrowUp'] || nitro);
   const reversePressed = Boolean(keys['KeyS'] || keys['ArrowDown']);
   const wheeliePressed = v.isBicycle && !animLock && reversePressed && keys.Space;
-  const direction = animLock || wheeliePressed || forwardPressed === reversePressed ? 0 : forwardPressed ? 1 : -1;
-  const braking = animLock || (forwardPressed && reversePressed) || direction * v.speed < -0.45;
+  const manual = !v.isBicycle && gameState.settings.drivingMode === 'manual';
+  // In manual, W operates the accelerator in every gear and S brakes.
+  const direction = manual
+    ? (animLock || !forwardPressed ? 0 : v.gearIndex === 0 ? -1 : 1)
+    : animLock || wheeliePressed || forwardPressed === reversePressed ? 0 : forwardPressed ? 1 : -1;
+  const braking = animLock || (manual ? reversePressed : forwardPressed && reversePressed)
+    || ((!manual || v.gearIndex !== 1) && direction * v.speed < -0.45);
   const throttleInput = !braking && direction && !engineDead && driveEnabled ? 1 : 0;
   const brakeInput = braking ? 1 : 0;
   const steerInput = animLock ? 0 : ((keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0));
@@ -2736,18 +2764,21 @@ export function stepVehicleDriving(dt, elapsed) {
   const steerMul = tune('steerMultiplier') * (v.isBus ? 0.66 : 1);
   const gripMulData = tune('gripMultiplier');
 
-  const previousGear = v.gearIndex;
-  if (!v.isBicycle) updateAutomaticGear(v, throttleInput ? direction : 0, driveEnabled, dt);
+  const previousGear = v._manualPreviousGear ?? v.gearIndex;
+  v._manualPreviousGear = null;
+  if (!manual && !v.isBicycle) updateAutomaticGear(v, throttleInput ? direction : 0, driveEnabled, dt);
   const gIdx = v.gearIndex;
   const prevSpeed = v.speed;
   strikeGate(v,dt,bodyHalfLength(v),bodyHalfWidth(v));
 
+  let backfire = false;
   if (v.isSupercar || v.model === 'mustang') {
     const accelerating = throttleInput && direction > 0;
     const shifted = gIdx !== previousGear && gIdx >= 2 && previousGear >= 2;
     const lifted = v._onGas && !accelerating;
     if (!driveEnabled || engineDead || animLock) v.flameTimer = 0;
     else if (v.speed > 10 && (shifted || lifted || (keys.KeyK && !v._flameKey))) {
+      backfire = true;
       v.flameTimer = shifted ? 0.21 : 0.15;
     } else v.flameTimer = Math.max(0, v.flameTimer - dt);
     v._onGas = accelerating;
@@ -2770,7 +2801,7 @@ export function stepVehicleDriving(dt, elapsed) {
   const bikeFloor = v.isBicycle ? getVehicleSupportY(v.x, v.z, v.y + 0.35, 0.18) : null;
   const bikeOnFloor = v.isBicycle && Number.isFinite(bikeFloor) && Math.abs(v.y - bikeFloor) < 0.4;
   const grounded = (groundInfo.grounded || bikeOnFloor) && separatingSpeed < 2.5;
-  v.nitroActive = Boolean(nitro && grounded && throttleInput && direction > 0);
+  v.nitroActive = Boolean(nitro && grounded && throttleInput && direction > 0 && (!manual || gIdx >= 2));
   const wasGrounded = v._wasGrounded !== false;
 
   if (!dynMode) {
@@ -2873,9 +2904,10 @@ export function stepVehicleDriving(dt, elapsed) {
         if (nowMs - (v._wallHitT || 0) > 280) {
           v._wallHitT = nowMs;
           const nx = dvx / dmag, nz = dvz / dmag;
-          sfx.hit();
-          spawnParticles(v.x - nx * 1.5, v.y + 0.6, v.z - nz * 1.5, 0xfbbf24, Math.min(16, 4 + Math.floor(dmag * 1.2)), 4.5);
-          damageVehicle(v, Math.max(2, (dmag - 2.4) * 2.4), new THREE.Vector3(v.x - nx * 1.5, v.y + 0.6, v.z - nz * 1.5), new THREE.Vector3(nx, 0, nz));
+          const contact = new THREE.Vector3(v.x - nx * 1.5, v.y + 0.6, v.z - nz * 1.5);
+          sfx.crash(contact, Math.min(1, dmag / 23));
+          spawnParticles(contact.x, contact.y, contact.z, 0xfbbf24, Math.min(16, 4 + Math.floor(dmag * 1.2)), 4.5);
+          damageVehicle(v, Math.max(2, (dmag - 2.4) * 2.4), contact, new THREE.Vector3(nx, 0, nz));
           if (dmag > 9 && hooks.applyPlayerDamage) hooks.applyPlayerDamage(Math.min(30, (dmag - 9) * 1.8), 'VEHICLE COLLISION');
         }
       }
@@ -2980,7 +3012,6 @@ export function stepVehicleDriving(dt, elapsed) {
   const isSkidding = grounded && !water.active && !roofDown && !v.destroyed && horizSpd > 3.5 &&
     (isDrifting || dyn?.skid > 0.12 || dyn?.lockedR || (!dyn && brakeInput && Math.abs(v.speed) > 12));
   if (isSkidding) {
-    sfx.skid(dt);
     const scale = v.carScale || 1;
     for (let i = 0; i < 2; i++) {
       const track = driftTracks[i];
@@ -3132,7 +3163,7 @@ export function stepVehicleDriving(dt, elapsed) {
             v.velX = 0;
             v.velZ = 0;
             pushFeed('VEHICLE RIGHTED', 'border-l-emerald-400');
-            sfx.shift();
+            sfx.shift(v);
           }
         }
       } else {
@@ -3147,8 +3178,8 @@ export function stepVehicleDriving(dt, elapsed) {
       if (!v._roofWasDown) {
         v._roofWasDown = true;
         if (scrapeSpeed > 5) {
-          sfx.hit();
           const roofContactPt = new THREE.Vector3(v.x, v.y - bodySupportOffset(v) + 0.15, v.z);
+          sfx.crash(roofContactPt, Math.min(1, scrapeSpeed / 23));
           spawnParticles(roofContactPt.x, roofContactPt.y, roofContactPt.z, 0xfbbf24, 10, 5.0);
           damageVehicle(v, (scrapeSpeed - 4) * 2.5, roofContactPt, new THREE.Vector3(0, 1, 0));
           if (hooks.applyPlayerDamage) {
@@ -3165,7 +3196,6 @@ export function stepVehicleDriving(dt, elapsed) {
       v.velZ *= k;
       if (scrapeSpeed > 2.5) {
         v._roofScrapeT = (v._roofScrapeT || 0) + dt;
-        sfx.skid(dt);
         if (v._roofScrapeT > 0.06) {
           v._roofScrapeT = 0;
           spawnParticles(
@@ -3206,7 +3236,31 @@ export function stepVehicleDriving(dt, elapsed) {
   }
 
   if (dyn && onLimiter) v.rpm = RPM_LIMIT - 100 + Math.sin(elapsed * 55) * 240;
-  sfx.updateEngine(!v.isBicycle && !engineDead && !water.active, (engineDead || water.active) ? 0 : v.rpm, Boolean(throttleInput) && driveEnabled, onLimiter);
+  const engineActive = !v.isBicycle && !engineDead && !water.active;
+  // Match drivetrain torque during the shift cut, clutch take-up and traction control.
+  const load = dyn
+    ? dyn.throttleS * (0.08 + 0.92 * THREE.MathUtils.smoothstep(dyn.sinceShift, 0, 0.16)) * (1 - dyn.tcCut)
+    : throttleInput;
+  sfx.updateEngine(engineActive, v.rpm, load, onLimiter, v, engineSpeedRatio(v), backfire);
+
+  // Brake friction follows pedal pressure. Tire squeal follows actual slip and locked wheels.
+  const tireContact = grounded && driveEnabled;
+  const brakePressure = Math.max(dyn?.brakeS ?? brakeInput, handbrake * 0.65);
+  const skidLevel = isSkidding ? Math.max(
+    THREE.MathUtils.smoothstep(slipRatio, 0.12, 0.5),
+    THREE.MathUtils.smoothstep(dyn?.skid ?? 0, 0.08, 1.1),
+    handbrake * 0.65
+  ) : 0;
+  v.driveSound = {
+    rpm: engineActive ? v.rpm : 0, load,
+    speed: water.active || v.destroyed ? 0 : horizSpd,
+    brake: tireContact ? brakePressure * THREE.MathUtils.smoothstep(horizSpd, 0.3, 6) : 0,
+    drift: skidLevel * THREE.MathUtils.smoothstep(horizSpd, 3, 12),
+    scrape: roofContact && !water.active && !v.destroyed ? THREE.MathUtils.smoothstep(horizSpd, 2.5, 14) : 0,
+    nitro: engineActive && v.nitroActive,
+    grounded: tireContact
+  };
+  sfx.updateDriving(v, v.driveSound);
 
   player.x = v.x;
   player.y = v.y + 0.06;

@@ -1,0 +1,138 @@
+<!doctype html>
+<meta charset="utf-8">
+<base href="../">
+<title>Spatial audio smoke test</title>
+<script type="importmap">
+{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/","@dimforge/rapier3d-compat":"./vendor/rapier.js"}}
+</script>
+<button id="run">Test audio</button>
+<pre id="report"></pre>
+<script type="module">
+const report = document.querySelector('#report');
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function settle(test, message) {
+  // The browser loads its HRTF database asynchronously on the first use.
+  for (let i = 0; i < 25; i++) {
+    await wait(80);
+    if (test()) return;
+  }
+  throw Error(message);
+}
+function check(ok, message) {
+  if (!ok) throw Error(message);
+}
+async function run() {
+  const { SoundEngine } = await import('./js/audio.js');
+  const { gameState } = await import('./js/state.js');
+  const { Group, PerspectiveCamera, Vector3 } = await import('three');
+  const sound = new SoundEngine();
+  sound.unlock();
+  const { ctx, mix, cars } = sound;
+  try {
+    // Monitor both output channels with the device muted.
+    const sink = ctx.createGain(), split = ctx.createChannelSplitter(2);
+    const meters = [ctx.createAnalyser(), ctx.createAnalyser()];
+    sink.gain.value = 0;
+    mix.master.disconnect();
+    mix.master.connect(split);
+    meters.forEach((meter, i) => split.connect(meter, i).connect(sink));
+    sink.connect(ctx.destination);
+    const rms = meter => {
+      const x = new Float32Array(meter.fftSize);
+      meter.getFloatTimeDomainData(x);
+      return Math.sqrt(x.reduce((sum, v) => sum + v*v, 0) / x.length);
+    };
+    await ctx.resume();
+    await mix.ready;
+    for (const key of mix.loading.keys()) {
+      const b = mix.buffers.get(key);
+      check(b && b.getChannelData(0).some(x => Math.abs(x) > .005), 'Silent or missing ' + key);
+    }
+    await settle(() => sound._workletReady, 'Worklet failed to load');
+    report.textContent += 'Decoded ' + mix.buffers.size + ' clips\n';
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 1.5, 0);
+    gameState.screen = 'playing';
+    const update = (vehicles = []) => sound.updateScene(camera, vehicles, 1/60);
+    update();
+    sound.loopAt('test', 'boost', new Vector3(5, 1.5, 0), .75);
+    await settle(() => rms(meters[1]) > .01 && rms(meters[1]) > 1.2 * rms(meters[0]), 'Right HRTF');
+    camera.rotation.y = Math.PI;
+    update();
+    await settle(() => rms(meters[0]) > 1.2 * rms(meters[1]), 'Camera rotation');
+    camera.position.x = 60;
+    update();
+    await wait(240);
+    check(meters.every(m => rms(m) < .03), 'Distance attenuation');
+    sound.loopAt('test', 'boost', null, 0);
+    await wait(260);
+    check(meters.every(m => rms(m) < .001), 'Loop release');
+    report.textContent += 'PASS binaural direction, camera rotation, fade\n';
+    const v = { chassis: new Group(), model:'mustang', x:0, y:0, z:0, speed:32 };
+    const vehicles = [v];
+    camera.position.set(0, 2, -6);
+    gameState.inCar = gameState.thirdPerson = true;
+    gameState.activeCarIndex = 0;
+    sound._workletReady = false;
+    sound.updateEngine(true, 1300, .45, false, v, .1);
+    update(vehicles);
+    await settle(() => meters.every(m => rms(m) > .01), 'Fallback engine');
+    sound._workletReady = true;
+    sound.updateEngine(true, 4100, .85, false, v, .5);
+    update(vehicles);
+    await wait(260);
+    check(meters.every(m => rms(m) > .01), 'Player engine audio');
+    check(sound.engineGain.gain.value < .001, 'Fallback did not fade');
+    check(sound.bay.position.z > sound.tail.position.z, 'Intake and exhaust positions');
+    const controls = {speed:38, brake:.56, drift:.7, nitro:true, grounded:true};
+    for (let frame = 0; frame < 10; frame++) sound.updateDriving(v, controls);
+    check(mix.shots.size === 1 && [...mix.shots][0].name === 'nitro', 'Nitro edge');
+    for (const key of ['windL','windR','road','drift','brake','boost']) {
+      check(mix.loops.get(key)?.source.loop, 'Missing loop ' + key);
+    }
+    sound.updateDriving(v, {...controls, nitro:false, brake:0, drift:0, grounded:false});
+    check(mix.loops.size === 2 && mix.loops.has('windL'), 'Airborne tires or stuck boost');
+    sound.updateEngine(false, 0, false);
+    gameState.inCar = false;
+    check(!mix.loops.size, 'Exit left a loop playing');
+    await settle(() => !mix.shots.size && meters.every(m => rms(m) < .001), 'Engine release');
+    report.textContent += 'PASS engine, wind, tires, nitro and exit\n';
+    for (let i=1; i<=9; i++) vehicles.push({isTraffic:true,x:i*3,y:0,z:-8,speed:14});
+    vehicles[1].destroyed = true;
+    await wait(160);
+    update(vehicles);
+    check(cars.traffic.size === 6 && !cars.traffic.has(vehicles[1]), 'Traffic selection');
+    await settle(() => meters.some(m => rms(m) > .002), 'Silent traffic');
+    const point = new Vector3(1, 0, -3);
+    sound.crash(point, .88);
+    sound.crash(point, .88);
+    sound.explosion(point);
+    point.x += 10;
+    check([...mix.shots].filter(s => s.name === 'crash').length === 1, 'Crash cooldown');
+    check([...mix.shots].find(s => s.name === 'blast')?.position.x === 1, 'Blast origin');
+    sound.loopAt('shore', 'water', point, .4);
+    sound.underwater = true;
+    update(vehicles);
+    check(mix.cutoff < 1000, 'Submerged filter');
+    sound.updateScene(camera, [], 1/60, true);
+    sound.loopAt('eastgate','doorRoll',point,.52);
+    check(cars.traffic.size === 0 && mix.loops.size === 1 && mix.loops.has('eastgate'), 'Workshop transition');
+    gameState.screen = 'paused';
+    update();
+    await wait(850);
+    check(!mix.loops.size && mix.sources.size === 2, 'Leaked voices ' + mix.sources.size);
+    check(meters.every(m => rms(m) < .0001), 'Audible after pause');
+    sound.enabled = false;
+    sound.explosion(point);
+    check(!mix.shots.size, 'Disabled playback');
+    report.textContent += 'PASS traffic, impacts, water, workshop, pause and mute\n';
+  } finally {
+    await ctx.close();
+  }
+}
+document.querySelector('#run').onclick = async () => {
+  report.textContent = '';
+  try { await run(); report.textContent += 'PASS'; }
+  catch (e) { report.textContent += 'FAIL ' + e.stack; }
+};
+</script>

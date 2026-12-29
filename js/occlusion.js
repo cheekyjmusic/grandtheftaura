@@ -188,5 +188,5 @@ export function filterViewDraws(camera, draws) {
   if (!count) return;
   compact(draws.opaque);
   compact(draws.transparent);
-  compact(draws.transmissive);
+  compact(draws.transmissive ?? draws.transparentDoublePass);
 }

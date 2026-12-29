@@ -1,5 +1,9 @@
 import * as THREE from 'three';
+import { GPU, installGPUHooks, recoverRenderer } from './gpu.js';
+import { installCityLighting } from './gpuLighting.js';
+import { installAirFog } from './gpuFog.js';
 import { airUniforms, getCurrentEffectiveRD, skyRadiance } from './renderDistance.js';
+import { effectMaterial, skyDomeNodes, sunMaterial } from './gpuAtmosphere.js';
 import { gameState } from './state.js';
 import { applyWetnessShader } from './weather.js';
 import { isBrightnessBumpEnabled, setBrightnessBumpEnabled, syncBrightnessBump, detailSurface, bumpFromBrightness, loadTexture, onTextureUpgrade } from './assets.js';
@@ -9,11 +13,16 @@ import { hasSurface } from './surfaceDetail.js';
 export const PIXEL_RENDER_SCALE = 1.0;
 
 // Dynamic resolution multiplier (1 = full). Driven by the frame-time governor in main.js.
-export const renderScale = { dyn: 1 };
+// Leave bandwidth for shadow, water and HDR passes on shared-memory GPUs.
+const initialScale = GPU ? .77 : 1;
+export const renderScale = { dyn: initialScale };
 const TIER_MAX_DPR = { low: 0.85, medium: 1.0, high: 1.0 };
 function effectivePixelRatio(tier) {
   const maxDpr = TIER_MAX_DPR[tier] ?? 1.0;
-  return Math.min(window.devicePixelRatio || 1, maxDpr) * PIXEL_RENDER_SCALE * renderScale.dyn;
+  const { width, height } = getViewportSize();
+  const budget = tier === 'high' ? 1600 * 900 : 1280 * 720;
+  const ceiling = GPU ? Math.sqrt(budget / (width * height)) : 1;
+  return Math.min(window.devicePixelRatio || 1, maxDpr, ceiling) * PIXEL_RENDER_SCALE * renderScale.dyn;
 }
 export function setDynamicResolution(f) {
   const next = Math.max(0.6, Math.min(1, f));
@@ -208,7 +217,7 @@ skyGrad.addColorStop(1.0, '#fef08a');
 sCtx.fillStyle = skyGrad;
 sCtx.fillRect(0, 0, 32, 256);
 
-export const skyShaderMaterial = new THREE.ShaderMaterial({
+export const skyShaderMaterial = effectMaterial(skyDomeNodes, {
   uniforms: airUniforms,
   vertexShader: `
     varying vec3 vWorldPosition;
@@ -241,20 +250,22 @@ skyDome.frustumCulled = false;
 skyDome.renderOrder = 1;
 skyGroup.add(skyDome);
 
-const sunDiscMat = new THREE.MeshBasicMaterial({
+const sunDiscMat = sunMaterial({
   color: 0xfffae6,
   fog: false,
   depthWrite: false,
   depthTest: true,
   depthFunc: THREE.LessEqualDepth
 });
-sunDiscMat.onBeforeCompile = (shader) => {
-  shader.vertexShader = shader.vertexShader.replace(
-    '#include <project_vertex>',
-    '#include <project_vertex>\ngl_Position = vec4(gl_Position.xy, gl_Position.w * 0.999992, gl_Position.w);'
-  );
-};
-sunDiscMat.customProgramCacheKey = () => 'sun_disc_far_opt_v1';
+if (!sunDiscMat.isNodeMaterial) {
+  sunDiscMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      '#include <project_vertex>\ngl_Position = vec4(gl_Position.xy, gl_Position.w * 0.999992, gl_Position.w);'
+    );
+  };
+  sunDiscMat.customProgramCacheKey = () => 'sun_disc_far_opt_v1';
+}
 export const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(22, 20), sunDiscMat);
 sunDisc.frustumCulled = false;
 sunDisc.renderOrder = 2;
@@ -489,7 +500,7 @@ const _perfMetrics = {
 function _getDesiredAniso() {
   const tier = gameState.settings.graphics;
   if (tier === 'low') return 1;
-  const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
+  const maxAniso = renderer ? (GPU ? renderer.getMaxAnisotropy() : renderer.capabilities.getMaxAnisotropy()) : 4;
   return tier === 'high' ? Math.min(8, maxAniso) : Math.min(4, maxAniso);
 }
 export function buildTexture(type) {
@@ -1259,7 +1270,7 @@ if (typeof import.meta !== 'undefined') {
 export function getPerfStats() {
   const r = renderer ? renderer.info.render : { calls: 0, triangles: 0 };
   const m = renderer ? renderer.info.memory : { geometries: 0, textures: 0 };
-  const programs = renderer && renderer.info.programs ? renderer.info.programs.length : 0;
+  const programs = renderer && renderer.info.programs ? renderer.info.programs.length : (m.programs ?? 0);
   const stream = typeof _streamStatsFn === 'function' ? _streamStatsFn() : null;
 
   const boxes = _perfSources.worldBoxes || gameState.worldBoxes || globalThis.worldBoxes;
@@ -1267,7 +1278,8 @@ export function getPerfStats() {
   const vehList = _perfSources.vehicles || gameState.vehicles || globalThis.vehicles;
 
   return {
-    calls: r.calls || 0,
+    backend: GPU ? 'webgpu' : 'webgl',
+    calls: r.drawCalls ?? r.calls ?? 0,
     triangles: r.triangles || 0,
     geometries: m.geometries || 0,
     textures: m.textures || 0,
@@ -1520,7 +1532,7 @@ export function applyGraphicsTier(tier) {
 
   const useTextures = tier === 'medium' || tier === 'high';
   const isHigh = tier === 'high';
-  const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 1;
+  const maxAniso = renderer ? (GPU ? renderer.getMaxAnisotropy() : renderer.capabilities.getMaxAnisotropy()) : 1;
   // Anisotropic filtering costs near-zero GPU time and keeps roads/sidewalks crisp at oblique angles
   const targetAniso = isHigh ? Math.min(8, maxAniso) : (useTextures ? Math.min(4, maxAniso) : 1);
 
@@ -1612,11 +1624,11 @@ export function applyGraphicsTier(tier) {
       if (sunLight.shadow.mapSize.width !== targetSize) {
         sunLight.shadow.mapSize.width = targetSize;
         sunLight.shadow.mapSize.height = targetSize;
-        if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
+        if (!GPU && sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
       }
       renderer.shadowMap.needsUpdate = true;
     }
-    renderScale.dyn = 1;
+    renderScale.dyn = initialScale;
     renderer.setPixelRatio(effectivePixelRatio(tier));
     resizeRenderer();
   }
@@ -1654,6 +1666,8 @@ export function getViewportSize() {
 export function resizeRenderer() {
   if (!renderer) return;
   const { width, height } = getViewportSize();
+  const ratio = effectivePixelRatio(gameState.settings.graphics);
+  if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
   renderer.setSize(width, height, !viewport.container);
   const aspect = width / height;
   if (Math.abs(camera.aspect - aspect) > 1e-4) {
@@ -1734,23 +1748,29 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
   }
 
   canvas = el;
-  optimizePointLighting();
-  tuneEnvironmentReflections();
-  renderer = new THREE.WebGLRenderer({
-    canvas: el,
-    // EffectComposer post-processing renders to offscreen targets, so default framebuffer MSAA is unused overhead
-    antialias: false,
-    powerPreference: 'high-performance',
-    stencil: false
-  });
+  const options = { canvas: el, alpha: false, antialias: false, powerPreference: 'high-performance', stencil: false };
+  if (GPU) {
+    renderer = new GPU.WebGPURenderer(options);
+    await renderer.init();
+    // Three's internal GL backend cannot compile our WGSL. Use the original
+    // renderer and its GLSL effects when a native device is unavailable.
+    if (!renderer.backend.isWebGPUBackend) throw new Error('No WebGPU adapter');
+    renderer.onDeviceLost = recoverRenderer;
+    installCityLighting(renderer);
+    installGPUHooks(renderer, sunLight);
+    installAirFog(scene);
+    camera.coordinateSystem = renderer.coordinateSystem;
+    camera.updateProjectionMatrix();
+  } else {
+    optimizePointLighting();
+    tuneEnvironmentReflections();
+    renderer = new THREE.WebGLRenderer(options);
+    renderer.debug.checkShaderErrors = new URLSearchParams(location.search).has('debug');
+  }
   renderer.setPixelRatio(effectivePixelRatio(gameState.settings.graphics));
-  // Skip the synchronous per-program link-status query: lets the driver compile newly-seen shader
-  // programs in parallel instead of stalling the main thread on each one. Add ?debug to the URL
-  // to turn the checks back on when diagnosing a shader error.
-  renderer.debug.checkShaderErrors = /[?&]debug\b/.test(location.search);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = gameState.settings.graphics !== 'low';
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = GPU ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1761,7 +1781,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
     const _pm0 = performance.now();
     const rawEnv = scene.environment && scene.environment.isCubeTexture ? scene.environment : buildStudioEnvMap();
     const pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileCubemapShader();
+    pmrem.compileCubemapShader?.();
     envRenderTarget = pmrem.fromCubemap(rawEnv);
     scene.environment = envRenderTarget.texture;
     pmrem.dispose();
@@ -1769,7 +1789,7 @@ export async function initEngine({ canvas: providedCanvas } = {}) {
     _perfMetrics.pmremMs = performance.now() - _pm0;
   }
 
-  if (!contextHandlersBound) {
+  if (!GPU && !contextHandlersBound) {
     contextHandlersBound = true;
     el.addEventListener('webglcontextlost', (ev) => {
       console.warn('[engine] WebGL context lost', ev);

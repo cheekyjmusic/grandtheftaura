@@ -1,5 +1,6 @@
 // ./water/wakeSim.js
 import * as THREE from 'three';
+import { canUseHalfFloatRT, checkFboComplete, PASS_VERTEX_SHADER, shaderMaterial, WaterTarget } from './gpu.js';
 
 export const WAKE_WORLD_SIZE = 80.0;        // World-space square coverage (m)
 export const WAKE_MAX_IMPULSES = 8;         // Max simultaneous emitters per step
@@ -29,25 +30,8 @@ function createFullscreenTriangleGeo() {
   return geo;
 }
 
-function checkFboComplete(renderer, rt) {
-  const gl = renderer.getContext();
-  const prev = renderer.getRenderTarget();
-  renderer.setRenderTarget(rt);
-  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-  renderer.setRenderTarget(prev);
-  return status === gl.FRAMEBUFFER_COMPLETE;
-}
-
-function canUseHalfFloatRT(renderer) {
-  if (!renderer) return false;
-  return (
-    renderer.extensions?.has('EXT_color_buffer_float') ||
-    renderer.extensions?.has('EXT_color_buffer_half_float')
-  );
-}
-
 function makeWakeRT(size) {
-  return new THREE.WebGLRenderTarget(size, size, {
+  return new WaterTarget(size, size, {
     format: THREE.RGBAFormat,
     type: THREE.HalfFloatType,
     wrapS: THREE.ClampToEdgeWrapping,
@@ -59,14 +43,6 @@ function makeWakeRT(size) {
     generateMipmaps: false
   });
 }
-
-const PASS_VERTEX_SHADER = `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  gl_Position = vec4(position.xy, 0.0, 1.0);
-}
-`;
 
 const WAKE_STEP_FRAGMENT_SHADER = `
 precision highp float;
@@ -261,7 +237,7 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
   const impPosR = Array.from({ length: WAKE_MAX_IMPULSES }, () => new THREE.Vector4(0, 0, 1, 0));
   const impVelP = Array.from({ length: WAKE_MAX_IMPULSES }, () => new THREE.Vector4(0, 0, 0, 0));
 
-  const stepMat = new THREE.ShaderMaterial({
+  const stepMat = shaderMaterial({
     uniforms: {
       uPrev: { value: null },
       uTexel: { value: 1.0 / 256 },

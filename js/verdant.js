@@ -98,7 +98,7 @@ export function guardStep(n,targets,dt,time,trace) {
       n.attackCooldown=1.46;
       n.punchDuration=n.punchTimer=.68;
       n.commit={id:seen.id,yaw:n.yaw,amount:17};
-      sfx.swing();
+      sfx.swing({x:n.x,y:n.y+1.25,z:n.z});
     }
   } else {
     n.commit=null;
@@ -251,7 +251,7 @@ export function updateTigers(dt,time,trace) {
       if (d<1.85) {
         if (a.cool<=0 && sight(a,player,trace)) {
           a.state='attack'; a.hit=false; a.strike=.75; a.cool=1.58;
-          clip='Attack'; sfx.swing();
+          clip='Attack'; sfx.swing({x:a.x,y:y+.9,z:a.z});
         }
       } else if (d>4.6 && d<6.5 && a.cool<=0 && Math.abs(y-player.y)<1.75 && sight(a,player,trace)) {
         a.state='pounce'; a.leap=.667;
@@ -261,7 +261,7 @@ export function updateTigers(dt,time,trace) {
         const run=d<36 || a.hp<135;
         if (run && !a.warned) {
           a.warned=true;
-          sfx.growl();
+          sfx.growl({x:a.x,y:y+.9,z:a.z});
         }
         a.state=run?'chase':'stalk';
         if (approach(a,player.x,player.z,(run?8.8:2.55)*dt,.5)) clip=run?'Run':'Walk';

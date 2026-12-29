@@ -251,7 +251,7 @@ function update(dt, elapsed) {
     } else {
       updateConsoleCountdown(Math.ceil(countdown));
       if (Math.floor(countdown) !== Math.floor(countdown + dt)) {
-        sfx.uiClick?.();
+        sfx.playAt('click', bigRedButton.getWorldPosition(new THREE.Vector3()), 0.4, 1.28);
       }
     }
   }
@@ -444,7 +444,7 @@ function damageGate(amount, impactYaw = Math.PI, impactSpeed = 12) {
     const side = panel.userData.side || 1;
     panel.rotation.y = side * dentRatio * 0.25;
   }
-  sfx.crateBreak?.();
+  sfx.metalClang(gate.getWorldPosition(_gateWorldPos));
   return true;
 }
 
@@ -505,7 +505,7 @@ function breakGate(vehicleYaw = Math.PI, impactSpeed = 15, instant = false) {
     createGateSparks(0, 2.5, 49.5);
   }
 
-  sfx.crateBreak?.();
+  if (!instant) sfx.crash(gate.getWorldPosition(_gateWorldPos), Math.min(1, impactSpeed / 23));
   pushFeed('PERIMETER BREACH — CHAIN-LINK SECURITY GATE DESTROYED', 'border-l-red-500');
 
   if (!alarmActive) triggerAlarm();
@@ -680,7 +680,7 @@ function tryInteractDoor() {
 
   if (closest.locked) {
     pushFeed(`${closest.name.toUpperCase()} — LOCKED BY CONTAINMENT PROTOCOL`, 'border-l-red-500');
-    sfx.uiClick?.();
+    sfx.playAt('click', closest.group.getWorldPosition(_doorWorldPos), 0.33, 0.8);
     return true;
   }
 
@@ -689,7 +689,7 @@ function tryInteractDoor() {
     `${closest.name.toUpperCase()} — ${closest.isOpen ? 'OPENING' : 'CLOSING'}`,
     'border-l-emerald-400'
   );
-  sfx.uiClick?.();
+  sfx.playAt('gear', closest.group.getWorldPosition(_doorWorldPos), 0.56, closest.isOpen ? 0.72 : 0.65);
   return true;
 }
 
@@ -706,7 +706,7 @@ function tryFlipSwitch(switchType) {
     updateSwitchVisual(floodSwitch, newState);
     updateIndicator('floodlights', newState);
     pushFeed(newState ? 'FACILITY FLOODLIGHTS ACTIVATED' : 'FACILITY FLOODLIGHTS DEACTIVATED', 'border-l-amber-400');
-    sfx.uiClick?.();
+    sfx.playAt('click', floodSwitch.getWorldPosition(new THREE.Vector3()), 0.3, newState ? 1.12 : 0.9);
     return true;
   }
 
@@ -717,7 +717,7 @@ function tryFlipSwitch(switchType) {
     updateSwitchVisual(beaconSwitch, newState);
     updateIndicator('beacons', newState);
     pushFeed(newState ? 'WARNING BEACONS ACTIVATED' : 'WARNING BEACONS DEACTIVATED', 'border-l-amber-400');
-    sfx.uiClick?.();
+    sfx.playAt('click', beaconSwitch.getWorldPosition(new THREE.Vector3()), 0.3, newState ? 1.12 : 0.9);
     return true;
   }
 
@@ -810,7 +810,7 @@ function tryPressButton() {
   }
 
   pushFeed('⚠ EMERGENCY SCRAM OVERRIDE — CORE MELTDOWN IN T-MINUS 10 SECONDS ⚠', 'border-l-red-500');
-  sfx.alarm?.();
+  sfx.playAt('alarm', bigRedButton.getWorldPosition(new THREE.Vector3()), 0.65);
 
   return true;
 }
@@ -863,7 +863,6 @@ function triggerMeltdown() {
   }
 
   pushFeed('☢ CORE MELTDOWN — CONTAINMENT FAILURE IMMINENT ☢', 'border-l-red-500');
-  sfx.explosion?.();
 }
 
 function updateMeltdownSequence(t) {
@@ -940,6 +939,7 @@ function createExplosionEffect(x, y, z) {
   fireball.userData.fireball = true;
   fireball.userData.startTime = performance.now();
   facility.interior.add(fireball);
+  sfx.explosion(fireball.getWorldPosition(new THREE.Vector3()));
 
   for (let i = 0; i < 36; i++) {
     const chunk = new THREE.Mesh(

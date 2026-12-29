@@ -299,7 +299,7 @@ function chunkKey(cx, cz) {
   return ((cx + 32768) << 16) | ((cz + 32768) & 0xffff);
 }
 
-function updatePhysicsChunks(extraFocusPoints, maxNewChunks = Infinity, sortX = player?.x, sortZ = player?.z) {
+function updatePhysicsChunks(extraFocusPoints, maxNewChunks = Infinity, sortX = player?.x, sortZ = player?.z, focus = player) {
   const needed = _neededChunks;
   needed.clear();
 
@@ -315,7 +315,7 @@ function updatePhysicsChunks(extraFocusPoints, maxNewChunks = Infinity, sortX = 
     }
   };
 
-  markAround(player?.x, player?.z);
+  markAround(focus?.x, focus?.z);
 
   if (Array.isArray(extraFocusPoints)) {
     for (let i = 0; i < extraFocusPoints.length; i++) {
@@ -379,13 +379,13 @@ function updatePhysicsChunks(extraFocusPoints, maxNewChunks = Infinity, sortX = 
 
 // Cover the initial player neighborhood incrementally before gameplay.
 // Avoid stepping Rapier or advancing timers during the loading screen.
-export async function prepareSpawnPhysics(slice) {
+export async function prepareSpawnPhysics(slice, focus = player) {
   if (!world) return;
   syncWorldBoundaries(false);
   syncSewerFloors(false);
   const total = (2 * STREAM_RADIUS_CHUNKS + 1) ** 2;
   for (let i = 0; i < total; i += MAX_NEW_CHUNKS_PER_STEP) {
-    updatePhysicsChunks([], MAX_NEW_CHUNKS_PER_STEP);
+    updatePhysicsChunks([], MAX_NEW_CHUNKS_PER_STEP, focus.x, focus.z, focus);
     await slice();
   }
 }

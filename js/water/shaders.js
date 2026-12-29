@@ -361,8 +361,16 @@ float linearizeDepth(float depth01) {
     max(1e-4, uCameraFar + uCameraNear - zNdc * (uCameraFar - uCameraNear));
 }
 
+float clipDepth(float depth01) {
+#ifdef WEBGPU
+  return depth01;
+#else
+  return depth01 * 2.0 - 1.0;
+#endif
+}
+
 vec3 reconstructWorld(vec2 uv, float depth01, mat4 invVP) {
-  vec4 ndc = vec4(uv * 2.0 - 1.0, depth01 * 2.0 - 1.0, 1.0);
+  vec4 ndc = vec4(uv * 2.0 - 1.0, clipDepth(depth01), 1.0);
   vec4 wp = invVP * ndc;
   float invW = 1.0 / max(abs(wp.w), 1e-5);
   if (wp.w < 0.0) invW = -invW;
@@ -370,7 +378,7 @@ vec3 reconstructWorld(vec2 uv, float depth01, mat4 invVP) {
 }
 
 vec3 reconstructViewWorld(vec2 uv, float depth01) {
-  vec4 ndc = vec4(uv * 2.0 - 1.0, depth01 * 2.0 - 1.0, 1.0);
+  vec4 ndc = vec4(uv * 2.0 - 1.0, clipDepth(depth01), 1.0);
   vec4 vp = uInvProj * ndc;
   float invW = 1.0 / max(abs(vp.w), 1e-5);
   if (vp.w < 0.0) invW = -invW;

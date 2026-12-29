@@ -1,5 +1,7 @@
 // REALISTIC_HUMANS_V1
 import * as THREE from 'three';
+import { GPU, addMaterialEffect } from './gpu.js';
+import { characterSurface } from './gpuCharacters.js';
 import { applyCharacterLibrary, inkUrl } from './characterLibrary.js';
 import { addPhotoDetail } from './characterFaces.js';
 import { colorToHex, levelData } from './levelData.js';
@@ -1490,6 +1492,10 @@ function getFaceAtlas(tex, irisHex, lod, variant = null) {
 // ---- skin material: face atlas blended in the shader so eyes/teeth ignore skin tint
 const _REV = parseInt(THREE.REVISION, 10) || 160;
 function chainMaterialHook(mat, tag, compileFn) {
+  if (GPU) {
+    addMaterialEffect(mat, (node, source) => characterSurface(node, tag, source.inkMap), tag);
+    return;
+  }
   const protoHook = THREE.Material.prototype.onBeforeCompile;
   const raw = Object.prototype.hasOwnProperty.call(mat, '_rdUser') ? mat._rdUser : (mat.onBeforeCompile !== protoHook ? mat.onBeforeCompile : null);
   const prevHook = (typeof raw === 'function' && raw !== protoHook && !raw[tag]) ? raw : null;
@@ -1541,6 +1547,7 @@ export async function setCharacterTattoos(rig, designs = []) {
   layer.value?.dispose();
   layer.value = map;
   inkLayers.set(skinMat,layer);
+  if (GPU) skinMat.inkMap = map;
   if (changed) skinMat.needsUpdate = true;
 }
 

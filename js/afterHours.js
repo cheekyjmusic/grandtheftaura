@@ -98,7 +98,7 @@ function finish(i,win){
   j.phase=win?3:4;j.left=win?240:80;
   const pay=win&&!j.paid?awards[i]:0;
   if(pay){g.cash+=pay;j.paid=true;}
-  sfx.tone(win?463:242,win?925:108,.23,'triangle',.09);
+  sfx.playAt(win?'pickup':'miss',p,.5);
   pushFeed(titles[i].toUpperCase()+(win?(pay?'  +$'+pay:'  /  COMPLETE'):'  /  MISSED'),win?'border-l-emerald-400':'border-l-amber-400');
   hooks.updateHUD();
 }
@@ -127,7 +127,7 @@ function advance(i,j){
   else if(i===1){
     if(j.phase===1){j.phase=2;j.value=0;sfx.uiClick();}
     else if(Math.sin(j.value*3)>.22)finish(i,true);
-    else {j.left=Math.max(0,j.left-3);sfx.tone(150,70,.12,'square',.04);pushFeed('OUT OF PHASE  /  −3s','border-l-amber-400');}
+    else {j.left=Math.max(0,j.left-3);sfx.playAt('miss',p,.31,.88);pushFeed('OUT OF PHASE  /  −3s','border-l-amber-400');}
   }else if(j.phase===1){j.phase=2;sfx.pickup();}
   else if(j.value>=14 && j.value<=20)finish(i,true);
   else pushFeed('WAIT FOR RAE AT THE EAST STOP','border-l-amber-400');

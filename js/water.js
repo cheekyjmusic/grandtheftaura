@@ -1,5 +1,7 @@
 // ./water.js
 import * as THREE from 'three';
+import { GPU } from './gpu.js';
+import { canUseHalfFloatRT, checkFboComplete, shaderMaterial, WaterTarget } from './water/gpu.js';
 import { updateAlligator, resetAlligator } from './water/alligator.js';
 import { oceanGrid, oceanDepthField } from './water/oceanGrid.js';
 import { airFogUniforms, getCurrentEffectiveRD } from './renderDistance.js';
@@ -250,25 +252,6 @@ function ensureDummyTextures() {
   dummyDepth.generateMipmaps = false;
 }
 
-function checkFboComplete(renderer, rt) {
-  const gl = renderer.getContext();
-  const prev = renderer.getRenderTarget();
-  renderer.setRenderTarget(rt);
-  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-  renderer.setRenderTarget(prev);
-  return status === gl.FRAMEBUFFER_COMPLETE;
-}
-
-function pickHdrColorType(renderer) {
-  if (
-    renderer?.extensions?.has('EXT_color_buffer_float') ||
-    renderer?.extensions?.has('EXT_color_buffer_half_float')
-  ) {
-    return THREE.HalfFloatType;
-  }
-  return THREE.UnsignedByteType;
-}
-
 function createPrePassRT(width, height, colorType, withDepth) {
   const opts = {
     format: THREE.RGBAFormat,
@@ -290,7 +273,7 @@ function createPrePassRT(width, height, colorType, withDepth) {
     dt.generateMipmaps = false;
     opts.depthTexture = dt;
   }
-  return new THREE.WebGLRenderTarget(width, height, opts);
+  return new WaterTarget(width, height, opts);
 }
 
 function disposePrePassRTs() {
@@ -335,8 +318,7 @@ function ensurePrePassRTs(renderer) {
 
   disposePrePassRTs();
 
-  const preferred = pickHdrColorType(renderer);
-  const candidates = preferred === THREE.HalfFloatType
+  const candidates = canUseHalfFloatRT(renderer)
     ? [THREE.HalfFloatType, THREE.UnsignedByteType]
     : [THREE.UnsignedByteType];
 
@@ -567,6 +549,7 @@ function createOceanWaterMaterial({
   minZ = -1e9,
   maxZ = 1e9,
   useNearHole = false,
+  oceanGrid = false,
   clipBody = false
 } = {}) {
   ensureDummyTextures();
@@ -614,7 +597,7 @@ function createOceanWaterMaterial({
     uInvView: { value: new THREE.Matrix4() },
 
     uUseShadowMap: { value: 0.0 },
-    uShadowMap: { value: dummyWhite },
+    uShadowMap: { value: GPU ? dummyDepth : dummyWhite },
     uShadowTexel: { value: 1.0 / 2048.0 },
     uShadowMatrix: { value: new THREE.Matrix4() },
 
@@ -642,7 +625,8 @@ function createOceanWaterMaterial({
   };
   waterShaderUniforms.push(uniforms);
 
-  const mat = new THREE.ShaderMaterial({
+  const mat = shaderMaterial({
+    defines: oceanGrid ? {OCEAN_GRID: 1} : {},
     uniforms,
     vertexShader: WATER_VERTEX_SHADER,
     fragmentShader: WATER_FRAGMENT_SHADER,
@@ -851,6 +835,7 @@ export function createWaterSurface({
     minZ,
     maxZ,
     useNearHole: useNearPatch,
+    oceanGrid: ocean,
     clipBody: false
   });
   if (id === 'wat/marsh') baseUniforms.uMarsh.value = 1;
@@ -890,7 +875,6 @@ export function createWaterSurface({
   };
 
   if (ocean) {
-    baseMat.defines.OCEAN_GRID = 1;
     const field = body.field = oceanDepthField(body);
     mesh.frustumCulled = false;
     baseUniforms.uOceanDepth.value = field.texture;
@@ -1016,6 +1000,76 @@ function updateSwimBubbles(dt) {
   }
 }
 
+// Two world-space patches keep the water wide out at sea. On the bank the
+// nearest wet point pulls them toward the shoreline, even when looking away.
+const waterSources = [
+  { key: 'shoreA', x: 0, y: 0, z: 0, gain: 0, pitch: 1 },
+  { key: 'shoreB', x: 0, y: 0, z: 0, gain: 0, pitch: 1 }
+];
+const shoreDirections = Array.from({ length: 8 }, (_, i) => {
+  const a = i * Math.PI / 4;
+  return [Math.cos(a), Math.sin(a)];
+});
+const shoreRadii = [0, 3, 7, 14, 23];
+const lastShoreEye = new THREE.Vector3();
+const wakeSound = new THREE.Vector3();
+let nextShoreScan = 0;
+
+function findWaterSource(source, x, z) {
+  let nearest = 28 * 28;
+  source.gain = 0;
+  for (const body of waterBodies) {
+    if (body.shoreDistance > 44 || x < body.minX - 28 || x > body.maxX + 28 ||
+        z < body.minZ - 28 || z > body.maxZ + 28) continue;
+    // A river's bounding box extends onto the bank. The world ocean bounds
+    // include all dry land. Check actual wet locations within those bounds.
+    const bx = clamp(x, body.minX, body.maxX), bz = clamp(z, body.minZ, body.maxZ);
+    for (const radius of shoreRadii) {
+      if (radius * radius >= nearest || (radius && !body.contains && !body.landAware)) break;
+      for (let i = 0; i < (radius ? 8 : 1); i++) {
+        const px = bx + radius * shoreDirections[i][0], pz = bz + radius * shoreDirections[i][1];
+        if (px < body.minX || px > body.maxX || pz < body.minZ || pz > body.maxZ) continue;
+        const y = waterLevel(body, pz);
+        const d2 = (px - x) ** 2 + (pz - z) ** 2 + (y - camera.position.y) ** 2;
+        if (d2 >= nearest || (body.contains && !body.contains(px, pz)) ||
+            (body.landAware && terrainH(px, pz) >= y - 0.015)) continue;
+        nearest = d2;
+        source.x = px;
+        source.y = y;
+        source.z = pz;
+        source.gain = body.isOcean ? 0.36 : body.contains ? 0.28 : 0.16;
+        source.pitch = body.isOcean ? 0.89 : body.contains ? 1.14 : 1;
+      }
+    }
+  }
+}
+
+function updateWaterSound(elapsed) {
+  if (!sfx.enabled || !sfx.ctx || gameState.screen !== 'playing') return;
+  const { x, z } = camera.position;
+  const [a, b] = waterSources;
+  if (elapsed >= nextShoreScan || lastShoreEye.distanceToSquared(camera.position) > 16) {
+    nextShoreScan = elapsed + 0.16;
+    lastShoreEye.copy(camera.position);
+    findWaterSource(a, x - 3.5, z - 2);
+    findWaterSource(b, x + 3.5, z + 2);
+  }
+  sfx.loopAt(a.key, 'water', a, a.gain, a.pitch);
+  sfx.loopAt(b.key, 'water', b, b.gain, b.pitch * 1.09);
+
+  const { jet, surfing, active, wading, submerged, vx, vy, vz, strokePhase } = swimState;
+  const speed = wading ? Math.hypot(player.pvx || 0, player.pvz || 0) : Math.hypot(vx, vy, vz);
+  const amount = active || wading ? smoothstep(0.3, jet ? 26 : surfing ? 14 : wading ? 4 : 8, speed) : 0;
+  const pulse = jet || surfing ? 0.64 : wading ? 0.22 + 0.18 * Math.abs(Math.cos(player.walkCycle || 0))
+    : 0.38 + 0.12 * Math.sin(strokePhase * 2);
+  const wake = wakeSound.set(player.x, player.y + (jet || surfing ? 0 : wading ? 0.2 : 0.85), player.z);
+  if (jet || surfing) {
+    wake.x -= vx / Math.max(1, speed);
+    wake.z -= vz / Math.max(1, speed);
+  }
+  sfx.loopAt('wake', 'swim', wake, amount * pulse, submerged ? 0.69 : 0.86 + amount * 0.32);
+}
+
 function pushFogUniformsToShaders() {
   let fogMode = 0.0;
   let fogDensity = 0.0;
@@ -1059,6 +1113,8 @@ export function syncWaterAtmosphere(elapsed = waterElapsed) {
   const camWaterY = getWaterHeightAt(camera.position.x, camera.position.z, waterElapsed);
   const cameraUnderwater = camWaterY !== null && camera.position.y < camWaterY - 0.04;
   syncWetLens(cameraUnderwater);
+  sfx.underwater = cameraUnderwater && gameState.screen === 'playing';
+  updateWaterSound(elapsed);
 
   if (cameraUnderwater) {
     underwaterActive = true;
@@ -1320,7 +1376,7 @@ function updatePlayerSwimming(dt, elapsed) {
     swimState.yaw = player.yaw || 0;
     wakeSim?.addBurst(player.x, player.z, 1.35, 0.90, 1.35);
     spawnParticles(player.x, surfaceY + 0.08, player.z, 0xe0f2fe, 10, 3.8);
-    if (sfx && typeof sfx.hit === 'function') sfx.hit();
+    sfx.splash({ x: player.x, y: surfaceY, z: player.z }, 0.52 + 0.48 * smoothstep(0, 12, -(player.vy || 0)));
     if (!riding && wb.isOcean && swimState.lastBodyId !== wb.id) {
       swimState.lastBodyId = wb.id;
       pushFeed('SWIMMING — LOOK TO STEER • [WASD] MOVE • [SPACE] UP • [C] DOWN', 'border-l-cyan-400');
@@ -1401,6 +1457,7 @@ function updatePlayerSwimming(dt, elapsed) {
         player.grounded = false;
         player.peakAirY = player.y;
         spawnParticles(player.x, surfaceY + 0.1, player.z, 0xe0f2fe, 8, 3.2);
+        sfx.splash({ x: player.x, y: surfaceY, z: player.z }, 0.43);
         return;
       }
     }
@@ -1487,7 +1544,11 @@ function updatePlayerSwimming(dt, elapsed) {
     ridingBoard.position.set(player.x, newSurfaceY + 0.035, player.z);
     ridingBoard.rotation.set(Math.max(-0.24, Math.min(0.24, tilt)), angle, -moveRight * 0.12, 'YXZ');
   }
-  swimState.submerged = (swimState.y + 1.18) < newSurfaceY - 0.04;
+  const submerged = (swimState.y + 1.18) < newSurfaceY - 0.04;
+  if (swimState.submerged && !submerged && swimState.vy > 1.2) {
+    sfx.splash({ x: player.x, y: newSurfaceY, z: player.z }, 0.4);
+  }
+  swimState.submerged = submerged;
   if (swimState.submerged) {
     swimState.oxygen = Math.max(0, swimState.oxygen - dt * 6.5);
     if (swimState.oxygen <= 0) {
@@ -1560,7 +1621,7 @@ function updateVehicleWaterPhysics(dt, elapsed) {
       v._flood = 0;
       wakeSim?.addBurst(v.x, v.z, 2.1, 0.95, 1.45);
       spawnParticles(v.x, surfaceY + 0.15, v.z, 0xe0f2fe, 16, 5.5);
-      if (sfx && typeof sfx.hit === 'function') sfx.hit();
+      sfx.splash({ x: v.x, y: surfaceY, z: v.z });
     }
 
     if (typeof v.speed === 'number') {
@@ -1753,6 +1814,7 @@ function setupReflectionCamera(mainCam, rCam, planeY) {
   _camUp.set(0, 1, 0).applyQuaternion(mainCam.quaternion).normalize();
 
   rCam.fov = mainCam.fov;
+  rCam.coordinateSystem = mainCam.coordinateSystem;
   rCam.aspect = mainCam.aspect;
   rCam.near = mainCam.near;
   rCam.far = mainCam.far;
@@ -1787,10 +1849,12 @@ function applyObliqueNearClip(rCam, planeY, clipBias = 0.03) {
   const dot = _clipVec.dot(_qCorner);
   if (!Number.isFinite(dot) || dot <= 1e-4) return false;
 
-  _cVec.copy(_clipVec).multiplyScalar(2.0 / dot);
+  // WebGPU clips at z = 0, WebGL at z = -w.
+  const zeroToOne = rCam.coordinateSystem === THREE.WebGPUCoordinateSystem;
+  _cVec.copy(_clipVec).multiplyScalar((zeroToOne ? 1.0 : 2.0) / dot);
   e[2] = _cVec.x;
   e[6] = _cVec.y;
-  e[10] = _cVec.z + 1.0;
+  e[10] = _cVec.z + (zeroToOne ? 0.0 : 1.0);
   e[14] = _cVec.w;
   rCam.projectionMatrixInverse.copy(rCam.projectionMatrix).invert();
   return true;
@@ -1800,7 +1864,7 @@ function findNearestVisibleBody(activeCam) {
   if (!activeCam || waterBodies.length === 0) return null;
   activeCam.updateMatrixWorld();
   _projScreen.multiplyMatrices(activeCam.projectionMatrix, activeCam.matrixWorldInverse);
-  _frustum.setFromProjectionMatrix(_projScreen);
+  _frustum.setFromProjectionMatrix(_projScreen, activeCam.coordinateSystem);
 
   let nearest = null;
   let nearestDistSq = Infinity;
@@ -1872,7 +1936,7 @@ function bindLiveCameraAndShadowUniforms(renderer, activeCam) {
     u.uReflPlaneY.value = reflPlaneY;
 
     u.uUseShadowMap.value = useShadow ? 1.0 : 0.0;
-    u.uShadowMap.value = useShadow ? scalarDepthTex : dummyWhite;
+    u.uShadowMap.value = useShadow ? scalarDepthTex : GPU ? dummyDepth : dummyWhite;
     u.uShadowTexel.value = 1.0 / mapW;
     if (useShadow) {
       u.uShadowMatrix.value.copy(sunLight.shadow.matrix);
@@ -2083,6 +2147,25 @@ export function renderWaterPrePasses(
   return true;
 }
 
+// Exercise the native pipeline with the actual depth and wave textures. The
+// water shader supplies its own lighting, so the final draw needs only the
+// sea mesh. Only the high tier needs the city's reflected and refracted views.
+export function primeWaterView(renderer, activeScene, activeCam, beginWorldView, endWorldView) {
+  const ocean = waterBodies.find(body => body.field);
+  if (!ocean) return;
+  if (activeTierConfig().rtScale > 0) {
+    beginWorldView(worldRoot, activeCam, null);
+    try {
+      renderWaterPrePasses(renderer, activeScene, activeCam, {beginWorldView, endWorldView});
+    } finally {
+      endWorldView(worldRoot);
+    }
+  } else {
+    renderWaterPrePasses(renderer, activeScene, activeCam, {waterLayerOnly:true});
+  }
+  renderer.render(ocean.mesh, activeCam);
+}
+
 export async function warmupWater(renderer = engineRenderer, activeCam = camera, activeScene = scene) {
   if (disposed || !renderer) return;
   ensureSubmodules(renderer);
@@ -2100,6 +2183,9 @@ export async function warmupWater(renderer = engineRenderer, activeCam = camera,
   syncMaterialStaticUniforms();
 
   for (const wb of waterBodies) if (wb.field) renderer.initTexture(wb.field.texture);
+  // On WebGPU the opening view and primeWaterView already draw this mesh.
+  // Avoid walking the full scene for lights and waiting on a duplicate compile.
+  if (GPU) return;
   if (activeScene && activeCam && waterBodies.length > 0) {
     const sampleMesh = waterBodies.find(body => body._baseUniforms)?.mesh;
     if (!sampleMesh) return;
@@ -2116,6 +2202,10 @@ export async function warmupWater(renderer = engineRenderer, activeCam = camera,
 }
 
 export function resetWaterSystem() {
+  nextShoreScan = 0;
+  sfx.underwater = false;
+  for (const source of waterSources) sfx.loopAt(source.key, 'water', source, 0);
+  sfx.loopAt('wake', 'swim', wakeSound, 0);
   resetAlligator();
   jetFrame = -1;
   ski.heave = null;

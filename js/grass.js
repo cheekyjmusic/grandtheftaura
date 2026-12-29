@@ -1,4 +1,6 @@
 import { coverAt } from './groundCover.js';
+import { addMaterialEffect } from './gpu.js';
+import { meadow as meadowNodes } from './gpuWorld/vegetation.js';
 import { allKeepouts } from './worldObjects/keepouts.js';
 import { yieldToMain } from './yield.js';
 import * as THREE from 'three';
@@ -517,6 +519,7 @@ function createFlowerMaterial() {
   if (mat.emissive) mat.emissive.setHex(0x000000);
   mat.side = THREE.DoubleSide;
   mat.customProgramCacheKey = () => 'rdr2_meadow_flowers_v5';
+  addMaterialEffect(mat, node => meadowNodes(node, 'flower', windUniform, playerPosUniform, camPosUniform, densityUniform), 'meadow:flower');
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
@@ -647,6 +650,7 @@ function createFarMaterial(source) {
   map.magFilter=THREE.LinearFilter;
   const mat = new THREE.MeshLambertMaterial({map, alphaTest:.27, side:THREE.DoubleSide});
   mat.customProgramCacheKey = () => 'distant_meadow_v2';
+  addMaterialEffect(mat, node => meadowNodes(node, 'far'), 'meadow:far');
   mat.onBeforeCompile = shader => {
     shader.vertexShader = 'attribute float aSeed; attribute vec2 aMeadow; varying float vMeadowFade;\n' + shader.vertexShader
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -674,6 +678,7 @@ function createGrassMaterial() {
   const tuftTex = buildPs3GrassCardTexture();
   const mat = new THREE.MeshLambertMaterial({ map: tuftTex, alphaTest: .36, side: THREE.DoubleSide });
   mat.customProgramCacheKey = () => 'meadow_rows_v1';
+  addMaterialEffect(mat, node => meadowNodes(node, 'near', windUniform, playerPosUniform, camPosUniform, densityUniform), 'meadow:near');
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
@@ -1113,7 +1118,16 @@ export function collectGrassPrograms(visit) {
   for (const [geometry, material] of [[_baseGeo,sharedGrassMat],
     [_baseGeo,farMaterial], [_baseFlowerGeo,sharedFlowerMat]]) {
     if (!geometry || !material) continue;
-    const sample = new THREE.InstancedMesh(geometry, material, 1);
+    // Match chunkGenerator's attribute layout. WebGPU otherwise compiles
+    // a different pipeline when the first actual meadow enters the view.
+    const layout = geometry.clone();
+    const attribute = (key, size) => layout.setAttribute(key,
+      new THREE.InstancedBufferAttribute(new Float32Array(size), size));
+    attribute('aSeed', 1);
+    if (material === sharedFlowerMat) attribute('aFlowerType', 1);
+    else attribute('aMeadow', 2);
+    if (material !== farMaterial) attribute('aGroundNorm', 3);
+    const sample = new THREE.InstancedMesh(layout, material, 1);
     sample.setColorAt(0, new THREE.Color(0xffffff));
     sample.receiveShadow = material === sharedFlowerMat;
     visit(sample);

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { addMaterialEffect } from '../gpu.js';
+import { plank } from '../gpuWorld/surfaces.js';
 import { loadTexture, syncBrightnessBump } from '../assets.js';
 import { applyWetnessShader } from '../weather.js';
 
@@ -54,6 +56,7 @@ export function plankMaterial(finish = 'deck', color = finishes[finish].color) {
   const mat = new THREE.MeshStandardMaterial({ color, map, roughness });
   mat.userData.shared = mat.userData.authoredPBR = true;
   mat.onBeforeCompile = projectPlanks;
+  addMaterialEffect(mat, plank, 'planks');
   mat.customProgramCacheKey = () => 'plank-projection-v1';
   if (exposed) applyWetnessShader(mat, 'wood');
   syncBrightnessBump(mat);

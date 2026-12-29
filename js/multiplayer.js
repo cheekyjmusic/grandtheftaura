@@ -417,7 +417,10 @@ function getLocalVehicleData() {
       const speed = v.speed || 0;
       const vx = v.velX !== undefined ? v.velX : Math.sin(yaw) * speed;
       const vz = v.velZ !== undefined ? v.velZ : Math.cos(yaw) * speed;
+      const sound = !gameState.isPassenger && v.driveSound;
       return {
+        audio: sound ? [Math.round(sound.rpm), r2(sound.load), r2(sound.brake), r2(sound.drift),
+          sound.nitro ? 1 : 0, sound.grounded ? 1 : 0] : undefined,
         x: r2(v.x ?? v.root?.position.x ?? 0),
         y: r2(v.y ?? v.root?.position.y ?? 0),
         z: r2(v.z ?? v.root?.position.z ?? 0),
@@ -737,6 +740,17 @@ function feedRemoteState(id, s) {
     const c = s.car;
     const cyaw = Number(c.yaw) || 0;
     const cspd = Number(c.speed) || 0;
+    // Audio-only telemetry from the driver. Never change physics from these values.
+    const vehicle = vehicles[s.carIdx];
+    if (vehicle && s.carSeat === 0 && multiplayer.carOwners.get(s.carIdx) === id &&
+        Array.isArray(c.audio) && c.audio.length === 6 && c.audio.every(Number.isFinite)) {
+      const [rpm, load, brake, drift, nitro, grounded] = c.audio;
+      const unit = n => Math.max(0, Math.min(1, n));
+      vehicle.passengerSound = {
+        expires: now + 500, speed: Math.min(150, Math.abs(cspd)), rpm: Math.max(0, Math.min(9500, rpm)),
+        load: unit(load), brake: unit(brake), drift: unit(drift), nitro: !!nitro, grounded: !!grounded
+      };
+    }
     pushSnapshot(remote.carSnapshots, {
       t: now,
       x: Number(c.x) || 0,
@@ -1442,7 +1456,7 @@ function applyWorldEvent(ev) {
       const rec = smashableCrates.find(c => c.netId === ev.netId);
       if (rec) {
         destroyCrate(rec, false);
-        sfx.smash();
+        sfx.smash({ x: ev.x, y: ev.y + 0.55, z: ev.z });
         spawnParticles(ev.x, ev.y + 0.55, ev.z, 0x92400e, 14, 6.5);
       }
       if (ev.loot && !worldPickups.some(p => p.netId === ev.loot.netId)) {
@@ -1468,7 +1482,7 @@ function applyWorldEvent(ev) {
       const rec = hazardBarrels.find(b => b.netId === ev.netId);
       if (rec) {
         destroyBarrel(rec);
-        sfx.smash();
+        sfx.explosion({ x: ev.x, y: ev.y + 0.6, z: ev.z });
         spawnParticles(ev.x, ev.y + 0.6, ev.z, 0xf97316, 18, 8.5);
         if (Math.hypot(player.x - ev.x, player.z - ev.z) < 4.2) hooks.applyPlayerDamage(24, 'EXPLOSIVE BARREL');
       }
@@ -1516,7 +1530,7 @@ function applyWorldEvent(ev) {
         gameState.cash += ev.cash;
         let extra = '';
         if (ev.item) { addLeftItemToBag(ev.item, 1); extra = ' + ITEM'; }
-        sfx.pickup();
+        sfx.pickup(n);
         pushFeed(`PICKPOCKETED ${n.name}: +$${ev.cash}${extra}`, 'border-l-emerald-400');
         hooks.updateHUD();
       }

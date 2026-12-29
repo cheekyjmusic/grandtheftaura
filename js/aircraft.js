@@ -582,87 +582,6 @@ function getMetalScratchTex() {
   return metalScratchTex;
 }
 
-let jetShootBuffer = null;
-let jetShootAudioRaw = null;
-let isDecodingJetShoot = false;
-const fallbackShootPool = [];
-let fallbackShootIdx = 0;
-
-function ensureFallbackShootPool() {
-  if (fallbackShootPool.length || typeof window === 'undefined') return;
-  for (let i = 0; i < 4; i++) {
-    const a = new Audio('assets/audio/jetshoot.mp3');
-    a.preload = 'auto';
-    fallbackShootPool.push(a);
-  }
-}
-
-function loadJetShootSFX() {
-  if (typeof window === 'undefined' || jetShootBuffer || jetShootAudioRaw) return;
-  fetch('assets/audio/jetshoot.mp3')
-    .then(res => res.arrayBuffer())
-    .then(arrayBuf => {
-      jetShootAudioRaw = arrayBuf;
-      if (sfx.ctx && sfx.ctx.state !== 'closed' && !isDecodingJetShoot) {
-        isDecodingJetShoot = true;
-        return sfx.ctx.decodeAudioData(arrayBuf.slice(0));
-      }
-      return null;
-    })
-    .then(buf => {
-      if (buf) jetShootBuffer = buf;
-    })
-    .catch(() => {})
-    .finally(() => { isDecodingJetShoot = false; });
-}
-loadJetShootSFX();
-
-function playJetShootSound() {
-  if (!sfx.enabled) return;
-  const pitchShift = 0.93 + Math.random() * 0.14;
-
-  if (sfx.ctx && !jetShootBuffer && jetShootAudioRaw && !isDecodingJetShoot) {
-    isDecodingJetShoot = true;
-    sfx.ctx.decodeAudioData(jetShootAudioRaw.slice(0))
-      .then(buf => { jetShootBuffer = buf; })
-      .catch(() => {})
-      .finally(() => { isDecodingJetShoot = false; });
-  }
-
-  if (sfx.ctx && jetShootBuffer) {
-    try {
-      const src = sfx.ctx.createBufferSource();
-      src.buffer = jetShootBuffer;
-      src.playbackRate.value = pitchShift;
-      const gain = sfx.ctx.createGain();
-      gain.gain.value = 0.35;
-      src.connect(gain);
-      gain.connect(sfx.ctx.destination);
-      src.onended = () => {
-        try { src.disconnect(); } catch (_) {}
-        try { gain.disconnect(); } catch (_) {}
-      };
-      src.start(0);
-      return;
-    } catch (_) {}
-  }
-
-  ensureFallbackShootPool();
-  if (fallbackShootPool.length) {
-    try {
-      const audio = fallbackShootPool[fallbackShootIdx];
-      fallbackShootIdx = (fallbackShootIdx + 1) % fallbackShootPool.length;
-      audio.currentTime = 0;
-      audio.playbackRate = pitchShift;
-      audio.volume = 0.35;
-      audio.play().catch(() => {});
-      return;
-    } catch (_) {}
-  }
-
-  sfx.tone(170 + Math.random() * 50, 70, 0.07, 'square', 0.045);
-}
-
 const jetState = {
   type: 'jet',
   specs: AIRCRAFT_SPECS.jet,
@@ -3401,6 +3320,7 @@ function stopEngineAudio() {
   const a = jetState.au;
   if (!a) return;
   jetState.au = null;
+  sfx.mix.remove(a.emitter);
   try { a.o1.stop(); } catch (_) {}
   try { a.o2.stop(); } catch (_) {}
   try { a.source.stop(); } catch (_) {}
@@ -3425,10 +3345,11 @@ function startEngineAudio() {
   const noiseFilter = c.createBiquadFilter(), noiseGain = c.createGain();
   o1.type = 'sawtooth'; o2.type = 'square'; filter.type = 'lowpass'; noiseFilter.type = 'bandpass';
   gain.gain.value = noiseGain.gain.value = 0.0001;
-  o1.connect(filter); o2.connect(filter); filter.connect(gain); gain.connect(c.destination);
-  source.connect(noiseFilter); noiseFilter.connect(noiseGain); noiseGain.connect(c.destination);
+  const emitter = sfx.mix.emitter(jetState.pos.clone(), 9, 0.48);
+  o1.connect(filter); o2.connect(filter); filter.connect(gain); gain.connect(emitter.input);
+  source.connect(noiseFilter); noiseFilter.connect(noiseGain); noiseGain.connect(emitter.input);
   o1.start(); o2.start(); source.start();
-  jetState.au = { o1, o2, filter, gain, source, noiseFilter, noiseGain, ctx: c };
+  jetState.au = { emitter, o1, o2, filter, gain, source, noiseFilter, noiseGain, ctx: c };
 }
 
 function engineAudio(on) {
@@ -3436,8 +3357,11 @@ function engineAudio(on) {
     stopEngineAudio();
     return;
   }
+  if (!jetState.au) startEngineAudio();
   const a = jetState.au;
   if (!a) return;
+  a.emitter.position.set(0, 0, jetState.type === 'boeing' ? -6 : -2.7)
+    .applyQuaternion(jetState.q).add(jetState.pos);
   const t = a.ctx.currentTime;
   const isBoeing = jetState.type === 'boeing';
   const heli=jetState.type==='kestrel';
@@ -3738,7 +3662,7 @@ function crashExplosion(position, local = true) {
     scheduleTimeout(() => {
       spawnExplosionSprite(p, 1.95 + Math.random() * 0.65, 1.45, 0xffffff, 0.96);
       [0xf97316, 0xef4444, 0x1f2937, 0x374151].forEach(c => spawnParticles(p.x, p.y, p.z, c, 14, 20));
-      sfx.tone(95 - i * 15, 22, 1.1, 'sawtooth', 0.28);
+      sfx.playAt('crash', p, 0.47, 0.86 - i * 0.08);
     }, i * 140);
   }
   [0xf97316, 0xfacc15, 0xef4444, 0x1f2937, 0x111827].forEach(c => spawnParticles(position.x, position.y + 0.6, position.z, c, 22, 24));
@@ -3768,8 +3692,6 @@ function crashExplosion(position, local = true) {
     scene.add(chunk);
     debris.push({ mesh: chunk, vel, rotVel, life: 2.6 + Math.random() * 0.8, smokeTimer: 0 });
   }
-  sfx.explosion();
-  sfx.tone(55, 16, 1.9, 'sine', 0.42);
   if (local) flashEdge('rgba(239,68,68,.65)');
 }
 
@@ -3961,7 +3883,7 @@ function fireCannon(dt) {
       impact(_vHitPos.x, _vHitPos.y, _vHitPos.z);
     }
   }
-  playJetShootSound();
+  sfx.playAt('jetshoot', jetState.pos, 0.35, 0.93 + Math.random() * 0.14);
 }
 
 function makeBombMesh() {
@@ -4001,7 +3923,7 @@ export function dropNuke() {
   _vDir.copy(Z_FORWARD).applyQuaternion(jetState.q).multiplyScalar(jetState.speed);
   spawnNetBomb(_vOrigin.x, _vOrigin.y, _vOrigin.z, _vDir.x, _vDir.y, _vDir.z);
   hooks.mpWorldEvent({ t: 'nuke', x: _vOrigin.x, y: _vOrigin.y, z: _vOrigin.z, vx: _vDir.x, vy: _vDir.y, vz: _vDir.z });
-  sfx.tone(1700, 400, 3, 'sine', 0.05); pushFeed('☢ NUKE AWAY — GET CLEAR!', 'border-l-red-500'); return true;
+  sfx.playAt('dive', _vOrigin, 0.62); pushFeed('☢ NUKE AWAY — GET CLEAR!', 'border-l-red-500'); return true;
 }
 
 function boom(position, scale, particleCount = 8, life = 1.3) {
@@ -4014,10 +3936,7 @@ function boom(position, scale, particleCount = 8, life = 1.3) {
   if (typeof spawnParticles === 'function' && particleCount > 0) {
     [0xf97316, 0xfacc15, 0xef4444, 0x4b5563].forEach(c => spawnParticles(position.x, position.y, position.z, c, particleCount, 16));
   }
-  if (sfx && typeof sfx.tone === 'function') {
-    sfx.tone(130, 25, 1.2, 'sawtooth', 0.3);
-    sfx.tone(70, 20, 1.6, 'sine', 0.35);
-  }
+  sfx.explosion(position);
 }
 
 function triggerWorldShake(power, duration) {
@@ -4158,10 +4077,7 @@ function spawnNukeWave(position) {
 
   triggerWorldShake(1.0, 2.8);
   if (typeof flashEdge === 'function') flashEdge('rgba(255,255,255,.95)');
-  if (sfx && typeof sfx.tone === 'function') {
-    sfx.tone(64, 16, 2.4, 'sine', 0.5);
-    sfx.tone(110, 24, 1.8, 'sawtooth', 0.25);
-  }
+  sfx.playAt('blast', position, 1.48, 0.61);
 }
 
 function updateNukeEffects(dt) {
@@ -4364,10 +4280,7 @@ export function fireMissile() {
   scene.add(mesh);
 
   missiles.push({ mesh, pos, dir, speed, life: 0, maxLife: 3.0, smokeTimer: 0 });
-  if (sfx && typeof sfx.tone === 'function') {
-    sfx.tone(950, 260, 0.35, 'sawtooth', 0.14);
-    sfx.tone(420, 120, 0.42, 'triangle', 0.12);
-  }
+  sfx.playAt('nitro', pos, 0.57, 1.34);
   return true;
 }
 
@@ -4612,11 +4525,10 @@ function setJetGold(on, withFlash = true, withWarp = withFlash) {
     if (goldJetActive) {
       spawnGoldWorldFlash(jetState.pos);
       [0xffd700, 0xfacc15, 0x38bdf8, 0x60a5fa].forEach(c => spawnParticles(jetState.pos.x, jetState.pos.y, jetState.pos.z, c, 4, 20));
-      sfx.tone(523.25, 1046.5, 0.55, 'triangle', 0.22);
-      sfx.tone(783.99, 1567.98, 0.75, 'sine', 0.16);
+      sfx.playAt('pickup', jetState.pos, 0.77);
       pushFeed('METALLIC GOLD JET \u2014 BLUE THRUSTERS ENGAGED', 'border-l-amber-400');
     } else {
-      sfx.tone(440, 220, 0.28, 'sine', 0.12);
+      sfx.playAt('miss', jetState.pos, 0.59);
       pushFeed('STANDARD STEALTH LIVERY RESTORED', 'border-l-sky-400');
     }
   }

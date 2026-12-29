@@ -1,5 +1,7 @@
 /* GOTHIC-CATHEDRAL-PATCH-V2 */
 import * as THREE from 'three';
+import { addMaterialEffect } from '../gpu.js';
+import { brick as cathedralBrick } from '../gpuWorld/surfaces.js';
 import { aura } from '../state.js';
 import { makeMat, worldRoot } from '../engine.js';
 import {
@@ -438,6 +440,8 @@ function applyWorldBrickShader(mat, opts = {}) {
   const tint = new THREE.Color(opts.tint ?? 0xffffff);
 
   mat.customProgramCacheKey = () => 'gta-gothic-worldbrick-v2';
+  addMaterialEffect(mat, node => cathedralBrick(node, scale, bumpStr, grime, baseY, tint, weatherUniforms),
+    'cathedral:' + [scale,bumpStr,grime,baseY,tint.getHex()]);
   mat.onBeforeCompile = (shader) => {
     if (!shader.vertexShader.includes('#include <worldpos_vertex>')) return;
     if (!shader.fragmentShader.includes('#include <map_fragment>')) return;

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { addMaterialEffect } from './gpu.js';
+import { stone } from './gpuWorld/surfaces.js';
 import { loadTexture } from './assets.js';
 import { applyWetnessShader } from './weather.js';
 
@@ -112,6 +114,7 @@ export function stoneMaterial(color, map) {
   const mat = new THREE.MeshStandardMaterial({ color, map, roughness: .84, envMapIntensity: .34 });
   mat.userData.shared = mat.userData.noBump = mat.userData.authoredPBR = true;
   mat.customProgramCacheKey = () => 'aura-stone-v1';
+  addMaterialEffect(mat, node => stone(node, fractureTexture()), 'stone');
   // Reuse the weather shader's inverse-transpose normals and world positions
   // for non-uniformly scaled instances and keep its rain and snow response.
   applyWetnessShader(mat, 'rock');

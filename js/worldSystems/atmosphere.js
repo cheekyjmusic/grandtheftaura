@@ -7,6 +7,7 @@
 // =============================================================================
 import { jungleCover } from '../worldPlan.js';
 import * as THREE from 'three';
+import { pointCloud } from '../gpuAtmosphere.js';
 import { terrainH, AIRFIELD, hooks, biomeAt, enterableZones, gameState, player, pushFeed, rnd, insideRoom } from '../state.js';
 import { camera, scene, worldRoot } from '../engine.js';
 import { getWaterHeightAt } from '../water.js';
@@ -70,10 +71,10 @@ function makeIndoorDust() {
   texture.colorSpace = THREE.SRGBColorSpace;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
-  indoorDust = new THREE.Points(geometry, new THREE.PointsMaterial({
+  indoorDust = pointCloud(geometry, {
     color: 0xe7d7bb, map: texture, size: 0.045, transparent: true,
     opacity: 0.19, depthWrite: false, sizeAttenuation: true
-  }));
+  });
   indoorDust.frustumCulled = false;
   indoorDust.renderOrder = 1;
   indoorDust.userData.persistentFX = true;
@@ -110,7 +111,7 @@ function visibleDoorRoom() {
   const { x, y, z, hx, hz, h } = door;
   roomBounds.min.set(x - hx, y, z - hz);
   roomBounds.max.set(x + hx, y + h, z + hz);
-  sight.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  sight.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
   if (!sight.intersectsBox(roomBounds)) return null;
   if (!doorRooms.has(door)) {
     const match = enterableZones.find(zone =>
@@ -156,7 +157,7 @@ export function updateIndoorLights(night) {
       p.z >= AIRFIELD.hangerZ0 && p.z <= AIRFIELD.hangerZ1) {
     const approach = p.x - AIRFIELD.hangerX1;
     if (approach > 0) {
-      sight.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      sight.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
       if (!sight.intersectsBox(entrance)) return;
     }
     const fade = 1 - smooth01(18, 45, approach);
@@ -175,7 +176,7 @@ export function updateIndoorLights(night) {
   if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ || p.y > height + 1) {
     roomBounds.min.set(minX, room.minY ?? 0, minZ);
     roomBounds.max.set(maxX, height + 1, maxZ);
-    sight.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    sight.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
     if (!sight.intersectsBox(roomBounds)) return;
   }
   const inset = Math.min(player.x - minX, maxX - player.x, player.z - minZ, maxZ - player.z);
@@ -210,7 +211,8 @@ function updateIndoorAmbience(dt, elapsed) {
   if (!indoorDust) makeIndoorDust();
   indoorDust.visible = true;
   indoorDust.position.set(player.x, player.y + 0.15, player.z);
-  const positions = indoorDust.geometry.attributes.position.array;
+  const attribute = indoorDust.pointPositions ?? indoorDust.geometry.attributes.position;
+  const positions = attribute.array;
   for (let i = 0; i < positions.length; i += 3) {
     positions[i] += dustVelocity[i] * dt + Math.sin(elapsed * 0.7 + i) * 0.0004;
     positions[i + 1] += dustVelocity[i + 1] * dt;
@@ -222,7 +224,7 @@ function updateIndoorAmbience(dt, elapsed) {
     if (positions[i + 2] < -4) positions[i + 2] = 4;
     else if (positions[i + 2] > 4) positions[i + 2] = -4;
   }
-  indoorDust.geometry.attributes.position.needsUpdate = true;
+  attribute.needsUpdate = true;
 }
 
 export function install({ spec = {} } = {}) {
@@ -244,9 +246,9 @@ function makeSnow() {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  bio.snow = new THREE.Points(geo, new THREE.PointsMaterial({
+  bio.snow = pointCloud(geo, {
     color: 0xffffff, size: 0.14, transparent: true, opacity: 0.9
-  }));
+  });
   bio.snow.frustumCulled = false;
   bio.snow.userData.persistentFX = true;
   worldRoot.add(bio.snow);
@@ -293,7 +295,7 @@ export function update(dt, elapsed) {
   if (!bio.snow) makeSnow();
   bio.snow.visible = (b === 'alpine' && !indoorZone);
   if (bio.snow.visible) {
-    const a = bio.snow.geometry.attributes.position, arr = a.array;
+    const a = bio.snow.pointPositions ?? bio.snow.geometry.attributes.position, arr = a.array;
     for (let i = 0; i < arr.length; i += 3) {
       arr[i + 1] -= (1.4 + (i % 5) * 0.35) * dt;
       arr[i] += Math.sin(elapsed + i) * 0.3 * dt;

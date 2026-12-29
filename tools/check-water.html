@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<base href="../">
+<title>Water rendering check</title>
+<link rel="icon" href="data:,">
+<script>
+const gpu = new URLSearchParams(location.search).get('renderer') !== 'webgl';
+const map = document.createElement('script');
+map.type = 'importmap';
+map.textContent = JSON.stringify({imports:{
+  'three':gpu ? './vendor/webgpu/three.webgpu.js' : './vendor/three.module.js',
+  'three/addons/':'./vendor/', 'three/webgpu':'./vendor/webgpu/three.webgpu.js',
+  'three/tsl':'./vendor/webgpu/three.tsl.js', '@dimforge/rapier3d-compat':'./vendor/rapier.js'
+}});
+document.head.appendChild(map);
+</script>
+<pre id="report">Loading…</pre>
+<canvas id="game-canvas"></canvas>
+<script type="module">
+const report = document.getElementById('report');
+function check(ok, name) { if (!ok) throw Error(name); }
+try {
+  const T = await import('three');
+  const engine = await import('./js/engine.js');
+  const water = await import('./js/water.js');
+  const {beginWorldView, endWorldView} = await import('./js/perfCull.js');
+  const {renderer, scene, camera, worldRoot} = await engine.initEngine();
+  const device = renderer.backend?.device;
+  check(gpu ? renderer.backend.isWebGPUBackend : renderer.isWebGLRenderer, 'Wrong renderer');
+  device?.pushErrorScope('validation');
+  renderer.setSize(256, 256);
+  camera.aspect = 1;
+  camera.updateProjectionMatrix();
+  camera.position.set(0, 3, 6);
+  camera.lookAt(0, 0, 0);
+  const rock = new T.Mesh(new T.BoxGeometry(2, 6, 2), new T.MeshStandardMaterial());
+  rock.castShadow = rock.receiveShadow = true;
+  rock.position.set(-3, 0, 0);
+  worldRoot.add(rock);
+  const body = water.createWaterSurface({id:'wat/sea_world', isOcean:true, landAware:true,
+    minX:-120, maxX:120, minZ:-120, maxZ:120, bedFn:() => -4});
+  const u = body._baseUniforms;
+  const target = new (gpu ? T.RenderTarget : T.WebGLRenderTarget)(128, 128);
+  let previous;
+  for (const tier of ['high','medium','low','high']) {
+    water.setWaterQuality(tier);
+    await water.warmupWater();
+    if (gpu && tier !== 'low') {
+      water.syncWaterAtmosphere(0);
+      renderer.setRenderTarget(target);
+      water.primeWaterView(renderer, scene, camera, beginWorldView, endWorldView);
+      check(renderer.getRenderTarget() === target, 'Lost coast preview target');
+      renderer.setRenderTarget(null);
+    }
+    for (let i=1; i<=2; i++) {
+      water.syncWaterAtmosphere(i);
+      water.renderWaterPrePasses();
+      // On software WebGL, medium deliberately uses analytical waves.
+      if (gpu || tier === 'low') check(!!u.uUseFFT.value === (tier !== 'low'), 'FFT on ' + tier);
+      check(!!u.uUseReflection.value === (tier === 'high'), 'Reflection on ' + tier);
+      check(!!u.uUseRefraction.value === (tier === 'high'), 'Refraction on ' + tier);
+      renderer.setRenderTarget(target);
+      renderer.render(scene,camera);
+      const pixels = gpu ? await renderer.readRenderTargetPixelsAsync(target,0,0,128,128) : new Uint8Array(128*128*4);
+      if (!gpu) renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+      check(pixels.some((v,k) => k%4===2 && v > pixels[k-2] + 4), 'No visible water on ' + tier);
+      if (i===2) check(pixels.some((v,k) => v !== previous[k]), 'Frozen animation on ' + tier);
+      previous = pixels;
+      renderer.setRenderTarget(null);
+    }
+  }
+  body.landAware = false; // Use the test bed rather than the game's terrain.
+  camera.position.y = -2;
+  camera.lookAt(0, 0, 0);
+  water.syncWaterAtmosphere(3);
+  water.renderWaterPrePasses();
+  renderer.render(scene,camera);
+  check(!engine.skyGroup.visible && !u.uUseReflection.value, 'Underwater view');
+  camera.position.y = 3;
+  camera.lookAt(0, 0, 0);
+  water.syncWaterAtmosphere(4);
+  water.renderWaterPrePasses();
+  renderer.render(scene,camera);
+  check(engine.skyGroup.visible && u.uUseReflection.value, 'Resurfacing');
+  const error = await device?.popErrorScope();
+  check(!error, error?.message);
+  if (!gpu) check(renderer.getContext().getError() === 0, 'WebGL error');
+  target.dispose();
+  report.textContent = 'PASS';
+} catch(error) {
+  console.error(error.stack);
+  report.textContent = 'FAIL ' + error.message;
+}
+</script>

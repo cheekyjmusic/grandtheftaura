@@ -11,6 +11,7 @@
 //   • Nighttime warm interior glow on building window glass (realWindowGlassMat).
 // =============================================================================
 import * as THREE from 'three';
+import { starField } from './gpuAtmosphere.js';
 import { airUniforms } from './renderDistance.js';
 import {
   scene, skyGroup, sunDisc,
@@ -129,7 +130,7 @@ function sampleAtmosphere(elev) {
 
   rimLight.color.copy(timeUniforms.uSkyAmbient.value);
   dayNightBase.sunIntensity = THREE.MathUtils.lerp(k0.sunInt, k1.sunInt, t);
-  dayNightBase.hemiIntensity = THREE.MathUtils.lerp(k0.hemiInt, k1.hemiInt, t);
+  dayNightBase.hemiIntensity = THREE.MathUtils.lerp(k0.hemiInt, k1.hemiInt, t) * .74;
   dayNightBase.rimIntensity = THREE.MathUtils.lerp(k0.rim, k1.rim, t);
 }
 
@@ -196,7 +197,7 @@ export function initTimeCycle(options = {}) {
   starGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
   starGeo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
 
-  const starMat = new THREE.ShaderMaterial({
+  const starPoints = starField(starGeo, {
     transparent: true,
     depthWrite: false,
     fog: false,
@@ -235,7 +236,7 @@ export function initTimeCycle(options = {}) {
     `
   });
 
-  const starPoints = new THREE.Points(starGeo, starMat);
+  const starMat = starPoints.material;
   starPoints.renderOrder = -2;
   starPoints.frustumCulled = false;
   starPoints.userData.noDetailCull = true;
@@ -497,7 +498,7 @@ export function updateTimeCycle(dt, elapsed = 0) {
   //  - a little more image-based ambient from the sky environment
   //  - street lamps ramp up and lay down their ground light pools
   if (renderer) renderer.toneMappingExposure = 1.06 + 0.36 * nightFactor + 0.075 * sunsetFactor;
-  scene.environmentIntensity = 0.46 + 0.06 * nightFactor;
+  scene.environmentIntensity = 0.40 + 0.05 * nightFactor;
   const nightQ = Math.round(nightFactor * 20) / 20;
   if (nightQ !== cycle.lastLampNight) {
     cycle.lastLampNight = nightQ;

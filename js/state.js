@@ -140,6 +140,7 @@ export const gameState = {
   weaponWheelOpen: false,
   dialogueTimer: 0,
   settings: {
+    drivingMode: 'auto',
     sensitivity: 1.0,
     graphics: 'medium',
     renderDistance: 1200,
@@ -713,7 +714,8 @@ export const HILLS_BOUNDS = Object.freeze({ minX: -600, maxX: 248, minZ: -502, m
 
 export function legacyMountainsH(x, z) {
   const t = Math.max(0, -585 - z);
-  const roadDist = Math.hypot(x - roadC(Math.max(-999, z)), Math.max(-999 - z, 0));
+  const { to } = PLAN.mountainRoad;
+  const roadDist = Math.hypot(x - roadC(Math.max(to, z)), Math.max(to - z, 0));
   const wx = x + (fbm(x * 0.0022 + 13.1, z * 0.0022 - 4.7, 3) - 0.5) * 135;
   const wz = z + (fbm(x * 0.0022 - 8.3, z * 0.0022 + 19.2, 3) - 0.5) * 135;
   const rise = 0.28 + 0.72 * sstep(30, 320, t);

@@ -1,13 +1,15 @@
 import * as THREE from 'three';
+import { effectMaterial } from './gpuAtmosphere.js';
+import { particleNodes } from './gpuParticles.js';
 
 // Quads stay camera-facing even when the emitter is banked or pitched.
-function batch(count, motion, uniforms = {}) {
+function batch(count, motion, uniforms = {}, jet = false) {
   const geometry = new THREE.InstancedBufferGeometry();
   const quad = new THREE.PlaneGeometry();
   geometry.index = quad.index;
   geometry.attributes = quad.attributes;
   geometry.instanceCount = count;
-  const material = new THREE.ShaderMaterial({
+  const material = effectMaterial(particleNodes, {
     uniforms, transparent: true, depthWrite: false,
     vertexShader: `
       varying vec4 tint;
@@ -34,7 +36,7 @@ function batch(count, motion, uniforms = {}) {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
-  });
+  }, jet);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.userData.studioSelectable = false;
   return mesh;
@@ -89,9 +91,9 @@ export function createPlume(jet) {
           tint = vec4(heat, (1.0 - age * age) * 0.74);
         }
       #endif
-    }`, { clockTime: { value: 0 }, power: { value: 0 }, blue: { value: 0 }, jetColor: { value: new THREE.Color(0) } });
+    }`, { clockTime: { value: 0 }, power: { value: 0 }, blue: { value: 0 }, jetColor: { value: new THREE.Color(0) } }, jet);
   if (jet) {
-    mesh.material.defines.EXHAUST = 1;
+    if (!mesh.material.isNodeMaterial) mesh.material.defines.EXHAUST = 1;
     mesh.userData.slot = 'exhaust';
   }
   mesh.visible = !jet;

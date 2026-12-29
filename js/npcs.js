@@ -600,9 +600,13 @@ export function registerStreetLifeNPCs(placements) {
   return defs.length;
 }
 
+function npcPosition(npc, height = 1) {
+  return { x: npc.x, y: (npc.y ?? npc.mesh?.position.y ?? 0.18) + height, z: npc.z };
+}
+
 export function damageNpcBase(npc, amount, knockYaw) {
   if (!npc || npc.asleep) return;
-  sfx.hit();
+  sfx.hit(npcPosition(npc));
   spawnParticles(npc.x, (npc.y || 0.18) + 1.0, npc.z, 0xef4444, 6, 4);
   if (npc.age === 'elder') {
     npc.hp = 0;
@@ -658,7 +662,7 @@ export function damageNpcBase(npc, amount, knockYaw) {
         pushFeed(`+$${lt} FROM ${npc.name}'S POCKETS`, 'border-l-emerald-400');
       }
     }
-    sfx.sleepChime();
+    sfx.sleepChime(npcPosition(npc));
     pushFeed(`${npc.name} WENT TO SLEEP! (Zzz)`, 'border-l-sky-400');
     return;
   }
@@ -692,7 +696,7 @@ export function damageNpcBase(npc, amount, knockYaw) {
     npc.phoneTimer = 2.4;
     npc.calledCops = false;
     npc.chatTarget = null;
-    sfx.tone(880, 660, 0.12, 'square', 0.04);
+    sfx.playAt('click', npcPosition(npc, 1.5), 0.34, 1.24);
     pushFeed(`${npc.name} IS CALLING THE POLICE!`, 'border-l-sky-500');
   } else {
     npc.hostile = false;
@@ -710,12 +714,12 @@ const preparedRigs = new WeakMap();
 
 // Build a few real spawn candidates without activating AI or adding them
 // to the menu scene. Their materials can link alongside the player's.
-export async function prepareNearbyRigs(visit, slice) {
+export async function prepareNearbyRigs(visit, slice, focus = player) {
   let remaining = 4;
   for (const npc of npcs) {
     if (npc.sewer || npc.spawned || npc._removed) continue;
     const radius = npc.buildingId ? 52 : 82;
-    if ((npc.x - player.x) ** 2 + (npc.z - player.z) ** 2 >= radius ** 2) continue;
+    if ((npc.x - focus.x) ** 2 + (npc.z - focus.z) ** 2 >= radius ** 2) continue;
     const rig = buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
     preparedRigs.set(npc, rig);
     rig.traverseVisible(visit);
@@ -1128,7 +1132,7 @@ export function updateNPCs(dt, elapsed) {
       if (npc.phoneTimer <= 0 && !npc.calledCops) {
         npc.calledCops = true;
         crime(0.7);
-        sfx.tone(1200, 900, 0.1, 'square', 0.04);
+        sfx.playAt('alarm', npcPosition(npc, 1.5), 0.31, 1.35);
         pushFeed(`${npc.name} REPORTED YOU — POLICE DISPATCHED!`, 'border-l-sky-500');
       }
       npc.mesh.position.set(npc.x, groundY, npc.z);
@@ -1236,7 +1240,7 @@ export function updateNPCs(dt, elapsed) {
             gameState.cash -= stolen;
             npc.wallet = (npc.wallet || 0) + stolen;
             npc.fleeTimer = 6;
-            sfx.pickup();
+            sfx.pickup(npcPosition(npc));
             pushFeed(`${npc.name} SNATCHED $${stolen} AND RAN! (KNOCK HIM OUT TO GET IT BACK)`, 'border-l-rose-500');
             hooks.updateHUD();
           } else if (tgt.local && npc.begTimer <= 0) {
@@ -1343,7 +1347,7 @@ export function updateNPCs(dt, elapsed) {
             npc.attackCooldown = 1.25 + Math.random() * 0.35;
           }
           npc.punchTimer = npc.punchDuration;
-          sfx.swing();
+          sfx.swing(npcPosition(npc, 1.3));
 
           const typeMult = npc.punchType === 'jab' ? 0.75
             : npc.punchType === 'kick' ? 1.25
@@ -1364,7 +1368,7 @@ export function updateNPCs(dt, elapsed) {
             foe.kvx = (foe.kvx || 0) + Math.sin(npc.yaw) * 3.2;
             foe.kvz = (foe.kvz || 0) + Math.cos(npc.yaw) * 3.2;
             if (distToPlayer < 25) {
-              sfx.hit();
+              sfx.hit(npcPosition(foe));
               spawnParticles(foe.x, (foe.y || 0.18) + 1.0, foe.z, 0xef4444, 4, 3);
             }
             if (foe.hp <= 0) {
@@ -2469,7 +2473,7 @@ export function updatePickpocket(dt, riding) {
       pp.aware += Math.max(0, rate) * dt;
     }
     if (pp.aware >= 1) {
-      sfx.hit();
+      sfx.hit(npcPosition(n));
       flashEdge('rgba(244, 63, 94, 0.35)');
       if (isGuest) {
         hooks.mpWorldEvent({ t: 'npc_alert', id: n.id });
@@ -2498,7 +2502,7 @@ export function updatePickpocket(dt, riding) {
         let extra = '';
         if (rnd() < 0.22) { addLeftItemToBag(rnd() < 0.5 ? 'soda' : 'medkit', 1); extra = ' + ITEM'; }
         n.picked = true; n.pickCool = 120;
-        sfx.pickup();
+        sfx.pickup(npcPosition(n));
         flashEdge('rgba(52, 211, 153, 0.3)');
         pushFeed(`PICKPOCKETED ${n.name}: +$${cash}${extra}`, 'border-l-emerald-400');
         pp.prog = 0; pp.aware = 0;
@@ -2698,7 +2702,7 @@ function carjackCopCar(car) {
   const officer = car.driver;
   officer.removeFromParent();
   spawnParticles(cx - sideX * 1.4, cy + 1.0, cz - sideZ * 1.4, 0xf8fafc, 8, 4.5);
-  sfx.metalClang();
+  sfx.metalClang({ x: cx - sideX * 1.4, y: cy + 1, z: cz - sideZ * 1.4 });
   removeCopCar(car);
   const v = buildDrivableCruiser(cx, cz, cyaw, cy);
   v.root.add(officer);
@@ -2908,6 +2912,7 @@ export function copFrame(dt, t) {
       hitTarget(tgt, 6, 'OFFICER BATON');
     } else if (d < 18 && d > 2.0 && c.shoot <= 0 && Math.abs(py - c.mesh.position.y) < 4 && !isSearching) {
       c.shoot = 1.6 + Math.random() * 0.8;
+      sfx.playAt('shot', npcPosition(c, 1.3), 0.55, 1.1);
       tracer(
         c.x, c.mesh.position.y + 1.3, c.z,
         tgt.x + (Math.random() - 0.5) * 1.2, tgt.y + 1, tgt.z + (Math.random() - 0.5) * 1.2
@@ -2942,6 +2947,7 @@ export function copFrame(dt, t) {
       }
     }
     if (blocked) {
+      if (Math.abs(c.sp) > 5) sfx.crash(c.mesh.position, Math.min(1, Math.abs(c.sp) / 23));
       c.sp *= -0.3; c.yaw += 0.6; c.stuck += dt;
     } else {
       c.x += moveX; c.z += moveZ; c.stuck = Math.max(0, c.stuck - dt);
@@ -2965,6 +2971,7 @@ export function copFrame(dt, t) {
     c.lr.visible = fl;
     c.lb.visible = !fl;
     if (s && !alarm?.searching && d < 3.3 && !pu && Math.abs(c.sp) > 5) {
+      if (tgt.inCar) sfx.crash(c.mesh.position, Math.min(1, Math.abs(c.sp) / 23));
       hitTarget(tgt, 8, 'POLICE RAM');
       c.sp *= 0.4;
       if (tgt.local && gameState.inCar) {
@@ -2979,6 +2986,7 @@ export function copFrame(dt, t) {
       if (!drivenLocal && !(owner && owner !== hooks.mpLocalId())) continue;
       const vdx = v.x - c.x, vdz = v.z - c.z;
       if (vdx * vdx + vdz * vdz < 9 && Math.abs(v.speed) > 7) {
+        sfx.crash(c.mesh.position, Math.min(1, Math.abs(v.speed) / 23));
         c.hp -= Math.abs(v.speed) * 5;
         v.speed *= 0.8;
         spawnParticles(c.x, c.mesh.position.y + 0.8, c.z, 0xf59e0b, 8, 6);
@@ -3024,12 +3032,16 @@ export function killRat(r, creditId) {
   const me = hooks.mpLocalId();
   if (!creditId || creditId === me) gameState.cash += 5;
   else hooks.mpAward(creditId, 5);
-  sfx.hit();
+  sfx.hit(r.mesh.position);
 }
 export function ratFrame(dt, t) {
   if (hooks.mpIsGuest()) { hooks.mpGuestRatFrame(dt, t); return; }
   if (!under() || climb.on) return;
-  if (Math.random() < dt * 0.5) sfx.tone(1500 + Math.random() * 500, 800, 0.06, 'sine', 0.025);
+  if (Math.random() < dt * 0.5) {
+    const nearby = rats.filter(r => !r.dead && Math.hypot(player.x - r.x, player.z - r.z) < 26);
+    const rat = nearby[Math.floor(Math.random() * nearby.length)];
+    if (rat) sfx.playAt('squeak', rat.mesh.position, 0.29, 0.88 + Math.random() * 0.22);
+  }
   const targets = fillTargets('sewer');
 
   for (let ri = 0; ri < rats.length; ri++) {
@@ -3056,7 +3068,7 @@ export function ratFrame(dt, t) {
       r.bite = 1;
       if (tgt.local) hooks.applyPlayerDamage(3, 'SEWER RAT');
       else hooks.mpHitPlayer(tgt.id, 3, 'SEWER RAT');
-      sfx.tone(1800, 1200, 0.05, 'square', 0.03);
+      sfx.playAt('squeak', r.mesh.position, 0.4, 1.22);
     }
     let hitW = null;
     for (let wi = 0; wi < projectileWieners.length; wi++) {
@@ -3492,7 +3504,7 @@ function steerAnimalStep(animal, targetYaw, speed, dt, minH, maxH, maxSlope = 0.
 
 export function damageWildlife(animal, amount, knockYaw) {
   if (!animal || animal.state === 'dead') return;
-  sfx.hit();
+  sfx.hit(npcPosition(animal, 0.85));
   spawnParticles(animal.x, animal.y + 0.85, animal.z, 0xdc2626, 7, 4.5);
   animal.hp = Math.max(0, animal.hp - amount);
 
@@ -3903,7 +3915,7 @@ export function updateWildlife(dt, elapsed) {
         b.yaw = chaseYaw;
         if (b.attackCooldown <= 0 && !tgt.inCar) {
           b.attackCooldown = 1.25;
-          sfx.swing();
+          sfx.swing(npcPosition(b));
           if (tgt.local) hooks.applyPlayerDamage(18, b.name);
           else hooks.mpHitPlayer(tgt.id, 18, b.name);
         }
@@ -4087,7 +4099,7 @@ function collectCarcass(carcass) {
     pushFeed('COLLECTED: 2x DEER MEAT, 1x DEER HIDE', 'border-l-emerald-400');
   }
 
-  sfx.pickup();
+  sfx.pickup(carcass.mesh.position);
   flashEdge('rgba(16, 185, 129, 0.35)');
   hooks.updateHUD();
 

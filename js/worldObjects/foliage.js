@@ -1,4 +1,6 @@
 import { treeTime, disposeTrees, setTreeBark, shrubPart, transmit } from './trees.js';
+import { addMaterialEffect } from '../gpu.js';
+import { bark, canopy, frond } from '../gpuWorld/vegetation.js';
 import * as THREE from 'three';
 import { loadTexture, bumpFromBrightness } from '../assets.js';
 import { onGraphicsTier } from '../engine.js';
@@ -29,6 +31,8 @@ export function updateFoliage(dt) {
 
 // [PATCHED: leaf-spruce-skirt-v8]
 function applyFoliageShader(material, isPineBough = false, isSnow = false) {
+  addMaterialEffect(material, (node, source, sun) => canopy(node, isPineBough, isSnow, treeTime, sun),
+    'canopy:' + [isPineBough,isSnow]);
   material.customProgramCacheKey = () => (
     isSnow ? 'gta-pine-snow-v8' : (isPineBough ? 'gta-pine-skirt-v8' : 'gta-leaf-cutout-v8')
   );
@@ -279,6 +283,7 @@ function applyFoliageShader(material, isPineBough = false, isSnow = false) {
 const barkDepthU = { value: 0 };
 let barkTierHooked = false;
 function applyBarkRelief(material) {
+  addMaterialEffect(material, node => bark(node, barkDepthU), 'bark');
   material.customProgramCacheKey = () => 'gta-bark-relief-v1';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uBarkDepth = barkDepthU;
@@ -391,6 +396,7 @@ export function registerFoliage() {
   });
   frondM.userData.keepFlat = false;
   frondM.customProgramCacheKey = () => 'gta-frond-noflip-v1';
+  addMaterialEffect(frondM, frond, 'frond');
   frondM.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       'float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;',

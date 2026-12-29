@@ -252,7 +252,7 @@ async function fetchBlob(url) {
 // =============================================================================
 const ownerBySource = new WeakMap();   // Source -> the texture loadTexture() created (gets upgrade events)
 const lumaBySource = new WeakMap();    // Source -> { canvas, byKey: Map<string, Texture>, owner }
-const BUMP_MAX_SIZE = 512;
+const BUMP_MAX_SIZE = THREE.WebGPURenderer ? 256 : 512;
 // Global strength multiplier for every brightness-derived bump. Calibrated visually: x1 (the
 // project's usual 0.03-0.08 values) is barely perceptible on photographic textures, x3 gives clear
 // relief in raking light without looking embossed, x6 starts to look over-cooked. Tune here.
@@ -387,7 +387,9 @@ export function syncBrightnessBump(mat) {
   // materials get JSON-cloned, which would try to serialise a texture).
   const ours = mat.bumpMap && mat.bumpMap.userData && mat.bumpMap.userData.lumaBump ? mat.bumpMap : null;
   const eligible = brightnessBumpEnabled && !mat.userData.noBump && !mat.normalMap
-    && (isAssetTexture(mat.map) || mat.map?.isCanvasTexture) && mat.map.image;
+    // Painted signs and generated labels are flat. Reading each canvas
+    // back into a second height canvas stalls the GPU during world setup.
+    && (isAssetTexture(mat.map) || (!THREE.WebGPURenderer && mat.map?.isCanvasTexture)) && mat.map.image;
   if (!eligible) {
     if (ours) { mat.bumpMap = null; mat.needsUpdate = true; }
     return false;
@@ -446,7 +448,36 @@ export function loadTexture(pathOrDataUrl, { repeatX = 1, repeatY = 1, colorSpac
   return tex;
 }
 
+// Materials created during world construction and the final PBR pass can
+// enqueue more maps. Finish local placeholders before compiling native bind
+// groups. Remote overrides retain their progressive, nonblocking behavior.
+export async function prepareLocalTextures() {
+  await Promise.all(localFiles.values());
+  while (upgradeQueue.length) {
+    await stepProgressiveTextures(6);
+    if (upgradeQueue.length) await new Promise(resolve => setTimeout(resolve, 0));
+  }
+}
+
 export function hasTextureUpgrades() { return upgradeQueue.length > 0; }
+
+async function decodeSurface(blob, src, opts) {
+  // A UV clone can have separate WebGPU storage. Bound the shared
+  // decoded source before the variants start uploading their mip chains.
+  if (THREE.WebGPURenderer && src?.startsWith('assets/textures/') && blob.type === 'image/png') {
+    const header = new DataView(await blob.slice(0, 24).arrayBuffer());
+    if (header.byteLength === 24 && header.getUint32(0) === 0x89504e47) {
+      const w = header.getUint32(16), h = header.getUint32(20);
+      const scale = 512 / Math.max(w, h);
+      if (scale < 1) {
+        opts.resizeWidth = Math.max(1, Math.round(w * scale));
+        opts.resizeHeight = Math.max(1, Math.round(h * scale));
+        opts.resizeQuality = 'high';
+      }
+    }
+  }
+  return createImageBitmap(blob, opts);
+}
 
 export async function stepProgressiveTextures(maxPerFrame = 1) {
   let started = 0;
@@ -482,7 +513,7 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
     started++;
     inFlightDecodes++;
 
-    const task = createImageBitmap(blob, opts)
+    const task = decodeSurface(blob, src, opts)
       .then((bitmap) => {
         if (src) {
           const entry = decodeCache.get(src);
@@ -496,9 +527,7 @@ export async function stepProgressiveTextures(maxPerFrame = 1) {
         if (!src && !tex.userData.disposed) applyTextureImage(tex,bitmap);
       })
       .catch(() => {
-        if (src) decodeCache.delete(src);
-        if (tex.userData.disposed) return;
-        // Try createImageBitmap without imageOrientation as fallback
+        // Preserve the waiting UV variants for the fallback decode.
         return createImageBitmap(blob)
           .then((bitmap) => {
             if (src) {

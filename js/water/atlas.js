@@ -19,7 +19,7 @@ function configureLinearAtlasTex(data, size, anisotropy) {
 }
 
 export function createWaterAtlases(renderer, { size = ATLAS_SIZE } = {}) {
-  const maxAniso = renderer?.capabilities?.getMaxAnisotropy?.() || 1;
+  const maxAniso = renderer?.getMaxAnisotropy?.() ?? renderer?.capabilities?.getMaxAnisotropy?.() ?? 1;
   const anisotropy = Math.min(4, Math.max(1, maxAniso));
 
   // Keep texture references stable while a worker paints the two RGBA maps.

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shaderMaterial } from './gpu.js';
 
 // Depth-tested light shafts in a repeating, camera-local patch. Each beam
 // keeps its world-space position until it fades out at the patch boundary.
@@ -13,7 +14,7 @@ export function createSunShafts(scene, direction) {
   geometry.setAttribute('beam', new THREE.InstancedBufferAttribute(data, 3));
   geometry.instanceCount = count;
   const uniforms = { sun: {value: direction}, light: {value: 0}, clock: {value: 0} };
-  const material = new THREE.ShaderMaterial({
+  const material = shaderMaterial({
     uniforms, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     side: THREE.DoubleSide, forceSinglePass: true,
     vertexShader: `

@@ -8,7 +8,7 @@ import { canvas } from './engine.js';
 import { sfx } from './audio.js';
 import { RIGHT_WEAPONS, buySurfboard, tryToggleNearbyFridge, useLeftHandItem } from './items.js';
 import { tryToggleNearbyDoor } from './doors.js';
-import { enterVehicle, exitCurrentCar, getNearestVehicle, vehicles } from './vehicles.js';
+import { shiftManual, enterVehicle, exitCurrentCar, getNearestVehicle, vehicles } from './vehicles.js';
 import { tryStep, tryVault, findMantleTarget, getNearestElevatorPad, nearestManhole, startClimb, syncEquippedMeshes, triggerRightHandAttack, setWakeupSkipHeld } from './player.js';
 import { swimState, toggleJet } from './water.js';
 import { savePrefs } from './prefs.js';
@@ -137,7 +137,16 @@ window.addEventListener('keydown', (e) => {
   if (gameState.introActive) { e.preventDefault(); return; }
   const code = e.code;
   if (pawnIsOpen()) { if (code === 'Escape' || code === 'Tab' || code === 'KeyE') { e.preventDefault(); closePawn(); } return; }
-  if(gameState.screen==='playing' && !gameState.inventoryOpen && !gameState.mapOpen && !gameState.settingsOpen)keys[code]=true;
+  if(gameState.screen==='playing' && !gameState.inventoryOpen && !gameState.mapOpen && !gameState.settingsOpen) {
+    if ((code === 'KeyI' || code === 'KeyK') && gameState.inCar && gameState.settings.drivingMode === 'manual') {
+      const car = vehicles[gameState.activeCarIndex];
+      if (car && !car.isBicycle) {
+        if (!e.repeat) shiftManual(car, code === 'KeyI' ? 1 : -1);
+        return;
+      }
+    }
+    keys[code] = true;
+  }
 
   if(code==='Space' && gameState.screen==='playing') e.preventDefault();
   if (code === 'Tab' || code === 'Escape') {

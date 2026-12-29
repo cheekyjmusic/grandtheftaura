@@ -45,6 +45,10 @@ export function installDetailCull(renderer) {
 
   const origIntersects = THREE.Frustum.prototype.intersectsObject;
   THREE.Frustum.prototype.intersectsObject = function patchedIntersectsObject(object) {
+    // WebGPU renders output, bloom, FXAA and environment passes as
+    // QuadMesh objects at the origin. Their vertices are in clip space.
+    // World-distance culling would drop the entire frame outside the city.
+    if (object.isQuadMesh) return true;
     if (object._batchBox && state.enabled && !state.suspended) {
       bounds.copy(object._batchBox);
       if (!object.matrixWorld.equals(identity)) bounds.applyMatrix4(object.matrixWorld);
@@ -137,6 +141,19 @@ export function installDetailCull(renderer) {
   };
 
   const sm = renderer && renderer.shadowMap;
+  if (renderer?.isWebGPURenderer) {
+    const pipeline = renderer.drawingPipeline;
+    const begin = pipeline.begin.bind(pipeline);
+    pipeline.begin = (camera, context) => {
+      state.inShadow = camera.isShadowCamera === true;
+      begin(camera, context);
+    };
+    const finish = pipeline.finishRenderList.bind(pipeline);
+    pipeline.finishRenderList = list => {
+      state.inShadow = false;
+      finish(list);
+    };
+  }
   if (sm && typeof sm.render === 'function') {
     const origRender = sm.render.bind(sm);
     sm.render = function patchedShadowRender(a, b, c) {
@@ -209,7 +226,7 @@ const roomMatrix = new THREE.Matrix4(), hiddenRooms = [];
 function cullInteriors(building, camera, shadow) {
   roomMatrix.copy(building.matrixWorld).invert();
   localEye.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(roomMatrix);
-  localView.setFromProjectionMatrix(roomMatrix.multiplyMatrices(projection, building.matrixWorld));
+  localView.setFromProjectionMatrix(roomMatrix.multiplyMatrices(projection, building.matrixWorld), camera.coordinateSystem);
   for (const room of building._rooms) {
     if (!room.group.visible || room.bounds.containsPoint(localEye)) continue;
     if (room.casts && shadow && shadow.intersectsBox(bounds.copy(room.bounds).applyMatrix4(building.matrixWorld))) continue;
@@ -230,7 +247,7 @@ function cullInteriors(building, camera, shadow) {
 
 export function beginWorldView(root, camera, shadowLight) {
   camera.updateWorldMatrix(true, false);
-  view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
   root.updateWorldMatrix(true, false);
   let shadow = null;
   if (shadowLight) {

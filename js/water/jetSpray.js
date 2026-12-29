@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shaderMaterial } from './gpu.js';
 
 // One static batch of curved sheets. The narrow outer strips break up into
 // streaks while the center stays connected to the pump at every frame rate.
@@ -15,7 +16,7 @@ export function createJetSpray(scene) {
   batch.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds, 3));
   batch.instanceCount = strips;
   const uniforms = { time: {value: 0}, power: {value: 0} };
-  const material = new THREE.ShaderMaterial({
+  const material = shaderMaterial({
     uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     vertexShader: `
       attribute vec3 seed;

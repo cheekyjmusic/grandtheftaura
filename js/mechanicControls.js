@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { GPU } from './gpu.js';
+import { renderThumbnail } from './renderCapture.js';
 import { rim } from './mechanicParts.js';
 import { wings } from './mechanicShop.js';
 
@@ -28,6 +30,17 @@ export function preview(renderer,environment,custom,key,index) {
   const camera=new T.OrthographicCamera(-span,span,span/2,-span/2,.01,20);
   camera.position.set(wheel?1.6:2,wheel?.55:1.7,5);
   camera.lookAt(0,0,0);
+  const canvas=document.createElement('canvas');
+  canvas.width=240;
+  canvas.height=120;
+  if (GPU) {
+    // The mechanic stylesheet flips WebGL's bottom-up pixel rows.
+    canvas.style.transform='none';
+    renderThumbnail(renderer,scene,camera,canvas)
+      .catch(err=>console.warn('Mechanic thumbnail failed', key, index, err))
+      .finally(()=>displayAlloy.dispose());
+    return canvas;
+  }
   const target=new T.WebGLRenderTarget(240,120,{samples:4});
   target.texture.colorSpace=T.SRGBColorSpace;
   const old=renderer.getRenderTarget(), alpha=renderer.getClearAlpha();
@@ -43,9 +56,6 @@ export function preview(renderer,environment,custom,key,index) {
     target.dispose();
     displayAlloy.dispose();
   }
-  const canvas=document.createElement('canvas');
-  canvas.width=240;
-  canvas.height=120;
   canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer),240),0,0);
   return canvas;
 }

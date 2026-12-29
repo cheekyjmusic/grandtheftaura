@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GPU, TSL, addMaterialEffect } from './gpu.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 const HISTORY_W = 320;
@@ -29,7 +30,7 @@ let ready = false;
 let capsChecked = false;
 let ssrSupported = true;
 
-const copy = new FullScreenQuad(new THREE.ShaderMaterial({
+const copy = GPU ? null : new FullScreenQuad(new THREE.ShaderMaterial({
   depthWrite: false,
   depthTest: false,
   uniforms: {
@@ -79,7 +80,7 @@ export function prepareCarPaint(camera, enabled) {
 export function captureCarPaint(renderer, camera, source) {
   if (!capsChecked) {
     capsChecked = true;
-    ssrSupported = renderer.capabilities.isWebGL2 && (
+    ssrSupported = !!GPU || renderer.capabilities.isWebGL2 && (
       renderer.extensions.has('EXT_color_buffer_float') ||
       renderer.extensions.has('EXT_color_buffer_half_float')
     );
@@ -88,7 +89,8 @@ export function captureCarPaint(renderer, camera, source) {
   ready = ssrSupported && visible && !!source.depthTexture;
   if (!ready) return;
 
-  const uniforms = copy.material.uniforms;
+  const quad = GPU ? historyQuad(source) : copy;
+  const uniforms = quad.material.uniforms;
   uniforms.colorMap.value = source.texture;
   uniforms.depthMap.value = source.depthTexture;
   uniforms.clipRange.value.set(camera.near, 1 - camera.near / camera.far);
@@ -98,7 +100,7 @@ export function captureCarPaint(renderer, camera, source) {
   try {
     renderer.autoClear = false;
     renderer.setRenderTarget(history);
-    copy.render(renderer);
+    quad.render(renderer);
   } finally {
     renderer.autoClear = oldAutoClear;
     renderer.setRenderTarget(oldTarget);
@@ -133,6 +135,11 @@ export function carPaint(color, options = {}) {
     const maxDist = MAX_SSR_DIST + bs.radius * object.matrixWorld.getMaxScaleOnAxis();
     if (_spherePos.distanceToSquared(_camPos) <= maxDist * maxDist) visible = true;
   };
+
+  if (GPU) {
+    addMaterialEffect(material, carReflections, 'carPaint');
+    return material;
+  }
 
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
@@ -229,4 +236,94 @@ export function carPaint(color, options = {}) {
   };
 
   return material;
+}
+let historyCopy;
+function historyQuad(source) {
+  if (!historyCopy) {
+    const { texture, uniform, vec4 } = TSL;
+    const colorMap = texture(source.texture), depthMap = texture(source.depthTexture);
+    const clipRange = uniform(new THREE.Vector2());
+    const m = new GPU.NodeMaterial();
+    m.depthWrite = m.depthTest = m.fog = false;
+    m.uniforms = { colorMap, depthMap, clipRange };
+    const z = clipRange.x.div(depthMap.r.mul(clipRange.y).oneMinus().max(.00001)).min(60000);
+    m.fragmentNode = vec4(colorMap.rgb.clamp(0, 64), z);
+    historyCopy = new GPU.QuadMesh(m);
+  }
+  return historyCopy;
+}
+
+// March in the previous camera's space. History stores linear distance in
+// alpha, so a ray crossing can be refined without sampling the main depth.
+const tracePaint = /* wgsl */ `
+fn tracePaint(tex: texture_2d<f32>, texSampler: sampler, proj: vec2f, clip: f32,
+              view: mat4x4f, pos: vec3f, n: vec3f) -> vec4f {
+  let dir = normalize(-pos);
+  let facing = clamp(dot(n, dir), 0., 1.);
+  if (proj.x <= 0. || -pos.z >= 32. || facing >= .95) { return vec4f(0.); }
+  let origin = (view * vec4f(pos, 1.)).xyz;
+  let ray = (view * vec4f(reflect(-dir, n), 0.)).xyz;
+  let fade = (1. - smoothstep(18., 32., -pos.z)) * (1. - smoothstep(.75, .95, facing));
+  let scale = proj * vec2f(-.5, .5);
+  let size = vec2f(textureDimensions(tex));
+  var prev = 0.;
+  var oldGap = 1.;
+  var stride = 1.;
+  for (var i = 0; i < 4; i++) {
+    let p = origin + ray * stride;
+    if (p.z >= -clip) { break; }
+    var coord = vec2f(.5) + scale * p.xy / p.z;
+    let edge = min(coord, 1. - coord);
+    var border = min(edge.x, edge.y);
+    if (border <= 0.) { break; }
+    var gap = textureLoad(tex, vec2i(coord * size), 0).a + p.z;
+    let tol = .45 + .25 * stride;
+    let crossed = i > 0 && oldGap > 0. && gap <= 0.;
+    if (abs(gap) < tol * .6 || (crossed && -gap < tol * 2.2)) {
+      if (crossed) {
+        let mid = (prev + stride) * .5;
+        let q = origin + ray * mid;
+        let sampleUV = vec2f(.5) + scale * q.xy / q.z;
+        let e = min(sampleUV, 1. - sampleUV);
+        let b = min(e.x, e.y);
+        if (b > 0. && q.z < -clip) {
+          let delta = textureLoad(tex, vec2i(sampleUV * size), 0).a + q.z;
+          if (abs(delta) < abs(gap)) { stride = mid; coord = sampleUV; border = b; gap = delta; }
+        }
+      }
+      let limit = .45 + .25 * stride;
+      let w = (1. - smoothstep(.2 * limit, limit, abs(gap))) * smoothstep(0., .09, border) * fade;
+      if (w > .01) { return vec4f(textureSampleLevel(tex, texSampler, coord, 0.).rgb, w); }
+      break;
+    }
+    prev = stride;
+    oldGap = gap;
+    stride *= 2.55;
+  }
+  return vec4f(0.);
+}`;
+
+function carReflections(m) {
+  const { uniform, texture, wgslFn, positionView, positionViewDirection, clearcoatNormalView,
+    normalView, mix, smoothstep, materialColor } = TSL;
+  const edge = smoothstep(0, .35, normalView.dot(positionViewDirection).clamp());
+  const base = materialColor.rgb;
+  m.colorNode = mix(base.mul(base.mul(.22).add(.78)), base, edge);
+  const setup = m.setupLightingModel;
+  m.setupLightingModel = function(builder) {
+    const model = setup.call(this, builder);
+    const specular = model.indirectSpecular;
+    model.indirectSpecular = function(b) {
+      if (this.clearcoat) {
+        const tex = texture(history.texture);
+        const hit = wgslFn(tracePaint)(tex, tex, uniform(projection.value),
+          uniform(.1).onRenderUpdate(() => nearClip.value), uniform(previousView.value),
+          positionView, clearcoatNormalView).toVar();
+        this.clearcoatRadiance.assign(mix(this.clearcoatRadiance, hit.rgb, hit.a));
+        b.context.radiance.assign(mix(b.context.radiance, hit.rgb, hit.a.mul(.42)));
+      }
+      specular.call(this, b);
+    };
+    return model;
+  };
 }

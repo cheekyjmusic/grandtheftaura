@@ -1,7 +1,11 @@
 import { prepareTerrainLod } from './terrainLod.js';
+import { addMaterialEffect } from './gpu.js';
+import { blendTerrain } from './gpuWorld/terrain.js';
+import { microdepth } from './gpuWorld/surfaces.js';
 import { loadTexture } from './assets.js';
 import { finishRockGeometry, fractureTexture, stoneMaterial, stoneReliefGLSL } from './rock.js';
 import { airFogUniforms, waterAir } from './renderDistance.js';
+import { shaderMaterial } from './water/gpu.js';
 import { clearCover, coverRect } from './groundCover.js';
 import * as THREE from 'three';
 import { levelData, terrainHeightOffset } from './levelData.js';
@@ -1407,6 +1411,16 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         }`);
   };
   mat.customProgramCacheKey = () => 'aura-terrain-blend-v9';
+  if (THREE.WebGPURenderer) {
+    // Fetch maps with the other world assets, before shader compilation.
+    // Every tile must bind the final slope maps, including streamed tiles.
+    const maps = [
+      ...['grass','dirt','rock','sand','concrete'].map(groundTexture),
+      loadTexture('assets/textures/ground_slopes.png', {colorSpace:THREE.NoColorSpace}),
+      fractureTexture(), getStrataLutTexture(), getMacroDetailTexture()
+    ];
+    addMaterialEffect(mat, node => blendTerrain(node, maps, weatherUniforms, airFogUniforms, PLAN.VOLCANO), 'terrain');
+  }
   mat.userData.noBump = true;   // terrain splat computes full-res parallax & micro-relief
   mat.userData.shared = true;
   blendCache.set(key, mat);
@@ -1428,6 +1442,7 @@ function applyTextureMicrodepth(mat, depthScale = 0.045) {
   m.userData.shared = false;
   m.userData.noBump = true;   // crisp native-UV micro-relief shader
   m.customProgramCacheKey = () => `aura-single-microdepth-v2-${depthScale}`;
+  addMaterialEffect(m, node => microdepth(node, depthScale), 'microdepth:' + depthScale);
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uMicroDepth = { value: depthScale };
 
@@ -2285,7 +2300,7 @@ void main() {
 }
 `;
 
-  const mat = new THREE.ShaderMaterial({
+  const mat = shaderMaterial({
     uniforms,
     vertexShader,
     fragmentShader,
@@ -3100,7 +3115,7 @@ void main() {
 }
 `;
 
-  const mat = new THREE.ShaderMaterial({
+  const mat = shaderMaterial({
     uniforms,
     vertexShader,
     fragmentShader,

@@ -1,4 +1,8 @@
 import { airUniforms, rainMist, skyRadiance } from './renderDistance.js';
+import { effectMaterial } from './gpuAtmosphere.js';
+import { canopyNodes, rainNodes, mistNodes, splashNodes, crownNodes } from './gpuWeather.js';
+import { addMaterialEffect } from './gpu.js';
+import { wetSurface } from './gpuWorld/wet.js';
 // =============================================================================
 // weather.js — Volumetric-Style Flying Clouds & Physically-Based Rain / Soaking
 //
@@ -121,6 +125,8 @@ export function applyWetnessShader(mat, surfaceType = 'default', opts = {}) {
   if (mat.userData?._wetnessHooked) return mat;
 
   const prof = getWetnessProfile(surfaceType, opts);
+  addMaterialEffect(mat, node => wetSurface(node, weatherUniforms, prof),
+    'wet:' + [prof.darken, prof.wetRough, prof.puddleScale]);
   const prevCompile = mat.onBeforeCompile;
   const prevCacheKey = typeof mat.customProgramCacheKey === 'function'
     ? mat.customProgramCacheKey.bind(mat)
@@ -418,6 +424,10 @@ const _tmpStormHor = new THREE.Color();
 const _tmpStormHaze = new THREE.Color();
 const _tmpStormBg = new THREE.Color();
 
+export function skyCanopy() {
+  return weather.canopyMesh;
+}
+
 export function initWeather() {
   if (weather.initialized) return;
   weather.initialized = true;
@@ -440,7 +450,7 @@ export function initWeather() {
   }
 
   // 2. Wind-driven cloud canopy inside skyDome
-  const canopyMat = new THREE.ShaderMaterial({
+  const canopyMat = effectMaterial(canopyNodes, {
     side: THREE.BackSide,
     transparent: true,
     depthWrite: false,
@@ -449,6 +459,7 @@ export function initWeather() {
       uTime: weatherUniforms.uTime,
       uCloudWindOffset: { value: new THREE.Vector2(0, 0) },
       uCloudCover: weatherUniforms.uCloudCover,
+      uCloudDetail: { value: isLow ? 0 : 1 },
       uRainIntensity: weatherUniforms.uRainIntensity,
       uLightning: weatherUniforms.uLightning,
       ...airUniforms,
@@ -572,7 +583,7 @@ export function initWeather() {
   rainGeo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(aOffsets, 3));
   rainGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(aSeeds, 1));
 
-  const rainMat = new THREE.ShaderMaterial({
+  const rainMat = effectMaterial(rainNodes, {
     transparent: true,
     depthWrite: false,
     side: THREE.FrontSide,
@@ -717,7 +728,7 @@ export function initWeather() {
   let mistMat = null;
   if (!isLow) {
     const mistGeo = new THREE.CylinderGeometry(27, 27, 26, 20, 1, true);
-    mistMat = new THREE.ShaderMaterial({
+    mistMat = effectMaterial(mistNodes, {
       side: THREE.BackSide,
       transparent: true,
       depthWrite: false,
@@ -830,7 +841,7 @@ export function initWeather() {
   splashGeo.setAttribute('aSplash', splashAttr);
   splashGeo.setAttribute('aSplashLife', splashLivesAttr);
 
-  const splashMat = new THREE.ShaderMaterial({
+  const splashMat = effectMaterial(splashNodes, {
     transparent: true,
     depthWrite: false,
     side: THREE.FrontSide,
@@ -956,7 +967,7 @@ export function initWeather() {
     crownGeo.setAttribute('aSplash', splashAttr);
     crownGeo.setAttribute('aSplashLife', splashLivesAttr);
 
-    crownMat = new THREE.ShaderMaterial({
+    crownMat = effectMaterial(crownNodes, {
       transparent: true,
       depthWrite: false,
       side: THREE.FrontSide,
@@ -1307,7 +1318,8 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
   const isLowRuntime = gfxTier === 'low';
 
   if (weather.canopyMesh) {
-    weather.canopyMesh.visible = weatherUniforms.uCloudCover.value > 0.03;
+    weather.canopyMat.uniforms.uCloudDetail.value = isLowRuntime ? 0 : 1;
+    weather.canopyMesh.visible = !weather.canopyMesh.userData.inPanorama && weatherUniforms.uCloudCover.value > 0.03;
   }
 
   // Scale active rain streak draw count proportionally to rainfall rate
@@ -1465,7 +1477,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
       rimLight.intensity = THREE.MathUtils.lerp(baseRim, 0.08, overcast);
     }
 
-    if (weather.canopyMat) weather.canopyMat.uniforms.uCloudStrength.value = sunLight.intensity * 0.43;
+    if (weather.canopyMat) weather.canopyMat.uniforms.uCloudStrength.value = sunLight.intensity * (.19 + .24 * dayF);
   }
 
   // Scene-matched rain, mist & backlit sun scatter colors (works even when AT.on is true)

@@ -1,0 +1,137 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU world material check</title>
+<script type="importmap">
+{"imports":{"three":"../vendor/webgpu/three.webgpu.js","three/webgpu":"../vendor/webgpu/three.webgpu.js","three/tsl":"../vendor/webgpu/three.tsl.js"}}
+</script>
+<pre id="result">Running WebGPU material checks…</pre>
+<script type="module">
+import * as T from 'three';
+import { createGPUComposer } from '../js/gpuPost.js';
+import { installDetailCull, updateDetailCull, setCullMaxDist } from '../js/perfCull.js';
+import { installCityLighting } from '../js/gpuLighting.js';
+import { characterSurface } from '../js/gpuCharacters.js';
+import { addMaterialEffect, installGPUHooks } from '../js/gpu.js';
+import { airUniforms } from '../js/renderDistance.js';
+import { blendTerrain } from '../js/gpuWorld/terrain.js';
+import { meadow } from '../js/gpuWorld/vegetation.js';
+import { wetSurface } from '../js/gpuWorld/wet.js';
+import { architecturalGlass } from '../js/gpuWorld/glass.js';
+import { applyWallDetail } from '../js/wallDetail.js';
+import { syncSurface } from '../js/surfaceDetail.js';
+
+const result = document.querySelector('#result');
+const renderer = new T.WebGPURenderer();
+const target = new T.RenderTarget(64,64);
+const camera = new T.PerspectiveCamera(55,1,.1,30);
+const scene = new T.Scene(), sun = new T.DirectionalLight(0xffffff,2);
+const weather = { uSunDir:airUniforms.uAirSun, uPuddleSkyCol:airUniforms.uAirHaze,
+  uIndoorBounds:{value:new T.Vector4()} };
+for (const key of ['uTime','uWetness','uPuddleLevel','uRainIntensity','uSnowAccumulation','uIndoors']) {
+  weather[key] = {value:.4};
+}
+const textures = [];
+function tile() {
+  const t = new T.DataTexture(new Uint8Array([128,128,255,255]),1,1);
+  t.magFilter = t.minFilter = T.LinearFilter;
+  t.needsUpdate = true;
+  textures.push(t);
+  return t;
+}
+
+async function draw(name, material, geometry = new T.BoxGeometry()) {
+  const device = renderer.backend.device;
+  device.pushErrorScope('validation');
+  const mesh = new T.InstancedMesh(geometry,material,1);
+  mesh.setColorAt(0,new T.Color());
+  mesh.castShadow = mesh.receiveShadow = true;
+  scene.add(mesh);
+  renderer.render(scene,camera);
+  const data = await renderer.readRenderTargetPixelsAsync(target,0,0,64,64);
+  const error = await device.popErrorScope();
+  if (error) throw new Error(name + ' — ' + error.message);
+  if (!data.some((v,i) => i%4 !== 3 && v > 0)) throw new Error(name + ' rendered black');
+  scene.remove(mesh);
+  mesh.dispose();
+  geometry.dispose();
+  material.dispose();
+}
+
+try {
+  await renderer.init();
+  if (!renderer.backend.isWebGPUBackend) throw new Error('WebGPU adapter required');
+  installCityLighting(renderer);
+  installGPUHooks(renderer,sun);
+  renderer.setRenderTarget(target);
+  sun.position.set(2,3,4);
+  sun.castShadow = renderer.shadowMap.enabled = true;
+  scene.add(sun,new T.HemisphereLight());
+  camera.position.z = 4;
+
+  const ground = new T.MeshStandardMaterial(), g = new T.BoxGeometry();
+  g.setAttribute('terrainSplat',new T.Float32BufferAttribute(new Float32Array(96).fill(.25),4));
+  g.setAttribute('terrainConcrete',new T.Float32BufferAttribute(new Float32Array(24),1));
+  const maps = Array.from({length:9},tile);
+  addMaterialEffect(ground,m => blendTerrain(m,maps,weather,airUniforms,{x:100,z:100}),'terrain');
+  await draw('Terrain',ground,g);
+
+  const wall = new T.MeshStandardMaterial();
+  addMaterialEffect(wall,m => wetSurface(m,weather,{darken:.6,wetRough:.3,puddleScale:.5}),'wet:brick');
+  applyWallDetail(wall,{kind:'brick',pattern:1,panelStrength:1});
+  syncSurface(wall,true,tile);
+  await draw('Weathered wall',wall.clone());
+  wall.dispose();
+
+  const glass = new T.MeshStandardMaterial({map:tile()});
+  addMaterialEffect(glass,m => architecturalGlass(m,0,1,.9,1,airUniforms,sun),'tower');
+  await draw('Office glass',glass);
+
+  const grass = new T.MeshLambertMaterial({map:tile(),side:T.DoubleSide,alphaTest:.36});
+  const blades = new T.PlaneGeometry();
+  for (const [key,values] of Object.entries({aGroundNorm:[0,1,0],aSeed:[.1],aMeadow:[1,0]})) {
+    blades.setAttribute(key,new T.InstancedBufferAttribute(new Float32Array(values),values.length));
+  }
+  addMaterialEffect(grass,m => meadow(m,'near',weather.uTime,weather.uSunDir,{value:camera.position},{value:1}),'grass');
+  await draw('Grass',grass,blades);
+  for (const tag of ['bodySkinV3','charClothV2','charHairV3']) {
+    const material = new T.MeshStandardMaterial({map:tile()});
+    addMaterialEffect(material, m => characterSurface(m, tag), tag);
+    await draw(tag, material);
+  }
+
+  // The game used to cull the screen quad when the camera left the city.
+  // Check both direct output and the entire HDR/FXAA path at reduced scale.
+  installDetailCull(renderer);
+  setCullMaxDist(1200);
+  renderer.setRenderTarget(null);
+  renderer.setSize(128,96);
+  scene.background = new T.Color(0x7daacf);
+  const post = createGPUComposer(renderer,scene,camera,airUniforms.uMirage);
+  post.setSize(128,96);
+  const u = post.output.uniforms;
+  u.uDepthParams.value.set(.1,1-.1/30,.01,1);
+  u.uPixel.value.set(1/128,1/96);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d',{willReadFrequently:true});
+  for (const x of [0,480,-760,1450]) {
+    camera.position.x = x;
+    updateDetailCull(camera,.6);
+    for (const direct of [true,false]) {
+      if (direct) renderer.render(scene,camera);
+      else post.render();
+      ctx.drawImage(renderer.domElement,0,0);
+      if (ctx.getImageData(64,48,1,1).data[2] < 40)
+        throw new Error('Black frame at ' + x + ', direct=' + direct);
+    }
+  }
+  post.dispose();
+  result.textContent = 'PASS';
+} catch (error) {
+  result.textContent = 'FAIL — ' + error.message;
+  throw error;
+} finally {
+  target.dispose();
+  for (const t of textures) t.dispose();
+  renderer.dispose();
+}
+</script>

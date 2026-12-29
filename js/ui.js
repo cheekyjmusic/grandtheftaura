@@ -1,15 +1,19 @@
 import { objective as demolitionObjective } from './worldSystems/demolition.js';
 import { closePawn, pawnInventory, savePawnState, restorePawnState } from './pawn.js';
 import * as THREE from 'three';
+import { GPU } from './gpu.js';
+import { renderThumbnail, writePixelsToCanvas } from './renderCapture.js';
 import PLAN_FULL, { EXTENT as PLAN_EXT, LOS_AURA_DZ } from './worldPlan.js';
 import { revealAllCells, restoreCulling } from './worldStream.js';
 import { withoutDetailCull } from './perfCull.js';
 import { AO, ITEM_SLOTS, QUICK_SLOTS, WEAPON_SLOTS, MAX_HOTDOG_AMMO, ahRz, aura, gameState, hooks, inputState, manholes, mapShapes, meteorDrop, npcs, player, pushFeed, roadC, sausageRefillZones, under } from './state.js';
 import { applyGraphicsTier, canvas, meteorGroup, meteorReticle, renderer, scene, skyGroup } from './engine.js';
-import { clampRenderDistance, withoutRenderFade } from './renderDistance.js';
+import { clampRenderDistance } from './renderDistance.js';
 import { sfx } from './audio.js';
 import { addDynamite, addLeftItemToBag, LEFT_ITEMS, RIGHT_WEAPONS, buildLeftItemMesh, buildRightWeaponMesh, dropLeftSlot, useLeftHandItem } from './items.js';
 import { giveDetonator } from './worldSystems/demolition.js';
+import { getPrefs, savePrefs } from './prefs.js';
+import { RPM_LIMIT } from './vehicleDynamics.js';
 import { exitCurrentCar, vehicles, saveBicycleState, restoreBicycleState } from './vehicles.js';
 import { rememberVehicleSpawns, saveVehicles, restoreVehicles } from './vehicleSaves.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
@@ -46,7 +50,9 @@ const MAP_OCEAN_COLOR = 0x0b3f66;
 const MAP_OCEAN_CSS = '#0b3f66';
 const _mapOceanThreeColor = new THREE.Color(MAP_OCEAN_COLOR);
 const _tmpClearColor = new THREE.Color();
+const MapTarget = GPU ? GPU.RenderTarget : THREE.WebGLRenderTarget;
 const _localMini = {
+  pending: false,
   canvas: null,
   ctx: null,
   target: null,
@@ -62,16 +68,6 @@ const _localMini = {
   disabled: false,
   warned: false
 };
-const _LINEAR_TO_SRGB = (() => {
-  const lut = new Uint8Array(256);
-  for (let i = 0; i < 256; i++) {
-    const c = i / 255;
-    const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
-    lut[i] = Math.max(0, Math.min(255, Math.round(s * 255)));
-  }
-  return lut;
-})();
-
 function flattenFogForMap(fog) {
   if (!fog) return null;
   if ('density' in fog) {
@@ -96,45 +92,6 @@ function restoreFogForMap(saved) {
     saved.fog.near = saved.near;
     saved.fog.far = saved.far;
   }
-}
-
-function writePixelsToCanvas(pixels, w, h, ctx, imgData, convertLinearToSrgb, skipPut = false) {
-  const dst = imgData.data;
-  const rowBytes = w * 4;
-  for (let y = 0; y < h; y++) {
-    const srcRow = (h - 1 - y) * rowBytes;
-    const destRow = y * rowBytes;
-    for (let x = 0; x < rowBytes; x += 4) {
-      const a = pixels[srcRow + x + 3];
-      if (a === 0) {
-        dst[destRow + x] = 0;
-        dst[destRow + x + 1] = 0;
-        dst[destRow + x + 2] = 0;
-        dst[destRow + x + 3] = 0;
-        continue;
-      }
-      let r = pixels[srcRow + x];
-      let g = pixels[srcRow + x + 1];
-      let b = pixels[srcRow + x + 2];
-      if (a < 255) {
-        const invA = 255 / a;
-        r = Math.min(255, Math.round(r * invA));
-        g = Math.min(255, Math.round(g * invA));
-        b = Math.min(255, Math.round(b * invA));
-      }
-      if (convertLinearToSrgb) {
-        dst[destRow + x] = _LINEAR_TO_SRGB[r];
-        dst[destRow + x + 1] = _LINEAR_TO_SRGB[g];
-        dst[destRow + x + 2] = _LINEAR_TO_SRGB[b];
-      } else {
-        dst[destRow + x] = r;
-        dst[destRow + x + 1] = g;
-        dst[destRow + x + 2] = b;
-      }
-      dst[destRow + x + 3] = a;
-    }
-  }
-  if (!skipPut) ctx.putImageData(imgData, 0, 0);
 }
 
 function clearOceanAndAddCoastline(dst, w, h) {
@@ -816,6 +773,68 @@ function bindFullMapZoomControls() {
   }
 }
 
+// Keep scene and renderer mutations synchronous. WebGPU resolves the
+// submitted copy later, while ordinary game frames continue to render.
+function renderMapView(cam, target, allCells, reuse) {
+  const oldBg = scene.background;
+  const savedFog = flattenFogForMap(scene.fog);
+  const hasShadowMap = Boolean(renderer.shadowMap);
+  const oldShadowAuto = hasShadowMap ? renderer.shadowMap.autoUpdate : false;
+  const oldShadowNeeds = hasShadowMap ? renderer.shadowMap.needsUpdate : false;
+  const oldAutoClear = renderer.autoClear;
+  const oldScissorTest = typeof renderer.getScissorTest === 'function' ? renderer.getScissorTest() : false;
+  if (typeof renderer.getClearColor === 'function') renderer.getClearColor(_tmpClearColor);
+  const oldClearAlpha = typeof renderer.getClearAlpha === 'function' ? renderer.getClearAlpha() : 1;
+  const currentTarget = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
+  const hideList = [];
+
+  try {
+    if (hasShadowMap) {
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = false;
+    }
+    renderer.autoClear = true;
+    if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
+    if (typeof renderer.setClearColor === 'function') renderer.setClearColor(0x000000, 0);
+    scene.background = null;
+
+    for (const o of [meteorGroup, meteorReticle, skyGroup]) {
+      if (o) { hideList.push({ obj: o, vis: o.visible }); o.visible = false; }
+    }
+
+    if (allCells) {
+      revealAllCells();
+      scene.updateMatrixWorld();
+    }
+    renderer.setRenderTarget(target);
+    renderer.clear(true, true, false);
+    if (allCells) withoutDetailCull(() => renderer.render(scene, cam));
+    else renderer.render(scene, cam);
+    const { width, height } = target;
+    if (GPU) return renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+    const pixels = reuse ?? new Uint8Array(width * height * 4);
+    renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+    return pixels;
+  } finally {
+    if (allCells) {
+      try { restoreCulling(); } catch (err) { console.warn('Map culling restore failed', err); }
+    }
+    try { renderer.setRenderTarget(currentTarget); } catch (_) {
+      try { renderer.setRenderTarget(null); } catch (__) {}
+    }
+    try { if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(oldScissorTest); } catch (_) {}
+    try { if (typeof renderer.setClearColor === 'function') renderer.setClearColor(_tmpClearColor, oldClearAlpha); } catch (_) {}
+    renderer.autoClear = oldAutoClear;
+    if (hasShadowMap) {
+      renderer.shadowMap.autoUpdate = oldShadowAuto;
+      renderer.shadowMap.needsUpdate = oldShadowNeeds;
+    }
+    restoreFogForMap(savedFog);
+    scene.background = oldBg;
+    for (const item of hideList) item.obj.visible = item.vis;
+  }
+}
+
 function ensureLocalMinimapResources() {
   const s = _localMini.size;
   if (!_localMini.canvas) {
@@ -825,10 +844,10 @@ function ensureLocalMinimapResources() {
     _localMini.canvas = cv;
     _localMini.ctx = cv.getContext('2d');
     _localMini.imgData = _localMini.ctx.createImageData(s, s);
-    _localMini.pixels = new Uint8Array(s * s * 4);
+    if (!GPU) _localMini.pixels = new Uint8Array(s * s * 4);
   }
   if (!_localMini.target) {
-    _localMini.target = new THREE.WebGLRenderTarget(s, s, {
+    _localMini.target = new MapTarget(s, s, {
       depthBuffer: true,
       stencilBuffer: false,
       minFilter: THREE.LinearFilter,
@@ -856,23 +875,18 @@ function captureLocalMinimap(W, H, scale) {
   const needMove = movedSq >= 18 * 18 && elapsed >= 260;
   const needIdle = elapsed >= 1800;
 
-  if (now < _localMini.backoffUntil || (hasCache && !needMove && !needIdle)) {
+  if (_localMini.pending || now < _localMini.backoffUntil || (hasCache && !needMove && !needIdle)) {
     return hasCache ? _localMini : null;
   }
 
+  function failed(err) {
+    _localMini.backoffUntil = now + 5000;
+    if (!_localMini.warned) {
+      _localMini.warned = true;
+      console.warn('Local top-down minimap capture failed:', err);
+    }
+  }
   const t0 = now;
-  const oldBg = scene.background;
-  const savedFog = flattenFogForMap(scene.fog);
-  const hasShadowMap = Boolean(renderer.shadowMap);
-  const oldShadowAuto = hasShadowMap ? renderer.shadowMap.autoUpdate : false;
-  const oldShadowNeeds = hasShadowMap ? renderer.shadowMap.needsUpdate : false;
-  const oldAutoClear = renderer.autoClear;
-  const oldScissorTest = typeof renderer.getScissorTest === 'function' ? renderer.getScissorTest() : false;
-  if (typeof renderer.getClearColor === 'function') renderer.getClearColor(_tmpClearColor);
-  const oldClearAlpha = typeof renderer.getClearAlpha === 'function' ? renderer.getClearAlpha() : 1;
-  const currentTarget = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
-  const hideList = [];
-
   try {
     ensureLocalMinimapResources();
     const cam = _localMini.cam;
@@ -887,52 +901,20 @@ function captureLocalMinimap(W, H, scale) {
     cam.lookAt(player.x, 0, player.z);
     cam.updateProjectionMatrix();
 
-    if (hasShadowMap) {
-      renderer.shadowMap.autoUpdate = false;
-      renderer.shadowMap.needsUpdate = false;
-    }
-    renderer.autoClear = true;
-    if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
-    if (typeof renderer.setClearColor === 'function') renderer.setClearColor(0x000000, 0);
-    scene.background = null;
-
-    for (const o of [meteorGroup, meteorReticle, skyGroup]) {
-      if (o) { hideList.push({ obj: o, vis: o.visible }); o.visible = false; }
-    }
-
-    renderer.setRenderTarget(_localMini.target);
-    renderer.clear(true, true, true);
-    renderer.render(scene, cam);
-    renderer.readRenderTargetPixels(_localMini.target, 0, 0, _localMini.size, _localMini.size, _localMini.pixels);
-    renderer.setRenderTarget(currentTarget);
-
-    const convertLinearToSrgb = !('outputColorSpace' in renderer) || renderer.outputColorSpace === THREE.SRGBColorSpace;
-    writePixelsToCanvas(_localMini.pixels, _localMini.size, _localMini.size, _localMini.ctx, _localMini.imgData, convertLinearToSrgb);
-    _localMini.cx = player.x;
-    _localMini.cz = player.z;
-    _localMini.half = half;
-    _localMini.t = now;
+    const x = player.x, z = player.z;
+    const convert = !('outputColorSpace' in renderer) || renderer.outputColorSpace === THREE.SRGBColorSpace;
+    const finish = pixels => {
+      writePixelsToCanvas(pixels, _localMini.size, _localMini.size, _localMini.ctx, _localMini.imgData, convert);
+      Object.assign(_localMini, { cx: x, cz: z, half, t: now });
+    };
+    const result = renderMapView(cam, _localMini.target, false, _localMini.pixels);
+    if (GPU) {
+      _localMini.pending = true;
+      result.then(finish).catch(failed).finally(() => { _localMini.pending = false; });
+    } else finish(result);
   } catch (err) {
-    _localMini.backoffUntil = now + 5000;
-    if (!_localMini.warned) {
-      _localMini.warned = true;
-      console.warn('Local top-down minimap capture failed:', err);
-    }
+    failed(err);
   } finally {
-    try { renderer.setRenderTarget(currentTarget); } catch (_) {
-      try { renderer.setRenderTarget(null); } catch (__) {}
-    }
-    try { if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(oldScissorTest); } catch (_) {}
-    try { if (typeof renderer.setClearColor === 'function') renderer.setClearColor(_tmpClearColor, oldClearAlpha); } catch (_) {}
-    renderer.autoClear = oldAutoClear;
-    if (hasShadowMap) {
-      renderer.shadowMap.autoUpdate = oldShadowAuto;
-      renderer.shadowMap.needsUpdate = oldShadowNeeds;
-    }
-    restoreFogForMap(savedFog);
-    scene.background = oldBg;
-    for (const item of hideList) item.obj.visible = item.vis;
-
     const dt = performance.now() - t0;
     if (dt > 300) {
       _localMini.disabled = true;
@@ -945,7 +927,7 @@ function captureLocalMinimap(W, H, scale) {
   return _localMini.t > -Infinity ? _localMini : null;
 }
 
-export function captureSatelliteSnapshot(force = false) {
+export async function captureSatelliteSnapshot(force = false) {
   if (satelliteMapCanvas || _snapshotInFlight || !renderer || !scene) return;
   const now = performance.now();
   if (!force && (_snapshotAttempts >= MAX_SNAPSHOT_ATTEMPTS || now - _snapshotLastAttemptAt < 650)) return;
@@ -954,17 +936,6 @@ export function captureSatelliteSnapshot(force = false) {
   _snapshotLastAttemptAt = now;
 
   const t0 = now;
-  const oldBg = scene.background;
-  const savedFog = flattenFogForMap(scene.fog);
-  const hasShadowMap = Boolean(renderer.shadowMap);
-  const oldShadowAuto = hasShadowMap ? renderer.shadowMap.autoUpdate : false;
-  const oldShadowNeeds = hasShadowMap ? renderer.shadowMap.needsUpdate : false;
-  const oldAutoClear = renderer.autoClear;
-  const oldScissorTest = typeof renderer.getScissorTest === 'function' ? renderer.getScissorTest() : false;
-  if (typeof renderer.getClearColor === 'function') renderer.getClearColor(_tmpClearColor);
-  const oldClearAlpha = typeof renderer.getClearAlpha === 'function' ? renderer.getClearAlpha() : 1;
-  const currentTarget = typeof renderer.getRenderTarget === 'function' ? renderer.getRenderTarget() : null;
-  const hideList = [];
   let renderTarget = null;
 
   try {
@@ -981,19 +952,6 @@ export function captureSatelliteSnapshot(force = false) {
     canvasOut.height = h;
     const ctx = canvasOut.getContext('2d');
 
-    if (hasShadowMap) {
-      renderer.shadowMap.autoUpdate = false;
-      renderer.shadowMap.needsUpdate = false;
-    }
-    renderer.autoClear = true;
-    if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(false);
-    if (typeof renderer.setClearColor === 'function') renderer.setClearColor(0x000000, 0);
-    scene.background = null;
-
-    for (const o of [meteorGroup, meteorReticle, skyGroup]) {
-      if (o) { hideList.push({ obj: o, vis: o.visible }); o.visible = false; }
-    }
-
     const halfW = spanX / 2;
     const halfH = spanZ / 2;
     const centerX = (bounds.minX + bounds.maxX) / 2;
@@ -1005,7 +963,7 @@ export function captureSatelliteSnapshot(force = false) {
     orthoCam.lookAt(centerX, 0, centerZ);
     orthoCam.updateProjectionMatrix();
 
-    renderTarget = new THREE.WebGLRenderTarget(w, h, {
+    renderTarget = new MapTarget(w, h, {
       depthBuffer: true,
       stencilBuffer: false,
       generateMipmaps: false,
@@ -1013,29 +971,8 @@ export function captureSatelliteSnapshot(force = false) {
       magFilter: THREE.LinearFilter
     });
 
-    const pixels = new Uint8Array(w * h * 4);
-    revealAllCells();
-    if (typeof scene.updateMatrixWorld === 'function') scene.updateMatrixWorld();
-    const doRender = () => {
-      renderer.setRenderTarget(renderTarget);
-      renderer.clear(true, true, true);
-      renderer.render(scene, orthoCam);
-      renderer.readRenderTargetPixels(renderTarget, 0, 0, w, h, pixels);
-      renderer.setRenderTarget(currentTarget);
-    };
-    const doNoFade = () => {
-      if (typeof withoutRenderFade === 'function') {
-        withoutRenderFade(doRender);
-      } else {
-        doRender();
-      }
-    };
-    if (typeof withoutDetailCull === 'function') {
-      withoutDetailCull(doNoFade);
-    } else {
-      doNoFade();
-    }
-
+    const result = renderMapView(orthoCam, renderTarget, true);
+    const pixels = GPU ? await result : result;
     const sampleStep = Math.max(4, Math.floor((w * h) / 1600) * 4);
     const r0 = pixels[0], g0 = pixels[1], b0 = pixels[2], a0 = pixels[3];
     let varied = 0;
@@ -1073,21 +1010,7 @@ export function captureSatelliteSnapshot(force = false) {
     console.warn('Satellite snapshot capture failed (using ocean fallback):', err);
   } finally {
     _snapshotInFlight = false;
-    try { restoreCulling(); } catch (_) {}
-    try { if (renderTarget) renderTarget.dispose(); } catch (_) {}
-    try { renderer.setRenderTarget(currentTarget); } catch (_) {
-      try { renderer.setRenderTarget(null); } catch (__) {}
-    }
-    try { if (typeof renderer.setScissorTest === 'function') renderer.setScissorTest(oldScissorTest); } catch (_) {}
-    try { if (typeof renderer.setClearColor === 'function') renderer.setClearColor(_tmpClearColor, oldClearAlpha); } catch (_) {}
-    renderer.autoClear = oldAutoClear;
-    if (hasShadowMap) {
-      renderer.shadowMap.autoUpdate = oldShadowAuto;
-      renderer.shadowMap.needsUpdate = oldShadowNeeds;
-    }
-    restoreFogForMap(savedFog);
-    scene.background = oldBg;
-    for (const item of hideList) item.obj.visible = item.vis;
+    renderTarget?.dispose();
   }
 }
 
@@ -1120,10 +1043,10 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
   if (!force && _snapshotAttempts >= MAX_SNAPSHOT_ATTEMPTS) return;
   _snapshotScheduled = true;
   if (_snapshotRetryTimer) clearTimeout(_snapshotRetryTimer);
-  _snapshotRetryTimer = setTimeout(() => {
+  _snapshotRetryTimer = setTimeout(async () => {
     _snapshotRetryTimer = null;
     _snapshotScheduled = false;
-    captureSatelliteSnapshot(force);
+    await captureSatelliteSnapshot(force);
     if (satelliteMapCanvas) {
       if (gameState.mapOpen) renderMapCanvas(getEl('fullmap-canvas'), false);
       const miniCv = getEl('minimap-canvas');
@@ -1234,9 +1157,11 @@ function previewModel(id) {
 
 function thumbnail(id, source) {
   if (thumbnails.has(id)) return thumbnails.get(id);
-  if (!previewRenderer) {
-    previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
-    previewRenderer.setSize(256, 256);
+  if (!previewScene) {
+    if (!GPU) {
+      previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+      previewRenderer.setSize(256, 256);
+    }
     previewScene = new THREE.Scene();
     previewCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
     previewCamera.position.z = 4;
@@ -1277,12 +1202,29 @@ function thumbnail(id, source) {
   pivot.scale.setScalar(1.65 / Math.max(size.x, size.y, size.z));
   pivot.position.copy(bounds.getCenter(new THREE.Vector3())).multiplyScalar(-pivot.scale.x);
   previewScene.add(pivot);
-  previewRenderer.render(previewScene, previewCamera);
-  previewScene.remove(pivot);
-
-  const image = previewRenderer.domElement.toDataURL('image/png');
-  thumbnails.set(id, image);
-  return image;
+  try {
+    if (GPU) {
+      const target = document.createElement('canvas');
+      target.width = target.height = 256;
+      const pending = renderThumbnail(renderer, previewScene, previewCamera, target).then(canvas => {
+        const url = canvas.toDataURL('image/png');
+        thumbnails.set(id, url);
+        return url;
+      }).catch(err => {
+        thumbnails.delete(id);
+        console.warn('Inventory thumbnail failed', id, err);
+        return null;
+      });
+      thumbnails.set(id, pending);
+      return pending;
+    }
+    previewRenderer.render(previewScene, previewCamera);
+    const image = previewRenderer.domElement.toDataURL('image/png');
+    thumbnails.set(id, image);
+    return image;
+  } finally {
+    previewScene.remove(pivot);
+  }
 }
 
 function setPreview(slot, id, source) {
@@ -1293,10 +1235,18 @@ function setPreview(slot, id, source) {
   }
   if (slot.dataset.model === id) return;
   const image = slot.querySelector('img');
-  if (id) image.src = thumbnail(id, source);
-  else image.removeAttribute('src');
-  image.hidden = !id;
   slot.dataset.model = id;
+  const show = url => {
+    if (slot.dataset.model !== id) return;
+    if (url) image.src = url;
+    else image.removeAttribute('src');
+    image.hidden = !url;
+  };
+  const result = id && thumbnail(id, source);
+  if (result?.then) {
+    image.hidden = true;
+    result.then(show);
+  } else show(result);
 }
 
 function selectLeftSlot(index) {
@@ -1368,6 +1318,14 @@ export function updateHUD(force) {
   const stPct = Math.max(0, Math.min(100, (gameState.stamina / 200) * 100));
   const hpBar = getEl('hud-hp-bar');
   const stamBar = getEl('hud-stam-bar');
+  const car = gameState.inCar && vehicles[gameState.activeCarIndex];
+  const showRPM = car && !car.isBicycle && gameState.settings.drivingMode === 'manual';
+  setDisp(getEl('hud-rpm-card'), showRPM ? 'flex' : 'none');
+  if (showRPM) {
+    setText(getEl('hud-gear'), ['R', 'N'][car.gearIndex] ?? String(car.gearIndex - 1));
+    const rpmPct = Math.max(0, Math.min(100, (car.rpm || 0) * 100 / RPM_LIMIT));
+    setWidth(getEl('hud-rpm-bar'), `${rpmPct.toFixed(1)}%`);
+  }
   if (hpBar) {
     setWidth(hpBar, `${hpPct.toFixed(1)}%`);
   }
@@ -2442,6 +2400,19 @@ export function initUI() {
     sfx.uiClick();
     showStartPanel(null);
   };
+
+  const modeControls = document.querySelectorAll('[data-driving-mode]');
+  function applyDrivingMode(mode) {
+    gameState.settings.drivingMode = mode === 'manual' ? 'manual' : 'auto';
+    for (const control of modeControls) control.value = gameState.settings.drivingMode;
+  }
+  applyDrivingMode(getPrefs().drivingMode);
+  for (const control of modeControls) {
+    control.onchange = () => {
+      applyDrivingMode(control.value);
+      savePrefs({ drivingMode: gameState.settings.drivingMode });
+    };
+  }
 
   const startSens = getEl('start-setting-sens');
   if (startSens) {

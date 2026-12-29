@@ -21,6 +21,9 @@
 // =============================================================================
 import * as THREE from 'three';
 import { loadTexture } from './assets.js';
+import { GPU, addMaterialEffect } from './gpu.js';
+import { wall } from './gpuWorld/wall.js';
+import { windowGlass } from './gpuWorld/glass.js';
 
 // Metres covered by ONE repeat of the texture, per surface type.
 export const WALL_TILE_METRES = {
@@ -563,6 +566,11 @@ export function applyWallDetail(mat, opts = {}) {
   const panelX = opts.panelX ?? 2.0;
   const panelY = opts.panelY ?? 2.0;
   const panelStrength = opts.panelStrength ?? 0;
+  if (GPU) {
+    mat.userData.gpuWall = { tile, grime, grain, bump, parallax, texBump, cavity, brickBias, baseY,
+      horizVar, floorH, pattern, panelX, panelY, panelStrength };
+    addMaterialEffect(mat, node => wall(node, wallDetailUniforms.uWdDetail), 'wall');
+  }
   const prevCompile = mat.onBeforeCompile;
   const prevKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey.bind(mat) : null;
 
@@ -672,6 +680,7 @@ export function applyGlassDetail(mat) {
   if (!mat || !(mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial)) return mat;
   if (mat.__glassDetail) return mat;
   mat.__glassDetail = true;
+  addMaterialEffect(mat, node => windowGlass(node, glassUniforms.uWdNight), 'glass');
   const prevCompile = mat.onBeforeCompile;
   const prevKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey.bind(mat) : null;
   mat.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|glassdetail';

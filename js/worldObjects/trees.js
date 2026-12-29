@@ -1,4 +1,6 @@
 import { trackTrees, clearTreeDamage } from './treeDamage.js';
+import { addMaterialEffect, GPU } from '../gpu.js';
+import { leaves, roots, seatedPosition } from '../gpuWorld/vegetation.js';
 import * as THREE from 'three';
 import { buildTreeGeometry, buildShrubGeometry } from './treeGeometry.js';
 
@@ -233,6 +235,14 @@ function material(kind) {
       m.defines={...m.defines,SEASONAL:1};
     }
     m.onBeforeCompile = leafShader;
+  }
+  if (wood) {
+    // WebGPU takes shadow overrides directly from the original material.
+    if (GPU) m.castShadowPositionNode = seatedPosition();
+    addMaterialEffect(m, roots, 'tree:roots');
+  } else {
+    addMaterialEffect(m, (node, source, sun) => leaves(node, kind, treeTime, sun),
+      'tree:' + (typeof kind === 'number' ? 'seasonal' : kind));
   }
   m.userData.shared = true;
   materials.set(kind,m);

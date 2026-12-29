@@ -201,7 +201,7 @@ hooks.explodeLairProp = prop => {
   prop.mesh.visible = false;
   prop.spent = true;
   const { x,y,z } = prop.center;
-  sfx.explosion();
+  sfx.explosion(prop.center);
   spawnParticles(x,y,z,0xf97316,36,10);
   spawnParticles(x,y,z,0xffdd55,18,7);
   spawnParticles(x,y,z,0x494343,14,3,'smallSmoke');
@@ -309,7 +309,7 @@ export function lairRiflePrompt(pin){
 export function pickupLairRifle(){
   if(!lairRiflePrompt() || !grantRightWeapon('ak47',{equip:true})) return false;
   rifle.visible=false;
-  sfx.pickup();
+  sfx.pickup(rifle.position);
   return true;
 }
 function buildHideout(){
@@ -431,7 +431,9 @@ function updateHostile(dt){
   shotCooldown-=dt;if(shotCooldown>0)return;shotCooldown=.16;
   const muzzle=vec(0,0,-.57).applyQuaternion(kingpin.quaternion).add(grip),targetY=player.y+(player.crouching?.65:1.2),hit=traceSolid(muzzle.x,muzzle.y,muzzle.z,player.x,targetY,player.z),end=vec(player.x,targetY,player.z).lerp(muzzle,hit.nearestBox?1-hit.nearestT:0);
   const positions=tracer.geometry.attributes.position;positions.setXYZ(0,muzzle.x,muzzle.y,muzzle.z);positions.setXYZ(1,end.x,end.y,end.z);positions.needsUpdate=true;tracer.visible=true;tracerTime=.065;
-  spawnParticles(muzzle.x,muzzle.y,muzzle.z,0xfbbf24,3,1.3);sfx.tone(105,36,.075,'square',.075);if(!hit.nearestBox)hooks.applyPlayerDamage?.(12,'DINA METO');
+  spawnParticles(muzzle.x,muzzle.y,muzzle.z,0xfbbf24,3,1.3);
+  sfx.playAt('shot',muzzle,.67,.91+Math.random()*.06);
+  if(!hit.nearestBox)hooks.applyPlayerDamage?.(12,'DINA METO');
 }
 hooks.kingpinTarget=()=>{if(!gameState.kingpinHP||!kingpin?.visible||!hideout.visible||gameState.kingpinDialogueActive)return null;const p=kingpin.position;return {kingpin:true,name:'Dina Meto',spawned:true,asleep:false,x:p.x,y:p.y,z:p.z};};
 
@@ -512,7 +514,7 @@ export function updateKingpin(dt,actor){
         gameState.kingpinPlanted=0;
         idleTime=smokeTimer=0;
         stack.visible=false;
-        sfx.pickup();
+        sfx.pickup(stack.position);
         pushFeed('RECEIVED 5 STICKS OF DYNAMITE AND A DETONATOR','border-l-amber-400');
         hooks.syncEquippedMeshes();
         hooks.updateHUD();

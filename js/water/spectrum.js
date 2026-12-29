@@ -1,5 +1,7 @@
 // ./water/spectrum.js
 import * as THREE from 'three';
+import { GPU } from '../gpu.js';
+import { checkFboComplete, PASS_VERTEX_SHADER, shaderMaterial, WaterTarget } from './gpu.js';
 
 // Physical dual-band spectrum constants (matched to Sierra Water pipeline)
 export const BAND0_SIZE = 26.4;          // Long wind-chop domain (m)
@@ -353,14 +355,6 @@ function createFullscreenTriangleGeo() {
   return geo;
 }
 
-const PASS_VERTEX_SHADER = `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  gl_Position = vec4(position.xy, 0.0, 1.0);
-}
-`;
-
 // Time-evolution shader packing Band 0 (real) and Band 1 (imag) into complex RG
 const TIME_EVO_FRAGMENT_SHADER = `
 precision highp float;
@@ -529,17 +523,9 @@ void main() {
 }
 `;
 
-function checkFboComplete(renderer, rt) {
-  const gl = renderer.getContext();
-  const prev = renderer.getRenderTarget();
-  renderer.setRenderTarget(rt);
-  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-  renderer.setRenderTarget(prev);
-  return status === gl.FRAMEBUFFER_COMPLETE;
-}
-
 function canUseFloatFFT(renderer, requestedSize) {
   if (!renderer || requestedSize <= 0) return false;
+  if (GPU) return true;
   if (!renderer.capabilities?.isWebGL2) return false;
   if (!renderer.extensions?.has('EXT_color_buffer_float')) return false;
   // Detect software WebGL on Low/small targets so headless/SwiftShader stays responsive
@@ -569,7 +555,7 @@ function makeDataTex(data, size) {
 }
 
 function makeScratchRT(size, format) {
-  return new THREE.WebGLRenderTarget(size, size, {
+  return new WaterTarget(size, size, {
     format,
     type: THREE.FloatType,
     wrapS: THREE.RepeatWrapping,
@@ -583,7 +569,7 @@ function makeScratchRT(size, format) {
 }
 
 function makeOutputRT(size, withMipmaps, anisotropy) {
-  return new THREE.WebGLRenderTarget(size, size, {
+  return new WaterTarget(size, size, {
     format: THREE.RGBAFormat,
     type: THREE.HalfFloatType,
     wrapS: THREE.RepeatWrapping,
@@ -659,7 +645,7 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
   passMesh.frustumCulled = false;
   passScene.add(passMesh);
 
-  const timeEvoMat = new THREE.ShaderMaterial({
+  const timeEvoMat = shaderMaterial({
     uniforms: {
       uSpecFwd: { value: null },
       uSpecRev: { value: null },
@@ -678,7 +664,7 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
     toneMapped: false
   });
 
-  const fftStageMat = new THREE.ShaderMaterial({
+  const fftStageMat = shaderMaterial({
     uniforms: {
       uInput: { value: null },
       uN: { value: 128 },
@@ -694,7 +680,7 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
     toneMapped: false
   });
 
-  const gradMat = new THREE.ShaderMaterial({
+  const gradMat = shaderMaterial({
     uniforms: {
       uHeightTex: { value: null },
       uN: { value: 128 },
@@ -775,7 +761,7 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
       }
     }
 
-    const maxAniso = targetRenderer.capabilities?.getMaxAnisotropy?.() || 1;
+    const maxAniso = targetRenderer.getMaxAnisotropy?.() ?? targetRenderer.capabilities?.getMaxAnisotropy?.() ?? 1;
     const hRT = makeOutputRT(cleanSize, false, 1);
     const gRT = makeOutputRT(cleanSize, true, Math.min(4, maxAniso));
     if (!checkFboComplete(targetRenderer, hRT) || !checkFboComplete(targetRenderer, gRT)) {
@@ -1032,8 +1018,8 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
 
     warmup(targetRenderer) {
       if (!isFFT || !targetRenderer) return;
-      runFft(targetRenderer, 0, windBlend);
-      lastUpdateTime = -Infinity;
+      // The coast preview can reuse this transform until simulation time advances.
+      this.update(targetRenderer, 0);
     },
 
     dispose() {

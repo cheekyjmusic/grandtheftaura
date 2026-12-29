@@ -13,22 +13,24 @@
          The CDN script it replaces blocked rendering, needed the network to boot, and kept a
          MutationObserver running for the whole session, re-scanning the DOM on every HUD update. -->
     <script defer src="./vendor/peerjs.min.js"></script>
-    <!-- three.js is only discovered after several modules have loaded; start it immediately. -->
-    <!-- three.js and Rapier are only discovered after several modules have loaded; start them immediately. -->
-    <link rel="modulepreload" href="./vendor/three.module.js" crossorigin />
-    <link rel="modulepreload" href="./vendor/rapier.js" crossorigin />
-    <script type="importmap">
-        {
-          "imports": {
-            "three": "./vendor/three.module.js",
-            "three/addons/": "./vendor/",
-            "@dimforge/rapier3d-compat": "./vendor/rapier.js"
-          }
-        }
+    <!-- Select one Three.js build before resolving any game or addon imports. -->
+    <script>
+        const nativeGPU = !!navigator.gpu && new URLSearchParams(location.search).get('renderer') !== 'webgl';
+        const importMap = document.createElement('script');
+        importMap.type = 'importmap';
+        importMap.textContent = JSON.stringify({ imports: {
+            'three': nativeGPU ? './vendor/webgpu/three.webgpu.js' : './vendor/three.module.js',
+            'three/webgpu': './vendor/webgpu/three.webgpu.js',
+            'three/tsl': './vendor/webgpu/three.tsl.js',
+            'three/addons/': './vendor/',
+            '@dimforge/rapier3d-compat': './vendor/rapier.js'
+        } });
+        document.head.appendChild(importMap);
     </script>
+    <link rel="modulepreload" href="./vendor/rapier.js" crossorigin />
     <link rel="modulepreload" href="./js/main.js" />
     <link rel="modulepreload" href="./js/worldTerrain.js" />
-    <link rel="preload" href="./assets/terrain.bin?v=palm-heights" as="fetch" crossorigin />
+    <link rel="preload" href="./assets/terrain.bin?v=marsh" as="fetch" crossorigin />
     <link rel="stylesheet" href="styles/hud.css" />
     <link rel="stylesheet" href="styles/mechanic.css" />
     <link rel="stylesheet" href="styles/glass.css" />
@@ -1265,6 +1267,12 @@
                         <div id="hud-stam-bar" class="h-full bg-green-500 transition-all duration-100" style="width: 100%;"></div>
                     </div>
                 </div>
+                <div id="hud-rpm-card" class="items-center gap-2" style="display:none" title="RPM · I upshift · K downshift">
+                    <span id="hud-gear" class="w-4 h-4 text-center font-bold text-amber-400" style="line-height:1rem;text-shadow:0 1px 3px black">1</span>
+                    <div class="hud-vital-track">
+                        <div id="hud-rpm-bar" class="h-full transition-all duration-100"></div>
+                    </div>
+                </div>
             </div>
 
             <div id="ak-hud" class="glass-panel-glossy-amber" hidden>
@@ -1370,6 +1378,13 @@
                     <div class="menu-settings-title">SETTINGS</div>
                     <button id="btn-start-settings-back" type="button" class="menu-settings-back" aria-label="Back to main menu">&lsaquo; BACK</button>
                 </div>
+                <label class="menu-setting-row menu-setting-row-inline flex items-center justify-between">
+                    <span class="menu-setting-label">Driving Mode</span>
+                    <select data-driving-mode class="menu-setting-value" style="background:#151923;color:#ffbf47;cursor:pointer">
+                        <option value="auto">Auto</option>
+                        <option value="manual">Manual</option>
+                    </select>
+                </label>
                 <div class="menu-setting-row">
                     <div class="flex justify-between items-center">
                         <label for="start-setting-sens" class="menu-setting-label">MOUSE SENSITIVITY</label>
@@ -1476,6 +1491,13 @@
                     <div class="menu-settings-title">SETTINGS</div>
                     <button id="btn-pause-settings-back" type="button" class="menu-settings-back" aria-label="Back to pause menu">&lsaquo; BACK</button>
                 </div>
+                <label class="menu-setting-row menu-setting-row-inline flex items-center justify-between">
+                    <span class="menu-setting-label">Driving Mode</span>
+                    <select data-driving-mode class="menu-setting-value" style="background:#151923;color:#ffbf47;cursor:pointer">
+                        <option value="auto">Auto</option>
+                        <option value="manual">Manual</option>
+                    </select>
+                </label>
                 <div class="menu-setting-row">
                     <div class="flex justify-between items-center">
                         <label for="pause-setting-sens" class="menu-setting-label">MOUSE SENSITIVITY</label>
@@ -1519,6 +1541,13 @@
                 </button>
             </div>
 
+                <label class="menu-setting-row menu-setting-row-inline flex items-center justify-between">
+                    <span class="menu-setting-label">Driving Mode</span>
+                    <select data-driving-mode class="menu-setting-value" style="background:#151923;color:#ffbf47;cursor:pointer">
+                        <option value="auto">Auto</option>
+                        <option value="manual">Manual</option>
+                    </select>
+                </label>
             <div class="glass-panel-glossy mb-6 p-4">
                 <div class="flex justify-between items-center mb-2">
                     <label for="setting-sens" class="font-tactical text-sm font-bold uppercase text-slate-200">
@@ -1649,7 +1678,12 @@
 
     <div id="multiplayer-hud" class="fixed top-4 left-1/2 -translate-x-1/2 z-[28] hidden px-3 py-1.5 glass-panel-glossy text-[10px] font-tactical font-bold uppercase text-slate-200 pointer-events-none"><span class="text-amber-400">HOST</span> <span id="mp-room-label">----</span> &bull; <span id="mp-player-count">1 PLAYER</span></div>
 
-    <script type="module" src="js/main.js"></script>
+    <script type="module">
+        import { recoverRenderer } from './js/gpu.js';
+        import('./js/main.js').catch(error => {
+            if (!recoverRenderer(error)) throw error;
+        });
+    </script>
     <script>
         // Loading screen controller - shows start menu with loading bar, enables buttons when game is ready
         (function() {

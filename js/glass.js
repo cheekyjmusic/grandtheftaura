@@ -12,16 +12,13 @@ const ray = new THREE.Raycaster();
 const point = new THREE.Vector3();
 const end = new THREE.Vector3();
 const localRay = new THREE.Ray();
-let sound, lastSound = -Infinity;
+let lastSound = -Infinity;
 
-function playBreak() {
+function playBreak(position) {
   const now = performance.now();
   if (!sfx.enabled || now - lastSound < 90) return;
   lastSound = now;
-  sound ??= new Audio('assets/audio/glassbreak.mp3');
-  sound.volume = 0.65;
-  sound.currentTime = 0;
-  sound.play().catch(() => {});
+  sfx.playAt('glassbreak', position, 0.65);
 }
 
 // Curtain towers start with just four quads. Subdivide only a damaged
@@ -250,7 +247,7 @@ export function breakVehicleWindows(v, audible=true) {
     }
   }
   v.glassBroken = true;
-  if (changed && audible) playBreak();
+  if (changed && audible) playBreak(v);
   return changed;
 }
 
@@ -281,11 +278,11 @@ function applyHit(hit,bat) {
     if (normal.dot(ray.ray.direction)>0) normal.negate();
     const parent = object || p.faces[0]?.mesh.parent;
     if (parent) crack(p,hit.point,normal,parent);
-    sfx.hit();
+    sfx.hit(hit.point);
   } else {
     if (object) breakPart(object,p);
     else shatter(p);
-    playBreak();
+    playBreak(hit.point);
   }
   return hit.distance;
 }
@@ -390,5 +387,5 @@ export function blastWindows(center,radius) {
     if (v?.root && Math.hypot(v.x-center.x,v.y-center.y,v.z-center.z)<=radius)
       changed = breakVehicleWindows(v,false) || changed;
   }
-  if (changed) playBreak();
+  if (changed) playBreak(center);
 }

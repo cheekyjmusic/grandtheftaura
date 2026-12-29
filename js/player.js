@@ -1,3 +1,4 @@
+import { applyGroundShake } from './blastEffects.js';
 import { interceptorPrompt } from './worldSystems/interceptor.js';
 import { pawnPickupPrompt, pawnTalkPrompt, isCarryingPawnItem } from './pawn.js';
 import { updateKingpin, kingpinTalkPrompt } from './worldSystems/kingpin.js';
@@ -70,37 +71,17 @@ function clampMeteorPosition(x, z, out = _meteorPosOut) {
   return out;
 }
 
-function makeSfxPool(src, size = 3, volume = 0.8) {
-  const pool = [];
-  for (let i = 0; i < size; i++) {
-    const a = new Audio(src);
-    a.preload = 'auto';
-    a.volume = volume;
-    pool.push(a);
-  }
-  let cursor = 0;
-  return () => {
-    if (!sfx.enabled || (gameState.settings && gameState.settings.muted)) return;
-    const a = pool[cursor++ % pool.length];
-    try {
-      a.currentTime = 0;
-      const p = a.play();
-      if (p && p.catch) p.catch(() => {});
-    } catch (e) {}
-  };
-}
-
-const punchSfx = [
-  makeSfxPool('assets/audio/punch1.mp3', 2, 0.85),
-  makeSfxPool('assets/audio/punch2.mp3', 2, 0.85),
-  makeSfxPool('assets/audio/punch3.mp3', 2, 0.85)
-];
 let punchSfxCursor = 0;
-function playPunchSfx() { punchSfx[punchSfxCursor++ % punchSfx.length](); }
-const playSwingFast = makeSfxPool('assets/audio/swingFast.mp3', 3, 0.85);
-const playSwingSlow = makeSfxPool('assets/audio/swingSlow.mp3', 3, 0.85);
+function playPunchSfx() {
+  if (!sfx.custom('punch')) sfx.playAt('punch' + (1 + punchSfxCursor++ % 3), player, 0.85);
+}
+function playSwingFast() {
+  if (!sfx.custom('batSwing')) sfx.playAt('swingFast', player, 0.85);
+}
+function playSwingSlow() {
+  if (!sfx.custom('batSwing')) sfx.playAt('swingSlow', player, 0.85);
+}
 let pendingPunchSound = false;
-const playHurtSfx = makeSfxPool('assets/audio/hurt.mp3', 2, 0.9);
 
 const flameTexture = loadTexture('assets/textures/flame.png');
 flameTexture.colorSpace = THREE.SRGBColorSpace;
@@ -998,7 +979,7 @@ export function tryStep(){
   player.stepX=(h*c-v*s)/n; player.stepZ=(-h*s-v*c)/n;
   player.stepTime=.205; player.stepCD=.82;
   gameState.stamina-=18;
-  sfx.tone(165,62,.12,'triangle',.045);
+  sfx.playAt('stepSoft', player, 0.38, 1.28);
   return true;
 }
 export function findMantleTarget() {
@@ -1775,7 +1756,7 @@ function updatePunchChargeState(dt) {
       if (_punch.charge >= 1 && _punch.fullPulse === 0) {
         _punch.fullPulse = 1;
         flashEdge('rgba(250, 204, 21, 0.22)');
-        if (typeof sfx.tone === 'function') sfx.tone(180, 310, 0.12, 'triangle', 0.04);
+        sfx.playAt('charge', player, 0.31);
       }
     } else if (_punch.sawHeld) {
       releasePunchSwing();
@@ -1851,7 +1832,7 @@ export function triggerRightHandAttack() {
   player.follow=follow;
   if(w.id==='switchback'){
     player.combo=follow?0:.86;
-    sfx.tone(follow?480:330,112,.11,'triangle',.065);
+    sfx.playAt('swingFast', player, 0.52, follow ? 1.21 : 0.88);
   }
   player.attackDuration=player.attackTimer=follow?.49:w.cooldown;
   player.hitApplied = false;
@@ -2131,7 +2112,7 @@ export function applyPlayerDamage(amount, sourceLabel) {
   if (gameState.damageCooldown > 0) return;
   gameState.damageCooldown = 0.45;
   gameState.hp = Math.max(0, gameState.hp - amount);
-  playHurtSfx();
+  sfx.damage();
   flashEdge('rgba(239, 68, 68, 0.48)');
   pushFeed(`-${Math.round(amount)} HP (${sourceLabel})`, 'border-l-rose-500');
   if (gameState.hp <= 0) {
@@ -4183,7 +4164,7 @@ export function stepSimulation(dt, elapsed) {
     const isSprintingNow = (keys['ShiftLeft'] || keys['ShiftRight']) && (keys['KeyW'] || keys['ArrowUp']) && !player.crouching && !gameState.isAiming && gameState.stamina > 0 && movingSpeed && !player.sprintExhausted;
     const bobY = movingSpeed ? Math.abs(Math.sin(player.walkCycle)) * (isSprintingNow ? 0.085 : 0.045) : 0;
     const swimBob = swimState.active ? Math.sin(swimState.strokePhase * 2) * 0.03 : 0;
-    const isStepping = movingSpeed && player.slideTimer <= 0 && !player.mantle.active;
+    const isStepping = movingSpeed && !swimState.wading && !swimState.active && player.slideTimer <= 0 && !player.mantle.active;
     const biome = biomeAt(player.x, player.z);
     const stepSurface = under() ? 'metal'
       : (player.x >= 164 || biome === 'cove' || swimState.wading) ? 'sand'
@@ -4883,6 +4864,7 @@ export function stepSimulation(dt, elapsed) {
     }
   }
   animateDetonator(dt);
+  applyGroundShake(camera,dt,elapsed);
   const reaching = pp.npc?.mesh?.visible && !pp.npc.picked && keys.KeyG &&
     !swimState.active && !player.attackTimer && canPickpocket();
   const reach = reaching ? 1 - _punchSmooth((pp.prog - .72) / .28) : 0;

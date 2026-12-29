@@ -1,3 +1,4 @@
+import { registerWalls } from '../breach.js';
 // =============================================================================
 // worldObjects/shell.js — SHARED BUILDING SHELL TOOLKIT
 //
@@ -15,9 +16,12 @@
 //   tuneBaseLighting()        ambient/hemisphere rebalance + shadow bias setup
 // =============================================================================
 import * as THREE from 'three';
+import { GPU } from '../gpu.js';
+import { effectMaterial, panoramaNodes, hdriDomeNodes } from '../gpuAtmosphere.js';
+import { weatherPanoramaNodes } from '../gpuWeather.js';
 import { enterableZones, gameState, mapShapes, terrainH, under } from '../state.js';
 import { setBrightnessBumpEnabled, detailSurface } from '../assets.js';
-import { makeMat, realWindowGlassMat, worldRoot } from '../engine.js';
+import { makeMat, realWindowGlassMat, skyShaderMaterial, worldRoot } from '../engine.js';
 import { registerDoor } from '../doors.js';
 import { UNIT_BOX, flushInstances, addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
 import { maxTerrainOver } from '../worldTerrain.js';
@@ -118,12 +122,12 @@ export function gableRoof(parent, w, d, y, roofH, overhang, mat) {
 
 // Collapse the static frame pieces into building-local batches. Leave
 // breakable panes and doors as individual interactive objects.
-function batchShellWalls(root) {
+function batchShellWalls(root, floor) {
   const groups = new Map();
   root.updateMatrixWorld(true);
   const inverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
   root.traverse(mesh => {
-    if (mesh.geometry !== UNIT_BOX || mesh.isInstancedMesh || Array.isArray(mesh.material) || mesh.material.transparent) return;
+    if (mesh === floor || mesh.geometry !== UNIT_BOX || mesh.isInstancedMesh || Array.isArray(mesh.material) || mesh.material.transparent) return;
     const key = mesh.material.id + ':' + Number(mesh.castShadow);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(mesh);
@@ -165,7 +169,7 @@ export function shell(o) {
     boxes.push(b);
     return b;
   };
-  if (floorMat) makeBox(g, w - 0.2, floorT, d - 0.2, 0, floorT / 2, 0, floorMat, { recv: true });
+  const floor = floorMat && makeBox(g, w - 0.2, floorT, d - 0.2, 0, floorT / 2, 0, floorMat, { recv: true });
 
   // --- back ---------------------------------------------------------------
   const bz = -d / 2 + t / 2;
@@ -242,7 +246,8 @@ export function shell(o) {
   }
   const hh = h - doorH;
   if (hh > 0.01) makeBox(g, doorW, hh, t, 0, doorH + hh / 2, fz, wallMat);
-  batchShellWalls(g);
+  batchShellWalls(g, floor);
+  registerWalls(g, boxes, floor);
   // Openable leaf (F). Very wide bays (showrooms) stay open on purpose.
   if (door && doorW <= 3.6) {
     registerDoor({
@@ -281,17 +286,23 @@ export function wallMat(hex, repeatX = 4, repeatY = 2) {
 // The environment has only broad lobes. Draw the live sky once into a
 // panorama, then reuse both targets on refresh. fromScene() in r170 always
 // allocates a new 256px/face capture and renders six views.
-export function makeSkyEnvironment(renderer, scene) {
+export function makeSkyEnvironment(renderer, scene, canopy) {
+  const baked = GPU && canopy;
+  const originalSky = skyShaderMaterial.fragmentNode;
+  const uniforms = baked ? canopy.material.uniforms : {};
+  const width = baked ? 768 : 512;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const panorama = new THREE.WebGLRenderTarget(512, 256, {
+  const RenderTarget = GPU ? GPU.RenderTarget : THREE.WebGLRenderTarget;
+  const panorama = new RenderTarget(width, width / 2, {
     type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false
   });
+  if (baked) panorama.texture.wrapS = THREE.RepeatWrapping;
   const ground = new THREE.Color();
   const groundTint = new THREE.Color(0x776a5c);
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), effectMaterial(baked ? weatherPanoramaNodes : panoramaNodes, {
     depthTest: false, depthWrite: false, toneMapped: false,
-    uniforms: { ...airUniforms, ground: { value: ground } },
+    uniforms: { ...uniforms, ...airUniforms, ground: { value: ground } },
     vertexShader: `
       varying vec2 coord;
       void main() {
@@ -317,6 +328,24 @@ export function makeSkyEnvironment(renderer, scene) {
   quad.frustumCulled = false;
   let rt = null, lastRefresh = -Infinity;
   const lastHorizon = new THREE.Color(), lastSun = new THREE.Vector3();
+  let lastBake = -Infinity, lastFlash = 0;
+  // Reuse the HDR sky between frames, including in water and mirrors.
+  // Keep the costlier roughness convolution on its own slow clock.
+  function updateSky(force = false) {
+    if (!force && (!baked || under())) return;
+    const now = performance.now();
+    const flash = uniforms.uLightning?.value ?? 0;
+    if (!force && now - lastBake < 250 && Math.abs(flash - lastFlash) < .12) return;
+    const previous = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(panorama);
+      renderer.render(quad, camera);
+      lastBake = now;
+      lastFlash = flash;
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
+  }
   function refresh() {
     if (rt && under()) return;
     const now = performance.now();
@@ -329,12 +358,11 @@ export function makeSkyEnvironment(renderer, scene) {
         (drift < 0.10 && (airUniforms.uAirDay.value < 0.05 || moved < 0.0225)))) return;
     const daylight = THREE.MathUtils.smoothstep(horizon.r + horizon.g + horizon.b, 0.06, 0.8);
     ground.copy(groundTint).multiplyScalar(0.10 + 0.90 * daylight);
-    const previous = renderer.getRenderTarget();
-    try {
-      renderer.setRenderTarget(panorama);
-      renderer.render(quad, camera);
-    } finally {
-      renderer.setRenderTarget(previous);
+    updateSky(true);
+    if (!rt && baked) {
+      hdriDomeNodes(skyShaderMaterial, panorama.texture);
+      canopy.userData.inPanorama = true;
+      canopy.visible = false;
     }
     rt = pmrem.fromEquirectangular(panorama.texture, rt);
     scene.environment = rt.texture;
@@ -347,11 +375,16 @@ export function makeSkyEnvironment(renderer, scene) {
     if (scene.environment === rt?.texture) scene.environment = null;
     rt?.dispose();
     pmrem.dispose();
+    if (baked) {
+      skyShaderMaterial.fragmentNode = originalSky;
+      skyShaderMaterial.needsUpdate = true;
+      delete canopy.userData.inPanorama;
+    }
     panorama.dispose();
     quad.geometry.dispose();
     quad.material.dispose();
   }
-  return { refresh, dispose };
+  return { refresh, updateSky, dispose };
 }
 
 // --- Procedural roughness detail + envMapIntensity tuning -------------------
@@ -560,7 +593,7 @@ export function updateHeightFog(camera, fog, { baseDensity = 0.00096, heightFall
  * Also adds a subtle fill light for better depth perception.
  */
 export function tuneBaseLighting(scene, sunLight, hemiLight) {
-  scene.traverse((o) => { if (o.isAmbientLight) o.intensity = 0.12; });
+  scene.traverse((o) => { if (o.isAmbientLight) o.intensity = 0.055; });
   if (hemiLight) {
     hemiLight.color.set(0xbfd9ff);
     hemiLight.groundColor.set(0x9a7a55);

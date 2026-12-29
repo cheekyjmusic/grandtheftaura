@@ -131,7 +131,7 @@ function unobstructed(cameraPosition, mirror, trace) {
 function findMirror(scene, camera, trace) {
   camera.updateWorldMatrix(true, false);
   camera.getWorldPosition(eye);
-  view.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  view.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
   let best = null;
   let bestScore = 0;
 
@@ -198,7 +198,7 @@ export function setupMirrorCamera(camera, viewer, mirror, far = 35) {
   camera.projectionMatrix.makePerspective(
     (x - mirror.width / 2) * scale, (x + mirror.width / 2) * scale,
     (y + mirror.height / 2) * scale, (y - mirror.height / 2) * scale,
-    near, camera.far
+    near, camera.far, camera.coordinateSystem
   );
   camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   return true;
@@ -210,7 +210,7 @@ function ensureTarget(renderer, scene, tier, mirror) {
   const w = Math.max(64, Math.round(size * Math.min(1, aspect) / 32) * 32);
   const h = Math.max(64, Math.round(size * Math.min(1, 1 / aspect) / 32) * 32);
   if (!target) {
-    const type = renderer.extensions.has('EXT_color_buffer_float') ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    const type = renderer.isWebGPURenderer || renderer.extensions.has('EXT_color_buffer_float') ? THREE.HalfFloatType : THREE.UnsignedByteType;
     target = new THREE.WebGLRenderTarget(w, h, {
       type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false
     });
@@ -274,6 +274,7 @@ export function updateBathroomMirror(renderer, scene, camera, options) {
   const interval = moved ? (tier === 'low' ? 50 : 33) : 83;
   if (valid && !changed && !changedPlane && now - lastRender < interval) return;
 
+  reflectionCamera.coordinateSystem = camera.coordinateSystem;
   if (!setupMirrorCamera(reflectionCamera, eye, winner)) {
     valid = false;
     return;

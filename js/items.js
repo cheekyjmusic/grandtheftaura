@@ -3,7 +3,9 @@ import { storeLayout, fridgeLayout } from './storeLayout.js';
 import { itemModel, displayItemModel } from './itemModels.js';
 import { createBurstPool } from './particles.js';
 import { propMesh } from './propModels.js';
-import { hitWindow } from './glass.js';
+import { chargeEffects, updateCharges, shakeGround } from './blastEffects.js';
+import { breachWalls } from './breach.js';
+import { hitWindow, blastWindows } from './glass.js';
 import * as THREE from 'three';
 import {
   addWorldBox, climb, flashEdge, gameState, hazardBarrels, hooks, inputState, lampPosts,
@@ -230,7 +232,7 @@ barrelMat.userData.shared = true;
 
 const bursts = createBurstPool(worldRoot);
 export const spawnParticles = bursts.spawn;
-export const updateBurstEffects = dt => bursts.update(dt);
+export const updateBurstEffects = dt => { bursts.update(dt); updateCharges(dt); };
 
 export function freeGeo(o) {
   if (!o) return;
@@ -697,7 +699,7 @@ export function tryCollectStoreStock() {
   target.taken = true;
   worldRoot.remove(target.group);
   freeGeo(target.group);
-  sfx.pickup();
+  sfx.pickup(target);
   hooks.syncEquippedMeshes();
   hooks.updateHUD();
   pushFeed(`COLLECTED ${LEFT_ITEMS[target.id].name.toUpperCase()}`, 'border-l-sky-400');
@@ -723,7 +725,7 @@ export function tryToggleNearbyFridge() {
   const target = nearbyFridge();
   if (!target) return false;
   target.open = !target.open;
-  sfx.uiClick();
+  sfx.playAt('gear', target, 0.3, target.open ? 1.15 : 0.9);
   pushFeed(target.open ? 'REFRIGERATOR DOORS OPENED' : 'REFRIGERATOR DOORS CLOSED', 'border-l-cyan-400');
   return true;
 }
@@ -896,6 +898,9 @@ export function spawnNetWiener(x, y, z, vx, vy, vz, by, kind = 'wiener', fuse, w
   const mesh = weaponId==='relay'?pulseMesh():kind === 'bullet' ? makeTracerMesh() : kind === 'grenade' ? makeGrenadeMesh() : makeWienerMesh();
   mesh.position.set(x, y, z);
   worldRoot.add(mesh);
+  if (kind === 'bullet') playWeaponShot(weaponId, mesh.position);
+  else if (kind === 'grenade') sfx.throw(mesh.position);
+  else sfx.wienerShot(mesh.position);
   const life = kind === 'bullet' ? Math.min(1.8, Math.max(0.1, Number(duration) || 1.8))
     : kind === 'grenade' ? Math.min(6, Math.max(0.5, Number(fuse) || 4)) : 3.2;
   projectileWieners.push({ mesh, x, y, z, vx, vy, vz, life, by, kind, weaponId, damage, net: true });
@@ -1126,6 +1131,25 @@ export function addAK47Ammo(rounds = 60) {
   if (hooks.updateHUD) hooks.updateHUD();
 }
 
+function weaponPosition() {
+  if (!gameState.thirdPerson && hooks.getRightMountWorldPosition) {
+    return hooks.getRightMountWorldPosition(new THREE.Vector3());
+  }
+  const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
+  return {
+    x: player.x + 0.24 * cos - 0.48 * sin,
+    y: player.y + (player.crouching ? 0.92 : 1.26),
+    z: player.z - 0.24 * sin - 0.48 * cos
+  };
+}
+
+function playWeaponShot(id, muzzle) {
+  if (id === 'relay') return sfx.playAt('pulse', muzzle, 0.56);
+  const pitch = id === 'shotgun' ? 0.74 : id === 'smg' ? 1.2 : id === 'pistol' ? 1.1 : 0.97;
+  const level = id === 'shotgun' ? 0.78 : id === 'smg' ? 0.43 : 0.6;
+  sfx.playAt('shot', muzzle, level, pitch * (0.97 + Math.random() * 0.06));
+}
+
 function startAK47Reload() {
   ensureAK47State();
   if (ak.reload > 0) return false;
@@ -1133,7 +1157,7 @@ function startAK47Reload() {
   if (gameState.ak47Reserve <= 0) {
     if (!ak.dryWarned) {
       ak.dryWarned = true;
-      sfx.uiClick();
+      sfx.playAt('click', weaponPosition(), 0.26);
       pushFeed('AK-47 RESERVE EMPTY — NO SPARE 7.62', 'border-l-rose-500');
     }
     return false;
@@ -1141,8 +1165,7 @@ function startAK47Reload() {
   ak.reload = AK47_RELOAD_TIME;
   ak.dryWarned = false;
   ak.emptyWarned = false;
-  sfx.shift();
-  sfx.tone(420, 240, 0.09, 'square', 0.035);
+  sfx.playAt('gear', weaponPosition(), 0.38, 1.06);
   pushFeed('RELOADING AK-47…', 'border-l-amber-400');
   hooks.mpWorldEvent({ t: 'ak_reload' });
   return true;
@@ -1155,8 +1178,7 @@ function finishAK47Reload() {
   gameState.ak47Ammo += take;
   gameState.ak47Reserve -= take;
   ak.burst = 0;
-  sfx.shift();
-  sfx.tone(700, 380, 0.07, 'square', 0.04);
+  sfx.playAt('gear', weaponPosition(), 0.46, 1.3);
   if (hooks.updateHUD) hooks.updateHUD();
 }
 
@@ -1282,7 +1304,7 @@ function startGenericReload(id) {
   if (ammo.reserve <= 0) {
     if (!state.dryWarned) {
       state.dryWarned = true;
-      sfx.uiClick();
+      sfx.playAt('click', weaponPosition(), 0.26);
       pushFeed(`${weapon.name.toUpperCase()} RESERVE EMPTY`, 'border-l-rose-500');
     }
     return false;
@@ -1290,7 +1312,7 @@ function startGenericReload(id) {
   state.reload = id === 'shotgun' ? 1.9 : 1.45;
   state.dryWarned = false;
   state.emptyWarned = false;
-  sfx.shift();
+  sfx.playAt('gear', weaponPosition(), 0.32, 1.12);
   pushFeed(`RELOADING ${weapon.name.toUpperCase()}…`, 'border-l-amber-400');
   return true;
 }
@@ -1347,8 +1369,7 @@ function fireGenericRound(weapon) {
     by: hooks.mpLocalId()
   });
   hooks.mpWorldEvent({ t: 'wiener', kind: 'bullet', weaponId: weapon.id, damage: weapon.damage, life: weapon.reach / speed, x: muzzle.x, y: muzzle.y, z: muzzle.z, vx, vy, vz });
-  if(pulse)sfx.tone(810,100,.27,'sine',.09);
-  else sfx.tone(weapon.id === 'shotgun' ? 125 : 190, 65, weapon.id === 'shotgun' ? 0.16 : 0.08, 'square', 0.045);
+  playWeaponShot(weapon.id, pulse ? weaponPosition() : muzzle);
   hooks.updateHUD();
   return true;
 }
@@ -1406,8 +1427,7 @@ function fireAK47Round() {
   player.pitch = Math.min(1.35, player.pitch + (aiming ? 0.0032 : 0.0055));
   player.yaw += (Math.random() - 0.5) * (aiming ? 0.0022 : 0.0042);
 
-  sfx.backfire();
-  sfx.tone(1500 + Math.random() * 260, 130, 0.07, 'sawtooth', 0.05);
+  playWeaponShot('ak47', _akMuzzle);
 
   hooks.mpWorldEvent({
     t: 'wiener', kind: 'bullet', weaponId: 'ak47', damage: RIGHT_WEAPONS.ak47.damage,
@@ -1429,7 +1449,7 @@ export function strikeWindow(reach, bat=false) {
 }
 
 export function detonateBarrel(b) {
-  sfx.smash();
+  sfx.explosion({ x: b.x, y: b.y + 0.6, z: b.z });
   spawnParticles(b.x, b.y + 0.6, b.z, 0xf97316, 18, 9.0);
   spawnParticles(b.x, b.y + 0.6, b.z, 0xfacc15, 10, 7.0);
   destroyBarrel(b);
@@ -1489,7 +1509,6 @@ function stepWeaponSystems(dt) {
       if (gameState.ak47Ammo <= 0) {
         if (!startAK47Reload() && !ak.emptyWarned) {
           ak.emptyWarned = true;
-          sfx.uiClick();
           pushFeed('AK-47 DRY — [R] RELOAD', 'border-l-rose-500');
         }
       } else if (ak.cooldown <= 0) {
@@ -1536,7 +1555,7 @@ function stepWeaponSystems(dt) {
         ammo.reserve -= amount;
         state.dryWarned = false;
         state.emptyWarned = false;
-        sfx.shift();
+        sfx.playAt('gear', weaponPosition(), 0.4, 1.35);
         hooks.updateHUD();
       }
     } else if (id===w.id && !blocked && (tap===id || (id!=='relay' && id!=='pistol' && inputState.isPrimaryFireHeld)) && state.cooldown<=0) {
@@ -1546,7 +1565,7 @@ function stepWeaponSystems(dt) {
           pushFeed(`${weapon.name.toUpperCase()} EMPTY — [R] RELOAD`, 'border-l-rose-500');
         }
       } else if(id==='relay'){
-        if(!player.pulseCharge){player.pulseCharge=.21;sfx.tone(190,730,.2,'sine',.055);}
+        if(!player.pulseCharge){player.pulseCharge=.21;sfx.playAt('charge', weaponPosition(), 0.36);}
       } else if (fireGenericRound(weapon)) {
         state.cooldown = weapon.cooldown;
       }
@@ -1572,7 +1591,6 @@ export function fireBallisticWiener() {
     return;
   }
   gameState.hotdogAmmo--;
-  sfx.wienerShot();
   const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
   const muzzlePos = new THREE.Vector3();
   if (gameState.thirdPerson || gameState.isAiming) {
@@ -1581,6 +1599,7 @@ export function fireBallisticWiener() {
     hooks.getRightMountWorldPosition(muzzlePos);
     muzzlePos.addScaledVector(dir, 0.45);
   }
+  sfx.wienerShot(muzzlePos);
   const wGroup = makeWienerMesh();
   wGroup.position.copy(muzzlePos);
   worldRoot.add(wGroup);
@@ -1605,7 +1624,6 @@ export function throwGrenade(cookTime = 0) {
   }
   gameState.grenadeAmmo--;
   const w = RIGHT_WEAPONS.grenade;
-  sfx.throw();
   const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
   const muzzlePos = new THREE.Vector3();
   if (gameState.thirdPerson || gameState.isAiming) {
@@ -1614,6 +1632,7 @@ export function throwGrenade(cookTime = 0) {
     hooks.getRightMountWorldPosition(muzzlePos);
     muzzlePos.addScaledVector(dir, 0.45);
   }
+  sfx.throw(muzzlePos);
   const gMesh = makeGrenadeMesh();
   gMesh.position.copy(muzzlePos);
   worldRoot.add(gMesh);
@@ -1715,6 +1734,7 @@ export function updateProjectileWieners(dt) {
   pruneWorldMarks(isIndexedBox);
   stepWeaponSystems(dt);
   bursts.update(dt);
+  updateCharges(dt);
 
   const authority = !hooks.mpIsGuest();
   const akDamage = RIGHT_WEAPONS.ak47.damage;
@@ -1800,13 +1820,13 @@ export function updateProjectileWieners(dt) {
       }
       if(pulse){
         spawnParticles(w.x,w.y,w.z,0x64e9e3,9,3);
-        sfx.tone(350,125,.16,'triangle',.07);
+        sfx.playAt('pulse', w, 0.32, 0.8);
       }else if (bullet) {
         spawnParticles(w.x, w.y, w.z, 0xb91c1c, 6, 5.0);
         spawnParticles(w.x, w.y, w.z, 0xf8fafc, 2, 3.2);
-        sfx.tone(320, 140, 0.05, 'square', 0.03);
+        sfx.playAt('thud', w, 0.23, 1.22);
       } else {
-        sfx.wienerSplat();
+        sfx.wienerSplat(w);
         spawnParticles(w.x, w.y, w.z, 0xb91c1c, 8, 5.5);
         spawnParticles(w.x, w.y, w.z, 0xfacc15, 5, 4.5);
       }
@@ -1827,9 +1847,9 @@ export function updateProjectileWieners(dt) {
           if (bullet) {
             cr.hp -= damage;
             spawnParticles(w.x, w.y, w.z, 0xd97706, 5, 4.5);
-            sfx.tone(520, 200, 0.04, 'square', 0.025);
+            sfx.playAt('thud', w, 0.28, 1.35);
             if (cr.hp <= 0) {
-              sfx.smash();
+              sfx.smash(w);
               spawnParticles(cr.x, cr.y + 0.55, cr.z, 0x92400e, 12, 6.5);
               const lootRec = destroyCrate(cr, true);
               hooks.mpWorldEvent({
@@ -1838,7 +1858,7 @@ export function updateProjectileWieners(dt) {
               });
             }
           } else {
-            sfx.smash();
+            sfx.smash(w);
             spawnParticles(cr.x, cr.y + 0.55, cr.z, 0xd97706, 12, 6.5);
             const lootRec = destroyCrate(cr, true);
             hooks.mpWorldEvent({
@@ -1910,7 +1930,7 @@ export function updateProjectileWieners(dt) {
         if (w.y < t.y || w.y > t.y + 1.95) continue;
         hooks.mpHitPlayer(t.id, bullet ? damage : 48, bullet ? `${weaponName.toUpperCase()} FIRE` : 'WIENER STRIKE');
         if (bullet) spawnParticles(w.x, w.y, w.z, 0xb91c1c, 6, 5.0);
-        else { sfx.wienerSplat(); spawnParticles(w.x, w.y, w.z, 0xb91c1c, 8, 5.5); }
+        else { sfx.wienerSplat(w); spawnParticles(w.x, w.y, w.z, 0xb91c1c, 8, 5.5); }
         impacted = true;
         break;
       }
@@ -1919,7 +1939,8 @@ export function updateProjectileWieners(dt) {
     if (!impacted) {
       if ((!bullet || pulse) && w.y <= 0.18) {
         impacted = true;
-        sfx.wienerSplat();
+        if (pulse) sfx.playAt('pulse', w, 0.32, 0.8);
+        else sfx.wienerSplat(w);
         spawnParticles(w.x, 0.24, w.z, 0xb91c1c, 6, 4.2);
         spawnParticles(w.x, 0.24, w.z, 0xfacc15, 4, 3.5);
       } else {
@@ -1936,20 +1957,21 @@ export function updateProjectileWieners(dt) {
           w.mesh.position.set(w.x, w.y, w.z);
           impacted = true;
           if(pulse){
-            spawnParticles(w.x,w.y,w.z,0x5be9e3,8,3.4);sfx.tone(460,120,.16,'sine',.05);
+            spawnParticles(w.x,w.y,w.z,0x5be9e3,8,3.4);
+            sfx.playAt('pulse', w, 0.32, 0.8);
           } else if (bullet) {
             markSolidHit(w.mesh.position, nearestBox, floor);
             if (!nearestBox) {
               spawnParticles(w.x, w.mesh.position.y, w.z, 0x9ca3af, 4, 2.6);
-              sfx.tone(700, 220, 0.04, 'square', 0.02);
+              sfx.playAt('hit', w.mesh.position, 0.22, 1.48);
             } else {
               const timber=/wood|tree|crate|bench|door/.test(nearestBox.tag);
               const metal=/lamp|hydrant|rail|metal|gate/.test(nearestBox.tag);
               spawnParticles(w.x,w.y,w.z,timber?0xbc8555:metal?0xffca5c:0xb6b2a8,metal?6:4,metal?5.5:2.7);
-              sfx.tone(metal?1210:timber?260:510,metal?620:96,metal?.09:.045,metal?'sine':'triangle',.046);
+              sfx.playAt(metal ? 'metal' : timber ? 'thud' : 'hit', w, 0.29, metal ? 1.6 : timber ? 1.08 : 1.42);
             }
           } else {
-            sfx.wienerSplat();
+            sfx.wienerSplat(w);
             spawnParticles(w.x, w.y, w.z, 0xb91c1c, 6, 4.2);
             spawnParticles(w.x, w.y, w.z, 0xfacc15, 4, 3.5);
           }
@@ -2010,13 +2032,15 @@ function consumeLeftItem(slotIndex) {
         if (d < distance) { nearest = position; distance = d; }
         hooks.bankBlast?.(position);
         hooks.tigerBlast?.(position);
-        spawnParticles(position.x, position.y, position.z, 0xf97316, 32, 9);
-        spawnParticles(position.x, position.y, position.z, 0xfacc15, 16, 7);
+        blastWindows(position,9);
+        breachWalls(position);
+        chargeEffects(position);
       }
       const placed = detonatePlacedProps(explode);
       const mission = hooks.detonateMission?.(explode);
       if (nearest) {
-        sfx.explosion();
+        shakeGround(distance);
+        sfx.explosion(nearest);
         hooks.blastKnockback?.(nearest);
       }
       return placed || mission;
@@ -2134,7 +2158,8 @@ export function addLeftItemToBag(id, qty = 1) {
   return false;
 }
 
-export function collectPickup({ type, id }) {
+export function collectPickup(pickup) {
+  const { type, id } = pickup;
   if (type === 'right') {
     if (!grantRightWeapon(id, { equip: true, announce: false })) return false;
     pushFeed('EQUIPPED ' + RIGHT_WEAPONS[id].name.toUpperCase(), 'border-l-amber-400');
@@ -2148,7 +2173,7 @@ export function collectPickup({ type, id }) {
     }
     hooks.updateHUD();
   }
-  sfx.pickup();
+  sfx.pickup(pickup.group?.position ?? pickup);
   return true;
 }
 
@@ -2166,7 +2191,7 @@ export function dropLeftSlot(slotIndex) {
   }
   slot.count -= 1;
   if (slot.count <= 0) gameState.leftHotbar[slotIndex] = null;
-  sfx.uiClick();
+  sfx.playAt('thud', { x: dx, y: player.y, z: dz }, 0.23, 1.14);
   hooks.syncEquippedMeshes();
   hooks.updateHUD();
   if (gameState.inventoryOpen) hooks.renderInventoryModal();

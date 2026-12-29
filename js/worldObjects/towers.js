@@ -17,7 +17,10 @@ import * as THREE from 'three';
 import {
   aviationBeacons, enterableZones, mapShapes, registerBuildingLod, skyscrapers
 } from '../state.js';
-import { makeMat, worldRoot } from '../engine.js';
+import { makeMat, sunLight, worldRoot } from '../engine.js';
+import { airUniforms } from '../renderDistance.js';
+import { addMaterialEffect } from '../gpu.js';
+import { architecturalGlass } from '../gpuWorld/glass.js';
 import {
   UNIT_BOX, addSolidBox, batchStaticGroup, flushInstances, footprintClear, geo, makeBox, xform
 } from '../worldkit.js';
@@ -222,6 +225,8 @@ function createArchitecturalGlassMat(cacheKey, {
   });
 
   mat.userData.buildingWindow = mode !== 3;
+  addMaterialEffect(mat, node => architecturalGlass(node, mode, baseAlpha, reflectStrength,
+    paneShimmer, airUniforms, sunLight), 'tower:' + [mode,baseAlpha,reflectStrength,paneShimmer]);
   mat.customProgramCacheKey = () => (transparent ? 'aura-arch-glass-v2-lobby' : 'aura-arch-glass-v2-opaque');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uMode = { value: mode };

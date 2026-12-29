@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { addMaterialEffect, GPU } from './gpu.js';
+import { finish } from './gpuWorld/surfaces.js';
 
 // [baked tile, metres per repeat, albedo variation, roughness variation,
 // normal strength]. A zero period follows the object's existing colour UVs.
@@ -72,10 +74,14 @@ const projection = /* glsl */ `
   #include <project_vertex>
 `;
 
-function install(mat) {
+function install(mat, scale) {
   const before = mat.onBeforeCompile;
   const key = mat.customProgramCacheKey();
   const settings = mat.__finish = new THREE.Vector4();
+  if (GPU) {
+    mat.userData.gpuFinish = settings;
+    addMaterialEffect(mat, finish, !scale ? 'finish:uv' : mat.userData.localFinish ? 'finish:local' : 'finish:world');
+  }
   mat.customProgramCacheKey = () => key + (mat.normalMap?.userData.surfaceNormal
     ? '|finish:' + (mat.__wallDetail ? 'wall' : !settings.x ? 'uv' : mat.userData.localFinish ? 'local' : 'world')
     : '');
@@ -129,9 +135,9 @@ export function syncSurface(mat, enabled, loadTexture) {
   const normal = loadTexture('assets/textures/surfaces/' + tile + '.png', {colorSpace:THREE.NoColorSpace});
   normal.userData.surfaceNormal = true;
   normal.anisotropy = 2;
-  if (!mat.__finish) install(mat);
   const projected = !mat.map || mat.userData.finish === kind;
   const scale = projected && metres ? 1 / metres : 0;
+  if (!mat.__finish) install(mat, scale);
   if (mat.normalMap !== normal || mat.__finish.x !== scale || mat.bumpMap) mat.needsUpdate = true;
   mat.normalMap = normal;
   mat.normalScale.setScalar(strength * (mat.userData.reliefStrength ?? 1));

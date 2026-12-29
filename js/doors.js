@@ -218,6 +218,7 @@ export function setMissionDoorPresent(placementId, present) {
 
 export function resetDoors() {
   for (const d of doors) {
+    if (d.rolling) rollerSound(d, 'cancel');
     if (d.group) { worldRoot.remove(d.group); d.group = null; }
     if (d.box) { removeSolidBox(d.box); d.box = null; }
   }
@@ -368,44 +369,19 @@ export function doorPromptText(d = getNearestDoor()) {
   return (canKickDoor(d) && player.sprinting) ? 'KICK DOOR' : 'OPEN DOOR';
 }
 
-function doorSlamSound(d) {
-  try {
-    if (d.style === 'metal' || d.style === 'rustySteel') {
-      sfx.tone(110, 34, 0.16, 'square', 0.14);
-    } else if (d.style === 'glass') {
-      sfx.tone(190, 58, 0.12, 'triangle', 0.12);
-    } else {
-      sfx.tone(95, 30, 0.14, 'triangle', 0.15);
-    }
-  } catch (_) { /* audio may not be unlocked yet */ }
+function rollerSound(d, state) {
+  d.rolling = state === 'move';
+  const source = { x: d.x, y: d.y + d.h * (0.05 + d.angle * 0.9), z: d.z };
+  sfx.loopAt('roller:' + d.id, 'doorRoll', source, d.rolling ? 0.5 : 0, d.open ? 1.15 : 1);
+  if (state === 'stop') sfx.playAt('doorStop', source, 0.65, d.open ? 1.12 : 0.94);
 }
 
 function doorSound(d, opening, kicked = false) {
-  try {
-    if (kicked) {
-      if (d.style === 'metal' || d.style === 'rustySteel') {
-        sfx.tone(150, 38, 0.22, 'sawtooth', 0.22);
-        sfx.tone(420, 120, 0.08, 'square', 0.12);
-      } else if (d.style === 'glass') {
-        sfx.tone(240, 75, 0.16, 'triangle', 0.18);
-        sfx.tone(110, 42, 0.2, 'sawtooth', 0.16);
-      } else {
-        sfx.tone(125, 36, 0.19, 'triangle', 0.24);
-        sfx.tone(260, 70, 0.07, 'square', 0.11);
-      }
-      if (typeof sfx.hit === 'function') sfx.hit();
-      return;
-    }
-    if (d.style === 'garage') {
-      sfx.tone(opening ? 90 : 130, opening ? 150 : 70, 0.5, 'sawtooth', 0.07);
-    } else if (d.style === 'metal' || d.style === 'rustySteel') {
-      sfx.tone(opening ? 210 : 150, opening ? 150 : 60, 0.16, 'square', 0.08);
-    } else if (opening) {
-      sfx.tone(300, 205, 0.16, 'triangle', 0.08);
-    } else {
-      sfx.tone(170, 62, 0.11, 'triangle', 0.12);
-    }
-  } catch (_) { /* audio may not be unlocked yet */ }
+  const source = { x: d.x, y: d.y + d.h * 0.48, z: d.z };
+  const metal = d.style === 'metal' || d.style === 'rustySteel';
+  const pitch = d.style === 'glass' ? 1.2 : opening ? 1.05 : 0.9;
+  sfx.playAt(metal ? 'metal' : 'door', source, kicked ? 0.86 : opening ? 0.45 : 0.58, pitch);
+  if (kicked) sfx.playAt('hit', source, 0.7, 0.82);
 }
 
 export function setDoorOpen(d, open, silent = false, opts = null) {
@@ -433,7 +409,9 @@ export function setDoorOpen(d, open, silent = false, opts = null) {
     d.target = 0;
   }
   if (!animating.includes(d)) animating.push(d);
-  if (!silent) doorSound(d, open, kick);
+  if (d.kind === 'roller') {
+    if (!silent || d.rolling) rollerSound(d, silent ? 'cancel' : 'move');
+  } else if (!silent) doorSound(d, open, kick);
   return true;
 }
 
@@ -495,9 +473,10 @@ export function updateDoors(dt) {
       const step = (d.speed || OPEN_SPEED) * dt;
       if (Math.abs(diff) <= step) d.angle = d.target; else d.angle += Math.sign(diff) * step;
       poseDoor(d);
+      if (d.rolling && d.angle !== d.target) rollerSound(d, 'move');
       if (d.angle === d.target) {
         if (d.kickBounce === 1) {
-          if (!d.kickSilent) doorSlamSound(d);
+          if (!d.kickSilent) doorSound(d, false);
           d.kickBounce = 2;
           d.speed = 4.2;
           d.target = d.kickDir * KICK_REBOUND;
@@ -515,6 +494,7 @@ export function updateDoors(dt) {
           if (playerInDoorway(d, 0.2)) { d.open = true; d.target = d.lastDir || 1; continue; }
           addBox(d);
         }
+        if (d.rolling) rollerSound(d, 'stop');
         animating.splice(i, 1);
       }
     }

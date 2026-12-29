@@ -11,22 +11,25 @@ import { getStreamCells, allPlacements } from './worldkit.js';
 import { timing, sample, skipFrame } from './sessionStats.js';
 import { worldBoxes, npcs } from './state.js';
 import { vehicles, prepareVehicleEffects, updateMenuVehicles, spawnStarterBicycle, registerGasPumps } from './vehicles.js';
-import { streamStats, cullRooms, restoreRooms } from './worldStream.js';
+import { prepareIntroCells, streamStats, cullRooms, restoreRooms } from './worldStream.js';
 import { registerPerfSources } from './engine.js';             
 import * as THREE from 'three';
+import { GPU, recoverRenderer } from './gpu.js';
+const { createGPUComposer, EffectComposer, RenderPass, UnrealBloomPass, OutputPass, ShaderPass, FXAAShader } =
+  await (GPU ? import('./gpuPost.js') : import('./glPost.js'));
 import { levelData } from './levelData.js';
 import {
   initEngine, scene, camera, renderer, worldRoot, skyGroup, applyGraphicsTier, onGraphicsTier, resizeRenderer, setDynamicResolution, renderScale,
   animatedWaterTex, updateSunPosition, updateSunLensFlare, updateWorldWobble,
   sunLight, hemiLight, uLight, fxFlashLight, AT, applySmoothShading } from './engine.js';
-import { preloadBoundAudio, preloadRegisteredTextures, stepProgressiveTextures, hasTextureUpgrades } from './assets.js';
+import { preloadBoundAudio, preloadRegisteredTextures, prepareLocalTextures, stepProgressiveTextures, hasTextureUpgrades } from './assets.js';
 import { updateDoors } from './doors.js';
 import { sfx } from './audio.js';
 import { gameState, player, sewerLights, biomeAt, meteorDrop } from './state.js';
 import { buildWorldAsync } from './world.js';
 import { initGrassAsync, updateGrass, collectGrassPrograms } from './grass.js';
 import { buildSewerRats, prewarmWildlife, prepareNearbyRigs } from './npcs.js';
-import { projectActionPrompts, syncEquippedMeshes, applyLevelParams, tpRig, fpRoot } from './player.js';
+import { projectActionPrompts, syncEquippedMeshes, applyLevelParams, starterSpawn, tpRig, fpRoot } from './player.js';
 import { updateMissionNavigation } from './worldSystems/kingpin.js';
 import { installStreet, updateStreet } from './afterHours.js';
 import { initInput } from './input.js';
@@ -46,18 +49,13 @@ import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
 } from './worldObjects/shell.js';
 import { bio, updateIndoorLights } from './worldSystems/atmosphere.js';
-import { initWeather, updateWeather, setWeather } from './weather.js';
+import { skyCanopy, initWeather, updateWeather, setWeather } from './weather.js';
 import { timeUniforms, initTimeCycle, updateTimeCycle, setTimeOfDay, setTimePreset, setTimeScale, getTimeState } from './timeCycle.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { prepareCarPaint, captureCarPaint } from './carPaint.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { initPhysics, stepPhysics, prepareSpawnPhysics } from './physics.js';
 import {
   renderWaterPrePasses,
+  primeWaterView,
   syncWaterAtmosphere,
   warmupWater,
   disposeWaterSystem
@@ -573,6 +571,7 @@ function applyComposerTier(tier) {
   if (!outputPassRef) { composer._tier = tier; return; }
   const high = tier === 'high';
   const u = outputPassRef.uniforms;
+  if (GPU) composer.setTier(high);
   u.uVigInt.value = high ? 0.16 : 0.14;
   if (bloomPass) {
     const hdr = composer.renderTarget2.texture.type === THREE.HalfFloatType;
@@ -587,7 +586,7 @@ function applyComposerTier(tier) {
 function alignSceneTarget() {
   // Render scene + bloom in linear HDR, then grade into the smaller RGBA8
   // target for FXAA. Keep the targets aligned even if a pass is disabled.
-  if (composer && composer.readBuffer !== composer.renderTarget2) composer.swapBuffers();
+  if (!GPU && composer && composer.readBuffer !== composer.renderTarget2) composer.swapBuffers();
 }
 
 const lastRotation = new THREE.Quaternion();
@@ -646,7 +645,7 @@ function renderComposerAligned() {
   if (outputPassRef) {
     const target = composer.renderTarget2;
     const u = outputPassRef.uniforms;
-    u.uSceneDepth.value = target.depthTexture;
+    if (!GPU) u.uSceneDepth.value = target.depthTexture;
     u.uPixel.value.set(1 / target.width, 1 / target.height);
     u.uDepthParams.value.set(camera.near, 1 - camera.near / camera.far,
       2 / (target.height * camera.projectionMatrix.elements[5]), composer._tier === 'high' ? 1 : 0);
@@ -657,6 +656,13 @@ function renderComposerAligned() {
 
 let outputPassRef = null;
 function initComposer() {
+  if (GPU) {
+    composer = createGPUComposer(renderer, scene, camera, airUniforms.uMirage);
+    outputPassRef = vignettePass = composer.output;
+    applyComposerTier(gameState.settings.graphics);
+    syncComposerSize();
+    return;
+  }
   try {
     const probe = buildGradedOutputPass();
     if (!probe) { console.warn('[boot] OutputPass layout changed; using legacy post chain.'); initComposerLegacy(); return; }
@@ -695,7 +701,7 @@ function initComposer() {
 }
 
 const DYN_STEPS = [1, 0.88, 0.77, 0.67, 0.6];
-let dynLevel = 0;
+let dynLevel = DYN_STEPS.indexOf(renderScale.dyn);
 let dynEma = 16.7;
 let dynLastNow = 0;
 let dynNoDropUntil = 0;
@@ -703,6 +709,20 @@ let dynNoRaiseUntil = 0;
 let dynUpWait = 8000;
 let dynLastUp = -1e9;
 let dynSlowFrames = 0;
+// Fade distant districts into the existing atmospheric horizon before
+// culling them. Keep short user settings and the flight horizon intact.
+function groundLimit() {
+  return 520 + 2450 * (renderScale.dyn - .6);
+}
+let groundRange = groundLimit();
+function updateViewRange(flying, dt) {
+  const requested = setRenderDistance(gameState.settings.renderDistance);
+  if (!GPU) return updateRenderDistanceUniform(flying);
+  const target = groundLimit();
+  groundRange += THREE.MathUtils.clamp(target - groundRange, -220 * dt, 100 * dt);
+  const limit = gameState.screen === 'start' ? 270 : groundRange;
+  return updateRenderDistanceUniform(flying, Math.min(1, limit / requested));
+}
 function adaptResolution(now) {
   if (
     blackDiag.bypassDynRes ||
@@ -738,7 +758,8 @@ function adaptResolution(now) {
   dynEma += (raw - dynEma) * 0.05;
   if (dynEma > 19 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
     if (now - dynLastUp < 12000) dynUpWait = Math.min(60000, dynUpWait * 2);
-    dynLevel++;
+    // Skip an intermediate allocation under sustained severe overload.
+    dynLevel = Math.min(DYN_STEPS.length - 1, dynLevel + (GPU && dynSlowFrames >= 5 ? 2 : 1));
     setDynamicResolution(DYN_STEPS[dynLevel]);
     dynNoDropUntil = now + 900; dynNoRaiseUntil = now + dynUpWait; dynEma = 16.7;
   } else if (dynEma < 16.95 && dynLevel > 0 && now >= dynNoRaiseUntil) {
@@ -763,6 +784,7 @@ function syncComposerSize() {
     // EffectComposer.setPixelRatio already resizes every post pass.
     // Depth and color attachments must use identical integer pixel sizes.
     renderer.getDrawingBufferSize(_sizeV);
+    if (GPU) { composer.setSize(_sizeV.x, _sizeV.y); return; }
     if (composer._pixelRatio !== 1) composer.setPixelRatio(1);
     composer.setSize(_sizeV.x, _sizeV.y);
     if (fxaaPass) fxaaPass.material.uniforms['resolution'].value.set(1 / _sizeV.x, 1 / _sizeV.y);
@@ -789,18 +811,167 @@ function refreshMaterials(root){
 }
 let orbitStart = 0;
 function positionMenuCamera(elapsed) {
-  const ang = elapsed * 0.16;
+  const ang = GPU ? .12 * Math.sin(elapsed * .18) : elapsed * .16;
   camera.position.set(Math.cos(ang) * 76, 36 + Math.sin(elapsed * 0.4) * 3, Math.sin(ang) * 76 - 24);
   camera.lookAt(0, 6, -32);
   updateMenuVehicles();
+}
+
+const openingViews = [[-1.15, .62, -.79, -1.13, 2.2, -.66],
+    [38, 1.3, -.74, 38.04, 2.4, -.74],
+    [2, 1.8, 1.4, -1, 1, 0], [7, 2, -3, 11, 1, 0],
+    [9, 2, -3, 8, 1.15, 0], [4, 2, -3, 6, 1, 0],
+    [-1.49, 1.73, 1.4, .25, 1, 0], [6.15, 1.65, -2.45, 2.7, 1.24, 0],
+    [4.35, 1.6, .04, 16, 1.6, .04]];
+
+async function prepareOpeningShots(samples) {
+  const { x, y, z } = STARTER_HOME;
+  const target = renderer.getRenderTarget();
+  const savedPosition = tpRig.position.clone(), savedVisible = tpRig.visible;
+  const savedFP = fpRoot.visible;
+  const savedCamera = camera.clone(false);
+  const savedSky = skyGroup.position.clone();
+  // Reuse the live camera's render objects and bind groups. A cloned
+  // camera only primes pipelines and leaves the first actual draw cold.
+  try {
+    camera.far = Math.min(camera.far, 180);
+    camera.fov = 90;
+    camera.updateProjectionMatrix();
+    updateSunPosition(STARTER_HOME);
+    for (const [index, view] of openingViews.entries()) {
+      await updateLoadingProgress(97, 'Preparing opening view ' + (index + 1) + ' / ' + openingViews.length);
+      const [cx, cy, cz, tx, ty, tz] = view;
+      camera.position.set(x + cx, y + cy, z + cz);
+      camera.lookAt(x + tx, y + ty, z + tz);
+      if (index === openingViews.length - 1) {
+        camera.far = Math.max(FAR_GROUND_MIN, Math.ceil(groundRange * 1.06));
+        camera.updateProjectionMatrix();
+      }
+      // The menu normally parks the starter bicycle and nearby vehicles.
+      // Select the same geometry the cut will actually draw.
+      updateMenuVehicles();
+      desert.update(0, 0, camera.position, []);
+      updateGrass(0);
+      skyGroup.position.copy(camera.position);
+      tpRig.position.set(x - .3, y + .08, z);
+      tpRig.visible = index === 2 || index === openingViews.length - 3;
+      fpRoot.visible = index === openingViews.length - 1;
+      updateDetailCull(camera, renderScale.dyn);
+      beginWorldView(worldRoot, camera, index === 0 ? sunLight : null);
+      try {
+        renderer.setRenderTarget(composer?.renderTarget2 ?? null);
+        if (index === 2) await renderer.compileAsync(samples, camera, scene);
+        await renderer.compileAsync(scene, camera);
+        // Driver specialization, texture uploads and the sun depth pass
+        // occur on submission. Exercise each cut while the loader is up.
+        renderer.render(scene, camera);
+      } finally {
+        renderer.setRenderTarget(target);
+        endWorldView(worldRoot);
+      }
+      await yieldToMain();
+    }
+  } finally {
+    tpRig.position.copy(savedPosition);
+    tpRig.visible = savedVisible;
+    fpRoot.visible = savedFP;
+    tpRig.updateMatrixWorld(true);
+    camera.position.copy(savedCamera.position);
+    camera.quaternion.copy(savedCamera.quaternion);
+    camera.fov = savedCamera.fov;
+    camera.far = savedCamera.far;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    updateMenuVehicles();
+    desert.update(0, 0, camera.position, []);
+    updateGrass(0);
+    skyGroup.position.copy(savedSky);
+    updateSunPosition(null);
+    updateDetailCull(camera, renderScale.dyn);
+  }
+}
+
+async function prepareNativeView() {
+  const slice = makeSlicer(6);
+  refreshMaterials(prewarmAmbulance());
+  prepareVehicleEffects(() => {});
+  const spawn = starterSpawn();
+  await prepareIntroCells(spawn, slice);
+  flushMaterials(scene, refreshMaterials);
+  const samples = new THREE.Group();
+  samples.position.set(spawn.x, spawn.y, spawn.z);
+  const grass = [];
+  collectGrassPrograms(mesh => {
+    mesh.frustumCulled = false;
+    samples.add(mesh);
+    grass.push(mesh);
+  });
+  await prepareNearbyRigs(object => {
+    if (!object.parent) samples.add(object);
+  }, slice, spawn);
+  await prepareLocalTextures();
+
+  // Project once. Native compileAsync queues the visible geometry and
+  // schedules creation of GPU pipelines; the hierarchy can be restored
+  // immediately while nearby colliders are created in parallel.
+  let compiling;
+  beginWorldView(worldRoot, camera, sunLight);
+  try {
+    if (composer) renderer.setRenderTarget(composer.renderTarget2);
+    let lastPercent = -1;
+    compiling = renderer.compileAsync(scene, camera, null, ({loaded, total}) => {
+      const percent = Math.floor(100 * loaded / total);
+      if (percent <= lastPercent) return;
+      lastPercent = percent;
+      window.dispatchEvent(new CustomEvent('loading-progress', {
+        detail: {percent: 96, status: 'Preparing city shaders (' + percent + '%)'}
+      }));
+    });
+  } finally {
+    renderer.setRenderTarget(null);
+    endWorldView(worldRoot);
+  }
+  await Promise.all([compiling, prepareSpawnPhysics(slice, spawn)]);
+  await updateLoadingProgress(97, 'Preparing opening views');
+  setCullMaxDist(groundRange * 1.03);
+  try { await prepareOpeningShots(samples); }
+  finally {
+    samples.clear();
+    for (const mesh of grass) {
+      mesh.dispose();
+      mesh.geometry.dispose();
+    }
+    setCullMaxDist(updateViewRange(false, 0) * 1.03);
+  }
+  await updateLoadingProgress(98, 'Preparing reflections');
+  await warmupWater(renderer, camera, scene);
+  if (composer) {
+    composer.warmup();
+    primeCoast();
+    preparedCoast.add(gameState.settings.graphics);
+  }
+  // Restore the menu's shadow and post-processing attachments before reveal.
+  updateDetailCull(camera, renderScale.dyn);
+  beginWorldView(worldRoot, camera, sunLight);
+  try {
+    if (composer) renderComposerAligned();
+    else renderer.render(scene, camera);
+  } finally {
+    renderer.setRenderTarget(null);
+    endWorldView(worldRoot);
+  }
 }
 
 async function prepareFirstView() {
   positionMenuCamera(0);
   updateTimeCycle(0, 0);
   skyGroup.position.copy(camera.position);
-  setCullMaxDist(updateRenderDistanceUniform(false) * 1.03);
+  setCullMaxDist(updateViewRange(false, 0) * 1.03);
   updateDetailCull(camera, renderScale.dyn);
+  if (GPU) {
+    await prepareNativeView();
+    return;
+  }
   const frustum = new THREE.Frustum();
   const materials = new Map(), textures = new Set(), objects = [];
   function collect(o) {
@@ -826,7 +997,7 @@ async function prepareFirstView() {
   beginWorldView(worldRoot, camera, null);
   try {
     scene.updateMatrixWorld();
-    frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
     scene.traverseVisible(o => {
       if (!(o.isMesh || o.isLine || o.isPoints || o.isSprite)) return;
       if (o.frustumCulled && !(o.isSprite ? frustum.intersectsSprite(o) : frustum.intersectsObject(o))) return;
@@ -841,17 +1012,14 @@ async function prepareFirstView() {
   shot.fov = 90;
   shot.far = Math.max(FAR_GROUND_MIN, Math.ceil(updateRenderDistanceUniform(false) * 1.06));
   shot.updateProjectionMatrix();
-  const views = [[38, 1.3, -.74, 38.04, 2.4, -.74],
-    [2, 1.8, 1.4, -1, 1, 0], [7, 2, -3, 11, 1, 0],
-    [9, 2, -3, 8, 1.15, 0], [4, 2, -3, 6, 1, 0], [6, 1.6, 0, 16, 1.6, 0]];
-  for (const [cx, cy, cz, tx, ty, tz] of views) {
+  for (const [cx, cy, cz, tx, ty, tz] of openingViews) {
     shot.position.set(x + cx, y + cy, z + cz);
     shot.lookAt(x + tx, y + ty, z + tz);
     updateDetailCull(shot);
     beginWorldView(worldRoot, shot, null);
     try {
       worldRoot.updateMatrixWorld();
-      frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(shot.projectionMatrix, shot.matrixWorldInverse));
+      frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(shot.projectionMatrix, shot.matrixWorldInverse), shot.coordinateSystem);
       worldRoot.traverseVisible(o => {
         if (o.isMesh && (!o.frustumCulled || frustum.intersectsObject(o))) collect(o);
       });
@@ -901,7 +1069,7 @@ async function prepareFirstView() {
   for (const child of worldRoot.children) if (child.userData.persistentFX) collect(child);
   prepareVehicleEffects(collect);
   collectGrassPrograms(collect);
-  await prepareNearbyRigs(collect, slice);
+  await prepareNearbyRigs(collect, slice, starterSpawn());
   for (const tex of textures) {
     renderer.initTexture(tex);
     await slice();
@@ -931,7 +1099,7 @@ async function prepareFirstView() {
   await updateLoadingProgress(98, 'Preparing nearby physics');
   // Populate spawn colliders while the GPU links programs. No simulation
   // time elapses during loading.
-  await prepareSpawnPhysics(slice);
+  await prepareSpawnPhysics(slice, starterSpawn());
   await Promise.all(pending);
   // Compile the post chain separately from the first scene submission.
   // It reads a cleared target and never draws over the loading screen.
@@ -1030,17 +1198,22 @@ async function prepareCoastTier(tier) {
 function primeCoast() {
   const position = camera.position.clone(), orientation = camera.quaternion.clone();
   const previous = renderer.getRenderTarget(), sky = skyGroup.position.clone();
-  const target = new THREE.WebGLRenderTarget(128,72, {
+  const target = new (GPU ? GPU.RenderTarget : THREE.WebGLRenderTarget)(128,72, {
     type: composer?.renderTarget2?.texture.type ?? THREE.UnsignedByteType
   });
   try {
-    for (const [x,z] of [[0,64],[64,161]]) {
+    const views = GPU ? [[64,161]] : [[0,64],[64,161]];
+    for (const [x,z] of views) {
       camera.position.set(x,2.25,z);
       camera.lookAt(x,.25,z+24);
       skyGroup.position.copy(camera.position);
       updateDetailCull(camera, renderScale.dyn);
       syncWaterAtmosphere();
       renderer.setRenderTarget(target);
+      if (GPU) {
+        primeWaterView(renderer, scene, camera, beginWorldView, endWorldView);
+        continue;
+      }
       beginWorldView(worldRoot, camera, null);
       try {
         renderWaterPrePasses(renderer, scene, camera, {beginWorldView, endWorldView});
@@ -1116,6 +1289,7 @@ function animate(now) {
     flushMaterials(scene,refreshMaterials);
   }
   sfx.updateMusic();
+  sfx.updateScene(camera, vehicles, dt, false, windowFocused || multiplayer.mode !== 'single');
   skyGroup.position.copy(camera.position);
   updateTimeCycle(dt, elapsed);
   if (!AT.on) updateSunPosition(gameState.screen === 'start' ? null : player);
@@ -1125,10 +1299,7 @@ function animate(now) {
   updateSunLensFlare();
   const flyingNow = isAircraftFlying();
   updateMotion(rawDt, flyingNow);
-  if (gameState.settings?.renderDistance !== undefined) {
-    setRenderDistance(gameState.settings.renderDistance);
-  }
-  const rdEff = updateRenderDistanceUniform(flyingNow);
+  const rdEff = updateViewRange(flyingNow, dt);
   setCullMaxDist(rdEff * 1.03);
   if (!flyingNow) {
     const farGround = Math.max(FAR_GROUND_MIN, Math.ceil(rdEff * 1.06));
@@ -1154,6 +1325,7 @@ function animate(now) {
       scene.fog.color.copy(airUniforms.uAirHorizon.value);
     }
   }
+  if (!AT.on) skyEnv?.updateSky();
   envTimer += dt;
   if (envTimer >= 2.5 && !AT.on) {
     envTimer = 0;
@@ -1185,7 +1357,7 @@ function animate(now) {
   if (blackDiag.bypassShadows && renderer.shadowMap.enabled) {
     renderer.shadowMap.enabled = false;
   }
-  const glCtx = renderer?.getContext?.();
+  const glCtx = GPU ? null : renderer?.getContext?.();
   if (glCtx?.isContextLost?.()) return;
 
   renderer.info.autoReset=false;
@@ -1270,7 +1442,7 @@ function animate(now) {
   // Compare the same visible objects on diagnostic retries.
   if (gameState.screen === 'playing' && gameState.settings?.graphics !== 'low') {
     blackDiag.tick = (blackDiag.tick + 1) % 180;
-    if (!blackDiag.reported && pollBlackFrame(glCtx,blackDiag.tick===0)) {
+    if (!GPU && !blackDiag.reported && pollBlackFrame(glCtx,blackDiag.tick===0)) {
       blackDiag.reported = true;
       diagnoseAndRecoverBlackFrame();
     }
@@ -1390,7 +1562,7 @@ async function boot() {
   await updateLoadingProgress(90, 'Baking sky reflections');
   updateTimeCycle(0, 0);
   updateSunPosition(null);
-  skyEnv = makeSkyEnvironment(renderer, scene);
+  skyEnv = makeSkyEnvironment(renderer, scene, skyCanopy());
   skyEnv.refresh();
   await yieldToMain();
   await lastTextures;
@@ -1407,9 +1579,13 @@ async function boot() {
   if (gameState.settings.graphics !== 'low') { animate._postTried = true; initComposer(); }
 
   await updateLoadingProgress(95, 'Preparing shaders and textures');
-  await prepareMechanic(renderer,vehicles);
+  // The workshop has a separate scene and PMREM. The native renderer
+  // initializes it when a vehicle approaches the bay.
+  if (!GPU) await prepareMechanic(renderer,vehicles);
   try { await prepareFirstView(); }
   catch (err) { console.warn('[boot] Falling back to on-demand preparation', err); }
+  // Do not hand a backlog of loading work to the first interactive frame.
+  if (GPU) await renderer.backend.device.queue.onSubmittedWorkDone();
   onGraphicsTier(prepareCoastTier);
   await updateLoadingProgress(99, 'Finishing setup');
 
@@ -1454,6 +1630,7 @@ async function boot() {
 }
 
 boot().catch((err) => {
+  if (recoverRenderer(err)) return;
   console.error(err);
   const loadingScreen = document.getElementById('loading-screen');
   if (loadingScreen) loadingScreen.classList.add('is-hidden');

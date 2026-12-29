@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { cityRise } from './worldPlan.js';
 import { addWorldBox, mapShapes } from './state.js';
 import { loadTexture, syncBrightnessBump } from './assets.js';
+import { sfx } from './audio.js';
 
 export const bay = { x:344, z:-432, y:cityRise(338,-416)+.28 };
 const loader = new GLTFLoader();
@@ -300,6 +301,24 @@ function forecourt(room) {
 }
 
 let exterior, entrance;
+// The exterior and the drive-in studio animate two copies of one shutter.
+// Keep a single motor voice and follow the bottom slat in the active scene.
+let lastOpening = 0, rolling = false;
+const shutterSource = new T.Vector3();
+export function updateShutterSound(fraction, dt, door = entrance) {
+  const delta = fraction - lastOpening;
+  lastOpening = fraction;
+  if (!door || (!delta && !rolling)) return;
+  door.localToWorld(shutterSource.set(0, 0.12 + fraction * 4.71, 0));
+  const speed = Math.min(1, Math.abs(delta) / Math.max(0.001, dt));
+  rolling = !!delta && fraction > 0 && fraction < 1;
+  sfx.loopAt('eastgate', 'doorRoll', shutterSource, rolling ? 0.32 + speed * 0.3 : 0,
+    (delta > 0 ? 0.9 : 0.78) + speed * 0.27);
+  if (delta && !rolling) {
+    sfx.playAt('doorStop', shutterSource, fraction ? 0.72 : 0.95, fraction ? 1.06 : 0.87);
+  }
+}
+
 export function installMechanic(world) {
   exterior=shell(false);
   exterior.rotation.y=-Math.PI/2;

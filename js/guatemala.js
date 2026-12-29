@@ -34,7 +34,7 @@ const CAMPERO_LINES = [
   'I have been craving this all week!',
   'Extra crispy! Always extra crispy.'
 ];
-const festival = { built: false, parade: [], homers: [], floats: [], musicians: [], lead: 70, confettiTimer: 0, musicTimer: 0, musicStep: 0 };
+const festival = { built: false, parade: [], homers: [], floats: [], musicians: [], lead: 70, confettiTimer: 0 };
 const materialCache = new Map();
 const random = (min, max) => min + Math.random() * (max - min);
 const choose = (items) => items[Math.floor(Math.random() * items.length)];
@@ -482,21 +482,10 @@ export function updateGuatemalanFestival(dt, elapsed) {
     if (npc.mesh) spawnParticles(npc.x, 2.6, npc.z, choose([BLUE, WHITE, 0xfacc15, 0xdc2626, 0x16a34a, 0xf97316]), 4, 3.2);
     spawnParticles(festival.floats[0].position.x, 4.6, festival.floats[0].position.z, choose([0xfacc15, 0xdc2626, BLUE]), 3, 4);
   }
-  festival.musicTimer -= dt;
-  if (festival.musicTimer <= 0) {
-    festival.musicTimer = 0.22;
-    const distance = Math.hypot(player.x - festival.floats[0].position.x, player.z - festival.floats[0].position.z);
-    if (distance < 75 && sfx.enabled && player.y > -1.2) {
-      const scale = [293.66, 329.63, 369.99, 440, 493.88, 587.33];
-      const pattern = [0, 2, 4, 2, 3, 2, 1, 2, 0, 2, 4, 5, 4, 3, 2, 1];
-      const frequency = scale[pattern[festival.musicStep % pattern.length]];
-      const volume = 0.07 * Math.pow(1 - distance / 75, 1.5);
-      sfx.tone(frequency, frequency * 0.985, 0.3, 'sine', volume);
-      sfx.tone(frequency * 3, frequency * 3, 0.1, 'sine', volume * 0.25);
-      if (festival.musicStep % 4 === 0) sfx.tone(frequency / 2, frequency / 2.02, 0.4, 'triangle', volume * 0.7);
-      festival.musicStep++;
-    }
-  }
+  const source = festival.floats[0].position;
+  const distance = Math.hypot(player.x - source.x, player.z - source.z);
+  const volume = player.y > -1.2 ? 0.32 * Math.max(0, 1 - distance / 75) : 0;
+  sfx.loopAt('festival', 'festival', source, volume);
 }
 Object.assign(hooks, {
   mpFestivalLead: () => festival.lead,

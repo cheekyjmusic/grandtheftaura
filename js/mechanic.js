@@ -3,7 +3,7 @@ import { gameState, hooks, player } from './state.js';
 import { sfx } from './audio.js';
 import { placeVehicle, refitPanels, repairVehicle } from './vehicles.js';
 import { withoutDetailCull } from './perfCull.js';
-import { bay, buildStudio, cullMechanic, updateEntrance } from './mechanicShop.js';
+import { bay, buildStudio, cullMechanic, updateEntrance, updateShutterSound } from './mechanicShop.js';
 import { solveLimb } from './bikeRider.js';
 import { canCustomize, setupCar, customize, refreshLevels } from './mechanicParts.js';
 import { preview,colorControl } from './mechanicControls.js';
@@ -293,8 +293,15 @@ export function mechanicFrame(renderer,eye,car,dt) {
        !gameState.introActive && !gameState.weaponWheelOpen && car && !car.entryAnim && !car.destroyed && canCustomize(car) &&
        Math.abs(car.z-bay.z)<=3.25 && Math.abs(car.y-bay.y)<=1.1 && Math.abs(car.roll)<=.55 &&
        distance>=10 && distance<=32 && Math.abs(Math.sin(car.yaw))>=.45 && car.velX<0;
+    if (!studio && renderer.isWebGPURenderer && car && gameState.inCar &&
+        Math.abs(distance)<85 && Math.abs(car.z-bay.z)<55) {
+      prepareMechanic(renderer,[car]).catch(error=>console.warn('[mechanic] Warmup failed',error));
+    }
     const opening=updateEntrance(approaching,distance,dt);
-    if(!approaching || distance>16) return false;
+    if(!approaching || distance>16) {
+      updateShutterSound(opening,dt);
+      return false;
+    }
     withoutDetailCull(()=>enter(renderer,car,eye,opening));
   }
   const s=session, {v}=s, {scene,door,camera,shadow,cabin}=studio;
@@ -353,6 +360,8 @@ export function mechanicFrame(renderer,eye,car,dt) {
   }
   camera.lookAt(v.root.position.x,.72,z);
   camera.quaternion.slerp(s.cameraRotation,1-transition);
+  sfx.updateScene(camera,[],dt,true);
+  updateShutterSound(door.userData.open,dt,door);
   if(s.firstPerson && s.releaseDriver) hooks.getPlayerVehicleEntryRig().rig.visible=transition>.55;
   withoutDetailCull(()=>renderer.render(scene,camera));
   return true;

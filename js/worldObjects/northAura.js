@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { addMaterialEffect } from '../gpu.js';
+import { pavers } from '../gpuWorld/surfaces.js';
 import { definePrefabs, defineGeo, registerBuilder, geo } from '../worldkit.js';
 import { coverRect } from '../groundCover.js';
 import { addBuildingShell } from './cityKit.js';
@@ -78,6 +80,7 @@ function brick(width,depth) {
   if(paving.has(key)) return paving.get(key);
   brickMaps ??= makeBrickMaps();
   const m=new THREE.MeshStandardMaterial({bumpScale:.08,roughness:.74});
+  addMaterialEffect(m, pavers, 'pavers');
   for (const [name,source] of Object.entries(brickMaps)) {
     m[name]=source.clone();
     m[name].repeat.set(width/2.4,depth/2.4);

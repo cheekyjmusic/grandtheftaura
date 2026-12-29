@@ -159,8 +159,9 @@ button, input, select, textarea {
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
 }
 #hud-hp-bar { --vital: #ef4444; --glint: #ff7069; }
+#hud-rpm-bar { --vital: #f59e0b; --glint: #fde68a; }
 #hud-stam-bar { --vital: #22c55e; --glint: #56db83; }
-#hud-hp-bar, #hud-stam-bar {
+#hud-hp-bar, #hud-stam-bar, #hud-rpm-bar {
     height: 100%;
     background: linear-gradient(105deg, var(--vital) 25%, var(--glint) 50%, var(--vital) 75%);
     background-size: 240% 100%;
@@ -172,9 +173,9 @@ button, input, select, textarea {
     to { background-position: 100% 50%; }
 }
 @media (prefers-reduced-motion: reduce) {
-    #hud-hp-bar, #hud-stam-bar { animation: none; }
+    #hud-hp-bar, #hud-stam-bar, #hud-rpm-bar { animation: none; }
 }
-#hud-hp-card, #hud-stam-card { width: 100%; }
+#hud-hp-card, #hud-stam-card, #hud-rpm-card { width: 100%; }
 #top-status-row > * {
     border: 0;
     background: none;

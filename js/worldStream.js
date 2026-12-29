@@ -348,17 +348,28 @@ function deactivate(c, destroy = false) {
   stats.unloads++;
 }
 
-function wantsActive(c, d2) {
+function wantsActive(c, d2, focus = player) {
   if (!Number.isFinite(d2)) return false;
   if (revealAll) return true;
   let inRange = c.active ? d2 < c.off * c.off : d2 < c.r * c.r;
   if (c.mode === 'inverse') inRange = !inRange;
   if (!inRange) return false;
   if (c.band > 0) {
-    const dy = Math.abs((player.y || 0) - c.y);
+    const dy = Math.abs((focus.y || 0) - c.y);
     return dy <= (c.active ? c.band * 1.4 : c.band);
   }
   return true;
+}
+
+// Prime just the intro block without unloading the menu camera's district.
+export async function prepareIntroCells(focus, slice) {
+  const nearby = buckets.get(bucketKey(Math.floor(focus.x / CELL), Math.floor(focus.z / CELL)));
+  for (const c of nearby || []) {
+    const d2 = dist2(focus.x, focus.z, c.x, c.z);
+    if (c.active || c.mode === 'inverse' || d2 > 65 ** 2 || !wantsActive(c, d2, focus)) continue;
+    activate(c);
+    await slice();
+  }
 }
 
 export function updateWorldStream() {
@@ -599,7 +610,7 @@ const skippedRooms = [];
 export function cullRooms(camera, shadowFrustum) {
   if (revealAll) return;
   camera.updateMatrixWorld();
-  viewPlanes.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  viewPlanes.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse), camera.coordinateSystem);
   let tested=0;
   for(const c of active) {
     const g=c.group;

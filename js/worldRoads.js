@@ -1,4 +1,6 @@
 import { resetStops } from './junctions.js';
+import { addMaterialEffect } from './gpu.js';
+import { drains, pavement as roadSurface } from './gpuWorld/surfaces.js';
 import { plankMaterial } from './worldObjects/planks.js';
 import { addStopSigns, pavementWear } from './roadDetails.js';
 import { coverRect, coverRoad } from './groundCover.js';
@@ -38,6 +40,7 @@ function pavement(kind, hex) {
     if (kind === 'road') mat.color.lerp(new THREE.Color(0xffffff), 0.34);
     if (mat.map) mat.map.anisotropy = Math.max(mat.map.anisotropy, 4);
     applyWetnessShader(mat, kind === 'deck' ? 'concrete' : 'asphalt');
+    addMaterialEffect(mat, node => roadSurface(node, stripe, stripe ? null : pavementWear()), 'pavement:' + kind);
     const wet = mat.onBeforeCompile, key = mat.customProgramCacheKey;
     mat.customProgramCacheKey = () => key() + '|pavement-' + kind;
     mat.onBeforeCompile = (shader, renderer) => {
@@ -163,6 +166,7 @@ function trenchDrains(group, positions) {
   const mat = cached('trench', () => {
     const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
     m.customProgramCacheKey = () => 'trench-v1';
+    addMaterialEffect(m, node => drains(node, weatherUniforms), 'drain');
     m.onBeforeCompile = shader => {
       shader.uniforms.flowTime = weatherUniforms.uTime;
       shader.uniforms.rain = weatherUniforms.uRainIntensity;
