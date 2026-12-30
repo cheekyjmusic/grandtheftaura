@@ -74,7 +74,7 @@ fn canopy(dir: vec3f, sky: vec3f, wind: vec2f, cover: f32, detail: f32, rain: f3
 export function weatherPanoramaNodes(material, u) {
   const cloud = TSL.wgslFn(canopy.replaceAll('discard;', 'return vec4f(0.);'), [TSL.wgslFn(noise)]);
   panoramaNodes(material, u, (dir, sky) => cloud(dir, sky, u.uCloudWindOffset,
-    u.uCloudCover, u.uCloudDetail, u.uRainIntensity, u.uLightning, u.uCloudLightDir,
+    u.uCloudCover.mul(.45), u.uCloudDetail, u.uRainIntensity, u.uLightning, u.uCloudLightDir,
     u.uCloudFill, u.uCloudKey, u.uCloudStrength).toVar());
 }
 
@@ -82,7 +82,7 @@ export function canopyNodes(material, u) {
   const { wgslFn, varying, positionGeometry } = TSL;
   const dir = varying(positionGeometry.normalize()).normalize();
   material.fragmentNode = wgslFn(canopy, [wgslFn(noise)])(dir, skyRadianceNode(dir), u.uCloudWindOffset,
-    u.uCloudCover, u.uCloudDetail, u.uRainIntensity, u.uLightning, u.uCloudLightDir, u.uCloudFill, u.uCloudKey, u.uCloudStrength);
+    u.uCloudCover.mul(.45), u.uCloudDetail, u.uRainIntensity, u.uLightning, u.uCloudLightDir, u.uCloudFill, u.uCloudKey, u.uCloudStrength);
 }
 
 const mist = /* wgsl */ `

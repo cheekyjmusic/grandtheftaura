@@ -47,7 +47,7 @@ export function installGPUHooks(renderer, sun) {
   sun.shadow.camera.isShadowCamera = true;
   // Keep PCF's linear comparison sampler. One hardware-filtered lookup
   // replaces five rotated taps and avoids the noisy screen-space pattern.
-  sun.shadow.filterNode = TSL.BasicShadowFilter;
+  sun.shadow.filterNode = TSL.PCFSoftShadowFilter || TSL.BasicShadowFilter;
   const { library, drawingPipeline, shadowMap } = renderer;
   const convert = library.fromMaterial.bind(library);
   library.fromMaterial = material => {

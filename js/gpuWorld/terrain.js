@@ -182,8 +182,17 @@ const shader = /* wgsl */ `fn biome(vGroundPosW: vec3f, vGroundNormW: vec3f, vGr
   rockCol = rockCol * 1.42 + vec3f(.041, .038, .034);
   var blendedGround: vec3f = grassCol * bG + dirtCol * bD + rockCol * bR + sandCol * bS + concCol * bC;
   // Let the distant grass texture converge with the meadow card albedo.
-  let meadowFade = bG * smoothstep(40.0, 145.0, camDist);
-  blendedGround = mix(blendedGround, vec3f(0.065, 0.105, 0.032), meadowFade * 0.48);
+  // Far grass: a flat turf layer wherever tufts can grow, at any distance.
+  // It takes over as the real blades thin out, so meadows never vanish.
+  let turfCover = max(bG, smoothstep(0.07, 0.63, wNormSplat.x)) * smoothstep(-0.08, 0.3, vGroundPosW.y);
+  let meadowFade = turfCover * smoothstep(36.0, 130.0, camDist);
+  let turf = mix(vec3f(0.052, 0.108, 0.022), vec3f(0.102, 0.146, 0.034), smoothstep(0.25, 0.75, macroN));
+  // Painted clumps keep far hills grassy. Each octave fades before it can shimmer.
+  let px = max(length(dx), length(dy));
+  let tuft = (vnoise(vGroundPosW.xz * 0.9) - 0.5) * (1.0 - smoothstep(0.4, 1.4, px));
+  let clump = (vnoise(vGroundPosW.xz * 0.28) - 0.5) * (1.0 - smoothstep(1.2, 4.5, px));
+  let stand = (vnoise(vGroundPosW.xz * 0.075) - 0.5) * (1.0 - smoothstep(5.0, 16.0, px));
+  blendedGround = mix(blendedGround, turf * (1.0 + tuft * 0.6 + clump * 0.5 + stand * 0.4), meadowFade * 0.86);
   // Multi-scale broad patch tonal break-up across hillsides
   blendedGround *= mix(0.84, 1.13, macroN) * mix(0.93, 1.07, detailN);
 

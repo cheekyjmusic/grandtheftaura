@@ -1324,7 +1324,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
 
   // Scale active rain streak draw count proportionally to rainfall rate
   if (weather.rainMesh) {
-    const showRain = rain > 0.01 && !indoorZone;
+    const showRain = rain > 0.01 && !indoorZone && camera.position.y < 640;   // none above the clouds
     weather.rainMesh.visible = showRain;
     if (showRain) {
       const maxRain = weather.rainMesh.userData.maxCount || 1650;
@@ -1338,7 +1338,7 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
 
   // Distant wind-driven rain curtains (hidden on Low tier & indoors)
   if (weather.mistMesh) {
-    const showMist = rain > 0.06 && !indoorZone && !isLowRuntime;
+    const showMist = rain > 0.06 && !indoorZone && !isLowRuntime && camera.position.y < 640;
     weather.mistMesh.visible = showMist;
     if (showMist) {
       weather.mistMesh.position.set(camera.position.x, camera.position.y + 1.0, camera.position.z);

@@ -102,7 +102,9 @@ export function updateSunPosition(targetPos) {
   const moved = shadowCenter.distanceToSquared(sunAnchor) > SHADOW_CELL ** 2;
   // Keep the full shadow resolution. Under load amortize the caster pass
   // across frames, refreshing immediately after camera jumps.
-  const interval = gameState.screen !== 'playing' ? 1200 : renderScale.dyn < .8 ? 75 : 32;
+  const interval = gameState.screen !== 'playing' ? 1200 : renderScale.dyn < .8 ? 75
+    // With GPU headroom, redraw every frame so moving shadows never step.
+    : renderScale.dyn === 1 && renderScale.gpuMs < 9 ? 0 : 32;
   if (moved || now - lastShadowTime >= interval) invalidateShadows();
   if (!Number.isFinite(lastShadowTime) || renderer?.shadowMap.needsUpdate) {
     shadowCenter.copy(sunAnchor);
@@ -1618,8 +1620,8 @@ export function applyGraphicsTier(tier) {
       renderer.shadowMap.enabled = true;
       // r170 PCFSoft uses a fixed texel kernel. Widen its world-space
       // footprint while reducing the depth pixels drawn per frame.
-      const targetSize = isHigh ? 1024 : 768;
-      sunLight.shadow.normalBias = isHigh ? 0.042 : 0.055;
+      const targetSize = isHigh ? 2048 : 1536;
+      sunLight.shadow.normalBias = isHigh ? 0.026 : 0.034;
       sunLight.shadow.bias = isHigh ? -0.00024 : -0.0003;
       if (sunLight.shadow.mapSize.width !== targetSize) {
         sunLight.shadow.mapSize.width = targetSize;

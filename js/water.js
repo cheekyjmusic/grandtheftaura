@@ -1,3 +1,4 @@
+import { jetTrench, jetTrenchPower, updateJetWake } from './water/jetWake.js';
 // ./water.js
 import * as THREE from 'three';
 import { GPU } from './gpu.js';
@@ -169,6 +170,8 @@ const _matWorldTmp = new THREE.Matrix4();
 const _boxTmp = new THREE.Box3();
 const _buoyOut = { height: 0, gx: 0, gz: 0 };
 const _savedBodyVis = [];
+const lastCamPos = new THREE.Vector3();
+let lastCamTime = 0, smoothCamSpeed = 0;
 const _savedNearVis = [];
 
 // Near-field high-resolution water patch parameters (zero-hitch strip-shifted grid)
@@ -551,6 +554,8 @@ function createOceanWaterMaterial({
     uSurfaceAtlas: { value: atlases?.surfaceAtlas || dummyWhite },
     uFrothMap: { value: atlases?.frothMap || dummyWhite },
     uWakeTex: { value: wakeSim?.isActive ? wakeSim.texture : dummyBlack },
+    uJetTrench: jetTrench,
+    uJetPower: jetTrenchPower,
     uWakeBounds: { value: new THREE.Vector4(0, 0, WAKE_WORLD_SIZE, 0) },
     uWakeTexel: { value: wakeSim?.isActive ? wakeSim.texelSize : 1.0 / 256.0 },
 
@@ -1780,6 +1785,7 @@ export function updateWater(dt, elapsed) {
   _playerWakeVec.w = speed;
 
   updateFloatingProps(elapsed);
+  updateJetWake(safeDt, camera);
 
   const camX = camera.position.x;
   const camZ = camera.position.z;
@@ -1974,6 +1980,13 @@ export function renderWaterPrePasses(
     Math.max(0, nearestBody.minX-pos.x, pos.x-nearestBody.maxX),
     Math.max(0, nearestBody.minZ-pos.z, pos.z-nearestBody.maxZ)), pos.y-nearestBody.surfaceY);
   planarWeight = 1 - smoothstep(32, 90, distance);
+  // Scene re-renders for reflections are costly and unreadable at jet speed.
+  const now = performance.now(), span = Math.max(1, now - lastCamTime) / 1000;
+  const camSpeed = lastCamPos.distanceTo(pos) / span;
+  lastCamPos.copy(pos);
+  lastCamTime = now;
+  smoothCamSpeed += (Math.min(camSpeed, 300) - smoothCamSpeed) * Math.min(1, span * 4);
+  planarWeight *= 1 - smoothstep(30, 55, smoothCamSpeed);
   // The shader fades the bed out at 95m and the planar mirror at 130m.
   // Keep the spectral surface running for distant water. A second visible
   // body may share these captures even when the ocean itself is behind us.

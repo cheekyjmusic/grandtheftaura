@@ -1,6 +1,6 @@
 import { coverAt, lawnCeiling } from './groundCover.js';
 import { addMaterialEffect } from './gpu.js';
-import { meadow as meadowNodes } from './gpuWorld/vegetation.js';
+import { meadow as meadowNodes, horizonTufts } from './gpuWorld/vegetation.js';
 import { allKeepouts } from './worldObjects/keepouts.js';
 import { yieldToMain } from './yield.js';
 import * as THREE from 'three';
@@ -12,10 +12,17 @@ const CHUNK_SIZE = 16;
 const TUFT_SPACING = 0.64;
 const FAR_SCALE = 3;
 const FAR_RANGE = 144;
+// Three layers: blades, clumps, and solid tufts out to the hills.
+const TIER_SCALE = [1, FAR_SCALE, 6];
+const TIER_RADIUS = [4, 4, 6];
+const TIER_WIDTH = [1, 2.36, 1];
+const TIER_HEIGHT = [1, 1.07, 1];
+const HORIZON_RANGE = 580;
+let horizonMaterial, _horizonGeo;
 let farMaterial;
 
 
-const CHUNK_CULL_DISTANCE = 54;
+const CHUNK_CULL_DISTANCE = 78;
 const CHUNK_CULL_DISTANCE_SQ = CHUNK_CULL_DISTANCE * CHUNK_CULL_DISTANCE;
 const FLOWER_CULL_DISTANCE_SQ = 34 * 34;
 const ASYNC_BUILD_BUDGET_MS = 12;
@@ -673,6 +680,38 @@ function createFarMaterial(source) {
   return mat;
 }
 
+// Nine pointed blades spread over one distant grid cell.
+function createHorizonGeometry() {
+  const positions = [], normals = [];
+  for (let i = 0; i < 9; i++) {
+    const a = i * 2.4, r = .25 + .19 * i;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const wx = Math.cos(a * 1.7) * .32, wz = Math.sin(a * 1.7) * .32;
+    positions.push(x-wx, 0, z-wz, x+wx, 0, z+wz, x+wz*.5, .55 + .4 * ((i * 5) % 9) / 9, z-wx*.5);
+    normals.push(0,1,0, 0,1,0, 0,1,0);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  return geo;
+}
+
+function createHorizonMaterial() {
+  const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+  mat.color.setRGB(.11, .18, .045);
+  mat.customProgramCacheKey = () => 'horizon_tufts';
+  addMaterialEffect(mat, node => horizonTufts(node), 'meadow:horizon');
+  mat.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute float aSeed;\n' + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float d = distance(instanceMatrix[3].xyz, cameraPosition);
+      transformed *= smoothstep(75.+aSeed*40., 125.+aSeed*40., d) * (1.-smoothstep(480.+aSeed*60., 580., d));`);
+    // Light both sides like the ground beneath.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
+      '#include <normal_fragment_begin>\n normal = normalize(vNormal);');
+  };
+  return mat;
+}
+
 function createGrassMaterial() {
   const tuftTex = buildPs3GrassCardTexture();
   const mat = new THREE.MeshLambertMaterial({ map: tuftTex, alphaTest: .36, side: THREE.DoubleSide });
@@ -712,10 +751,11 @@ function createGrassMaterial() {
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float distToCam = length(instPos - uCamPos);
         float farT = smoothstep(8.0, 37.0, distToCam);
-        float edgeFade = 1.0 - smoothstep(24.0 + aSeed*7.0, 42.0, distToCam);
+        float edgeFade = 1.0 - smoothstep(34.0 + aSeed*40.0, 52.0 + aSeed*40.0, distToCam);
         vFarT = farT;
         float keepProb = mix(1.0, 0.32 * uDensity, farT);
-        if (gl_VertexID >= 8 && distToCam > 9.0 + 7.0*aSeed) keepProb = -1.0;
+        float grow = clamp((keepProb - aSeed) / 0.08 + 0.15, 0.0, 1.0);
+        if (gl_VertexID >= 8) grow *= 1.0 - smoothstep(8.0 + aSeed*3.0, 12.0 + aSeed*4.0, distToCam);
         if (aSeed > keepProb || edgeFade <= 0.01) {
           vCulled = 1.0;
           transformed = vec3(0.0);
@@ -725,7 +765,7 @@ function createGrassMaterial() {
           float tileSel = aMeadow.y;
           vGrassUv = vec2(uv.x * 0.48 + (tileSel > 0.5 ? 0.51 : 0.01), uv.y);
           float clumpWidth = 1.0 + farT * 0.12;
-          float heightVar = aMeadow.x * edgeFade;
+          float heightVar = aMeadow.x * edgeFade * grow;
           transformed.xz *= clumpWidth;
           transformed.y *= heightVar;
           float bend = uv.y * uv.y;
@@ -812,7 +852,7 @@ function disposeGrassChunks() {
   grassChunks.length = 0;
 }
 
-const BUILD_RADIUS_CHUNKS = 3;           
+const BUILD_RADIUS_CHUNKS = 4;           
 const EVICT_RADIUS_CHUNKS = 6;
 const chunkMap = new Map();                
 let _baseGeo = null;
@@ -838,8 +878,8 @@ const fSeeds = new Float32Array(maxCells);
 const fTypes = new Float32Array(maxCells);
 const fGroundNorms = new Float32Array(maxCells * 3);
 
-function* chunkGenerator(cx, cz, far=false) {
-  const scale = far ? FAR_SCALE : 1;
+function* chunkGenerator(cx, cz, far=0) {
+  const scale = TIER_SCALE[far];
   const size = CHUNK_SIZE*scale, spacing = TUFT_SPACING*scale;
   const cMinX = cx * size, cMaxX = cMinX + size;
   const cMinZ = cz * size, cMaxZ = cMinZ + size;
@@ -869,10 +909,10 @@ function* chunkGenerator(cx, cz, far=false) {
       const wz = (gz + .5 + (hash2D(gx, gz, 2)-.5)*jitter) * spacing;
       if (wx < cMinX || wx >= cMaxX || wz < cMinZ || wz >= cMaxZ) continue;
 
-      if (!sampleForestGrassPoint(wx, wz, _sampleOut, water, roads, far ? 2 : 1)) continue;
+      if (!sampleForestGrassPoint(wx, wz, _sampleOut, water, roads, [1,2,4][far])) continue;
       const rSize = hash2D(gx, gz, 3), seed = (rank+hash2D(gx,gz,4))/maxCells;
       const rHeight = hash2D(gx, gz, 5), rYaw = hash2D(gx, gz, 6);
-      const heightScale = (.83 + rHeight * .36) * _sampleOut.vigor * (far ? 1.07 : 1), widthScale = (.99 + rSize * .16)*(far ? 2.36 : 1), yaw = rYaw * Math.PI * 2;
+      const heightScale = (.83 + rHeight * .36) * _sampleOut.vigor * TIER_HEIGHT[far], widthScale = (.99 + rSize * .16)*TIER_WIDTH[far], yaw = rYaw * Math.PI * 2;
       const wy = _sampleOut.y - (0.015 + _sampleOut.slope * 0.03);
 
       let ux = _sampleOut.nx * 0.85;
@@ -957,7 +997,7 @@ function* chunkGenerator(cx, cz, far=false) {
     }
   }
   if (count === 0) return null;
-  const chunkGeo = _baseGeo.clone();
+  const chunkGeo = (far === 2 ? _horizonGeo : _baseGeo).clone();
   chunkGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.slice(0, count), 1));
   chunkGeo.setAttribute('aMeadow',new THREE.InstancedBufferAttribute(meadow.slice(0,count*2),2));
   if (!far) chunkGeo.setAttribute('aGroundNorm', new THREE.InstancedBufferAttribute(groundNorms.slice(0, count * 3), 3));
@@ -965,9 +1005,10 @@ function* chunkGenerator(cx, cz, far=false) {
   chunkGeo.boundingBox = new THREE.Box3(new THREE.Vector3(bMinX - pad, bMinY - 0.3, bMinZ - pad), new THREE.Vector3(bMaxX + pad, bMaxY + maxGrassHeight, bMaxZ + pad));
   chunkGeo.boundingSphere = new THREE.Sphere();
   chunkGeo.boundingBox.getBoundingSphere(chunkGeo.boundingSphere);
-  const mesh = new THREE.InstancedMesh(chunkGeo, far ? farMaterial : sharedGrassMat, count);
+  const mesh = new THREE.InstancedMesh(chunkGeo, [sharedGrassMat, farMaterial, horizonMaterial][far], count);
+  if (far === 2) mesh.userData.noDetailCull = true;
   mesh.userData.farMeadow = far;
-  if (far) chunkGeo.setDrawRange(0,6);
+  if (far === 1) chunkGeo.setDrawRange(0,6);
   mesh.instanceMatrix.array.set(matrices.subarray(0, count * 16));
   mesh.instanceColor = new THREE.InstancedBufferAttribute(colors.slice(0, count * 3), 3);
   // Instance translations are already included in the chunk bounds.
@@ -1017,9 +1058,9 @@ function evictFarChunks(ccx, ccz) {
     const next = eviction.next();
     if (next.done) { eviction = null; break; }
     const { value: [key, {cx, cz, far, mesh}] } = next;
-    const scale = far ? FAR_SCALE : 1;
+    const scale = TIER_SCALE[far];
     const dx = cx-Math.floor(ccx/scale), dz = cz-Math.floor(ccz/scale);
-    if (Math.abs(dx) <= EVICT_RADIUS_CHUNKS && Math.abs(dz) <= EVICT_RADIUS_CHUNKS) continue;
+    if (Math.abs(dx) <= TIER_RADIUS[far] + 2 && Math.abs(dz) <= TIER_RADIUS[far] + 2) continue;
     chunkMap.delete(key);
     if (!mesh) continue;
     released++;
@@ -1054,17 +1095,17 @@ function streamGrass(budgetMs) {
   if (queueCell !== cell) {
     queueCell = cell;
     queue = [];
-    for (const scale of [1,FAR_SCALE]) {
-      const far = scale !== 1;
+    for (let far = 0; far < TIER_SCALE.length; far++) {
+      const scale = TIER_SCALE[far];
       const size = CHUNK_SIZE * scale;
-      const bottom = (band-2)*CHUNK_SIZE - (far ? FAR_RANGE : CHUNK_CULL_DISTANCE);
-      const radius = BUILD_RADIUS_CHUNKS + (far ? 1 : 0);
+      const bottom = (band-2)*CHUNK_SIZE - [CHUNK_CULL_DISTANCE, FAR_RANGE, HORIZON_RANGE][far];
+      const radius = TIER_RADIUS[far];
       for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
         const cx=Math.floor(ccx/scale)+dx, cz=Math.floor(ccz/scale)+dz;
-        const key = (cx * 65536 + cz) * 2 + Number(far);
+        const key = (cx * 65536 + cz) * 4 + far;
         if(chunkMap.has(key) || key===_pending?.key) continue;
         if (bottom > 0 && bottom > lawnCeiling() && bottom > groundCeiling(cx*size, cz*size, size)) continue;
-        const priority = (dx*dx+dz*dz)*scale*scale + (far ? 3 : 0);
+        const priority = (dx*dx+dz*dz)*scale*scale + far * 3;
         queue.push({cx,cz,far,key,priority});
       }
     }
@@ -1117,6 +1158,8 @@ function prepareGrass() {
   _baseFlowerGeo = createFlowerClusterGeometry();
   if (!sharedGrassMat) sharedGrassMat = createGrassMaterial();
   farMaterial ??= createFarMaterial(sharedGrassMat.map);
+  horizonMaterial ??= createHorizonMaterial();
+  _horizonGeo ??= createHorizonGeometry();
   if (!sharedFlowerMat) sharedFlowerMat = createFlowerMaterial();
 }
 
@@ -1124,7 +1167,7 @@ function prepareGrass() {
 // and vertex-color variants used by streamed meadows even in that case.
 export function collectGrassPrograms(visit) {
   for (const [geometry, material] of [[_baseGeo,sharedGrassMat],
-    [_baseGeo,farMaterial], [_baseFlowerGeo,sharedFlowerMat]]) {
+    [_baseGeo,farMaterial], [_horizonGeo,horizonMaterial], [_baseFlowerGeo,sharedFlowerMat]]) {
     if (!geometry || !material) continue;
     // Match chunkGenerator's attribute layout. WebGPU otherwise compiles
     // a different pipeline when the first actual meadow enters the view.
@@ -1134,7 +1177,7 @@ export function collectGrassPrograms(visit) {
     attribute('aSeed', 1);
     if (material === sharedFlowerMat) attribute('aFlowerType', 1);
     else attribute('aMeadow', 2);
-    if (material !== farMaterial) attribute('aGroundNorm', 3);
+    if (material !== farMaterial && material !== horizonMaterial) attribute('aGroundNorm', 3);
     const sample = new THREE.InstancedMesh(layout, material, 1);
     sample.setColorAt(0, new THREE.Color(0xffffff));
     sample.receiveShadow = material === sharedFlowerMat;
@@ -1151,7 +1194,7 @@ export function initGrass() {
 
 export async function initGrassAsync({ onProgress = null } = {}) {
   prepareGrass();
-  const total = (BUILD_RADIUS_CHUNKS*2+1)**2 + (BUILD_RADIUS_CHUNKS*2+3)**2;
+  const total = TIER_RADIUS.reduce((sum, r) => sum + (r*2+1)**2, 0);
   for (let i = 0; ; i++) {
     const done = streamGrass(ASYNC_BUILD_BUDGET_MS);
     if (onProgress) await onProgress(Math.min(chunkMap.size, total), total);
@@ -1169,7 +1212,7 @@ export function updateGrass(elapsed) {
   const viewX0 = camera ? camera.position.x : player.x, viewZ0 = camera ? camera.position.z : player.z;
   const viewY = camera?.position.y ?? player.y;
   const cell = streamKey(Math.floor(viewX0/CHUNK_SIZE), Math.floor(viewZ0/CHUNK_SIZE), Math.floor(viewY/CHUNK_SIZE));
-  if (_pending || cell !== streamedCell) streamedCell = streamGrass(.85) ? cell : null;
+  if (_pending || cell !== streamedCell) streamedCell = streamGrass(2) ? cell : null;
   if (!eviction && now - (updateGrass._evictAt || 0) > 2000) {
     updateGrass._evictAt = now;
     eviction = chunkMap.entries();
@@ -1187,7 +1230,7 @@ export function updateGrass(elapsed) {
     const d2 = dx * dx + dy * dy + dz * dz;
     if (mesh.userData.farMeadow) {
       const radius = mesh.boundingSphere.radius;
-      mesh.visible = d2 <= (FAR_RANGE+radius)**2;
+      mesh.visible = d2 <= ((mesh.userData.farMeadow === 2 ? HORIZON_RANGE : FAR_RANGE)+radius)**2;
       if (mesh.visible) visibleCount++;
       continue;
     }

@@ -7,14 +7,17 @@ export const swellBands = [
   [0.18, 0.12, 0.64, 110, 172],
   [0.106, 0.095, 0.37, 126, 180],
   [0.245, 0.227, 0.26, 80, 116],
-  [0.47, -0.31, 0.19, 54, 80]
-].map(([kx, kz, amplitude, near, far]) => {
+  [0.47, -0.31, 0.19, 54, 80],
+  // Long ocean rollers, deep water only.
+  [0.052, 0.031, 0.95, 140, 178, true],
+  [-0.028, 0.083, 0.55, 140, 178, true]
+].map(([kx, kz, amplitude, near, far, deep = false]) => {
   const k = Math.hypot(kx, kz);
   const sigma = Math.tanh(k * shelf);
   const omega = Math.sqrt(9.81 * k * sigma);
   // Finite-depth second-order Stokes harmonic, expressed as sin² - 1/2.
   const harmonic = k * (3 - sigma * sigma) / (2 * sigma ** 3);
-  return {kx, kz, k, amplitude, omega, harmonic, near, far};
+  return {kx, kz, k, amplitude, omega, harmonic, near, far, deep};
 });
 
 export const gerstnerBands = [
@@ -68,7 +71,7 @@ export function swellHeight(x, z, time, depth, scale, viewDistance = 0) {
     const shoal = 1 - smoothstep(2, 5.8, depth);
     const strength = scale * smoothstep(0.35, 2.8, depth) * (1 + 0.18 * shoal);
     for (const b of swellBands) {
-      const a = b.amplitude * strength * (1 - smoothstep(b.near, b.far, viewDistance));
+      const a = b.amplitude * strength * (b.deep ? smoothstep(3, 12, depth) : 1) * (1 - smoothstep(b.near, b.far, viewDistance));
       const s = Math.sin(x * b.kx + z * b.kz - b.omega * time);
       const shape = Math.min(0.36, a * b.harmonic * (1 + shoal));
       height += a * (s + shape * (s*s - 0.5));

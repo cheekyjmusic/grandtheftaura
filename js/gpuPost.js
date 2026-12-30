@@ -3,6 +3,8 @@ import { TSL } from './gpu.js';
 import { bloom } from '../vendor/webgpu/BloomNode.js';
 import { fxaa } from '../vendor/webgpu/FXAANode.js';
 
+import { createClouds } from './gpuClouds.js';
+
 const { uniform, texture, vec2, vec3, vec4, mix, smoothstep, Fn, If, uv } = TSL;
 
 function contactAO(depth, u, z) {
@@ -34,7 +36,7 @@ function contactAO(depth, u, z) {
 
 // Keep camera velocity and the shimmer model in the original bottom-up
 // coordinates. WebGPU textures and QuadMesh UVs are top-down.
-function gradedFrame(color, glow, depth, u) {
+function gradedFrame(color, glow, depth, sky, u) {
   return Fn(() => {
     const coord = uv().flipY();
     const p = coord.sub(.5);
@@ -85,6 +87,9 @@ function gradedFrame(color, glow, depth, u) {
       });
     });
     hdr.mulAssign(mix(contactAO(depth, u, z), 1, smoothstep(.9, 2, hdr.r.max(hdr.g).max(hdr.b))));
+    // Cloud layer and haze fade out as the orbital view takes over.
+    const air = mix(sky.sample(center.flipY()).level(0), vec4(0, 0, 0, 1), u.uSpace);
+    hdr.assign(hdr.mul(air.a).add(air.rgb));
     const fall = smoothstep(.5, 1, p.length().mul(2)).max(.00001).pow(.45);
     hdr.mulAssign(fall.mul(u.uVigInt).mul(.7).oneMinus());
     hdr.assign(mix(hdr, vec3(.015, .02, .045), u.uAltitude));
@@ -106,8 +111,11 @@ function gradedFrame(color, glow, depth, u) {
     const light = smoothstep(.45, 1, l);
     const graded = mix(vec3(l), mapped, shade.mul(-.33).add(1.025).sub(light.mul(.09)))
       .add(vec3(.003, .004, .006).add(l.mul(.24)).mul(shade))
-      .add(vec3(.026, .009, -.014).mul(light).mul(l.oneMinus()));
-    return vec4(TSL.sRGBTransferOETF(graded.clamp()).add(noise.mul(.85 / 255)), 1);
+      .add(vec3(.036, .013, -.019).mul(light).mul(l.oneMinus()));
+    // Vibrance: lift muted colours more than already saturated ones.
+    const chroma = graded.r.max(graded.g).max(graded.b).sub(graded.r.min(graded.g).min(graded.b));
+    const vivid = mix(vec3(graded.dot(vec3(.2126, .7152, .0722))), graded, chroma.oneMinus().max(0).mul(.16).add(1));
+    return vec4(TSL.sRGBTransferOETF(vivid.clamp()).add(noise.mul(.85 / 255)), 1);
   })();
 }
 
@@ -123,21 +131,30 @@ export function createGPUComposer(renderer, scene, camera, mirage) {
   hdr.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
   const display = new THREE.RenderTarget(1, 1, { depthBuffer: false });
   const u = {
-    uAltitude: uniform(0), uVigInt: uniform(.14), uMoving: uniform(false),
+    uAltitude: uniform(0), uSpace: uniform(0), uVigInt: uniform(.14), uMoving: uniform(false),
     uFocal: uniform(new THREE.Vector2()), uPixel: uniform(new THREE.Vector2()),
     uTurn: uniform(new THREE.Vector3()), uTravel: uniform(new THREE.Vector3()),
     uMotion: uniform(new THREE.Vector4()), uWind: uniform(new THREE.Vector2()),
     uHeat: uniform(mirage.value), uDepthParams: uniform(new THREE.Vector4())
   };
   const color = texture(hdr.texture);
-  const glow = bloom(color.clamp(0, 6), .11, .5, 1.24);
+  const glow = bloom(color.clamp(0, 6), .13, .5, 1.2);
   glow.smoothWidth.value = .28;
   glow.setResolutionScale(.25);
-  const grade = quad(gradedFrame(color, glow.getTextureNode(), texture(hdr.depthTexture), u));
-  const aa = quad(fxaa(texture(display.texture)));
+  const clouds = createClouds(camera, hdr.depthTexture);
+  const grade = quad(gradedFrame(color, glow.getTextureNode(), texture(hdr.depthTexture), texture(clouds.texture), u));
+  // FXAA plus a contrast-limited sharpen. Strong edges are left to FXAA.
+  const texel = uniform(new THREE.Vector2());
+  const source = texture(display.texture);
+  const smoothed = fxaa(texture(display.texture));
+  const at = (x, y) => source.sample(uv().add(texel.mul(vec2(x, y)))).level(0).rgb;
+  const detail = at(0, 0).mul(4).sub(at(1, 0)).sub(at(-1, 0)).sub(at(0, 1)).sub(at(0, -1));
+  const flat = smoothstep(.25, .8, detail.length()).oneMinus();
+  const aa = quad(vec4(smoothed.rgb.add(detail.mul(flat).mul(.13).clamp(-.05, .05)).clamp(), 1));
   function present() {
     const mapping = renderer.toneMapping, space = renderer.outputColorSpace;
     try {
+      if (u.uSpace.value < 1) clouds.render(renderer);
       renderer.setRenderTarget(display);
       grade.render(renderer);
       renderer.setRenderTarget(null);
@@ -154,14 +171,15 @@ export function createGPUComposer(renderer, scene, camera, mirage) {
   return {
     renderTarget2: hdr, output: { uniforms: u }, _fboOk: true,
     setTier(high) {
-      glow.strength.value = high ? .14 : .11;
+      glow.strength.value = high ? .17 : .13;
       glow.radius.value = high ? .62 : .5;
     },
-    setSize(w, h) { hdr.setSize(w, h); display.setSize(w, h); },
+    setSize(w, h) { texel.value.set(1 / w, 1 / h); hdr.setSize(w, h); display.setSize(w, h); clouds.setSize(w, h); },
     warmup() { renderer.setRenderTarget(hdr); renderer.clear(); present(); },
     render() { renderer.setRenderTarget(hdr); renderer.render(scene, camera); present(); },
     dispose() {
       glow.dispose();
+      clouds.dispose();
       grade.material.dispose();
       aa.material.dispose();
       display.dispose();

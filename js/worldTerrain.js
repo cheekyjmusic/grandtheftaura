@@ -1302,8 +1302,17 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         rockCol = rockCol * 1.42 + vec3(.041, .038, .034);
         vec3 blendedGround = grassCol * bG + dirtCol * bD + rockCol * bR + sandCol * bS + concCol * bC;
         // Let the distant grass texture converge with the meadow card albedo.
-        float meadowFade = bG * smoothstep(40.0, 145.0, camDist);
-        blendedGround = mix(blendedGround, vec3(0.065, 0.105, 0.032), meadowFade * 0.48);
+        // Far grass: a flat turf layer wherever tufts can grow, at any distance.
+        // It takes over as the real blades thin out, so meadows never vanish.
+        float turfCover = max(bG, smoothstep(0.07, 0.63, wNormSplat.x)) * smoothstep(-0.08, 0.3, vGroundPosW.y);
+        float meadowFade = turfCover * smoothstep(36.0, 130.0, camDist);
+        float turf = mix(vec3(0.052, 0.108, 0.022), vec3(0.102, 0.146, 0.034), smoothstep(0.25, 0.75, macroN));
+        // Painted clumps keep far hills grassy. Each octave fades before it can shimmer.
+        float px = max(length(dx), length(dy));
+        float tuft = (vnoise(vGroundPosW.xz * 0.9) - 0.5) * (1.0 - smoothstep(0.4, 1.4, px));
+        float clump = (vnoise(vGroundPosW.xz * 0.28) - 0.5) * (1.0 - smoothstep(1.2, 4.5, px));
+        float stand = (vnoise(vGroundPosW.xz * 0.075) - 0.5) * (1.0 - smoothstep(5.0, 16.0, px));
+        blendedGround = mix(blendedGround, turf * (1.0 + tuft * 0.6 + clump * 0.5 + stand * 0.4), meadowFade * 0.86);
         // Multi-scale broad patch tonal break-up across hillsides
         blendedGround *= mix(0.84, 1.13, macroN) * mix(0.93, 1.07, detailN);
 

@@ -1,3 +1,5 @@
+import { skimJet } from './water/jetWake.js';
+import { getWaterHeightAt, addWaterBurst } from './water.js';
 import { hitTree, blastTrees, updateTreeDamage } from './worldObjects/treeDamage.js';
 import { querySolidBoxes, removeSolidBox } from './worldkit.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -101,7 +103,8 @@ const AIRSPACE = Object.freeze({
   maxZ: PLAN.EXTENT.maxZ - AIRSPACE_MARGIN,
   centerX: (PLAN.EXTENT.minX + PLAN.EXTENT.maxX) / 2,
   centerZ: (PLAN.EXTENT.minZ + PLAN.EXTENT.maxZ) / 2,
-  ceiling: 1100
+  ceiling: 1100,
+  jetCeiling: 2400   // well above SPACE_ALTITUDE in orbitalView.js
 });
 const Z_FORWARD = new THREE.Vector3(0, 0, 1), X_LEFT = new THREE.Vector3(1, 0, 0), Y_UP = new THREE.Vector3(0, 1, 0);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -4998,7 +5001,8 @@ function jetUpdate(dt) {
       jetState.sink = Math.max(jetState.sink, missing.size * 6);
       jetState.warning = 'WING DAMAGE - COUNTERSTEER';
     }
-    if (jetState.pos.y > AIRSPACE.ceiling) pitch -= ((jetState.pos.y - AIRSPACE.ceiling) * 0.004);
+    // Ease the nose over near the top, only while it still points upward.
+    if (jetState.pos.y > AIRSPACE.jetCeiling && _vForward.y > 0) pitch -= (jetState.pos.y - AIRSPACE.jetCeiling) * 0.004;
 
     _e0.set(-pitch * dt, -yaw * dt, rollInput * dt, 'XYZ');
     _q0.setFromEuler(_e0);
@@ -5034,7 +5038,7 @@ function jetUpdate(dt) {
   _vForward.copy(Z_FORWARD).applyQuaternion(jetState.q);
   _vUp.copy(Y_UP).applyQuaternion(jetState.q);
   jetState.pos.addScaledVector(_vForward, jetState.speed * dt);
-  if (!jetState.ground) jetState.pos.y -= jetState.sink * dt;
+  if (!jetState.ground) jetState.pos.y = Math.min(AIRSPACE.jetCeiling + 100, jetState.pos.y - jetState.sink * dt);
 
   const gh = groundHeight(jetState.pos.x, jetState.pos.z, prevGroundY);
   jetState.agl = jetState.pos.y - sp.gearHeight - gh;
@@ -5049,6 +5053,12 @@ function jetUpdate(dt) {
       const targetGroundY = gh + sp.gearHeight;
       jetState.pos.y += (targetGroundY - jetState.pos.y) * Math.min(1, dt * 18);
     }
+  } else if (jetState.type === 'jet' && isWaterSurface(jetState.pos.x, jetState.pos.z)) {
+    const level = getWaterHeightAt(jetState.pos.x, jetState.pos.z);
+    const sea = Number.isFinite(level) ? level : 0.2;
+    skimJet(dt, jetState.pos, jetState.q, jetState.speed, sea, scene, addWaterBurst);
+    if (jetState.pos.y < sea - 1.2) return crash('CRASHED INTO THE OCEAN');
+    if (jetState.pos.y < sea + 0.6) jetState.speed *= Math.exp(-dt * 0.12);
   } else if (jetState.agl <= 0 && (jetState.verticalSpeed <= 0.2 || jetState.agl < -2.2)) {
     const ahead = (groundHeight(jetState.pos.x + _vForward.x * 6, jetState.pos.z + _vForward.z * 6, gh) - gh) / 6;
     const overOcean = isWaterSurface(jetState.pos.x, jetState.pos.z);

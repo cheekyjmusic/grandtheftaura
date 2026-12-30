@@ -41,6 +41,7 @@ import { updateBathroomMirror, showBathroomMirror, hideBathroomMirror } from './
 import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { getJetState, initAircraft, updateAircraft, isAircraftFlying, supersonicBlend } from './aircraft.js';
+import { updateOrbitalView } from './orbitalView.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist, trimBoxDraws } from './perfCull.js';
 import { filterViewDraws, initOcclusion } from './occlusion.js';
 import { airUniforms, filmicGrade, rainMist, getRenderDistance, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
@@ -774,7 +775,8 @@ function adaptResolution(now) {
   // indication of whether there is headroom for the next pixel count.
   const nextScale = DYN_STEPS[Math.max(0, dynLevel - 1)];
   const headroom = !timed || gpuMs * (nextScale / renderScale.dyn) ** 2 < 14;
-  if ((dynEma > 18.2 || (timed && gpuMs > 16.1)) && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
+  // Fewer pixels cannot fix CPU-bound frames; resizing would only hitch and blur.
+  if (((dynEma > 18.2 && (!timed || gpuMs > 11)) || (timed && gpuMs > 16.1)) && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
     if (now - dynLastUp < 12000) dynUpWait = Math.min(60000, dynUpWait * 2);
     // Skip an intermediate allocation under sustained severe overload.
     dynLevel = Math.min(DYN_STEPS.length - 1, dynLevel + (GPU && dynSlowFrames >= 5 ? 2 : 1));
@@ -1350,6 +1352,11 @@ function animate(now) {
   updateWorldWobble(elapsed, 0);
   updateDetailCull(camera, renderScale.dyn);
   updatePropPlacement();
+  const space = updateOrbitalView(renderer, camera, {
+    active: gameState.screen === 'playing' && !AT.on,
+    flying: flyingNow,
+    target: composer?.renderTarget2 ?? null
+  });
 
   if (!AT.on && scene.fog?.isFogExp2) {
     const safeBaseDensity = Number.isFinite(bio?.groundDensity) ? bio.groundDensity : 0.00084;
@@ -1376,9 +1383,10 @@ function animate(now) {
   airUniforms.uMirage.value.set(heat,elapsed);
   if (scene.fog) airUniforms.uAirColor.value.copy(scene.fog.color);
   if (vignettePass) {
-    const camY = Number.isFinite(camera.position.y) ? camera.position.y : 0;
-    vignettePass.uniforms.uAltitude.value =
-      THREE.MathUtils.clamp((camY - 350) / 900, 0, 1) * 0.85;
+    // The orbital view darkens the sky itself; dimming the whole frame would
+    // also dim the sun, moon and city lights.
+    vignettePass.uniforms.uAltitude.value = 0;
+    if (vignettePass.uniforms.uSpace) vignettePass.uniforms.uSpace.value = space;
   }
 
   if (hasTextureUpgrades()) stepProgressiveTextures(1);

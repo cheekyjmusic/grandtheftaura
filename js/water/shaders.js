@@ -62,6 +62,8 @@ uniform sampler2D uOceanDepth;
 uniform vec4 uDepthTransform;
 attribute float aDepth;
 
+uniform vec4 uJetTrench;
+uniform float uJetPower;
 varying float vDepth;
 varying float vWaveDisp;
 varying float vCrestPinch;
@@ -217,11 +219,11 @@ void main() {
       float strength = uWaveScale * smoothstep(0.35, 2.8, depth) * (1.0 + 0.18 * shoal);
       float compression = 0.0;
       vec2 slope = vec2(0.0);
-      ${swellBands.map(({kx,kz,k,amplitude,omega,harmonic,near,far}) => `
+      ${swellBands.map(({kx,kz,k,amplitude,omega,harmonic,near,far,deep}) => `
       {
         vec2 k = vec2(${kx}, ${kz});
         float phase = dot(waveXZ, k) - ${omega.toFixed(7)} * uTime;
-        float a = ${amplitude} * strength * (1.0 - smoothstep(${near}.0, ${far}.0, eyeDistance));
+        float a = ${amplitude} * strength * ${deep ? 'smoothstep(3.0, 12.0, depth)' : '1.0'} * (1.0 - smoothstep(${near}.0, ${far}.0, eyeDistance));
         float shape = min(0.36, a * ${harmonic.toFixed(7)} * (1.0 + shoal));
         float crest = sin(phase);
         disp.y += a * (crest + shape * (crest * crest - 0.5));
@@ -253,6 +255,17 @@ void main() {
     }
   }
 
+  // Low-flying jet parts the sea: a furrow with two spreading ridges.
+  if (WORLD_SEA && uJetPower > 0.02 && eyeDistance < 180.0) {
+    vec2 rel = baseXZ - uJetTrench.xy;
+    float behind = -dot(rel, uJetTrench.zw);
+    float lat = dot(rel, vec2(uJetTrench.w, -uJetTrench.z));
+    float along = smoothstep(-5.0, 2.0, behind) * (1.0 - smoothstep(25.0, 75.0, behind));
+    float wide = 2.5 + max(behind, 0.0) * 0.16;
+    float furrow = exp(-(lat * lat) / (wide * wide));
+    float ridge = exp(-(abs(lat) - wide * 1.7) * (abs(lat) - wide * 1.7) / 2.56);
+    disp.y += (ridge * 1.5 - furrow * 1.7) * along * uJetPower * smoothstep(0.5, 3.0, depth);
+  }
   vec3 worldPos = baseWorld.xyz + disp;
   vec4 clipPos = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
 
@@ -826,6 +839,22 @@ void main() {
   vec4 windSlopes = surfaceWind(vBaseXZ, vWorldPosW.xz, viewDistW, vDepthPos, swell, uWaveScale, headBias);
   vec2 capGrad = windSlopes.xy;
   vec2 longGrad = windSlopes.zw;
+  // Shading-only rollers keep the open sea from going flat when seen from the air.
+  float rollerH = 0.0;
+  float rollerW = WORLD_SEA ? smoothstep(3.0, 12.0, bedDepth) * smoothstep(50.0, 170.0, viewDistW)
+    * (1.0 - smoothstep(1400.0, 3200.0, viewDistW)) : 0.0;
+  if (rollerW > 0.001) {
+    vec2 q = vWorldPosW.xz;
+    float warp = sin(dot(q, vec2(0.013, -0.019))) * 2.6 + sin(dot(q, vec2(0.027, 0.011))) * 1.7;
+    float a = dot(q, vec2(0.052, 0.031)) - 0.73 * uTime + warp;
+    float b = dot(q, vec2(-0.021, 0.083)) - 0.86 * uTime - warp * 0.7;
+    float c = dot(q, vec2(0.11, -0.067)) - 1.12 * uTime + warp * 1.4;
+    vec2 slope = (vec2(0.052, 0.031) * 1.8 * cos(a) + vec2(-0.021, 0.083) * 0.9 * cos(b)
+      + vec2(0.11, -0.067) * 0.5 * cos(c)) * rollerW;
+    longGrad += slope;
+    capGrad += slope;
+    rollerH = (sin(a) * 0.55 + sin(b) * 0.3 + sin(c) * 0.15) * rollerW;
+  }
 
   // Persistent wake simulation readout (sliding 80 m world-space ping-pong solver)
   float simFilm = 0.0;
@@ -1133,6 +1162,8 @@ void main() {
     waterCol = mix(waterCol, foamLit, totalFoam);
 
     // Fresnel + parallax-corrected planar reflection (with procedural sky fallback)
+    waterCol *= 1.0 + rollerH * 0.55;
+    waterCol = mix(waterCol, foamLit, smoothstep(0.55, 0.86, rollerH) * 0.4);
     float NdotV = max(dot(wNorm, V_w), 0.0);
     float polGlintMul = 1.0;
     float fresnel = filmFresnel(wNorm, V_w, vDepthPos, polGlintMul);

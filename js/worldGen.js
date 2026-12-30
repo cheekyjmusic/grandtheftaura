@@ -9,6 +9,7 @@
 // =============================================================================
 import PLAN, { EXTENT, SEA, JP_DX, JUNGLE_DX, LOS_AURA_DZ, TOWER_DEFAULT_FLOOR_H, TOWER_MIN_LOBBY_H } from './worldPlan.js';
 import { genCities, sunnyvaleRoads } from './worldGenCities.js';
+import { genWestHills } from './worldGenWestHills.js';
 import { genBiomes } from './worldGenBiomes.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -217,6 +218,9 @@ export function compose(L) {
       japan: 'JAPAN — WELCOME TO THE ISLAND OF AURAFUJI'
     }
   };
+  const hills = genWestHills(PLACEMENTS, ROADS);
+  ROADS.push(...hills.ROADS);
+  PLACEMENTS.push(...hills.PLACEMENTS);
   return { TERRAIN, WATER, ROADS, DISTRICTS, SCATTERS, PLACEMENTS, SYSTEMS, GEN: gen };
 }
 

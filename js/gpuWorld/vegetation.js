@@ -31,12 +31,15 @@ export function meadow(m, type, wind, player, eye, density) {
 
   const d = origin.sub(live(eye)).length();
   const far = flower ? smoothstep(18,42,d) : smoothstep(8,37,d);
-  const edge = (flower ? smoothstep(28,44,d) : smoothstep(seed.mul(7).add(24),42,d)).oneMinus();
+  const edge = (flower ? smoothstep(28,44,d) : smoothstep(seed.mul(40).add(34),seed.mul(40).add(52),d)).oneMinus();
   const keep = flower ? live(density).mul(mix(1,.55,far)) : mix(1,live(density).mul(.32),far);
   let cull = seed.greaterThan(keep).or(edge.lessThanEqual(.01));
-  if (!flower) cull = cull.or(vertexIndex.greaterThanEqual(8).and(d.greaterThan(seed.mul(7).add(9))));
+  // Density and the two extra blade rows shrink away instead of switching off.
+  const grow = flower ? 1 : keep.sub(seed).div(.08).add(.15).clamp(0,1);
+  const rows = flower ? 1 : vertexIndex.greaterThanEqual(8)
+    .select(smoothstep(seed.mul(3).add(8),seed.mul(4).add(12),d).oneMinus(),1);
   const width = flower ? 1 : far.mul(.12).add(1);
-  const height = flower ? edge : edge.mul(params.x);
+  const height = flower ? edge : edge.mul(params.x).mul(grow).mul(rows);
   const bend = u.y.mul(u.y);
   const time = live(wind);
   const phase = origin.xz.dot(vec2(.14,.11)).sub(time.mul(1.35));
@@ -238,4 +241,15 @@ export function canopy(m, pine, snow, clock, sun) {
   }
   m.normalNode = inView(mix(n,vec3(0,1,0),frontFacing.select(.2,.4))).normalize();
   sunlight(m,sun);
+}
+
+// Distant tufts are solid triangles: no texture to erode at range.
+export function horizonTufts(m) {
+  const { attribute, vec4, positionGeometry: p, cameraPosition, smoothstep, normalViewGeometry } = TSL;
+  const frame = instanceFrame(), seed = attribute('aSeed', 'float');
+  const d = frame.element(3).xyz.sub(cameraPosition).length();
+  const fade = smoothstep(seed.mul(40).add(75), seed.mul(40).add(125), d)
+    .mul(smoothstep(seed.mul(60).add(480), 580, d).oneMinus());
+  m.positionNode = frame.mul(vec4(p.mul(fade), 1)).xyz;
+  m.normalNode = normalViewGeometry;
 }
