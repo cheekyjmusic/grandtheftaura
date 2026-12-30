@@ -21,7 +21,7 @@ import { effectMaterial, panoramaNodes, hdriDomeNodes } from '../gpuAtmosphere.j
 import { weatherPanoramaNodes } from '../gpuWeather.js';
 import { enterableZones, gameState, mapShapes, terrainH, under } from '../state.js';
 import { setBrightnessBumpEnabled, detailSurface } from '../assets.js';
-import { makeMat, realWindowGlassMat, skyShaderMaterial, worldRoot } from '../engine.js';
+import { makeMat, realWindowGlassMat, skyShaderMaterial, sunDisc, worldRoot } from '../engine.js';
 import { registerDoor } from '../doors.js';
 import { UNIT_BOX, flushInstances, addSolidBox, makeBox, resolveMat, signBoxMaterials } from '../worldkit.js';
 import { maxTerrainOver } from '../worldTerrain.js';
@@ -320,7 +320,7 @@ export function makeSkyEnvironment(renderer, scene, canopy) {
         vec3 sky = skyRadiance(d);
         // The direct light supplies the sharp highlight. Keep a wider,
         // cloud-attenuated glow in glossy surfaces without a second hard sun.
-        sky += uAirGlow * (3.2 * pow(clamp(dot(d, uAirSun), 0.0, 1.0), 240.0));
+        sky += uAirGlow * (1.45 * pow(clamp(dot(d, uAirSun), 0.0, 1.0), 480.0)) * smoothstep(0.0, 0.06, d.y);
         gl_FragColor = vec4(mix(sky, ground, smoothstep(0.0, 0.42, -d.y)), 1.0);
       }
     `
@@ -360,7 +360,7 @@ export function makeSkyEnvironment(renderer, scene, canopy) {
     ground.copy(groundTint).multiplyScalar(0.10 + 0.90 * daylight);
     updateSky(true);
     if (!rt && baked) {
-      hdriDomeNodes(skyShaderMaterial, panorama.texture);
+      hdriDomeNodes(skyShaderMaterial, panorama.texture, sunDisc.material);
       canopy.userData.inPanorama = true;
       canopy.visible = false;
     }
@@ -378,6 +378,8 @@ export function makeSkyEnvironment(renderer, scene, canopy) {
     if (baked) {
       skyShaderMaterial.fragmentNode = originalSky;
       skyShaderMaterial.needsUpdate = true;
+      sunDisc.material.opacityNode = null;
+      sunDisc.material.needsUpdate = true;
       delete canopy.userData.inPanorama;
     }
     panorama.dispose();

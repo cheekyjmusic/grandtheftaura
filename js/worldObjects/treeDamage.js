@@ -17,6 +17,7 @@ function* alongRay(origin,dir,length){
   }
 }
 const matrix=new THREE.Matrix4(), rotation=new THREE.Matrix4();
+const fallSphere=new THREE.Sphere(), fallBounds=new THREE.Box3();
 const key=(x,z)=>Math.fround(x)+','+Math.fround(z);
 
 // Wood and foliage are batched independently, with identical root transforms.
@@ -151,9 +152,17 @@ export function updateTreeDamage(dt){
       matrix.multiplyMatrices(rotation,t.base).setPosition(t.x,t.y,t.z);
       for(const part of [t.wood,t.leaves,t.vines]){
         if(!part) continue;
-        part.mesh.setMatrixAt(part.i,matrix);
-        part.mesh.instanceMatrix.needsUpdate=true;
-        if(f===1) part.mesh.boundingSphere=null;
+        const mesh=part.mesh;
+        mesh.setMatrixAt(part.i,matrix);
+        mesh.instanceMatrix.needsUpdate=true;
+        // A falling crown can cross the original stand boundary. Expand
+        // both culling levels without recomputing the other instances.
+        if(mesh._batchBox){
+          fallSphere.copy((mesh.nearGeometry || mesh.geometry).boundingSphere).applyMatrix4(matrix);
+          mesh._batchBox.union(fallSphere.getBoundingBox(fallBounds));
+          mesh.parent?._batchCache?.bounds.union(fallBounds);
+          mesh._batchBox.getBoundingSphere(mesh.boundingSphere);
+        }else if(f===1) mesh.boundingSphere=null;
       }
       if(f===1){ active.delete(t); t.base=t.axis=null; }
     }

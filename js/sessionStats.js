@@ -18,7 +18,7 @@ export function sample(now,simulation,submission){
   r.last=now;
   if(!wasActive || dt<=0)return;
   const {render,memory}=renderer.info, canvas=renderer.domElement;
-  r.frames.push({dt,simulation,submission,calls:render.drawCalls ?? render.calls,triangles:render.triangles,scale:renderScale.dyn,
+  r.frames.push({dt,simulation,submission,gpuMs:renderScale.gpuMs,calls:render.drawCalls ?? render.calls,triangles:render.triangles,scale:renderScale.dyn,
     width:canvas.width,height:canvas.height,programs:renderer.info.programs?.length ?? memory.programs,...memory,...streamStats()});
   r.elapsed+=dt;
   if(r.elapsed<r.seconds*1000)return;

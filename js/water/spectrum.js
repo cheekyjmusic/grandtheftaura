@@ -240,7 +240,7 @@ function buildDualBandData(size) {
       const kz = mz * dk0;
       const k = Math.hypot(kx, kz);
       pairs.push({
-        kx, kz, k,
+        kx, kz, k, mx, mz,
         omega: dispersionOmega(k),
         energy,
         fpR, fpI,
@@ -260,6 +260,9 @@ function buildDualBandData(size) {
   const kx = new Float32Array(modeCount);
   const kz = new Float32Array(modeCount);
   const k = new Float32Array(modeCount);
+  const ix = new Uint8Array(modeCount);
+  const iz = new Uint8Array(modeCount);
+  let radius = 0;
   const omega = new Float32Array(modeCount);
   const fpR = new Float32Array(modeCount);
   const fpI = new Float32Array(modeCount);
@@ -279,6 +282,9 @@ function buildDualBandData(size) {
     kx[i] = m.kx;
     kz[i] = m.kz;
     k[i] = m.k;
+    ix[i] = m.mx + half;
+    iz[i] = m.mz + half;
+    radius = Math.max(radius, Math.abs(m.mx), m.mz);
     omega[i] = m.omega;
     fpR[i] = m.fpR;
     fpI[i] = m.fpI;
@@ -310,7 +316,9 @@ function buildDualBandData(size) {
     rev,
     slopeCorrelation: [rho0, rho1],
     buoy: {
-      count: modeCount,
+      count: modeCount, ix, iz, radius,
+      cosX: new Float64Array(size), sinX: new Float64Array(size),
+      cosZ: new Float64Array(size), sinZ: new Float64Array(size),
       kx, kz, k, omega,
       fpR, fpI, fnR, fnI,
       rpR, rpI, rnR, rnI,
@@ -318,6 +326,25 @@ function buildDualBandData(size) {
       shells
     }
   };
+}
+
+// Every spatial mode lies on an integer frequency lattice. Build each axis
+// by complex multiplication, then combine the x/z phases by angle addition.
+// Four transcendental calls per position instead of two per retained mode.
+function axisPhases(position, radius, cosines, sines) {
+  const phase = (TWO_PI / BAND0_SIZE) * position;
+  const c = Math.cos(phase), s = Math.sin(phase);
+  const centre = cosines.length >> 1;
+  let real = 1, imag = 0;
+  cosines[centre] = 1;
+  for (let i = 1; i <= radius; i++) {
+    const next = c * real - s * imag;
+    imag = s * real + c * imag;
+    real = next;
+    cosines[centre+i] = cosines[centre-i] = real;
+    sines[centre+i] = imag;
+    sines[centre-i] = -imag;
+  }
 }
 
 // Compute Stockham radix-2/4 stage schedule for N = 64 or 128
@@ -829,7 +856,9 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
   }
 
   function evalModesAt(x, z, footprint, maxModes, out) {
-    const { count, kx, kz, k, cTot, sTot, shells } = buoyData;
+    const { count, kx, kz, cTot, sTot, shells, radius, ix, iz, cosX, sinX, cosZ, sinZ } = buoyData;
+    axisPhases(x, radius, cosX, sinX);
+    axisPhases(z, radius, cosZ, sinZ);
     let h = 0.0, gx = 0.0, gz = 0.0;
 
     if (footprint > 1e-4) {
@@ -847,9 +876,9 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
         for (let j = 0; j < idxArr.length; j++) {
           const i = idxArr[j];
           if (i >= limit) continue;
-          const phase = kx[i] * x + kz[i] * z;
-          const cp = Math.cos(phase);
-          const sp = Math.sin(phase);
+          const u = ix[i], v = iz[i];
+          const cp = cosX[u] * cosZ[v] - sinX[u] * sinZ[v];
+          const sp = cosX[u] * sinZ[v] + sinX[u] * cosZ[v];
           const ct = cTot[i] * w;
           const st = sTot[i] * w;
           h += ct * cp - st * sp;
@@ -863,9 +892,9 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
     } else {
       const limit = maxModes > 0 ? Math.min(maxModes, count) : count;
       for (let i = 0; i < limit; i++) {
-        const phase = kx[i] * x + kz[i] * z;
-        const cp = Math.cos(phase);
-        const sp = Math.sin(phase);
+        const u = ix[i], v = iz[i];
+        const cp = cosX[u] * cosZ[v] - sinX[u] * sinZ[v];
+        const sp = cosX[u] * sinZ[v] + sinX[u] * cosZ[v];
         const ct = cTot[i];
         const st = sTot[i];
         h += ct * cp - st * sp;
@@ -898,8 +927,9 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
 
     evalModesAt(x, z, footprint, maxModes, target);
     if (invertOrbit && ORBIT_STRENGTH > 0) {
-      const ox = target.gx * ORBIT_STRENGTH;
-      const oz = target.gz * ORBIT_STRENGTH;
+      const orbit = ORBIT_STRENGTH * (opts?.orbitScale ?? 1);
+      const ox = target.gx * orbit;
+      const oz = target.gz * orbit;
       evalModesAt(x - ox, z - oz, footprint, maxModes, target);
     }
     return target;
@@ -1000,12 +1030,12 @@ export function createWaterSpectrum(renderer, { size = 128, windBlend: initialBl
     syncBuoyancyTime,
     sampleBuoyancy,
 
-    update(targetRenderer, time, { windBlend: overrideBlend, force = false } = {}) {
+    update(targetRenderer, time, { windBlend: overrideBlend, force = false, distant = false } = {}) {
       if (!isFFT || !targetRenderer) return false;
       const b = overrideBlend !== undefined ? clamp(overrideBlend, 0, 1) : windBlend;
       if (
         !force &&
-        Math.abs(time - lastUpdateTime) < MIN_UPDATE_INTERVAL &&
+        Math.abs(time - lastUpdateTime) < MIN_UPDATE_INTERVAL * (distant ? 2 : 1) &&
         Math.abs(b - lastUpdateBlend) < 1e-4
       ) {
         return false;

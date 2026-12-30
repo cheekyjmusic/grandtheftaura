@@ -41,9 +41,9 @@ import { updateBathroomMirror, showBathroomMirror, hideBathroomMirror } from './
 import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { getJetState, initAircraft, updateAircraft, isAircraftFlying, supersonicBlend } from './aircraft.js';
-import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist } from './perfCull.js';
+import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist, trimBoxDraws } from './perfCull.js';
 import { filterViewDraws, initOcclusion } from './occlusion.js';
-import { airUniforms, filmicGrade, rainMist, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
+import { airUniforms, filmicGrade, rainMist, getRenderDistance, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { nextFrame, yieldToMain, makeSlicer } from './yield.js';
 import {
   makeSkyEnvironment, applySurfacePBRDetail, applySurfacePBRDetailAsync, upgradeSceneFog, tuneBaseLighting, updateHeightFog
@@ -709,19 +709,32 @@ let dynNoRaiseUntil = 0;
 let dynUpWait = 8000;
 let dynLastUp = -1e9;
 let dynSlowFrames = 0;
-// Fade distant districts into the existing atmospheric horizon before
-// culling them. Keep short user settings and the flight horizon intact.
-function groundLimit() {
-  return 520 + 2450 * (renderScale.dyn - .6);
+// Sample sparsely. Drain the timestamp queries asynchronously through
+// Three's frame loop, without waiting for the queue on the render thread.
+let gpuTimer, timingPending = false, nextTiming = 0;
+let gpuMs = 0, gpuSamples = 0, sampledScale = 0;
+function beginGpuSample(now) {
+  if (!GPU || timingPending || now < nextTiming || !renderer.backend.hasTimestamp) return false;
+  nextTiming = now + 133;
+  gpuTimer ??= new GPU.GPUTimer(renderer);
+  gpuTimer.begin();
+  return true;
 }
-let groundRange = groundLimit();
-function updateViewRange(flying, dt) {
-  const requested = setRenderDistance(gameState.settings.renderDistance);
-  if (!GPU) return updateRenderDistanceUniform(flying);
-  const target = groundLimit();
-  groundRange += THREE.MathUtils.clamp(target - groundRange, -220 * dt, 100 * dt);
-  const limit = gameState.screen === 'start' ? 270 : groundRange;
-  return updateRenderDistanceUniform(flying, Math.min(1, limit / requested));
+function endGpuSample() {
+  const scale = renderScale.dyn;
+  timingPending = true;
+  gpuTimer.end().then(result => {
+    if (!result || !(result.delta > 0) || scale !== renderScale.dyn) return;
+    if (sampledScale !== scale) { sampledScale = scale; gpuSamples = 0; }
+    const ms = Math.min(result.delta, 40);
+    gpuMs = gpuSamples ? gpuMs + (ms - gpuMs) * .25 : ms;
+    gpuSamples++;
+    renderScale.gpuMs = result.delta;
+  }).catch(() => { nextTiming = Infinity; }).finally(() => { timingPending = false; });
+}
+function updateViewRange() {
+  setRenderDistance(gameState.settings.renderDistance);
+  return updateRenderDistanceUniform({menu: GPU && gameState.screen === 'start'});
 }
 function adaptResolution(now) {
   if (
@@ -756,13 +769,18 @@ function adaptResolution(now) {
     dynSlowFrames = 0;
   }
   dynEma += (raw - dynEma) * 0.05;
-  if (dynEma > 19 && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
+  const timed = sampledScale === renderScale.dyn && gpuSamples >= 4;
+  // Include margin for presentation. At vsync 16.67 ms alone gives no
+  // indication of whether there is headroom for the next pixel count.
+  const nextScale = DYN_STEPS[Math.max(0, dynLevel - 1)];
+  const headroom = !timed || gpuMs * (nextScale / renderScale.dyn) ** 2 < 14;
+  if ((dynEma > 18.2 || (timed && gpuMs > 16.1)) && dynLevel < DYN_STEPS.length - 1 && now >= dynNoDropUntil) {
     if (now - dynLastUp < 12000) dynUpWait = Math.min(60000, dynUpWait * 2);
     // Skip an intermediate allocation under sustained severe overload.
     dynLevel = Math.min(DYN_STEPS.length - 1, dynLevel + (GPU && dynSlowFrames >= 5 ? 2 : 1));
     setDynamicResolution(DYN_STEPS[dynLevel]);
     dynNoDropUntil = now + 900; dynNoRaiseUntil = now + dynUpWait; dynEma = 16.7;
-  } else if (dynEma < 16.95 && dynLevel > 0 && now >= dynNoRaiseUntil) {
+  } else if (headroom && dynEma < 16.95 && dynLevel > 0 && now >= dynNoRaiseUntil) {
     if (now - dynLastUp > 24000) dynUpWait = Math.max(8000, Math.round(dynUpWait * 0.5));
     dynLevel--;
     dynLastUp = now;
@@ -838,13 +856,27 @@ async function prepareOpeningShots(samples) {
     camera.fov = 90;
     camera.updateProjectionMatrix();
     updateSunPosition(STARTER_HOME);
-    for (const [index, view] of openingViews.entries()) {
-      await updateLoadingProgress(97, 'Preparing opening view ' + (index + 1) + ' / ' + openingViews.length);
+    // Jungle and eastern skyline use separate canopy, stone and building
+    // pipelines. Compile them before a fast aircraft crosses a district.
+    const aerial = [
+      [790,155,-270, 1210,32,-230],  // Highland ruins and kapok groves
+      [1490,180,-190, 2130,30,-90]   // Eastern city and coastal forest
+    ];
+    const views = [...openingViews, ...aerial];
+    for (const [index, view] of views.entries()) {
+      const flight = index >= openingViews.length;
+      await updateLoadingProgress(97, flight ? 'Preparing flight shaders' :
+        'Preparing opening view ' + (index + 1) + ' / ' + openingViews.length);
       const [cx, cy, cz, tx, ty, tz] = view;
-      camera.position.set(x + cx, y + cy, z + cz);
-      camera.lookAt(x + tx, y + ty, z + tz);
+      if (flight) {
+        camera.position.set(cx,cy,cz);
+        camera.lookAt(tx,ty,tz);
+      } else {
+        camera.position.set(x + cx, y + cy, z + cz);
+        camera.lookAt(x + tx, y + ty, z + tz);
+      }
       if (index === openingViews.length - 1) {
-        camera.far = Math.max(FAR_GROUND_MIN, Math.ceil(groundRange * 1.06));
+        camera.far = Math.max(FAR_GROUND_MIN, Math.ceil(getRenderDistance() * 1.06));
         camera.updateProjectionMatrix();
       }
       // The menu normally parks the starter bicycle and nearby vehicles.
@@ -907,7 +939,10 @@ async function prepareNativeView() {
     grass.push(mesh);
   });
   await prepareNearbyRigs(object => {
-    if (!object.parent) samples.add(object);
+    if (!object.parent) {
+      refreshMaterials(object);
+      samples.add(object);
+    }
   }, slice, spawn);
   await prepareLocalTextures();
 
@@ -933,7 +968,7 @@ async function prepareNativeView() {
   }
   await Promise.all([compiling, prepareSpawnPhysics(slice, spawn)]);
   await updateLoadingProgress(97, 'Preparing opening views');
-  setCullMaxDist(groundRange * 1.03);
+  setCullMaxDist(updateRenderDistanceUniform() * 1.03);
   try { await prepareOpeningShots(samples); }
   finally {
     samples.clear();
@@ -941,12 +976,13 @@ async function prepareNativeView() {
       mesh.dispose();
       mesh.geometry.dispose();
     }
-    setCullMaxDist(updateViewRange(false, 0) * 1.03);
+    setCullMaxDist(updateViewRange() * 1.03);
   }
   await updateLoadingProgress(98, 'Preparing reflections');
   await warmupWater(renderer, camera, scene);
   if (composer) {
     composer.warmup();
+    captureCarPaint(renderer, camera, composer.renderTarget2, true);
     primeCoast();
     preparedCoast.add(gameState.settings.graphics);
   }
@@ -966,7 +1002,7 @@ async function prepareFirstView() {
   positionMenuCamera(0);
   updateTimeCycle(0, 0);
   skyGroup.position.copy(camera.position);
-  setCullMaxDist(updateViewRange(false, 0) * 1.03);
+  setCullMaxDist(updateViewRange() * 1.03);
   updateDetailCull(camera, renderScale.dyn);
   if (GPU) {
     await prepareNativeView();
@@ -1010,7 +1046,7 @@ async function prepareFirstView() {
   const shot = camera.clone(false);
   const { x, y, z } = STARTER_HOME;
   shot.fov = 90;
-  shot.far = Math.max(FAR_GROUND_MIN, Math.ceil(updateRenderDistanceUniform(false) * 1.06));
+  shot.far = Math.max(FAR_GROUND_MIN, Math.ceil(updateRenderDistanceUniform() * 1.06));
   shot.updateProjectionMatrix();
   for (const [cx, cy, cz, tx, ty, tz] of openingViews) {
     shot.position.set(x + cx, y + cy, z + cz);
@@ -1296,10 +1332,10 @@ function animate(now) {
   updateDoors(dt);
   updateWeather(dt, elapsed, { bio });
   if (!meteorDrop.active) updateGrass(elapsed);
-  updateSunLensFlare();
   const flyingNow = isAircraftFlying();
+  const rdEff = updateViewRange();
+  updateSunLensFlare();
   updateMotion(rawDt, flyingNow);
-  const rdEff = updateViewRange(flyingNow, dt);
   setCullMaxDist(rdEff * 1.03);
   if (!flyingNow) {
     const farGround = Math.max(FAR_GROUND_MIN, Math.ceil(rdEff * 1.06));
@@ -1385,6 +1421,7 @@ function animate(now) {
   sunLight.intensity *= 1-.81*bio.canopy;
   hemiLight.intensity *= 1-.57*bio.canopy;
   if(gameState.factoryBlackout){sunLight.intensity=0;hemiLight.intensity=.035;}
+  const timedFrame = beginGpuSample(now);
   try {
   beginWorldView(worldRoot, camera, shadows ? sunLight : null);
   cullRooms(camera, shadows ? sunLight.shadow.getFrustum() : null);
@@ -1448,6 +1485,7 @@ function animate(now) {
     }
   }
   } finally {
+    if (timedFrame) endGpuSample();
     sunLight.intensity=sunlight;hemiLight.intensity=skylight;
     renderer.filterViewDraws = null;
     hideBathroomMirror();
@@ -1458,7 +1496,10 @@ function animate(now) {
 }
 
 function filterMainView(target, view, draws) {
-  if (target === scene && view === camera && gameState.screen === 'playing') filterViewDraws(view, draws);
+  if (target === scene && view === camera && gameState.screen === 'playing') {
+    filterViewDraws(view, draws);
+    trimBoxDraws(draws.opaque);
+  }
 }
 
 let _progressMax = 0;

@@ -24,10 +24,6 @@ export function setRenderDistance(v) { distance = clampRenderDistance(v); curren
 export function getRenderDistance() { return distance; }
 export function getCurrentEffectiveRD() { return currentEffRD; }
 
-export function effectiveRenderDistance(flying) {
-  return flying ? Math.min(2600, distance * 2.4) : distance;
-}
-
 let fadeSuspended = 0;
 export function withoutRenderFade(fn) {
   if (fadeSuspended === 0) _savedRD.copy(RD_UNIFORM.value);
@@ -41,8 +37,10 @@ export function withoutRenderFade(fn) {
   }
 }
 
-export function updateRenderDistanceUniform(flying, scale = 1) {
-  const d = flying ? effectiveRenderDistance(true) : Math.max(RD_LIMITS.min, distance * scale);
+// The selected radius is horizontal, including in flight. Altitude only
+// extends the camera's clipping plane, never the area streamed or shaded.
+export function updateRenderDistanceUniform({menu = false} = {}) {
+  const d = menu ? Math.min(distance, 270) : distance;
   currentEffRD = d;
   const start = d * FADE_START;
   const invRange = 1.0 / Math.max(d - start, 1.0);
@@ -101,13 +99,13 @@ export const skyRadiance = `
     float h = max(ray.y, 0.0);
     vec3 blue = mix(uAirHorizon, uAirTop, sqrt(h));
     vec3 sky = mix(uAirColor, blue, smoothstep(0.0, 0.38, h));
-    sky += (uAirHaze - uAirColor) * (0.28 * smoothstep(0.0, 0.12, h)
-      * (1.0 - smoothstep(0.12, 0.46, h)));
     float facing = clamp(dot(ray, uAirSun), 0.0, 1.0);
+    sky += (uAirHaze - uAirColor) * ((0.11 + 0.36 * facing) * smoothstep(0.0, 0.12, h)
+      * (1.0 - smoothstep(0.12, 0.46, h)));
     float lobe = facing * facing;
-    lobe *= lobe * lobe;
+    lobe *= lobe;
     float aureole = 1.0 / (1.0 + 64.0 * (1.0 - facing));
-    return sky + uAirGlow * lobe * (0.12 + 0.24 * lobe + 0.45 * aureole);
+    return sky + uAirGlow * lobe * (0.10 + 0.22 * lobe + 0.59 * aureole);
   }
 `;
 

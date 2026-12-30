@@ -35,6 +35,7 @@ import { chamferBox } from './trimGeometry.js';
 import { applyWetnessShader } from './weather.js';
 import { registerDoors, resetDoors } from './doors.js';
 import { registerMirrorSurface, unregisterMirrorSurface, resetBathroomMirrors } from './bathroomMirrors.js';
+import { TreeBatches } from './worldObjects/treeBatches.js';
 
 
 // =============================================================================
@@ -979,17 +980,53 @@ export async function flushWorldAsync(parent = worldRoot) {
   }
 }
 
+// Mixed static batches can contain a tower and hundreds of its tiny trim
+// pieces. Sort once, before publishing instance IDs, for prefix-only draws.
+function orderBoxes(batch) {
+  const { elements, count } = batch;
+  const sizes = new Float32Array(count);
+  const order = new Uint32Array(count);
+  for (let i=0; i<count; i++) {
+    const k = i*16;
+    let diagonalSq = 0;
+    for (let j=k; j<k+12; j+=4) {
+      diagonalSq += elements[j]**2 + elements[j+1]**2 + elements[j+2]**2;
+    }
+    sizes[i] = diagonalSq * .25;
+    order[i] = i;
+  }
+  order.sort((a,b) => sizes[b]-sizes[a]);
+  if (sizes[order[0]] === sizes[order[count-1]]) return null;
+  const sorted = new Float32Array(elements.length);
+  for (let i=0; i<count; i++) {
+    const offset = order[i]*16;
+    for (let j=0; j<16; j++) sorted[i*16+j] = elements[offset+j];
+  }
+  batch.elements = sorted;
+  return sizes.sort().reverse();
+}
+
 function* flushBatches(parent) {
   let meshes = 0, instances = 0;
   const tiered = new Map();
+  const trees = parent._treeBatches ?? new TreeBatches();
 
   for (const b of batches.values()) {
     yield;
     if (!b.count) continue;
-    const g = chunkGroup(b.geometry.distant ? "tree"+b.cx : b.cx, b.cz, b.tier);
+    // Only tree stands can substitute a combined distant draw. Keep hedges
+    // and rocks that also have a .distant geometry in independent chunks.
+    const tree = b.geometry.farTree && b.tier === 'base';
+    const g = chunkGroup(tree ? 'forest'+b.cx : b.geometry.distant ? 'tree'+b.cx : b.cx, b.cz, b.tier);
     if (!g.parent) parent.add(g);
+    const sizes = THREE.WebGPURenderer && b.geometry === UNIT_BOX && b.count >= 8 &&
+      !b.material.transparent && !b.material.displacementMap && orderBoxes(b);
     const im = flushInstances(g, b.geometry, b.material, b.elements, { cast: b.cast, recv: b.recv, batchBounds: true });
     if (im) {
+      if (sizes) {
+        im._boxSizes = sizes;
+        im._boxVersion = im.instanceMatrix.version;
+      }
       meshes++; instances += b.count;
       if (im.geometry.boundingSphere) {
         // Tight bounds and largest member radius, independent of instance order.
@@ -1009,6 +1046,7 @@ function* flushBatches(parent) {
         im._batchBox = box;
         im._memberRadius = radius;
         g._batchCache.bounds.union(box);
+        if (tree) trees.register(g, im);
       } else g._batchCache.uncullable = true;
     }
 
@@ -1036,6 +1074,7 @@ function* flushBatches(parent) {
     });
   }
 
+  trees.install(parent);
   batches.clear();
   return { meshes, instances };
 }

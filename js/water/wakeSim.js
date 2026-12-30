@@ -6,6 +6,7 @@ export const WAKE_WORLD_SIZE = 80.0;        // World-space square coverage (m)
 export const WAKE_MAX_IMPULSES = 8;         // Max simultaneous emitters per step
 const FIXED_DT = 1.0 / 60.0;                // Fixed 60 Hz simulation step
 const MAX_SUBSTEPS = 4;                     // Spiral-of-death guard
+const WAKE_LIFETIME = 28;                   // Seconds for thick foam to fall below the visibility threshold
 const WAVE_SPEED = 4.6;                     // Physical ripple celerity (m/s)
 const FILM_RESTORE = 0.44;                  // Anti-diffusion gain for advected film
 const AIR_RESTORE = 0.53 * FILM_RESTORE;    // Anti-diffusion gain for entrained air
@@ -275,6 +276,7 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
   let prevOriginX = 0;
   let prevOriginZ = 0;
   let simTime = 0;
+  let remaining = 0;
 
   const boundsVec = new THREE.Vector4(0, 0, worldSize, 0);
   const queuedBursts = [];
@@ -337,7 +339,8 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
     activeSize = clean;
     isActive = true;
     initializedOrigin = false;
-    boundsVec.set(0, 0, worldSize, 1.0);
+    remaining = 0;
+    boundsVec.set(0, 0, worldSize, 0);
 
     const texelM = worldSize / clean;
     const cNorm = Math.min(0.54, (WAVE_SPEED * FIXED_DT) / texelM);
@@ -363,7 +366,7 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
     }
   }
 
-  function packImpulses(actors) {
+  function packImpulses(actors, actorCount) {
     resetImpulses();
     let idx = 0;
 
@@ -376,7 +379,7 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
     }
 
     if (Array.isArray(actors)) {
-      for (let i = 0; i < actors.length && idx < WAKE_MAX_IMPULSES; i++) {
+      for (let i = 0; i < actorCount && idx < WAKE_MAX_IMPULSES; i++) {
         const a = actors[i];
         if (!a) continue;
         if ((a.foamPower || 0) <= 0.001 && Math.abs(a.waveKick || 0) <= 0.001) continue;
@@ -387,13 +390,38 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
     }
   }
 
-  function update(targetRenderer, dt, focusX, focusZ, { actors = null, flowX = 0, flowZ = 0 } = {}) {
+  function update(targetRenderer, dt, focusX, focusZ, {
+    actors = null, actorCount = actors?.length ?? 0, flowX = 0, flowZ = 0
+  } = {}) {
     if (!isActive || !targetRenderer) return false;
 
     const texelM = worldSize / activeSize;
     const halfWorld = worldSize * 0.5;
     const snappedX = Math.floor((focusX - halfWorld) / texelM) * texelM;
     const snappedZ = Math.floor((focusZ - halfWorld) / texelM) * texelM;
+    const safeDt = Math.min(0.1, Math.max(0, Number.isFinite(dt) ? dt : 0));
+
+    // A jet flyover or distant horizon often sees the ocean with no wakes.
+    // Keep the tail alive after a rider leaves, but never step an empty grid.
+    if (initializedOrigin && Math.hypot(snappedX - prevOriginX, snappedZ - prevOriginZ) > worldSize * .85) {
+      initializedOrigin = false;
+      boundsVec.w = 0;
+      remaining = 0;
+    }
+    let emitting = queuedBursts.length > 0;
+    for (let i = 0; i < actorCount && !emitting; i++) {
+      const a = actors[i];
+      if (!a || ((a.foamPower || 0) <= .001 && Math.abs(a.waveKick || 0) <= .001)) continue;
+      const limit = halfWorld + Math.max(.35, a.radius ?? 1) * 4.8 + 2.5;
+      emitting = Math.abs(a.x - snappedX - halfWorld) <= limit &&
+                 Math.abs(a.z - snappedZ - halfWorld) <= limit;
+    }
+    remaining = emitting ? WAKE_LIFETIME : Math.max(0, remaining - safeDt);
+    if (remaining === 0) {
+      boundsVec.w = 0;
+      initializedOrigin = false;
+      return false;
+    }
 
     if (!initializedOrigin) {
       originX = prevOriginX = snappedX;
@@ -401,20 +429,10 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
       initializedOrigin = true;
       clearBuffers(targetRenderer);
     } else {
-      const jump = Math.hypot(snappedX - originX, snappedZ - originZ);
-      if (jump > worldSize * 0.85) {
-        originX = prevOriginX = snappedX;
-        originZ = prevOriginZ = snappedZ;
-        clearBuffers(targetRenderer);
-      } else {
-        originX = snappedX;
-        originZ = snappedZ;
-      }
+      originX = snappedX;
+      originZ = snappedZ;
     }
 
-    boundsVec.set(originX, originZ, worldSize, 1.0);
-
-    const safeDt = Math.min(0.1, Math.max(0, Number.isFinite(dt) ? dt : 0));
     accumulator += safeDt;
 
     let steps = 0;
@@ -426,6 +444,7 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
       accumulator = 0;
     }
     if (steps === 0) return false;
+    boundsVec.set(originX, originZ, worldSize, 1.0);
 
     const prevRT = targetRenderer.getRenderTarget();
     const prevAutoClear = targetRenderer.autoClear;
@@ -440,12 +459,11 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
       targetRenderer.autoClear = false;
       targetRenderer.setScissorTest(false);
 
+      const hadBursts = queuedBursts.length > 0;
       for (let s = 0; s < steps; s++) {
         simTime += FIXED_DT;
-        // Pack bursts on first substep only so impulses aren't duplicated across catch-up ticks
-        if (s === 0) {
-          packImpulses(actors);
-        }
+        // Drop the one-shot entries from the uniform arrays on the next tick.
+        if (s === 0 || (s === 1 && hadBursts)) packImpulses(actors, actorCount);
         const shiftX = s === 0 ? (originX - prevOriginX) / worldSize : 0;
         const shiftZ = s === 0 ? (originZ - prevOriginZ) / worldSize : 0;
         u.uPrev.value = readRT.texture;
@@ -489,6 +507,8 @@ export function createWakeSim(renderer, { size = 256, worldSize = WAKE_WORLD_SIZ
 
     clear(targetRenderer) {
       queuedBursts.length = 0;
+      remaining = 0;
+      boundsVec.w = 0;
       initializedOrigin = false;
       if (isActive && targetRenderer) {
         clearBuffers(targetRenderer);

@@ -28,20 +28,27 @@ export function effectMaterial(build, params, variant) {
 
 // The dome, terrain haze and reflections share the same linear sky radiance.
 export function skyRadianceNode(ray) {
-  const { mix, smoothstep } = TSL;
-  const h = ray.y.max(0);
-  const color = binding(airUniforms.uAirColor);
-  const blue = mix(binding(airUniforms.uAirHorizon), binding(airUniforms.uAirTop), h.sqrt());
-  const haze = binding(airUniforms.uAirHaze).sub(color)
-    .mul(smoothstep(0, .12, h)).mul(smoothstep(.12, .46, h).oneMinus()).mul(.28);
-  const facing = ray.dot(binding(airUniforms.uAirSun)).saturate();
-  const square = facing.mul(facing);
-  const lobe = square.mul(square).mul(square);
-  // Concentrate some of the broad glow into forward scattering around
-  // the sun. Weather and sunset already attenuate and tint uAirGlow.
-  const aureole = facing.oneMinus().mul(64).add(1).reciprocal();
-  const glow = binding(airUniforms.uAirGlow).mul(lobe.mul(lobe.mul(.24).add(.12).add(aureole.mul(.45))));
-  return mix(color, blue, smoothstep(0, .38, h)).add(haze).add(glow);
+  const { Fn, If, mix, smoothstep } = TSL;
+  return Fn(() => {
+    const color = binding(airUniforms.uAirColor);
+    const sky = color.toVar();
+    const facing = ray.dot(binding(airUniforms.uAirSun)).saturate().toVar();
+    // During a flyover most terrain rays see only the horizon color and
+    // forward scattering. Skip the upper-sky gradient for those fragments.
+    If(ray.y.greaterThan(0), () => {
+      const h = ray.y;
+      const blue = mix(binding(airUniforms.uAirHorizon), binding(airUniforms.uAirTop), h.sqrt());
+      // Concentrate the warm aerosol layer toward the sun.
+      const haze = binding(airUniforms.uAirHaze).sub(color)
+        .mul(smoothstep(0, .12, h)).mul(smoothstep(.12, .46, h).oneMinus()).mul(facing.mul(.36).add(.11));
+      sky.assign(mix(color, blue, smoothstep(0, .38, h)).add(haze));
+    });
+    const square = facing.mul(facing);
+    const lobe = square.mul(square);
+    const aureole = facing.oneMinus().mul(64).add(1).reciprocal();
+    const glow = binding(airUniforms.uAirGlow).mul(lobe.mul(lobe.mul(.22).add(.10).add(aureole.mul(.59))));
+    return sky.add(glow);
+  })();
 }
 
 // WebGPU clip depth is [0, w], compared with [-w, w] in WebGL.
@@ -59,17 +66,36 @@ export function skyDomeNodes(material) {
 }
 
 export function sunMaterial(params) {
-  if (!GPU) return new THREE.MeshBasicMaterial(params);
-  const material = new GPU.MeshBasicNodeMaterial(params);
+  const settings = { ...params, transparent: true };
+  if (!GPU) return new THREE.MeshBasicMaterial(settings);
+  const material = new GPU.MeshBasicNodeMaterial(settings);
   material.vertexNode = farVertex(.000004);
   return material;
 }
 
-export function hdriDomeNodes(material, panorama) {
-  const { texture, equirectUV, positionGeometry, vec4 } = TSL;
-  const coord = equirectUV(positionGeometry.normalize());
-  material.fragmentNode = vec4(texture(panorama, coord).level(0).rgb, 1);
+export function hdriDomeNodes(material, panorama, sun) {
+  const { Fn, If, texture, equirectUV, positionGeometry, vec3, vec4 } = TSL;
+  material.fragmentNode = Fn(() => {
+    const ray = positionGeometry.normalize();
+    const radiance = vec3().toVar();
+    // The lower hemisphere in the PMREM is ground bounce. In flight
+    // the visible dome must meet the same air color as distant terrain.
+    If(ray.y.lessThan(0), () => {
+      radiance.assign(skyRadianceNode(ray));
+    }).Else(() => {
+      radiance.assign(texture(panorama, equirectUV(ray)).level(0).rgb);
+    });
+    return vec4(radiance, 1);
+  })();
   material.needsUpdate = true;
+  if (sun) {
+    // Reuse the canopy bake. Only fragments of the small disc need the
+    // extra lookup, even during a flyover or a reflected camera pass.
+    const dir = TSL.positionWorld.sub(TSL.cameraPosition).normalize();
+    const transmittance = texture(panorama, equirectUV(dir)).level(0).a;
+    sun.opacityNode = TSL.materialOpacity.mul(transmittance).mul(TSL.smoothstep(-.002, .003, dir.y));
+    sun.needsUpdate = true;
+  }
 }
 
 export function panoramaNodes(material, u, cloudLayer = null) {
@@ -77,14 +103,16 @@ export function panoramaNodes(material, u, cloudLayer = null) {
   material.vertexNode = vec4(positionGeometry.xy, 0, 1);
   // PMREM samples the top of the sky at texture coordinate y=1.
   const ray = equirectDirection(uv().flipY());
-  const sun = u.uAirGlow.mul(ray.dot(u.uAirSun).saturate().pow(240).mul(3.2));
+  const sun = u.uAirGlow.mul(ray.dot(u.uAirSun).saturate().pow(480).mul(1.45)).mul(smoothstep(0, .06, ray.y));
   const sky = skyRadianceNode(ray);
   let radiance = sky.add(sun);
+  let transmittance = 1;
   if (typeof cloudLayer === 'function') {
     const cloud = cloudLayer(ray, sky);
     radiance = mix(radiance, cloud.rgb, cloud.a);
+    transmittance = cloud.a.oneMinus();
   }
-  material.fragmentNode = vec4(mix(radiance, u.ground, smoothstep(0, .42, ray.y.negate())), 1);
+  material.fragmentNode = vec4(mix(radiance, u.ground, smoothstep(0, .42, ray.y.negate())), transmittance);
 }
 
 export function haloNodes(material, u) {

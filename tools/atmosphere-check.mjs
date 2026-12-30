@@ -60,7 +60,10 @@ if (native) {
   check(new T.Mesh(geo, material(weather.weatherPanoramaNodes)));
   const dome = material(sky.skyDomeNodes);
   const panorama = new T.RenderTarget(768,384,{type:T.HalfFloatType});
-  sky.hdriDomeNodes(dome, panorama.texture);
+  const disc = sky.sunMaterial({color:0xffffff});
+  sky.hdriDomeNodes(dome, panorama.texture, disc);
+  assert(disc.transparent && disc.opacityNode);
+  check(new T.Mesh(geo, disc));
   check(new T.Mesh(geo, dome));
   panorama.dispose();
 }

@@ -7,12 +7,13 @@ const items=fs.readFileSync('js/items.js','utf8');
 const stubs={
   'assets.js':'import {Texture} from "three"; export const setBrightnessBumpEnabled=()=>{},detailSurface=()=>{},loadTexture=()=>new Texture(),onTextureUpgrade=()=>{},syncBrightnessBump=()=>{}',
   'levelData.js':'export const colorToHex=n=>n,terrainHeightOffset=()=>0',
-  'engine.js':"import {Group,MeshStandardMaterial,PerspectiveCamera} from 'three';export const regHigh=()=>{},realWindowGlassMat=new MeshStandardMaterial(),camera=new PerspectiveCamera(),worldRoot=new Group(),invalidateShadows=()=>{},makeMat=color=>new MeshStandardMaterial({color})",
+  'engine.js':"import {DirectionalLight,Group,MeshStandardMaterial,PerspectiveCamera} from 'three';export const regHigh=()=>{},realWindowGlassMat=new MeshStandardMaterial(),skyShaderMaterial={},sunDisc={material:{}},sunLight=new DirectionalLight(),camera=new PerspectiveCamera(),worldRoot=new Group(),invalidateShadows=()=>{},makeMat=color=>new MeshStandardMaterial({color})",
   'weather.js':'export const applyWetnessShader=()=>{}',
   'doors.js':'export const registerDoor=()=>{},registerDoors=()=>{},resetDoors=()=>{},setMissionDoorPresent=()=>{}',
   'audio.js':'export const sfx={explosion(){},pickup(){},uiClick(){},smash(){}}',
   'itemModels.js':"import {Mesh,BoxGeometry} from 'three'; export const itemModel=()=>new Mesh(new BoxGeometry(.08,.23,.08))",
   'items.js':"import {sfx} from './audio.js';import {gameState,player,hooks} from './state.js';import {Group} from 'three';import {detonatePlacedProps} from './propPlacement.js';export const buildDynamiteMesh=()=>new Group();"+
+    "import {blastWindows} from './glass.js';import {breachWalls} from './breach.js';const chargeEffects=()=>{},shakeGround=()=>{};"+
     items.slice(items.indexOf('export const LEFT_ITEMS'),items.indexOf('  surfboard: {'))+"};"+
     items.slice(items.indexOf('let treatment = null'),items.indexOf('export function dropLeftSlot'))+
     "import {querySolidBoxes} from './worldkit.js'; export const spawnParticles=()=>{};"+

@@ -398,7 +398,7 @@ const uMicroDepth = .065;
 
 export function blendTerrain(m, maps, weather, air, volcano) {
   const { texture, wgslFn, cameraPosition, positionWorld, normalWorldGeometry,
-    materialRoughness, attribute, vec2, vec3, mix } = TSL;
+    materialRoughness, attribute, vec2, mix } = TSL;
   const toEye = cameraPosition.sub(positionWorld);
   const surface = wgslFn(shader)(positionWorld, normalWorldGeometry, toEye,
     attribute('terrainSplat', 'vec4'), attribute('terrainConcrete', 'float'),
@@ -426,11 +426,14 @@ export function blendTerrain(m, maps, weather, air, volcano) {
       const light = b.context.reflectedLight;
       light.directSpecular.mulAssign(emission.w);
       light.indirectSpecular.mulAssign(mix(.34, .89, puddle.add(wet.mul(.8)).saturate()));
-      const view = toEye.normalize();
-      const fresnel = view.dot(normal.xyz).saturate().oneMinus().pow(4.5);
-      const sky = skyRadianceNode(view.negate().reflect(normal.xyz));
-      const gain = live(air.uAirDay).mul(.55).add(.2).mul(fresnel.mul(.2).add(.04));
-      light.indirectSpecular.addAssign(puddle.greaterThan(.04).select(sky.mul(gain).mul(puddle), vec3(0)));
+      // A select would evaluate the full sky model even on dry ground.
+      TSL.If(puddle.greaterThan(.04), () => {
+        const view = toEye.normalize();
+        const fresnel = view.dot(normal.xyz).saturate().oneMinus().pow(4.5);
+        const sky = skyRadianceNode(view.negate().reflect(normal.xyz));
+        const gain = live(air.uAirDay).mul(.55).add(.2).mul(fresnel.mul(.2).add(.04));
+        light.indirectSpecular.addAssign(sky.mul(gain).mul(puddle));
+      });
     };
     return model;
   };

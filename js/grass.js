@@ -1,4 +1,4 @@
-import { coverAt } from './groundCover.js';
+import { coverAt, lawnCeiling } from './groundCover.js';
 import { addMaterialEffect } from './gpu.js';
 import { meadow as meadowNodes } from './gpuWorld/vegetation.js';
 import { allKeepouts } from './worldObjects/keepouts.js';
@@ -6,7 +6,7 @@ import { yieldToMain } from './yield.js';
 import * as THREE from 'three';
 import { worldRoot, makeMat, camera } from './engine.js';
 import { WORLD_BOUNDS, onFreeway, gameState, player, waterZones, worldBoxes } from './state.js';
-import { surfaceAt, meadowSample } from './worldTerrain.js';
+import { surfaceAt, meadowSample, groundCeiling } from './worldTerrain.js';
 
 const CHUNK_SIZE = 16;
 const TUFT_SPACING = 0.64;
@@ -550,7 +550,7 @@ function createFlowerMaterial() {
       vFlwNormalView = normalize(transformedNormal);
       #ifdef USE_INSTANCING
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-        float distToCam = length(instPos.xz - uCamPos.xz);
+        float distToCam = length(instPos - uCamPos);
         float farT = smoothstep(18.0, 42.0, distToCam);
         float edgeFade = 1.0 - smoothstep(28.0, 44.0, distToCam);
         float keepProb = uDensity * mix(1.0, 0.55, farT);
@@ -654,8 +654,7 @@ function createFarMaterial(source) {
   mat.onBeforeCompile = shader => {
     shader.vertexShader = 'attribute float aSeed; attribute vec2 aMeadow; varying float vMeadowFade;\n' + shader.vertexShader
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vec2 ground = instanceMatrix[3].xz;
-        float d = length(ground-cameraPosition.xz);
+        float d = distance(instanceMatrix[3].xyz, cameraPosition);
         float fade = smoothstep(12.+aSeed*7.,32.,d)
           * (1.-smoothstep(76.+aSeed*22.,144.,d));
         vMeadowFade = smoothstep(38., 132., d);
@@ -711,7 +710,7 @@ function createGrassMaterial() {
       vGrassNormalView = normalize(transformedNormal);
       #ifdef USE_INSTANCING
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-        float distToCam = length(instPos.xz - uCamPos.xz);
+        float distToCam = length(instPos - uCamPos);
         float farT = smoothstep(8.0, 37.0, distToCam);
         float edgeFade = 1.0 - smoothstep(24.0 + aSeed*7.0, 42.0, distToCam);
         vFarT = farT;
@@ -1041,21 +1040,30 @@ function evictFarChunks(ccx, ccz) {
 // Prepare a prioritized queue once per cell crossing. Avoid rescanning the
 // entire neighborhood after every completed or empty chunk.
 let queue = [], queueCell = null;
+// Crossing an altitude band rechecks deferred cells even in a vertical
+// descent. Reserve two bands of lead time to build before they are visible.
+function streamKey(cx, cz, band) {
+  return (cx*65536 + cz)*65536 + band;
+}
 function streamGrass(budgetMs) {
   const viewX = camera ? camera.position.x : player.x, viewZ = camera ? camera.position.z : player.z;
   const ccx = Math.floor(viewX / CHUNK_SIZE), ccz = Math.floor(viewZ / CHUNK_SIZE);
   const t0 = performance.now();
-  const cell = ccx*65536+ccz;
+  const band = Math.floor((camera?.position.y ?? player.y) / CHUNK_SIZE);
+  const cell = streamKey(ccx, ccz, band);
   if (queueCell !== cell) {
     queueCell = cell;
     queue = [];
     for (const scale of [1,FAR_SCALE]) {
       const far = scale !== 1;
+      const size = CHUNK_SIZE * scale;
+      const bottom = (band-2)*CHUNK_SIZE - (far ? FAR_RANGE : CHUNK_CULL_DISTANCE);
       const radius = BUILD_RADIUS_CHUNKS + (far ? 1 : 0);
       for(let dz=-radius;dz<=radius;dz++) for(let dx=-radius;dx<=radius;dx++) {
         const cx=Math.floor(ccx/scale)+dx, cz=Math.floor(ccz/scale)+dz;
         const key = (cx * 65536 + cz) * 2 + Number(far);
         if(chunkMap.has(key) || key===_pending?.key) continue;
+        if (bottom > 0 && bottom > lawnCeiling() && bottom > groundCeiling(cx*size, cz*size, size)) continue;
         const priority = (dx*dx+dz*dz)*scale*scale + (far ? 3 : 0);
         queue.push({cx,cz,far,key,priority});
       }
@@ -1159,7 +1167,8 @@ export function updateGrass(elapsed) {
   const now = performance.now();
 
   const viewX0 = camera ? camera.position.x : player.x, viewZ0 = camera ? camera.position.z : player.z;
-  const cell = Math.floor(viewX0/CHUNK_SIZE)*65536 + Math.floor(viewZ0/CHUNK_SIZE);
+  const viewY = camera?.position.y ?? player.y;
+  const cell = streamKey(Math.floor(viewX0/CHUNK_SIZE), Math.floor(viewZ0/CHUNK_SIZE), Math.floor(viewY/CHUNK_SIZE));
   if (_pending || cell !== streamedCell) streamedCell = streamGrass(.85) ? cell : null;
   if (!eviction && now - (updateGrass._evictAt || 0) > 2000) {
     updateGrass._evictAt = now;
@@ -1173,7 +1182,9 @@ export function updateGrass(elapsed) {
     const mesh = grassChunks[i];
     const dx = mesh.userData.centerX - viewX0;
     const dz = mesh.userData.centerZ - viewZ0;
-    const d2 = dx * dx + dz * dz;
+    const bounds = mesh.boundingBox;
+    const dy = Math.max(0, bounds.min.y-viewY, viewY-bounds.max.y);
+    const d2 = dx * dx + dy * dy + dz * dz;
     if (mesh.userData.farMeadow) {
       const radius = mesh.boundingSphere.radius;
       mesh.visible = d2 <= (FAR_RANGE+radius)**2;
@@ -1186,10 +1197,9 @@ export function updateGrass(elapsed) {
     if (vis) {
       // Beyond 16 m the shader uses only the first two rows. Skip
       // the extra vertex invocations for entire distant chunks.
-      const bounds = mesh.boundingBox;
       const x = Math.max(0, bounds.min.x-viewX0, viewX0-bounds.max.x);
       const z = Math.max(0, bounds.min.z-viewZ0, viewZ0-bounds.max.z);
-      const closest=Math.hypot(x,z);
+      const closest=Math.sqrt(x*x + dy*dy + z*z);
       mesh.geometry.setDrawRange(0,closest>16 ? 12 : 24);
       const limit=1-.68*THREE.MathUtils.smoothstep(closest,8,37);
       const values=mesh.geometry.attributes.aSeed.array;

@@ -77,7 +77,7 @@ export function prepareCarPaint(camera, enabled) {
   }
 }
 
-export function captureCarPaint(renderer, camera, source) {
+export function captureCarPaint(renderer, camera, source, warmup = false) {
   if (!capsChecked) {
     capsChecked = true;
     ssrSupported = !!GPU || renderer.capabilities.isWebGL2 && (
@@ -87,7 +87,7 @@ export function captureCarPaint(renderer, camera, source) {
   }
 
   ready = ssrSupported && visible && !!source.depthTexture;
-  if (!ready) return;
+  if (!ready && !warmup) return;
 
   const quad = GPU ? historyQuad(source) : copy;
   const uniforms = quad.material.uniforms;
@@ -106,6 +106,10 @@ export function captureCarPaint(renderer, camera, source) {
     renderer.setRenderTarget(oldTarget);
   }
 
+  if (warmup) {
+    ready = false;
+    return;
+  }
   captureView.copy(camera.matrixWorldInverse);
   _lastCapPos.setFromMatrixPosition(camera.matrixWorld);
   const p = camera.projectionMatrix.elements;

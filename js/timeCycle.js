@@ -38,6 +38,7 @@ export const dayNightBase = {
   skyHorizon: new THREE.Color(0xf57c1a),
   skyHaze:    new THREE.Color(0xfde68a),
   bgColor:    new THREE.Color(0xd6a374),
+  sunVisibility: 1,
   sunIntensity:  2.2,
   hemiIntensity: 0.48,
   rimIntensity:  0.65
@@ -69,24 +70,30 @@ const SKY_KEYS = [
     sunCol: 0xb1cbff, sunInt: 0.48, hemiSky: 0x7a93bd, hemiGnd: 0x403e51, hemiInt: 0.9, rim: 0.12
   },
   {
+    // Blue hour. Keep the ground cooler than the narrow band of warm haze.
+    elev: -0.15,
+    top: 0x101e43, hor: 0x565681, haze: 0xc78688, bg: 0x625874,
+    sunCol: 0xf89b69, sunInt: 0.48, hemiSky: 0x798ec1, hemiGnd: 0x503f50, hemiInt: 0.88, rim: 0.16
+  },
+  {
     elev: -0.06,
-    top: 0x1a2750, hor: 0x995664, haze: 0xc47c63, bg: 0x604359,
-    sunCol: 0xffab79, sunInt: 0.62, hemiSky: 0x7789bc, hemiGnd: 0x453949, hemiInt: 0.84, rim: 0.19
+    top: 0x192d5d, hor: 0xaa7180, haze: 0xfba270, bg: 0xa76f7c,
+    sunCol: 0xff9257, sunInt: 0.62, hemiSky: 0x8394ca, hemiGnd: 0x694950, hemiInt: 0.84, rim: 0.19
   },
   {
     elev: 0.04,
-    top: 0x304e8b, hor: 0xcf8690, haze: 0xffba82, bg: 0xedac81,
-    sunCol: 0xffb575, sunInt: 1.56, hemiSky: 0x98addb, hemiGnd: 0x694d47, hemiInt: 0.77, rim: 0.24
+    top: 0x2e518e, hor: 0xc78b99, haze: 0xffc086, bg: 0xdda493,
+    sunCol: 0xffae6d, sunInt: 1.56, hemiSky: 0x98addb, hemiGnd: 0x825748, hemiInt: 0.77, rim: 0.24
   },
   {
     elev: 0.26,
     top: 0x335fa7, hor: 0xa6b6d1, haze: 0xffd6b1, bg: 0xe6c6ac,
-    sunCol: 0xffd8a5, sunInt: 2.30, hemiSky: 0xb1cefa, hemiGnd: 0x856555, hemiInt: 0.70, rim: 0.22
+    sunCol: 0xffd7a2, sunInt: 2.30, hemiSky: 0xa3c9fa, hemiGnd: 0x986951, hemiInt: 0.74, rim: 0.22
   },
   {
     elev: 0.72,
     top: 0x2659ac, hor: 0x82b9ee, haze: 0xd0e9fc, bg: 0xb3d7f2,
-    sunCol: 0xfff8eb, sunInt: 2.55, hemiSky: 0xbdd9ff, hemiGnd: 0x806c53, hemiInt: 0.72, rim: 0.15
+    sunCol: 0xfff5e4, sunInt: 2.55, hemiSky: 0xb2d6ff, hemiGnd: 0x92765a, hemiInt: 0.74, rim: 0.15
   }
 ];
 
@@ -94,6 +101,12 @@ const _cA = new THREE.Color();
 const _cB = new THREE.Color();
 const _sunDir = new THREE.Vector3();
 const _moonDir = new THREE.Vector3();
+const moonlight = new THREE.Color(SKY_KEYS[0].sunCol);
+const twilight = -.04;
+// Two orthogonal axes give the sun a closed, tilted orbit. In particular
+// the moon no longer jumps across the sky when the clock wraps at midnight.
+const east = new THREE.Vector3(Math.cos(.36), 0, Math.sin(.36));
+const noon = new THREE.Vector3(-east.z * Math.sin(.21), Math.cos(.21), east.x * Math.sin(.21));
 
 function lerpKeyColor(out, hexA, hexB, t) {
   _cA.setHex(hexA);
@@ -122,15 +135,24 @@ function sampleAtmosphere(elev) {
     hemiLight.color.copy(timeUniforms.uSkyAmbient.value);
     lerpKeyColor(hemiLight.groundColor, k0.hemiGnd, k1.hemiGnd, t);
   }
-  if (sunLight) {
-    sunLight.color.copy(timeUniforms.uSunLightCol.value);
-    sunDisc.material.color.copy(sunLight.color).multiplyScalar(2.5);
-    airUniforms.uAirGlow.value.copy(sunLight.color).multiplyScalar(timeUniforms.uDayFactor.value);
-  }
+  // Hand the single shadow map to the moon while direct irradiance is
+  // zero. Diffuse twilight carries the transition without a second pass.
+  const solar = THREE.MathUtils.smoothstep(elev, twilight, .075);
+  const lunar = 1 - THREE.MathUtils.smoothstep(elev, -.28, twilight);
+  const day = timeUniforms.uDayFactor.value;
+  const solarColor = timeUniforms.uSunLightCol.value;
+  sunLight.color.copy(moonlight).lerp(solarColor, THREE.MathUtils.smoothstep(elev, -.08, 0));
+  dayNightBase.sunVisibility = THREE.MathUtils.smoothstep(_sunDir.y, -.02, .025);
+  sunDisc.material.color.copy(solarColor).multiplyScalar(4 + 4 * day);
+  sunDisc.material.opacity = dayNightBase.sunVisibility;
+  airUniforms.uAirGlow.value.copy(solarColor).multiplyScalar(day);
 
+  // Broad sky fill comes from the side opposite the active key light.
+  const counter = 100 * (1 - 2 * day);
+  rimLight.position.set(counter * _sunDir.x, 58, counter * _sunDir.z);
   rimLight.color.copy(timeUniforms.uSkyAmbient.value);
-  dayNightBase.sunIntensity = THREE.MathUtils.lerp(k0.sunInt, k1.sunInt, t);
-  dayNightBase.hemiIntensity = THREE.MathUtils.lerp(k0.hemiInt, k1.hemiInt, t) * .74;
+  dayNightBase.sunIntensity = THREE.MathUtils.lerp(k0.sunInt, k1.sunInt, t) * solar + SKY_KEYS[0].sunInt * lunar;
+  dayNightBase.hemiIntensity = THREE.MathUtils.lerp(k0.hemiInt, k1.hemiInt, t) * .74 + .22 * (1 - solar - lunar);
   dayNightBase.rimIntensity = THREE.MathUtils.lerp(k0.rim, k1.rim, t);
 }
 
@@ -170,6 +192,10 @@ export function initTimeCycle(options = {}) {
   cycle.defaultTimeScale = dayDurationSeconds > 0 ? (24 / dayDurationSeconds) : (24 / 960);
   cycle.timeScale = dayDurationSeconds > 0 ? cycle.defaultTimeScale : 0;
   cycle.paused = false;
+
+  // Draw the luminous disc behind other translucent surfaces and clouds.
+  sunDisc.renderOrder = -3;
+  sunDisc.scale.setScalar(.32);
 
   // 1. Procedural twinkling starfield inside skyGroup (radius 372 < skyDome 380)
   const isLow = gameState.settings?.graphics === 'low';
@@ -406,13 +432,7 @@ export function updateTimeCycle(dt, elapsed = 0) {
   const sunElev = Math.sin(solarAngle);
   const horiz = Math.cos(solarAngle);
 
-  // Slight seasonal tilt on Z so shadows sweep diagonally across streets
-  const azimTilt = 0.36;
-  _sunDir.set(
-    horiz * Math.cos(azimTilt),
-    sunElev,
-    horiz * Math.sin(azimTilt) + 0.24 * Math.cos(solarAngle * 0.5)
-  ).normalize();
+  _sunDir.copy(east).multiplyScalar(horiz).addScaledVector(noon, sunElev);
 
   _moonDir.copy(_sunDir).negate();
 
@@ -426,7 +446,7 @@ export function updateTimeCycle(dt, elapsed = 0) {
   timeUniforms.uSunsetFactor.value = sunsetFactor;
 
   // Drive directional shadow light: follows the sun by day, transitions smoothly to moon at night
-  const activeLightDir = sunElev >= -0.04 ? _sunDir : _moonDir;
+  const activeLightDir = sunElev >= twilight ? _sunDir : _moonDir;
   // Clamp minimum light elevation so shadows never stretch infinitely across the map
   const clampedY = Math.max(0.24, activeLightDir.y);
   const hLen = Math.hypot(activeLightDir.x, activeLightDir.z) || 1;
@@ -448,11 +468,11 @@ export function updateTimeCycle(dt, elapsed = 0) {
   airUniforms.uAirSun.value.copy(_sunDir);
 
   if (sunDisc) {
-    const sunVisible = sunElev > -0.12;
+    const sunVisible = _sunDir.y > -.02;
     sunDisc.visible = sunVisible;
     if (sunVisible) {
       sunDisc.position.copy(_sunDir).multiplyScalar(355);
-      sunDisc.lookAt(0, 0, 0);
+      sunDisc.lookAt(skyGroup.position);
     }
   }
 
@@ -466,11 +486,11 @@ export function updateTimeCycle(dt, elapsed = 0) {
     cycle.moonHalo.visible = moonVisible;
     if (moonVisible) {
       cycle.moonDisc.position.copy(_moonDir).multiplyScalar(352);
-      cycle.moonDisc.lookAt(0, 0, 0);
+      cycle.moonDisc.lookAt(skyGroup.position);
       cycle.moonDisc.material.opacity = moonVis * 0.96;
 
       cycle.moonHalo.position.copy(_moonDir).multiplyScalar(354);
-      cycle.moonHalo.lookAt(0, 0, 0);
+      cycle.moonHalo.quaternion.copy(cycle.moonDisc.quaternion);
       cycle.moonHalo.material.opacity = moonVis * 0.24;
     }
   }

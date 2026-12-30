@@ -6,6 +6,7 @@ const K_MAIN = 0.0042;
 const K_SHADOW = 0.012;
 const HORIZ_MAXDIST_MIN_R2 = 9;
 const NO_DETAIL_CULL_R2 = 144;
+const NEAR_LOD_SQ = 52 ** 2;
 
 const state = {
   enabled: true,
@@ -61,26 +62,32 @@ export function installDetailCull(renderer) {
         const dx = Math.max(bounds.min.x - state.cx, 0, state.cx - bounds.max.x);
         const dz = Math.max(bounds.min.z - state.cz, 0, state.cz - bounds.max.z);
         const d2 = dx * dx + dz * dz;
+        const dy = Math.max(bounds.min.y - state.cy, 0, state.cy - bounds.max.y);
         if (object.nearGeometry) {
           const near = object.nearGeometry;
-          object.geometry = d2 < 52 * 52 ? near : near.distant;
+          // Use the nearest point in 3D for mesh detail, but keep the
+          // horizontal render horizon independent of flight altitude.
+          object.geometry = d2 + dy * dy < NEAR_LOD_SQ ? near : near.distant;
         }
         const mat = object.material;
         if (!state.inShadow && d2 > state.maxDistSq && mat.fog && !mat.isShaderMaterial && !mat.userData?.noRenderFade) return false;
         // Apply the low-tier small-detail test only if every member fails it.
         const threshold = state.inShadow ? state.kShadowSq : state.kMainSq;
-        if (object._memberRadius ** 2 * object.matrixWorld.getMaxScaleOnAxis() ** 2 < threshold * d2) return false;
+        if (object._memberRadius ** 2 * object.matrixWorld.getMaxScaleOnAxis() ** 2 < threshold * (d2 + dy*dy)) return false;
       }
       return true;
     }
-    // Local batches (furniture, grass, road details) already have aggregate
-    // bounds. Apply the same water-bed limit as world batches, never to shadows.
-    if (state.waterCeiling !== Infinity && !state.inShadow && state.enabled && !state.suspended &&
-        object.isInstancedMesh && object.boundingSphere && !object.userData.noDetailCull) {
+    // Three's aggregate sphere already includes all instance translations.
+    // Cull whole prop batches only when even the nearest edge is out of range.
+    if (!state.inShadow && state.enabled && !state.suspended && object.isInstancedMesh &&
+        object.boundingSphere && !object.userData.noDetailCull) {
       _sphere.copy(object.boundingSphere).applyMatrix4(object.matrixWorld);
       const {center, radius} = _sphere;
-      if (center.y - radius > state.waterCeiling ||
-          (center.x-state.cx)**2 + (center.z-state.cz)**2 > (110+radius)**2) return false;
+      const distXZ = (center.x-state.cx)**2 + (center.z-state.cz)**2;
+      if (state.waterCeiling !== Infinity &&
+          (center.y-radius > state.waterCeiling || distXZ > (110+radius)**2)) return false;
+      if (object.material.fog && !object.material.userData?.noRenderFade &&
+          distXZ > (state.maxDist+radius)**2) return false;
       return this.intersectsSphere(_sphere);
     }
     if (!state.enabled || state.suspended > 0 || object.isInstancedMesh || object.isSkinnedMesh || object.isBatchedMesh || object.isSprite) {
@@ -258,6 +265,8 @@ export function beginWorldView(root, camera, shadowLight) {
   }
   drawRoots.length = 0;
   const rootIdentity = root.matrixWorld.equals(identity);
+  const trees = state.enabled && !state.suspended && rootIdentity && root._treeBatches;
+  if (trees) trees.begin();
   for (const child of root.children) {
     if (!child.visible) continue;
     const batch = child._batchCache;
@@ -267,6 +276,18 @@ export function beginWorldView(root, camera, shadowLight) {
       if (!child.matrix.equals(identity)) bounds.applyMatrix4(child.matrix);
       if (!rootIdentity) bounds.applyMatrix4(root.matrixWorld);
       if (!view.intersectsBox(bounds) && !shadow?.intersectsBox(bounds)) continue;
+      if (trees && batch.treeRangeSq && child.matrix.equals(identity) && !shadow?.intersectsBox(bounds)) {
+        const dx = Math.max(bounds.min.x - state.cx, 0, state.cx - bounds.max.x);
+        const dz = Math.max(bounds.min.z - state.cz, 0, state.cz - bounds.max.z);
+        const d2 = dx*dx + dz*dz;
+        if (d2 > state.maxDistSq) continue;
+        const dy = Math.max(bounds.min.y - state.cy, 0, state.cy - bounds.max.y);
+        const distanceSq = d2 + dy*dy;
+        if (distanceSq >= NEAR_LOD_SQ) {
+          trees.append(child, view, distanceSq > batch.treeRangeSq);
+          continue;
+        }
+      }
     } else if (child._viewBounds) {
       child.updateWorldMatrix(false, false);
       // If Studio moved the object, let Three handle it normally.
@@ -290,11 +311,39 @@ export function beginWorldView(root, camera, shadowLight) {
     }
     drawRoots.push(child);
   }
+  if (trees) trees.finish(drawRoots);
   allRoots = root.children;
   root.children = drawRoots;
 }
 
+const trimmed = [];
+// Main color pass only. The occlusion pass has already selected blockers
+// within 120 m, so retain those chunks in full. Edited batches opt out.
+export function trimBoxDraws(opaque) {
+  if (!state.enabled || state.suspended) return;
+  for (const {object:o} of opaque) {
+    const sizes = o._boxSizes;
+    if (!sizes || o.count !== sizes.length || o.userData.noDetailCull ||
+        o.instanceMatrix.version !== o._boxVersion || !o.matrixWorld.equals(identity)) continue;
+    const distance = o._batchBox.distanceToPoint(_v);
+    if (distance <= 120) continue;
+    const cutoff = state.kMainSq * distance * distance * .36;
+    if (sizes[sizes.length-1] >= cutoff) continue;
+    let low = 0, high = sizes.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (sizes[mid] >= cutoff) low = mid + 1;
+      else high = mid;
+    }
+    o.count = low;
+    trimmed.push(o);
+  }
+}
+
 export function endWorldView(root) {
+  for (const o of trimmed) o.count = o._boxSizes.length;
+  trimmed.length = 0;
+  if (root._treeBatches) root._treeBatches.group.visible = false;
   for (const group of hiddenRooms) group.visible = true;
   hiddenRooms.length = 0;
   if (allRoots) root.children = allRoots;

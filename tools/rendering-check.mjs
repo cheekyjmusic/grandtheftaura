@@ -17,7 +17,24 @@ const ocean = oceanGrid();
 const pos = ocean.attributes.position;
 const side = Math.sqrt(pos.count);
 assert(Number.isInteger(side));
-assert.equal(ocean.index.count, (side-1)**2*6);
+const fullGrid = (side-1)**2*6;
+assert.equal(ocean.drawRange.count, fullGrid);
+for (const [shore,altitude] of [[0,0],[0,120],[400,2],[0,210],[10,4]]) {
+  ocean.selectOceanGrid(shore,altitude);
+  const {start,count} = ocean.drawRange;
+  if (shore>300 || altitude>190) assert(count<fullGrid/12);
+  else if (altitude>100) assert(count<fullGrid/2);
+  else assert.equal(count,fullGrid);
+  let area=0;
+  for(let i=start;i<start+count;i+=3) {
+    const a=ocean.index.getX(i), b=ocean.index.getX(i+1), c=ocean.index.getX(i+2);
+    const signed=(pos.getZ(b)-pos.getZ(a))*(pos.getX(c)-pos.getX(a))-
+      (pos.getZ(c)-pos.getZ(a))*(pos.getX(b)-pos.getX(a));
+    assert(signed>0);
+    area+=signed/2;
+  }
+  assert.equal(area,(pos.getX(side-1)-pos.getX(0))**2);
+}
 for (let y=0; y<side; y++) for (let x=0; x<side; x++) {
   const k=y*side+x;
   if (x) assert(pos.getX(k)>pos.getX(k-1));

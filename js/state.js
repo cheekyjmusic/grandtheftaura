@@ -142,7 +142,7 @@ export const gameState = {
   settings: {
     drivingMode: 'auto',
     sensitivity: 1.0,
-    graphics: 'medium',
+    graphics: 'high',
     renderDistance: 1200,
     sfx: true
   }

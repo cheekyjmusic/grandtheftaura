@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>High graphics · 1,200 m flight benchmark</title>
+<style>
+  body { margin:0; background:#12161c; color:white }
+  iframe { display:block; border:none; width:100vw; height:100vh }
+  pre { position:fixed; top:10px; left:10px; margin:0; padding:14px; background:#0b131eef;
+    font:14px/1.6 monospace; white-space:pre-wrap; pointer-events:none }
+</style>
+<iframe title="Benchmark view"></iframe>
+<pre>Preparing High graphics at 1,200 m…</pre>
+<script type="module">
+  const frame = document.querySelector('iframe'), output = document.querySelector('pre');
+  const adapter = await navigator.gpu?.requestAdapter();
+  output.textContent += '\n' + (adapter ? [adapter.info?.vendor,adapter.info?.architecture].join(' ') : 'WebGPU unavailable');
+  frame.onload = () => {
+    const script = frame.contentDocument.createElement('script');
+    script.type = 'module';
+    script.src = './tools/flight-benchmark.js';
+    frame.contentDocument.head.appendChild(script);
+  };
+  frame.src = '../index.html' + location.search;
+</script>

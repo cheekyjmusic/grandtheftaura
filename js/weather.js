@@ -1458,10 +1458,10 @@ export function updateWeather(dt, elapsed, { bio = null } = {}) {
       if (bio?.base) scene.fog.color.multiply(bio.base);
     }
     const direct = 1 - overcast * 0.88;
-    airUniforms.uAirGlow.value.copy(sunLight.color).multiplyScalar(dayF * direct);
+    airUniforms.uAirGlow.value.copy(timeUniforms.uSunLightCol.value).multiplyScalar(dayF * direct);
     const discStrength = 1 - THREE.MathUtils.smoothstep(overcast, 0.5, 0.96);
-    sunDisc.material.color.copy(sunLight.color).multiplyScalar(2.5 * discStrength);
-    sunDisc.visible = timeUniforms.uSunElev.value > -0.12 && discStrength > 0;
+    sunDisc.material.opacity = dayNightBase.sunVisibility * discStrength;
+    sunDisc.visible = sunDisc.material.opacity > 0;
     hemiLight.color.copy(timeUniforms.uSkyAmbient.value).lerp(_tmpStormHaze, overcast * 0.56);
     rimLight.color.copy(hemiLight.color);
     const isHigh = gfxTier === 'high';

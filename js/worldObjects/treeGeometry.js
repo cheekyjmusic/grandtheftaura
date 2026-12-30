@@ -93,7 +93,8 @@ export function buildShrubGeometry(kind, distant = false) {
   return leaves.finish(false);
 }
 
-export function buildTreeGeometry(variant, distant = false) {
+export function buildTreeGeometry(variant, level = 0) {
+  const distant = level > 0, far = level === 2;
   const wood = buffer(), leaves = buffer(), roots = [];
   const pine = variant >= 2;
   let seed = 379 + variant * 101;
@@ -121,13 +122,13 @@ export function buildTreeGeometry(variant, distant = false) {
   if (variant >= 4) {
     // Washingtonia fan palm. Flared foot, ring scars and a swollen crown.
     const path=[], radii=[], colors=[];
-    const rings=distant?12:54;
+    const rings=far?2:distant?5:54;
     for(let i=0;i<=rings;i++){
       const t=i/rings;
       path.push(radial(variant*3,.42*t*t,-.18+11.18*t));
       radii.push(.196+.18*Math.exp(-24*t)+.09*t**14+(i%2)*.013);
     }
-    tube(path,radii,distant?6:12);
+    tube(path,radii,far?3:distant?5:12);
     const trunkGeo=wood.finish(true);
     trunkGeo.computeVertexNormals();
     const origin=path[rings];
@@ -145,12 +146,26 @@ export function buildTreeGeometry(variant, distant = false) {
         colors.push(tint.r*gain,tint.g*gain,tint.b*gain);
         return leaves.vertex(p,up,0,0);
       }
+      if (far) {
+        // Keep the full spiral and drooping skirt. At this distance the
+        // ribs of each fan resolve to a single folded blade.
+        const a=point(origin,.64);
+        const spread=dry?.72:.93;
+        const tip=hub.clone().addScaledVector(axis,dry?1.05:1.2);
+        tip.y-=dry?1.1:.48;
+        hub.y-=dry?.33:.11;
+        point(hub.clone().addScaledVector(side,-spread),.85);
+        point(hub.clone().addScaledVector(side,spread),1);
+        point(tip,1.12);
+        leaves.quad(a,a+1,a+2,a+3);
+        continue;
+      }
       const a=point(origin.clone().addScaledVector(side,-.048),.65);
       point(origin.clone().addScaledVector(side,.048),.65);
       point(hub.clone().addScaledVector(side,-.033),1);
       point(hub.clone().addScaledVector(side,.033),1);
       leaves.quad(a,a+1,a+2,a+3);
-      const ribs=distant?8:22;
+      const ribs=distant?4:22;
       const base=point(hub,.8);
       for(let j=0;j<ribs;j++){
         const len=(dry?1.14:1.34)*(.8+random()*.25);
@@ -183,7 +198,8 @@ export function buildTreeGeometry(variant, distant = false) {
     p.x += (variant%2 ? -.22 : .19)*t;
     trunk.push(p);
   }
-  if (distant) tube([trunk[0],trunk[5],trunk[9]],[.29,.16,.03],5);
+  if (far) tube([trunk[0],trunk[9]],[.3,.034],3);
+  else if (distant) tube([trunk[0],trunk[5],trunk[9]],[.29,.16,.03],5);
   else {
     tube(trunk,[.39,.34,.223,.176,.151,.128,.109,.082,.052,.017],9);
     for (let i=0;i<5;i++) {
@@ -214,13 +230,22 @@ export function buildTreeGeometry(variant, distant = false) {
   }
   // Align sprays with the terminal shoot. Bend each card across its midrib
   // and blend the shoot's normal with the larger crown's light gradient.
-  function cluster(p,size,angle,pitch) {
+  let clusterIndex=0;
+  function cluster(p,size,angle,pitch,omitFar=false) {
     const tile = random()<.5 ? 0 : .5;
     const axis = radial(angle,Math.cos(pitch),Math.sin(pitch));
     const lateral = radial(angle+Math.PI/2,1,0);
     const face = new V().crossVectors(lateral,axis).normalize();
+    // Keep the same whorls, UV tiles and random sequence, but thin each
+    // crossed pair to one slightly wider shoot. Alternate which side
+    // remains so crowns retain coverage both overhead and edge-on.
+    const keep = clusterIndex++ & 1;
+    if (far) size *= 1.33;
     for (let i=0;i<2;i++) {
       const roll = i*1.27 + (random()-.5)*1.45;
+      // Drop alternating shoots in paired whorls, but retain both sides
+      // at the widest branches. Keep consuming the same random sequence.
+      if (far && (i!==keep || omitFar)) continue;
       const width = lateral.clone().multiplyScalar(Math.cos(roll)).addScaledVector(face,Math.sin(roll));
       const normal = new V().crossVectors(width,axis);
       if (normal.y<0) normal.negate();
@@ -247,7 +272,8 @@ export function buildTreeGeometry(variant, distant = false) {
     if (distant) {
       for (const side of [-1,1]) {
         const b=a+(side<0 ? 2.8 : 0);
-        cluster(radial(b,reach*.79,end.y+.25),pine ? 1.44-.98*t : 1.45,b,pine ? .2 : .88);
+        const omitFar = i%3!==0 && side===(i%2 ? 1 : -1);
+        cluster(radial(b,reach*.79,end.y+.25),pine ? 1.44-.98*t : 1.45,b,pine ? .2 : .88,omitFar);
       }
       continue;
     }
@@ -276,6 +302,6 @@ export function buildTreeGeometry(variant, distant = false) {
       }
     }
   }
-  for(let i=0;i<3;i++) cluster(trunk[9],pine ? .54:.83,variant+i*2.1,1.02+i*.2);
+  for(let i=0;i<3;i++) cluster(trunk[9],pine ? .54:.83,variant+i*2.1,1.02+i*.2,i===2);
   return {wood:wood.finish(true),leaves:leaves.finish(false),roots};
 }

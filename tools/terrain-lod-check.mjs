@@ -4,7 +4,23 @@ registerHooks({resolve(id,ctx,next) {
   return id==='three' ? {shortCircuit:true,url:new URL('../vendor/three.module.js',import.meta.url).href} : next(id,ctx);
 }});
 const T = await import('three');
-const {prepareTerrainLod} = await import('../js/terrainLod.js');
+const {prepareTerrainLod,simplifyRoadGrid} = await import('../js/terrainLod.js');
+for (const alongZ of [true,false]) {
+  const road = new T.PlaneGeometry(16,16,16,16).rotateX(-Math.PI/2);
+  const p = road.attributes.position;
+  for(let i=0;i<p.count;i++) {
+    const a=alongZ?p.getZ(i):p.getX(i), b=alongZ?p.getX(i):p.getZ(i);
+    p.setY(i,Math.max(0,a)/8 + Math.abs(b)/32);
+  }
+  simplifyRoadGrid(road,alongZ);
+  assert.equal(road.index.count,2*16*6);
+  const ray = new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  const surface = new T.Mesh(road);
+  for(let i=0;i<p.count;i++) {
+    ray.ray.origin.set(p.getX(i),5,p.getZ(i));
+    assert.equal(ray.intersectObject(surface)[0].point.y,p.getY(i));
+  }
+}
 const camera = new T.PerspectiveCamera();
 for (const [sx,sz] of [[64,64],[64,128],[128,128]]) {
   const g = new T.PlaneGeometry(300,300,sx,sz).rotateX(-Math.PI/2);

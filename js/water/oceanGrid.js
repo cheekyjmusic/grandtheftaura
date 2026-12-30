@@ -1,14 +1,20 @@
 import * as THREE from 'three';
 
-// A single indexed mesh. Spacing increases outside the displacement band,
-// so no T junctions, overlapping transparencies or per-tile depth updates.
+// Reserve 75 cm cells for hulls and shore contact, then double spacing
+// as the shorter wave bands fade away.
+export const gridBreaks = [12, 66, 114, 186];
 export function oceanGrid() {
   const n = 88;
   const geo = new THREE.PlaneGeometry(1, 1, n*2, n*2);
   const pos = geo.attributes.position;
   function coord(i) {
     const r = Math.abs(i);
-    return Math.sign(i) * (r * 1.5 + Math.max(0, r - 50) ** 3 * .18);
+    const d = r <= 16 ? r * .75
+      : r <= 52 ? gridBreaks[0] + (r - 16) * 1.5
+      : r <= 68 ? gridBreaks[1] + (r - 52) * 3
+      : r <= 80 ? gridBreaks[2] + (r - 68) * 6
+      : gridBreaks[3] + (r - 80) * 6 + (r - 80) ** 3 * 20;
+    return Math.sign(i) * d;
   }
   for (let i=0; i<pos.count; i++) {
     pos.setXYZ(i, coord(i % (2*n+1) - n), 0, coord(Math.floor(i/(2*n+1)) - n));
@@ -16,6 +22,32 @@ export function oceanGrid() {
   geo.deleteAttribute('normal');
   geo.deleteAttribute('uv');
   geo.setAttribute('aDepth', new THREE.BufferAttribute(new Float32Array(pos.count),1));
+  // Select a subrange of one uploaded index buffer. Keep the horizon
+  // rings in every grid, including the outermost vertex on each edge.
+  const indices = Array.from(geo.index.array);
+  const full = indices.length;
+  function appendGrid(step) {
+    const stride = 2*n+1;
+    const next = i => i < 8 || i >= 2*n-8 ? i+1 : i+step;
+    for (let j=0; j<2*n; j=next(j)) {
+      for (let i=0; i<2*n; i=next(i)) {
+        const a=j*stride+i, b=next(j)*stride+i, w=next(i)-i;
+        indices.push(a,b,a+w,b,b+w,a+w);
+      }
+    }
+    return indices.length;
+  }
+  const mid = appendGrid(2), end = appendGrid(8);
+  geo.setIndex(indices);
+  geo.setDrawRange(0, full);
+  geo.selectOceanGrid = (shore, altitude) => {
+    // Pad the coarse distance field before applying the same 92/180 m
+    // bands as the vertex shader. The fragment still probes exact depth.
+    const distance = Math.hypot(Math.max(0, shore*.9-18), altitude);
+    if (distance > 186) geo.setDrawRange(mid, end-mid);
+    else if (distance > 98) geo.setDrawRange(full, mid-full);
+    else geo.setDrawRange(0, full);
+  };
   return geo;
 }
 

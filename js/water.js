@@ -4,7 +4,7 @@ import { GPU } from './gpu.js';
 import { canUseHalfFloatRT, checkFboComplete, shaderMaterial, WaterTarget } from './water/gpu.js';
 import { updateAlligator, resetAlligator } from './water/alligator.js';
 import { oceanGrid, oceanDepthField } from './water/oceanGrid.js';
-import { airFogUniforms, getCurrentEffectiveRD } from './renderDistance.js';
+import { airFogUniforms, getCurrentEffectiveRD, rainMist } from './renderDistance.js';
 import { withRefractionCull } from './perfCull.js';
 import {
   camera,
@@ -41,11 +41,11 @@ import { createSunShafts } from './water/sunShafts.js';
 import { syncWetLens, resetWetLens } from './water/wetLens.js';
 import { createJetSpray } from './water/jetSpray.js';
 import { createWakeSim, WAKE_WORLD_SIZE, WAKE_MAX_IMPULSES } from './water/wakeSim.js';
+import { gerstnerHeight, swellHeight } from './water/swell.js';
 import {
   OCEAN_HIGHLIGHT,
   OCEAN_SWELL_GAIN,
   oceanSwellFactor,
-  swellBands,
   WATER_VERTEX_SHADER,
   WATER_FRAGMENT_SHADER
 } from './water/shaders.js';
@@ -178,15 +178,6 @@ const NEAR_SIZE = NEAR_SEGS * NEAR_CELL; // 200 m square
 const NEAR_HALF = NEAR_SIZE * 0.5;       // 100 m radius around camera
 const NEAR_STEP_CELLS = 4;
 const NEAR_STEP = NEAR_STEP_CELLS * NEAR_CELL; // 10 m snap step
-
-// Shared 5-wave Gerstner fallback (sum of q = 0.78 < 1.0, matched 1:1 with WATER_VERTEX_SHADER)
-const OCEAN_WAVES = [
-  { dx: 0.8384, dz: 0.5450, k: 0.26, amp: 0.210, q: 0.26, spd: 1.45 },
-  { dx: -0.4226, dz: 0.9063, k: 0.39, amp: 0.150, q: 0.20, spd: 1.78 },
-  { dx: 0.6820, dz: -0.7314, k: 0.66, amp: 0.088, q: 0.15, spd: 2.28 },
-  { dx: -0.8829, dz: -0.4695, k: 1.12, amp: 0.044, q: 0.10, spd: 2.92 },
-  { dx: 0.2756, dz: -0.9613, k: 1.70, amp: 0.022, q: 0.07, spd: 3.55 }
-];
 
 const waterShaderUniforms = [];
 
@@ -408,6 +399,7 @@ function syncMaterialStaticUniforms() {
     const u = waterShaderUniforms[i];
     u.uQuality.value = cfg.quality;
     u.uUseFFT.value = useFFT;
+    u.uHalfTexel.value = useFFT ? 0.5 / spectrum.size : 0;
     u.uHeightTex.value = hTex;
     u.uGradTex.value = gTex;
     u.uSurfaceAtlas.value = sAtlas;
@@ -452,42 +444,24 @@ if (typeof onGraphicsTier === 'function') {
   unsubTier = onGraphicsTier(handleEngineTierChange);
 }
 
-// CPU wave vertical profile synced 1:1 with GPU FFT (Band 0 orbital) or Gerstner fallback
-export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 99.0, ocean = true) {
+// Match the rendered long waves and Band 0 orbit. Capillary detail and
+// self-generated wakes affect shading, not the pilot's buoyancy.
+const buoyOptions = { orbitScale: 1 };
+function seaScale(scale) {
+  return Math.min(1.6, scale * (1 + 0.5 * rainMist.value));
+}
+export function sampleOceanWave(x, z, time = waterElapsed, scale = 1.0, depth = 99.0, ocean = true, viewDistance = 0) {
   if (scale <= 0.001) return 0;
-  const shoreAtten = depth < 1.4 ? smoothstep(0.0, 1.4, Math.max(0, depth)) : 1.0;
-  // Match the vertex shader's shore reflection and offshore dispersion.
-  let runup = 0, offshore = 0;
-  if (ocean) {
-    const a = swellBands[0], b = swellBands[1];
-    const phase = x * a.kx + z * a.kz - a.omega * time;
-    if (depth < 1.6) {
-      const envelope = smoothstep(-0.55, -0.12, depth) * (1 - smoothstep(0.35, 1.6, depth));
-      runup = envelope * (0.24 * Math.sin(phase - 2.8 * depth)
-        + 0.09 * Math.sin(phase + 2.8 * depth - 0.65)
-        + 0.12 * Math.sin(-0.35 * x + 0.24 * z - 3.9 * depth - b.omega * time));
-    }
-    if (depth > 1) {
-      offshore = smoothstep(1, 5.8, depth) * (a.amplitude * Math.sin(phase)
-        + b.amplitude * Math.sin(x * b.kx + z * b.kz - b.omega * time));
-    }
-  }
-  if (shoreAtten <= 0.0001) return scale * runup;
-
+  const gain = ocean ? seaScale(scale) : Math.min(1.6, scale);
+  const strength = gain * smoothstep(0, 1.4, depth) * (1 - smoothstep(65, 92, viewDistance));
+  const sea = ocean ? swellHeight(x, z, time, depth, gain, viewDistance) : depth > 4
+    ? strength * 0.22 * smoothstep(4, 12, depth) * Math.sin(0.47*x - 0.31*z - 2.35*time) : 0;
+  if (strength <= 0.001) return sea;
   const swell = oceanSwellFactor(depth);
-  const crossSea = ocean ? offshore : depth > 4 ? 0.22 * smoothstep(4, 12, depth)
-    * Math.sin(0.47 * x - 0.31 * z - 2.35 * time) : 0;
-  if (spectrum?.isFFT) {
-    spectrum.sampleBuoyancy(x, z, time, _buoyOut, { windBlend, invertOrbit: true });
-    return scale * (runup + (_buoyOut.height * swell + crossSea) * shoreAtten);
-  }
-
-  let h = 0;
-  for (let i = 0; i < OCEAN_WAVES.length; i++) {
-    const w = OCEAN_WAVES[i];
-    h += Math.sin((x * w.dx + z * w.dz) * w.k - time * w.spd) * w.amp * (i < 2 ? swell : 1);
-  }
-  return scale * (runup + (h + crossSea) * shoreAtten);
+  if (!spectrum?.isFFT) return sea + gerstnerHeight(x, z, time, strength, swell);
+  buoyOptions.orbitScale = strength;
+  spectrum.sampleBuoyancy(x, z, time, _buoyOut, buoyOptions);
+  return sea + _buoyOut.height * strength * swell;
 }
 
 // The seabed is part of the world heightfield (worldPlan), so the bed IS the terrain.
@@ -567,6 +541,7 @@ function createOceanWaterMaterial({
     uDepthTransform: { value: new THREE.Vector4(0,0,0,0) },
     uPlanarWeight: { value: 0 },
     uUseFFT: { value: spectrum?.isFFT ? 1.0 : 0.0 },
+    uHalfTexel: { value: spectrum?.size ? 0.5 / spectrum.size : 0 },
     uWindBlend: { value: windBlend },
     uWindDir: { value: new THREE.Vector2(Math.cos(windAngle), Math.sin(windAngle)) },
     uPolarizer: { value: polarizer },
@@ -880,6 +855,12 @@ export function createWaterSurface({
     baseUniforms.uOceanDepth.value = field.texture;
     baseUniforms.uDepthTransform.value.copy(field.transform);
     baseUniforms.uClipBody.value = 1;
+  } else if (parent === worldRoot) {
+    // Local ponds bypass small-object culling to preserve their shoreline,
+    // but a wide jet camera can see miles beyond the horizontal fog limit.
+    mesh.updateMatrix();
+    mesh._viewBounds = body.worldBox.clone().expandByScalar(2);
+    mesh._viewMatrix = mesh.matrix.clone();
   }
 
   if (useNearPatch) {
@@ -1105,7 +1086,9 @@ export function syncWaterAtmosphere(elapsed = waterElapsed) {
     if (wb.field) {
       const { x,z } = camera.position;
       wb.mesh.position.set(Math.round(x/1.5)*1.5, wb.surfaceY, Math.round(z/1.5)*1.5);
+      wb._baseUniforms.uWaveScale.value = seaScale(wb.waveScale);
       wb.shoreDistance = wb.field.range(x,z);
+      wb.mesh.geometry.selectOceanGrid(wb.shoreDistance, camera.position.y - wb.surfaceY);
       wb.mesh.visible = wb.shoreDistance < getCurrentEffectiveRD()*1.15+60;
     }
     if (wb.nearMesh || wb._buildPatch) updateNearFieldPatch(wb, camera.position.x, camera.position.z);
@@ -1286,19 +1269,27 @@ function updateJet(dt, elapsed) {
     player.x = ski.x;
     player.z = ski.z;
   }
-  const wave = getWaterHeightAt(ski.x, ski.z, elapsed) ?? 0;
+  // Average the waterplane over the hull, then resolve pitch and roll from
+  // opposite contact points. A single bow sample cannot feel a beam sea.
+  const sx = Math.sin(ski.yaw), sz = Math.cos(ski.yaw);
+  const centre = getWaterHeightAt(ski.x, ski.z, elapsed) ?? 0;
+  const bow = getWaterHeightAt(ski.x + sx * 1.3, ski.z + sz * 1.3, elapsed) ?? centre;
+  const stern = getWaterHeightAt(ski.x - sx * 1.3, ski.z - sz * 1.3, elapsed) ?? centre;
+  const right = getWaterHeightAt(ski.x + sz * .55, ski.z - sx * .55, elapsed) ?? centre;
+  const left = getWaterHeightAt(ski.x - sz * .55, ski.z + sx * .55, elapsed) ?? centre;
+  const wave = centre * .5 + (bow + stern + right + left) * .125;
   // Filter short chop equally for the hull, rider and camera at planing speed.
   const surface = ski.speed > 5 && ski.heave != null
     ? THREE.MathUtils.lerp(ski.heave, wave, 1 - Math.exp(-18 * dt)) : wave;
   ski.heave = surface;
   if (swimState.jet && ski.speed > 0.8) jetSpray ??= createJetSpray(scene);
-  const bow = getWaterHeightAt(ski.x + Math.sin(ski.yaw) * 1.6, ski.z + Math.cos(ski.yaw) * 1.6, elapsed) ?? surface;
   const bank = ski.steer * Math.min(1, Math.abs(ski.speed) / 12);
   root.position.set(ski.x, surface - ski.model.waterlineOffset * ski.model.carScale, ski.z);
   const response = 1 - Math.exp(-14 * dt);
-  const pitch = (wave - bow) / 1.6 - Math.min(.105, Math.abs(ski.speed) * .004);
+  const pitch = Math.atan2(stern - bow, 2.6) - Math.min(.105, Math.abs(ski.speed) * .004);
+  const roll = clamp(Math.atan2(right - left, 1.1), -.24, .24) - bank * .27;
   root.rotation.set(THREE.MathUtils.lerp(root.rotation.x, pitch, response), ski.yaw,
-    THREE.MathUtils.lerp(root.rotation.z, -bank * .27, response), 'YXZ');
+    THREE.MathUtils.lerp(root.rotation.z, roll, response), 'YXZ');
   steeringPivot.rotation.y = ski.steer * 0.5;
   jetNozzlePivot.rotation.y = -ski.steer * 0.32;
   jetSpray?.update(dt, ski, surface, swimState.jet);
@@ -1694,20 +1685,21 @@ function updateFloatingProps(elapsed) {
     const dx = fp.x - camX;
     const dz = fp.z - camZ;
     const distSq = dx * dx + dz * dz;
-    if (distSq > 25600) continue;
+    if (distSq > 180 * 180) continue;
 
     const wb = getWaterBodyAt(fp.x, fp.z);
     const baseY = wb ? waterLevel(wb, fp.z) : 0.20;
     const scale = wb ? wb.waveScale : 1.0;
 
-    const depth = wb?.field ? baseY - wb.bedFn(fp.x, fp.z) : 99;
-    const hC = sampleOceanWave(fp.x, fp.z, elapsed, scale, depth, !!wb?.field);
-    const hX = sampleOceanWave(fp.x + 1.2, fp.z, elapsed, scale, depth, !!wb?.field);
-    const hZ = sampleOceanWave(fp.x, fp.z + 1.2, elapsed, scale, depth, !!wb?.field);
+    const depth = wb ? baseY - (wb.bedFn ? wb.bedFn(fp.x, fp.z) : wb.bedY) : 99;
+    const distance = Math.sqrt(distSq + (camera.position.y - baseY) ** 2);
+    const hC = sampleOceanWave(fp.x, fp.z, elapsed, scale, depth, !!wb?.field, distance);
+    const hX = sampleOceanWave(fp.x + 1.2, fp.z, elapsed, scale, depth, !!wb?.field, distance);
+    const hZ = sampleOceanWave(fp.x, fp.z + 1.2, elapsed, scale, depth, !!wb?.field, distance);
 
     fp.object.position.y = baseY + fp.baseOffset + hC;
-    fp.object.rotation.z = Math.atan2(hC - hX, 1.2) * fp.pitchScale;
-    fp.object.rotation.x = Math.atan2(hZ - hC, 1.2) * fp.pitchScale;
+    fp.object.rotation.z = Math.atan2(hX - hC, 1.2) * fp.pitchScale;
+    fp.object.rotation.x = Math.atan2(hC - hZ, 1.2) * fp.pitchScale;
 
     if (wb && distSq < 1800) {
       let worstIdx = -1;
@@ -1868,6 +1860,7 @@ function findNearestVisibleBody(activeCam) {
 
   let nearest = null;
   let nearestDistSq = Infinity;
+  const rangeSq = (getCurrentEffectiveRD()*1.03+2)**2;
   for (let i = 0; i < waterBodies.length; i++) {
     const wb = waterBodies[i];
     if (!wb.mesh?.visible && !wb.nearMesh?.visible) continue;
@@ -1888,6 +1881,7 @@ function findNearestVisibleBody(activeCam) {
       const cz = clamp(activeCam.position.z, wb.minZ, wb.maxZ);
       const dx = activeCam.position.x - cx;
       const dz = activeCam.position.z - cz;
+      if (dx*dx+dz*dz > rangeSq) continue;
       const dy = activeCam.position.y - wb.surfaceY;
       const dSq = dx * dx + dy * dy + dz * dz + (wb.shoreDistance || 0) ** 2;
       if (dSq < nearestDistSq) {
@@ -1993,11 +1987,14 @@ export function renderWaterPrePasses(
   const rtsReady = planarWeight > 0 && !waterLayerOnly && !underwaterActive && ensurePrePassRTs(renderer);
 
   if (spectrum?.isFFT) {
-    spectrum.update(renderer, waterElapsed, { windBlend });
+    // Above the geometric band and capillary detail, only the mip-filtered
+    // gradient field remains. Keep its phase tied to absolute simulation time.
+    spectrum.update(renderer, waterElapsed, { windBlend, distant: distance > 300 });
   }
   if (wakeSim?.isActive && pendingWakeDt > 0) {
     wakeSim.update(renderer, pendingWakeDt, lastFocusX, lastFocusZ, {
-      actors: wakeActors.slice(0, activeActorCount),
+      actors: wakeActors,
+      actorCount: activeActorCount,
       flowX: lastFlowX,
       flowZ: lastFlowZ
     });
@@ -2164,6 +2161,15 @@ export function primeWaterView(renderer, activeScene, activeCam, beginWorldView,
     renderWaterPrePasses(renderer, activeScene, activeCam, {waterLayerOnly:true});
   }
   renderer.render(ocean.mesh, activeCam);
+  // Ponds and rice paddies have a separate depth attribute and shader.
+  // Warm it with live textures before the first fast crossing of the coast.
+  const pond = waterBodies.find(body => !body.field && body._baseUniforms);
+  if (pond) {
+    const sample = new THREE.Mesh(pond.mesh.geometry, pond.mesh.material);
+    sample.frustumCulled = false;
+    sample.position.copy(pond.mesh.position);
+    renderer.render(sample, activeCam);
+  }
 }
 
 export async function warmupWater(renderer = engineRenderer, activeCam = camera, activeScene = scene) {

@@ -1,5 +1,7 @@
 // ./water/shaders.js
 import { waterAir } from '../renderDistance.js';
+import { gerstnerBands, swellBands } from './swell.js';
+import { gridBreaks } from './oceanGrid.js';
 import {
   BAND0_SIZE,
   BAND1_SIZE,
@@ -7,6 +9,8 @@ import {
   BAND1_HEADING,
   ORBIT_STRENGTH
 } from './spectrum.js';
+
+export { swellBands };
 
 export const OCEAN_HIGHLIGHT = `
 float oceanHighlight(vec3 normalDir, vec3 viewDir, vec3 activeLightDir, float NdotV, float distanceToEye) {
@@ -35,19 +39,12 @@ export function oceanSwellFactor(depth) {
   return 1.0 + OCEAN_SWELL_GAIN * (t * t * (3.0 - 2.0 * t));
 }
 
-// Long swell and crossing wind sea. Keep frequency constant along each
-// wave train, using finite-depth dispersion at the offshore shelf.
-export const swellBands = [[0.18, 0.12, 0.52], [0.47, -0.31, 0.24]].map(([kx, kz, amplitude]) => {
-  const k = Math.hypot(kx, kz);
-  const omega = Math.sqrt(9.81 * k * Math.tanh(k * 6.6));
-  return {kx, kz, amplitude, omega};
-});
-
 export const WATER_VERTEX_SHADER = `
 uniform float uTime;
 uniform float uWaveScale;
 uniform float uQuality;
 uniform float uUseFFT;
+uniform float uHalfTexel;
 uniform sampler2D uHeightTex;
 uniform sampler2D uGradTex;
 uniform vec2 uWindDir;
@@ -93,7 +90,7 @@ void addGerstnerWave(
 ) {
   if (weight <= 0.0001) return;
   float a = amp * weight;
-  float qw = q * weight;
+  float qw = q * min(1.15, weight);
   float hAmp = qw / k;
   float phase = dot(p, dir) * k - t * spd;
   float s = sin(phase);
@@ -110,19 +107,31 @@ void addGerstnerWave(
 
 void main() {
   vec4 baseWorld = modelMatrix * vec4(position, 1.0);
+  if (WORLD_SEA) {
+    // Align the outer rows to their own world lattice as the centre snaps.
+    // Without this, coarse vertices slide through the travelling crests.
+    vec2 r = abs(position.xz);
+    vec2 cell = vec2(1.5) + 1.5 * step(vec2(${gridBreaks[1]}.1), r)
+                          + 3.0 * step(vec2(${gridBreaks[2]}.1), r);
+    vec2 origin = modelMatrix[3].xz;
+    baseWorld.xz += floor(origin / cell + 0.5) * cell - origin;
+  }
   vec2 baseXZ = baseWorld.xz;
-  float meshWeight = 1.0 - smoothstep(65.0, 92.0, length(baseWorld.xyz - cameraPosition));
+  float eyeDistance = length(baseWorld.xyz - cameraPosition);
+  float meshWeight = 1.0 - smoothstep(65.0, 92.0, eyeDistance);
   // Skip wave evaluation outside the view. Allow for adjacent triangles,
   // orbital displacement and vertices moving into the frustum.
-  if (WORLD_SEA && meshWeight > 0.0) {
+  bool swellVisible = WORLD_SEA && eyeDistance < 180.0;
+  if (swellVisible) {
     vec3 eye = (viewMatrix * baseWorld).xyz;
     vec2 projectionScale = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
-    if (any(greaterThan((abs(eye.xy) - 9.0) * projectionScale, vec2(9.0 - eye.z)))) {
+    if (any(greaterThan((abs(eye.xy) - 14.0) * projectionScale, vec2(14.0 - eye.z)))) {
       meshWeight = 0.0;
+      swellVisible = false;
     }
   }
   float depth = aDepth;
-  if (WORLD_SEA && meshWeight > 0.0) {
+  if (swellVisible) {
     vec2 uv = (baseXZ-uDepthTransform.xy)*uDepthTransform.zw;
     depth = texture2D(uOceanDepth,uv).r * (255.0/16.0) - 2.0;
   }
@@ -141,8 +150,9 @@ void main() {
   float wakeH = 0.0;
 
   if (uUseFFT > 0.5 && s > 0.001) {
-    vec2 uv0 = baseXZ * INV_BAND0;
-    vec2 uv1 = baseXZ * INV_BAND1;
+    // FFT sample zero is at texel centre, not the wrap seam.
+    vec2 uv0 = baseXZ * INV_BAND0 + uHalfTexel;
+    vec2 uv1 = baseXZ * INV_BAND1 + uHalfTexel;
 
     vec2 hPair = texture2D(uHeightTex, uv0).rg;
     vec2 hShort = fineFade > 0.0 ? texture2D(uHeightTex, uv1).rg : vec2(0.0);
@@ -176,48 +186,57 @@ void main() {
     vec3 dPdx = vec3(1.0, 0.0, 0.0);
     vec3 dPdz = vec3(0.0, 0.0, 1.0);
     float ws = s * swell;
-    addGerstnerWave(baseXZ, uTime, vec2(0.8384, 0.5450), 0.26, 0.210, 0.26, 1.45, ws, disp, dPdx, dPdz);
-    addGerstnerWave(baseXZ, uTime, vec2(-0.4226, 0.9063), 0.39, 0.150, 0.20, 1.78, ws, disp, dPdx, dPdz);
-    addGerstnerWave(baseXZ, uTime, vec2(0.6820, -0.7314), 0.66, 0.088, 0.15, 2.28, s, disp, dPdx, dPdz);
-    addGerstnerWave(baseXZ, uTime, vec2(-0.8829, -0.4695), 1.12, 0.044, 0.10, 2.92, s * fineFade, disp, dPdx, dPdz);
-    addGerstnerWave(baseXZ, uTime, vec2(0.2756, -0.9613), 1.70, 0.022, 0.07, 3.55, s * fineFade, disp, dPdx, dPdz);
+    ${gerstnerBands.map(({dx,dz,k,amp,q,spd},i) =>
+      `addGerstnerWave(baseXZ, uTime, vec2(${dx}, ${dz}), ${k}, ${amp}, ${q}, ${spd}, ${i < 2 ? 'ws' : i === 2 ? 's' : 's * fineFade'}, disp, dPdx, dPdz);`).join('\n    ')}
 
     macroN = normalize(cross(dPdz, dPdx));
     float jacobian = dPdx.x * dPdz.z - dPdx.z * dPdz.x;
     pinch = clamp((0.72 - jacobian) * 1.25, 0.0, 1.0) * smoothstep(0.05, 0.48 * max(swell, 1.0), disp.y);
   }
 
-  if (WORLD_SEA && meshWeight > 0.0) {
+  // Preserve long waves beyond the footprint of short chop and wakes.
+  disp *= meshWeight;
+  macroN = mix(vec3(0., 1., 0.), macroN, meshWeight);
+  pinch *= meshWeight;
+  if (swellVisible) {
+    vec2 waveXZ = baseXZ + disp.xz;
     // Depth increases offshore. Incoming fronts slow and turn along the
     // contours, then meet a weaker outgoing reflection in the shallows.
     if (depth > -0.55 && depth < 1.6) {
       float envelope = smoothstep(-0.55, -0.12, depth) * (1.0 - smoothstep(0.35, 1.6, depth));
-      float phase = dot(baseXZ, vec2(0.19, 0.13)) - ${swellBands[0].omega.toFixed(7)} * uTime;
+      float phase = dot(waveXZ, vec2(${swellBands[0].kx}, ${swellBands[0].kz})) - ${swellBands[0].omega.toFixed(7)} * uTime;
       float incoming = sin(phase - 2.8 * depth);
       float returning = sin(phase + 2.8 * depth - 0.65);
-      float crossing = sin(dot(baseXZ, vec2(-0.35, 0.24)) - 3.9 * depth - ${swellBands[1].omega.toFixed(7)} * uTime);
+      float crossing = sin(dot(waveXZ, vec2(-0.35, 0.24)) - 3.9 * depth - ${swellBands[3].omega.toFixed(7)} * uTime);
       float runup = 0.24 * incoming + 0.09 * returning + 0.12 * crossing;
-      disp.y += envelope * uWaveScale * runup;
-      pinch = max(pinch, envelope * smoothstep(0.12, 0.38, runup));
+      disp.y += envelope * uWaveScale * runup * meshWeight;
+      pinch = max(pinch, meshWeight * envelope * smoothstep(0.12, 0.38, runup));
     }
-    if (depth > 1.0) {
-      float strength = smoothstep(1.0, 5.8, depth) * s;
+    if (depth > 0.35) {
+      float shoal = 1.0 - smoothstep(2.0, 5.8, depth);
+      float strength = uWaveScale * smoothstep(0.35, 2.8, depth) * (1.0 + 0.18 * shoal);
+      float compression = 0.0;
       vec2 slope = vec2(0.0);
-      ${swellBands.map(({kx,kz,amplitude,omega}) => `
+      ${swellBands.map(({kx,kz,k,amplitude,omega,harmonic,near,far}) => `
       {
         vec2 k = vec2(${kx}, ${kz});
-        float phase = dot(baseXZ, k) - ${omega.toFixed(7)} * uTime;
-        float a = ${amplitude} * strength;
-        disp.y += a * sin(phase);
-        slope += k * a * cos(phase);
+        float phase = dot(waveXZ, k) - ${omega.toFixed(7)} * uTime;
+        float a = ${amplitude} * strength * (1.0 - smoothstep(${near}.0, ${far}.0, eyeDistance));
+        float shape = min(0.36, a * ${harmonic.toFixed(7)} * (1.0 + shoal));
+        float crest = sin(phase);
+        disp.y += a * (crest + shape * (crest * crest - 0.5));
+        slope += k * a * cos(phase) * (1.0 + 2.0 * shape * crest);
+        compression += a * ${k.toFixed(7)} * crest;
       }`).join('')}
+      // Break when several crest fronts coincide, sooner over the shelf.
+      pinch = max(pinch, smoothstep(0.072, 0.185, compression * (1.0 + 0.45 * shoal)));
       macroN.xz -= macroN.y * slope;
       macroN = normalize(macroN);
     }
   } else if (!WORLD_SEA && depth > 4.0 && meshWeight > 0.0) {
     vec2 k = vec2(0.47, -0.31);
     float phase = dot(baseXZ, k) - 2.35 * uTime;
-    float amp = 0.22 * smoothstep(4.0, 12.0, depth) * s;
+    float amp = 0.22 * smoothstep(4.0, 12.0, depth) * s * meshWeight;
     disp.y += amp * sin(phase);
     macroN.xz -= macroN.y * k * amp * cos(phase);
     macroN = normalize(macroN);
@@ -230,14 +249,10 @@ void main() {
       vec2 edgeD = min(wUv, 1.0 - wUv);
       float wFade = smoothstep(0.0, 0.08, min(edgeD.x, edgeD.y));
       wakeH = texture2D(uWakeTex, wUv).b * wFade;
-      disp.y += wakeH * 0.22 * shoreAtten;
+      disp.y += wakeH * 0.22 * shoreAtten * meshWeight;
     }
   }
 
-  // Coarse outer triangles cannot resolve individual crests or slopes.
-  disp *= meshWeight;
-  macroN = mix(vec3(0., 1., 0.), macroN, meshWeight);
-  pinch *= meshWeight;
   vec3 worldPos = baseWorld.xyz + disp;
   vec4 clipPos = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
 
@@ -266,6 +281,7 @@ uniform float uTime;
 uniform float uWaveScale;
 uniform float uQuality;
 uniform float uUseFFT;
+uniform float uHalfTexel;
 uniform float uWindBlend;
 uniform vec2 uWindDir;
 uniform float uPolarizer;
@@ -486,9 +502,9 @@ float getWaterShadow() {
 vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float bedDepth, float swell, float waveScale, out vec2 headBias) {
   float shoreAtten = smoothstep(0.0, 1.4, bedDepth);
   float ripScale = mix(0.45, 1.0, clamp(waveScale, 0.0, 1.25)) * (0.42 + 0.58 * shoreAtten);
-  float fadeMid = smoothstep(260.0, 18.0, viewDist);
-  float fadeFine = smoothstep(130.0, 6.0, viewDist);
-  float fadeCap = smoothstep(65.0, 3.0, viewDist);
+  float fadeMid = 1.0 - smoothstep(18.0, 260.0, viewDist);
+  float fadeFine = 1.0 - smoothstep(6.0, 130.0, viewDist);
+  float fadeCap = 1.0 - smoothstep(3.0, 65.0, viewDist);
 
   vec2 longSlope = vec2(0.0);
   vec2 fullSlope = vec2(0.0);
@@ -513,13 +529,18 @@ vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float bedDepth, floa
 
   if (uUseFFT > 0.5) {
     // Keep phase locked to the displacement field. Depth scales amplitude only.
-    vec2 uvLong = baseXZ * INV_BAND0;
+    vec2 uvLong = baseXZ * INV_BAND0 + uHalfTexel;
     float longLodBias = smoothstep(90.0, 280.0, viewDist) * 1.8;
     vec4 g01 = texture2D(uGradTex, uvLong, longLodBias);
     vec2 gLong = g01.rg * (0.92 * swell);
+    if (viewDist >= 260.0) {
+      // At altitude all finer bands have zero weight.
+      return vec4(gLong, gLong) * ripScale;
+    }
 
-    // 2. Short wind-capillary band (5.82 m), gently advected with wind heading
-    vec2 uvShort = baseXZ * INV_BAND1 + uWindDir * (uTime * 0.032);
+    // The spectrum already evolves in time. Adding a second drift here
+    // separates capillary reflections from the actual moving surface.
+    vec2 uvShort = baseXZ * INV_BAND1 + uHalfTexel;
     vec2 gShort = texture2D(uGradTex, uvShort).ba * (0.85 * fadeMid);
 
     // 3. Rotated fine capillary band (~2.35 m repeat) to kill period grid lines
@@ -528,7 +549,7 @@ vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float bedDepth, floa
       baseXZ.x * 0.6561 + baseXZ.y * 0.7547
     );
     vec2 gCap = vec2(0.0);
-    if (uQuality > 0.5) {
+    if (uQuality > 0.5 && fadeFine > 0.0) {
       vec2 uvCap = rotUv * 0.425 - uWindDir * (uTime * 0.055);
       vec2 cRaw = texture2D(uGradTex, uvCap).ba;
       // Rotate gradient back to world XZ
@@ -544,7 +565,10 @@ vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float bedDepth, floa
       -worldXZ.x * 0.4695 + worldXZ.y * 0.8829
     ) * 0.19 + vec2(-uTime * 0.024, uTime * 0.031);
     float ramp = 1.0 + 0.18 * smoothstep(0.4, 4.0, bedDepth);
-    vec2 aSlope = (texture2D(uSurfaceAtlas, oblUv * 0.65 + vec2(0.0, ramp * 0.04)).rg * 2.0 - 1.0) * (0.14 * fadeCap);
+    vec2 aSlope = vec2(0.0);
+    if (fadeCap > 0.0) {
+      aSlope = (texture2D(uSurfaceAtlas, oblUv * 0.65 + vec2(0.0, ramp * 0.04)).rg * 2.0 - 1.0) * (0.14 * fadeCap);
+    }
     // Subtle wind-gust streak modulation along wind direction
     vec2 gustUv = vec2(dot(worldXZ, uWindDir) * 0.018 - uTime * 0.016, dot(worldXZ, vec2(-uWindDir.y, uWindDir.x)) * 0.052);
     float gust = 0.76 + 0.48 * texture2D(uSurfaceAtlas, gustUv).b;
@@ -556,7 +580,7 @@ vec4 surfaceWind(vec2 baseXZ, vec2 worldXZ, float viewDist, float bedDepth, floa
 
     // Cross-sea ridge crispness (High tier)
     vec2 micro = vec2(0.0);
-    if (uQuality > 1.5) {
+    if (uQuality > 1.5 && fadeCap > 0.0) {
       vec2 mp = worldXZ;
       micro += vec2(3.4, 1.9) * cos(dot(mp, vec2(3.4, 1.9)) + uTime * 2.2) * 0.010;
       micro += vec2(-2.6, 4.1) * cos(dot(mp, vec2(-2.6, 4.1)) - uTime * 2.7 + 1.3) * 0.008;
@@ -590,9 +614,9 @@ float bedFocus(vec3 bedPos, vec3 lightDir, float bedDepth, float shadowVal) {
 
   // Two-step fixed-point lookup tracing bed point back to refracted sun entry
   vec2 entry = bedPos.xz + rayStep;
-  vec2 g0 = texture2D(uGradTex, entry * INV_BAND0).rg;
+  vec2 g0 = texture2D(uGradTex, entry * INV_BAND0 + uHalfTexel).rg;
   entry = bedPos.xz + rayStep - g0 * (bedDepth * 0.42);
-  vec2 g1 = texture2D(uGradTex, entry * INV_BAND1 + uWindDir * (uTime * 0.032)).ba;
+  vec2 g1 = texture2D(uGradTex, entry * INV_BAND1 + uHalfTexel).ba;
   entry -= g1 * (bedDepth * 0.14);
 
   // Regularize against steep submerged faces so vertical walls don't streak
@@ -600,7 +624,7 @@ float bedFocus(vec3 bedPos, vec3 lightDir, float bedDepth, float shadowVal) {
   float bedPixel = max(0.06, length(bedFoot));
   float h = clamp(max(0.10, bedPixel * 0.65), 0.08, 0.42);
 
-  vec2 uvE = entry * INV_BAND1 + uWindDir * (uTime * 0.032);
+  vec2 uvE = entry * INV_BAND1 + uHalfTexel;
   float dUv = h * INV_BAND1;
   vec2 gxP = texture2D(uGradTex, uvE + vec2(dUv, 0.0)).ba;
   vec2 gxM = texture2D(uGradTex, uvE - vec2(dUv, 0.0)).ba;
@@ -678,7 +702,7 @@ vec3 directSun(
 
   // 3. Isolated windward-biased glitter flashes (High & Medium FFT only)
   float glitter = 0.0;
-  if (uUseFFT > 0.5 && uQuality > 0.5) {
+  if (uUseFFT > 0.5 && uQuality > 0.5 && viewDist < 220.0) {
     float gBias = clamp(log2(max(1.0, viewDist * 0.045)), 0.0, 3.0);
     vec2 gUv = vBaseXZ * INV_BAND1 * 1.9 + uWindDir * (uTime * 0.048);
     vec2 gFine = texture2D(uGradTex, gUv, gBias).ba;
@@ -688,7 +712,7 @@ vec3 directSun(
     float energyKeep = 1.0 / (1.0 + gBias * 0.65);
     float gRough = mix(0.015, 0.068, smoothstep(10.0, 170.0, viewDist));
     float gD = exp(-(1.0 - gDot) / max(gRough * gRough * 0.65, 1e-4));
-    glitter = min(3.8, gD * headSea * energyKeep * F * 4.6) * smoothstep(220.0, 12.0, viewDist);
+    glitter = min(3.8, gD * headSea * energyKeep * F * 4.6) * (1.0 - smoothstep(12.0, 220.0, viewDist));
   }
 
   return sunCol * (ggxCore + skyArc * 0.55 + glitter * 0.65) * polMul;
@@ -1116,7 +1140,8 @@ void main() {
 
     vec3 R_w = reflect(-V_w, wNorm);
     vec3 procSky = sampleProceduralSky(R_w);
-    vec3 reflCol = riverMirror(V_w, wNorm, procSky, foamRough);
+    vec3 reflCol = procSky;
+    if (viewDistW < 130.0) reflCol = riverMirror(V_w, wNorm, procSky, foamRough);
 
     vec3 finalCol = mix(waterCol, reflCol, reflStrength);
 

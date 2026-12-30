@@ -8,7 +8,7 @@ const _SAVE_DEBOUNCE_MS = 150;
 function _defaultPrefs() {
   return {
     v: PREFS_VERSION,
-    graphics: 'medium',
+    graphics: 'high',
     sfx: true,
     renderDistance: 1200,
     sensitivity: 1.0,

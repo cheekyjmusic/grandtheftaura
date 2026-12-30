@@ -715,16 +715,21 @@ const preparedRigs = new WeakMap();
 // Build a few real spawn candidates without activating AI or adding them
 // to the menu scene. Their materials can link alongside the player's.
 export async function prepareNearbyRigs(visit, slice, focus = player) {
-  let remaining = 4;
+  const candidates = [];
   for (const npc of npcs) {
     if (npc.sewer || npc.spawned || npc._removed) continue;
     const radius = npc.buildingId ? 52 : 82;
     if ((npc.x - focus.x) ** 2 + (npc.z - focus.z) ** 2 >= radius ** 2) continue;
+    candidates.push(npc);
+  }
+  // Cover the extra lens/frame pipelines within the same four-rig budget.
+  const glasses = candidates.findIndex(n => inferCharacterAppearance(n).glasses);
+  if (glasses >= 4) candidates[3] = candidates[glasses];
+  for (const npc of candidates.slice(0,4)) {
     const rig = buildNpcMeshRaw(npc.shirt, npc.pants, npc.bandana, npc);
     preparedRigs.set(npc, rig);
     rig.traverseVisible(visit);
     await slice();
-    if (--remaining === 0) break;
   }
 }
 

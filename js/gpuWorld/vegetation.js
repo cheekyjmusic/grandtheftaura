@@ -17,7 +17,7 @@ export function meadow(m, type, wind, player, eye, density) {
   const rgba = sample(m, 'map', varying(lookup));
   const turf = vec3(.065,.105,.032);
   if (type === 'far') {
-    const d = origin.xz.sub(cameraPosition.xz).length();
+    const d = origin.sub(cameraPosition).length();
     const fade = smoothstep(seed.mul(7).add(12),32,d).mul(smoothstep(seed.mul(22).add(76),144,d).oneMinus());
     const lean = u.y.sub(.35).mul(seed.mul(.29).add(.22));
     const xz = vec2(u.x.sub(.5),lean).mul(fade.mul(3).min(1));
@@ -29,7 +29,7 @@ export function meadow(m, type, wind, player, eye, density) {
     return;
   }
 
-  const d = origin.xz.sub(live(eye).xz).length();
+  const d = origin.sub(live(eye)).length();
   const far = flower ? smoothstep(18,42,d) : smoothstep(8,37,d);
   const edge = (flower ? smoothstep(28,44,d) : smoothstep(seed.mul(7).add(24),42,d)).oneMinus();
   const keep = flower ? live(density).mul(mix(1,.55,far)) : mix(1,live(density).mul(.32),far);

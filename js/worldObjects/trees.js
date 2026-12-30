@@ -3,8 +3,10 @@ import { addMaterialEffect, GPU } from '../gpu.js';
 import { leaves, roots, seatedPosition } from '../gpuWorld/vegetation.js';
 import * as THREE from 'three';
 import { buildTreeGeometry, buildShrubGeometry } from './treeGeometry.js';
+import { projectCrown } from './treeCrown.js';
 
 const variants = new Map(), materials = new Map(), shrubs = new Map();
+const crowns = new Map();
 export const treeTime = { value: 0 };
 let bark=null, depth;
 const atlases = new Map();
@@ -243,6 +245,16 @@ function material(kind) {
   } else {
     addMaterialEffect(m, (node, source, sun) => leaves(node, kind, treeTime, sun),
       'tree:' + (typeof kind === 'number' ? 'seasonal' : kind));
+    if (GPU && kind !== 'shrub') {
+      // At stand scale normal-map detail is subpixel. Retain both sides,
+      // the cutout, wind, per-instance fire damage and seasonal coloring.
+      const foliage = m.distantFoliage = new THREE.MeshLambertMaterial({
+        color:m.color, map:m.map, vertexColors:m.vertexColors, alphaTest:m.alphaTest, side:m.side
+      });
+      foliage.userData.shared = foliage.userData.authoredPBR = true;
+      addMaterialEffect(foliage, (node, source, sun) => leaves(node, kind, treeTime, sun),
+        'stand:' + (typeof kind === 'number' ? 'seasonal' : kind));
+    }
   }
   m.userData.shared = true;
   materials.set(kind,m);
@@ -250,12 +262,18 @@ function material(kind) {
 }
 
 export function treeParts(id, width, height, heightAt, birch=false, snow=false, kapok=false) {
+  const foliage = material(id>=4 ? 'fan' : snow ? 'snow' : id>=2 ? 'pine' : 'leaf');
   const key=kapok ? id+20 : heightAt ? id : id+10;
   if (!variants.has(key)) {
-    const near = buildTreeGeometry(id), far = buildTreeGeometry(id,true);
+    const near = buildTreeGeometry(id), mid = buildTreeGeometry(id,1), far = buildTreeGeometry(id,2);
+    if (GPU && id < 4) {
+      if (!crowns.has(id)) crowns.set(id, projectCrown(mid.leaves, foliage.map));
+      far.leaves.dispose();
+      far.leaves = crowns.get(id);
+    }
     if (kapok) {
       // Retain the broad crown without scaling the buttresses across the path.
-      for (const {wood,roots} of [near,far]) {
+      for (const {wood,roots} of [near,mid,far]) {
         const p=wood.attributes.position;
         for (let i=0;i<p.count;i++) {
           const radius=.57+.43*THREE.MathUtils.smoothstep(p.getY(i),.53,1.36);
@@ -285,16 +303,24 @@ export function treeParts(id, width, height, heightAt, birch=false, snow=false, 
       fitRoots(mesh,near.roots,heightAt);
       trackTrees(mesh,id,true);
     };
-    near.leaves.prepareBatch = mesh => trackTrees(mesh,id,false);
-    near.wood.distant = far.wood;
-    near.leaves.distant = far.leaves;
+    near.leaves.prepareBatch = mesh => {
+      // Match the flyover buffers and avoid a new material variant when
+      // the first burning tree in a stand turns to charcoal.
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(mesh.count*3).fill(1),3);
+      trackTrees(mesh,id,false);
+    };
+    for (const part of ['wood','leaves']) {
+      near[part].distant = mid[part];
+      near[part].farTree = far[part];
+      near[part].boundingSphere.union(mid[part].boundingSphere).union(far[part].boundingSphere);
+    }
     variants.set(key,near);
   }
   const {wood,leaves} = variants.get(key);
   const s = [width,height,width];
   return [
     {geometry:wood,m:material(birch ? 'birch' : 'wood'),s,cast:true},
-    {geometry:leaves,m:material(id>=4 ? 'fan' : snow ? 'snow' : id>=2 ? 'pine' : 'leaf'),s,cast:id>=4,recv:false}
+    {geometry:leaves,m:foliage,s,cast:id>=4,recv:false}
   ];
 }
 
@@ -357,9 +383,22 @@ export function disposeTrees() {
   for (const g of shrubs.values()) { g.distant.dispose(); g.dispose(); }
   shrubs.clear();
   for (const {wood,leaves} of variants.values()) {
-    for (const g of [wood,leaves]) { g.distant.dispose(); g.dispose(); }
+    for (const g of [wood,leaves]) {
+      if (!g.farTree.crownMap) g.farTree.dispose();
+      g.distant.dispose();
+      g.dispose();
+    }
   }
-  for (const m of materials.values()) m.dispose();
+  for (const g of crowns.values()) {
+    g.crownMap.dispose();
+    for (const m of g.crownMaterials?.values() ?? []) m.dispose();
+    g.dispose();
+  }
+  crowns.clear();
+  for (const m of materials.values()) {
+    m.distantFoliage?.dispose();
+    m.dispose();
+  }
   variants.clear(); materials.clear();
   for (const {map,normalMap} of atlases.values()) { map.dispose(); normalMap.dispose(); }
   atlases.clear();

@@ -1,5 +1,36 @@
 import * as THREE from 'three';
 
+// Collapse successive straight sections of a graded road, leaving transverse
+// profiles and bends intact. Reuse original vertices, UVs and smoothed normals.
+export function simplifyRoadGrid(plane, alongZ) {
+  const {widthSegments: nx, heightSegments: nz} = plane.parameters;
+  const stride = nx + 1, length = alongZ ? nz : nx, width = alongZ ? nx : nz;
+  const along = alongZ ? stride : 1, across = alongZ ? 1 : stride;
+  const p = plane.attributes.position;
+  const indices = [];
+  for (let start = 0; start < length;) {
+    const base = start*along;
+    const slope = p.getY(base + along) - p.getY(base);
+    let end = start;
+    // A common slope across the width also rules out twisted quads.
+    rows: for (let next=start+1; next<=length; next++) {
+      for (let i=0; i<=width; i++) {
+        const a = base + i*across;
+        if (Math.abs(p.getY(next*along+i*across)-p.getY(a)-slope*(next-start)) > .00005) break rows;
+      }
+      end = next;
+    }
+    end = Math.max(start+1,end);
+    const dx = alongZ ? 1 : end-start, dz = alongZ ? stride*(end-start) : stride;
+    for (let i=0; i<width; i++) {
+      const a = base + i*across;
+      indices.push(a,a+dz,a+dx,a+dz,a+dx+dz,a+dx);
+    }
+    start = end;
+  }
+  if (indices.length < plane.index.count) plane.setIndex(indices);
+}
+
 // Double the grid spacing using only the index buffer. Keep every tile boundary
 // vertex, and split steep edges on both sides using the same height test.
 export function terrainIndex(position, sx, sz) {
@@ -38,7 +69,7 @@ function selectIndex(renderer,scene,camera,geometry) {
   if (!camera.isPerspectiveCamera || geometry.attributes.position.version !== this._terrainVersion) return;
   eye.setFromMatrixPosition(camera.matrixWorld);
   this.worldToLocal(eye);
-  if (geometry.boundingBox.distanceToPoint(eye) > 320) geometry.index = this._terrainFar;
+  if (geometry.boundingBox.distanceToPoint(eye) > 185) geometry.index = this._terrainFar;
 }
 function restoreIndex(renderer,scene,camera,geometry) {
   geometry.index = this._terrainFull;

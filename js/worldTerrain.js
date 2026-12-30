@@ -422,6 +422,24 @@ function covers(mesh, x, z) {
   return mesh.userData.terrainMode === 'world' && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
 }
 
+// Conservative upper bound over a meadow chunk, including slopes on the
+// other side of a tile boundary. Sculpting refreshes the same bounding boxes.
+export function groundCeiling(x, z, size) {
+  let top = -Infinity;
+  for (let i = Math.floor(x/TILE_SIZE); i <= Math.floor((x+size)/TILE_SIZE); i++) {
+    for (let j = Math.floor(z/TILE_SIZE); j <= Math.floor((z+size)/TILE_SIZE); j++) {
+      const tiles = worldTiles.get(tileKey(i,j));
+      if (!tiles) continue;
+      for (const mesh of tiles) {
+        const box = mesh.geometry.boundingBox;
+        if (!box) return Infinity;
+        top = Math.max(top, box.max.y + mesh.position.y);
+      }
+    }
+  }
+  return top;
+}
+
 function sampleWorldTile(x, z, out = null) {
   if (!lastWorldTile || !covers(lastWorldTile, x, z)) {
     const bucket = worldTiles.get(tileKey(Math.floor(x / TILE_SIZE), Math.floor(z / TILE_SIZE)));
@@ -2701,6 +2719,8 @@ function buildSingleHeightfieldTile({ row, mode, cx, cy, cz, w, d, sx, sz, paren
     // Share slopes and biome weights between the two initial paint passes.
     paintTerrainSplat(geo, 'world', cx, cz, null, true);
     mesh.userData.terrainSplatMode = 'world';
+    // Let buildings and streets fill depth before the terrain splat shader.
+    mesh.renderOrder = .5;
     prepareTerrainLod(mesh, sx, sz);
   } else if (mode.splat) paintMeshTerrainSplat(mesh, mode.splat);
   else ensureVertexColors(geo);

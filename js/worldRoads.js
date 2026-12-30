@@ -1,4 +1,5 @@
 import { resetStops } from './junctions.js';
+import { simplifyRoadGrid } from './terrainLod.js';
 import { addMaterialEffect } from './gpu.js';
 import { drains, pavement as roadSurface } from './gpuWorld/surfaces.js';
 import { plankMaterial } from './worldObjects/planks.js';
@@ -272,6 +273,7 @@ export function buildRoadGrid(row) {
         const p = plane.attributes.position;
         for(let i=0;i<p.count;i++) p.setY(i,height(x+p.getX(i),z+p.getZ(i)) + (isNS ? 0 : .002));
         plane.computeVertexNormals();
+        simplifyRoadGrid(plane,isNS);
         const mesh = new THREE.Mesh(plane,mat);
         // A sphere around a long street overlaps most of the city.
         plane.computeBoundingBox();
