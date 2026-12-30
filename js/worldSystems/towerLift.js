@@ -18,7 +18,7 @@ import { primeCell } from '../worldStream.js';
 const PAD_RANGE2 = 2.6 * 2.6;
 const CABIN_W = 2.8;
 const CABIN_D = 2.8;
-const CABIN_H = 2.7;
+const CABIN_H = 3.5;
 const CABIN_INNER_HALF = 1.08;
 const PLAYER_FLOOR_OFFSET = 0.08;
 

@@ -25,7 +25,7 @@ defineGeo('prism', () => {
 });
 defineGeo('pyr', () => new THREE.ConeGeometry(0.7071, 1, 4).rotateY(Math.PI / 4));
 
-const GLASS = { hex: 0x8fc4e8, metalness: 0.12, roughness: 0.06, transparent: true, opacity: 0.30, envMapIntensity: 1.7, depthWrite: false, glass: true };
+export const GLASS = { hex: 0x8fc4e8, metalness: 0.12, roughness: 0.06, transparent: true, opacity: 0.30, envMapIntensity: 1.7, depthWrite: false, glass: true };
 const GLASS_LIT = { hex: 0x9fd2f0, metalness: 0.25, roughness: 0.05, transparent: true, opacity: 0.34, envMapIntensity: 2.0, depthWrite: false, glass: true };
 const num = (v, d) => (Number.isFinite(+v) && v !== null && v !== undefined ? +v : d);
 const box = (m, p, s, extra = {}) => ({ g: 'box', m, p, s, ...extra });

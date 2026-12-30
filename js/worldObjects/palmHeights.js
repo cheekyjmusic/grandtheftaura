@@ -1,11 +1,15 @@
 import * as THREE from 'three';
 import { interiorPart } from '../interiorModels.js';
-import { diningChair, bookshelf, ceilingLights } from './interiors.js';
-import { addBuildingShell } from './cityKit.js';
+import {
+  diningChair, bookshelf, ceilingLights, wallAlongX, wallAlongZ, bed, wardrobe, nightstand,
+  bathtub, toilet, bathSink, counterRun, fridge, diningTable, rug, sofa, tvUnit, coffeeTable, plant
+} from './interiors.js';
+import { hedgeParts, shrubPart } from './trees.js';
+import { addBuildingShell, GLASS } from './cityKit.js';
 import { groundMat, defineGeo, definePrefabs, signMaterials } from '../worldkit.js';
 import { coverRect } from '../groundCover.js';
 
-const cream = 0xf6f0e3, glass = 0x254459, timber = 0x815238;
+const cream = 0xf6f0e3, timber = 0x815238;
 const concrete = 0xbcbab1, white = 0xfaf9f4;
 const box = (m, x, y, z, w, h, d) => ({ g: 'box', m, p: [x,y,z], s: [w,h,d], recv: true });
 
@@ -18,74 +22,245 @@ function structure() {
   return { parts, solids, block };
 }
 
+function furnishPalmHouse(parts, solids, rng) {
+  const y = .08, upstairs = 4.48;
+  const plaster = { hex: 0xf0e9df, wallDetail: true, wallKind: 'plaster' };
+  const wall = { h: 4.18, doorH: 2.8, color: plaster };
+  wallAlongX(parts, solids, -1, -13.85, 1, [{ x: -6, w: 1.6 }, { x: -1, w: 1.35 }], wall);
+  for (const x of [-4, 1]) wallAlongZ(parts, solids, x, -9.35, -1, [], wall);
+  bed(parts, solids, -9, y, -7.7, 0, rng() * 10);
+  wardrobe(parts, solids, -13.4, y, -4, Math.PI / 2);
+  bathtub(parts, solids, -1.5, y, -8.7, 0, 2.4);
+  toilet(parts, solids, -3.4, y, -6);
+  bathSink(parts, solids, .5, y, -6, -Math.PI / 2);
+  counterRun(parts, solids, 7.2, y, -8.9, 0, 4.8, { upper: true, sinkOffset: -.6 });
+  fridge(parts, solids, 10, y, -8.8);
+  diningTable(parts, solids, 5, y, -4, 0, 6);
+  rug(parts, -8, y, 4, 7, 5, 0x9b6550);
+  sofa(parts, solids, -6, y, 4, -Math.PI / 2, 2, 3.6);
+  tvUnit(parts, solids, -13.4, y, 4, Math.PI / 2, 2.5);
+  coffeeTable(parts, solids, -9, y, 4);
+  plant(parts, solids, 7, y, 8, 3, 1.6);
+  bookshelf(parts, solids, 6, y, 9, Math.PI, 3);
+
+  // The two landings and side slab leave the full flight open overhead.
+  const block = (m, x, top, z, w, h, d, tag = 'building_floor') => {
+    parts.push(box(m, x, top - h / 2, z, w, h, d));
+    solids.push({ b: [x-w/2, x+w/2, top-h, top, z-d/2, z+d/2], tag, climb: true });
+  };
+  block('oakFloor', -1.7, upstairs, 0, 24.3, .25, 18.7);
+  for (const s of [-1, 1]) block('oakFloor', 12.15, upstairs, s*7.675, 3.4, .25, 3.35);
+  for (let i = 0; i < 22; i++) {
+    const rise = (i+1)*.2;
+    block('oakFloor', 12.15, y+rise, -5.73+i*.546, 3.4, rise, .547, 'stairs');
+    parts.push(box(timber, 10.5, y+rise+.46, -5.73+i*.546, .07, .92, .07));
+  }
+  parts.push({ ...box(timber, 10.5, 3.34, 0, .13, .13, 12.78), r: [-Math.atan(4.4/12),0,0] });
+  block(timber, 10.5, upstairs+.96, 0, .1, .96, 12, 'rail');
+  for (const x of [-6, 2]) {
+    bed(parts, solids, x, upstairs, -7.65, 0, rng()*10);
+    nightstand(parts, solids, x+1.4, upstairs, -8.4);
+    rug(parts, x, upstairs, -4, 4, 3, 0x607887);
+    bookshelf(parts, solids, x, upstairs, 8.95, Math.PI, 3);
+  }
+  for (const x of [-1.5, 6]) block(plaster, x, 8.8, -5.2, .16, 4.32, 8.3, 'building_wall');
+  for (const [x, w] of [[-10.6,6.5],[-2.4,6.4],[4.55,4.9],[9.65,1.7]]) {
+    block(plaster, x, 8.8, -1, w, 4.32, .16, 'building_wall');
+  }
+  bathSink(parts, solids, 7, upstairs, -8.7);
+  toilet(parts, solids, 9, upstairs, -8.6);
+  sofa(parts, solids, -3, upstairs, 3, 0, 3, 3.2);
+  coffeeTable(parts, solids, -3, upstairs, 5);
+  for (const h of [4.22, 8.77]) ceilingLights(parts, h, 22, 17, 4, 3, .75, 2, -2);
+}
+
+function poolDeck(parts, solids) {
+  const tile = { hex: 0xc9e1df, texType: 'tile', roughness: .45 };
+  const rim = { hex: 0xe8dfd0, texType: 'concrete', wallDetail: true };
+  const block = (m, x, z, w, d, height) => {
+    parts.push(box(m, x, height/2, z, w, height, d));
+    solids.push({ b: [x-w/2, x+w/2, 0, height, z-d/2, z+d/2], tag: 'pool_deck', climb: true });
+  };
+  block(tile, 0, -15.5, 18, 7, .12);
+  block(rim, 0, -19.4, 19.6, .8, 1.6);
+  for (const side of [-1,1]) {
+    const width = 8.3 - side*3;
+    block(rim, 3+side*(1.5+width/2), -11.6, width, .8, 1.6);
+    block(rim, side*9.4, -15.5, .8, 7, 1.6);
+  }
+  for (let i = 0; i < 8; i++) {
+    block(rim, 3, -9.9-i*.28, 3, .28, (i+1)*.2);
+    block(tile, 3, -14.4+i*.32, 3, .32, (i+1)*.2);
+  }
+}
+
 const palm_house = {
-  kind: 'building', validate: false, footprint: [32, 36],
+  kind: 'building', validate: false, footprint: [35, 41],
   params: ['at', 'y', 'ry', 'style', 'wall', 'roof', 'pool'],
-  build({ xf, style, wall, roof, pool }) {
+  build({ xf, style, wall, roof, pool, rng }) {
     const { parts, solids, block } = structure();
     const villa = style === 'villa', modern = style === 'modern';
-    const height = villa ? 6.8 : 3.5;
     const trim = modern ? white : cream;
     const facing = Math.cos(xf.ry);
     const cover = (x, z, w, d) => coverRect(xf.x + x*facing, xf.z + z*facing, w, d, xf.y+.1);
-    cover(0, 0, 26, 18);
-    cover(9, 14, 8, 9);
-    cover(1, 13, 2.5, 11);
-    const glazing = (x, y, z, w, h) => {
-      parts.push(box(trim, x, y, z, w+.25, h+.25, .16), box(glass, x, y, z+.09, w, h, .06));
-      parts.push(box(trim, x, y, z+.14, .09, h, .05));
-    };
-    const cap = (x, z, w, h, d) => {
-      if (modern) {
-        parts.push(box(white, x, h+.19, z, w+1.4, .38, d+1.4));
-      } else {
-        const rise = villa ? 2.6 : 2.1;
-        parts.push({ g: villa ? 'pyr' : 'prism', m: roof, p: [x,h+rise/2,z],
-          s: [w+1.6,rise,d+1.6], cast: true });
-      }
-    };
-    block(wall, -3.5, 0, 17, height, 15);
-    block(wall, 9, 3, 8, 3.4, 13);
-    cap(-3.5, 0, 17, height, 15);
-    cap(9, 3, 8, 3.4, 13);
-    parts.push(box(concrete, 9, .03, 14, 8, .06, 9),
-      box(concrete, 1, .04, 13, 2.5, .08, 11),
-      box(timber, 1, 1.45, 7.57, 2, 2.9, .16),
-      box(0xd6b77c, 1.7, 1.42, 7.7, .1, .26, .1),
-      box(modern ? timber : 0xd0c7bb, 9, 1.43, 9.58, 6.6, 2.86, .18));
-    for (let i = 1; i < 6; i++) parts.push(box(0x6c655e, 9, i*.47, 9.68, 6.6, .035, .04));
-    for (const x of [-9, -4]) glazing(x, 1.78, 7.5, modern ? 4.3 : 3, modern ? 2.9 : 1.9);
-    for (const x of [-9, -3, 2]) glazing(x, 1.75, -7.5, 3.4, 2.6);
-    for (const side of [-1, 1]) {
-      const x = side < 0 ? -12 : 13;
-      for (const z of [-1, 4]) parts.push(box(glass, x+side*.06, 1.9, z, .14, 1.55, 2.4));
-    }
-    if (villa) {
-      for (const x of [-9, -4, 1]) {
-        glazing(x, 5, 7.5, 2.6, 2.3);
-        glazing(x, 5, -7.5, 2.6, 2.3);
-      }
-      parts.push(box(cream, -4, 3.5, 8.4, 14, .35, 2.2), box(0x313635, -4, 4.55, 9.43, 14, .1, .1));
-      for (let x = -11; x <= 3; x++) parts.push(box(0x313635, x, 4.1, 9.43, .08, .9, .08));
-      for (const x of [-10.6, 2.6]) parts.push({ g: 'cyl', m: cream, p: [x,1.7,9], s: [.55,3.4,.55] });
-    } else if (modern) {
-      block(0x42484b, -5, -1, 12, 3.3, 12, height);
-      cap(-5, -1, 12, 6.8, 12);
-      glazing(-5, 5.2, 5, 10, 2.65);
-      parts.push(box(white, -5, 3.65, 6, 12, .3, 2.8), box(glass, -5, 4.3, 7.35, 12, 1, .09));
-      parts.push(box(timber, 1, 3.65, 7.65, 5, .24, 4));
+    cover(0, 0, 29, 20);
+    cover(0, 15, 3, 11);
+    cover(10, 15, 7, 11);
+    const windows = (xs, width) => [0, 4.4].flatMap(y =>
+      xs.map(x => ({ x, y: y+2.14, w: width, h: modern ? 3.25 : 2.65 })));
+    const sides = windows([-6,0,6], 2.75);
+    const back = windows([-10,-5,5,10], 3.1);
+    addBuildingShell(parts, solids, {
+      w: 28, d: 19, h: 8.8, frame: trim, sill: trim, lintel: trim,
+      wall: { hex: wall, wallDetail: true, wallKind: 'plaster', roughness: .9 },
+      floor: 'oakFloor', doorStyle: modern ? 'glass' : 'wood', doorColor: timber,
+      doors: [{ face:'f', x:0, w:2.6, h:3.2 }, { face:'b', x:3, w:2.6, h:3, style:'glass' }],
+      windows: { f: [...windows([-10,-5,5,10], 3.5), {x:0, y:6.6, w:3, h:2.8}],
+        b: back.filter(v => v.y > 4 || v.x !== 5), l:sides, r:sides }
+    });
+    furnishPalmHouse(parts, solids, rng);
+    block(trim, 0, 0, 29.2, .32, 20.2, 8.8);
+    if (modern) {
+      block(0x42484b, -5, -1, 13, .65, 13, 9.12);
+      parts.push(box(timber, 0, 4.4, 9.7, 28, .32, .65));
     } else {
-      parts.push(box(roof, -4, 3.18, 8.6, 15, .25, 2.5), box(0x93694e, -9, 4.9, -3, 1.6, 4, 1.5));
-      for (const x of [-11, -4, 3]) parts.push(box(cream, x, 1.54, 9.6, .38, 3.08, .38));
+      const rise = villa ? 3.4 : 2.7;
+      parts.push({ g: villa ? 'pyr' : 'prism', m: {hex: roof, texType:'shingles'},
+        p: [0,9.12+rise/2,0], s: [30,rise,21], cast: true });
+      if (!villa) block(0x93694e, -11, -4, 1.6, 3.7, 1.5, 9.12);
     }
-    // The pool is a shallow paved garden feature on the level lot.
+    const porch = villa ? 18 : 9;
+    block(trim, 0, 11, porch, .28, 3.4, 4.12);
+    for (const x of [-porch/2+.4, porch/2-.4]) block(trim, x, 12.3, .46, 4.12, .46);
+    if (villa) {
+      parts.push(box(0x313635, 0, 5.45, 12.6, porch, .1, .1));
+      for (let x=-8; x<=8; x++) parts.push(box(0x313635, x, 4.97, 12.6, .08, .96, .08));
+      for (const x of [-8.9,8.9]) parts.push(box(0x313635, x, 4.97, 11.1, .08, .96, 3.2));
+    }
+    parts.push(box(concrete, 0, .04, 15, 3, .08, 11), box(concrete, 10, .04, 15, 7, .08, 11));
     if (pool) {
-      cover(-3, -12.5, 17, 8);
-      parts.push(box(cream, -3, .05, -12.5, 17, .1, 8), box(0x32a9bd, -3, .11, -12.5, 15, .04, 6));
-      for (const x of [-9, 3]) parts.push(box(0xb4e2e7, x, .14, -12.5, .1, .02, 5.8));
+      cover(0, -15.5, 20, 9);
+      poolDeck(parts, solids);
     }
-    for (const x of [-15.7, 15.7]) block(0x315f36, x, -1, 1.2, 1.28, 31);
-    for (const x of [-10, -5, 4, 14]) parts.push(box(0x427630, x, .44, 16, 3, .88, 1.35));
+    for (const x of [-17.4,17.4]) {
+      hedgeParts(parts,x,.88,0,1.1,1.76,39);
+      solids.push({ b:[x-.55,x+.55,0,1.76,-19.5,19.5], tag:'estate_hedge', climb:false });
+    }
+    for (const x of [-12,-6,4,15]) parts.push(shrubPart(x,.6,17.5,3.2,1.2,1.6));
+    return { parts, solids, doors: parts.doors };
+  }
+};
+
+const la_home = {
+  kind: 'building', validate: false, oriented:true,
+  build({ xf, w, d, style, wall, roof, rng, approach=10, drop=0 }) {
+    const { parts, solids, block } = structure();
+    const modern = style === 'modern', villa = style === 'villa', split = style === 'split';
+    const h = modern ? 4.6 : style === 'bungalow' ? 3.6 : 4.1;
+    const trim = modern ? 0x354349 : cream;
+    const wood = { hex: roof, texType: 'shingles', roughness: .85 };
+    const window = x => ({ x, y: h*.49, w: modern ? 3.8 : 2.6, h: modern ? 3.1 : 2 });
+    const facade = [window(-w*.29), window(w*.29)];
+    const siding = style === 'craftsman' || style === 'bungalow';
+    const finish = { hex:wall, wallDetail:true, wallKind:siding?'siding':'plaster',
+      texType:siding?'siding':undefined, roughness:.9 };
+    addBuildingShell(parts, solids, { w, d, h, frame: trim, floor: 'oakFloor',
+      wall:finish, windows: { f: facade, b: facade, l: [window(0)], r: [window(0)] },
+      doors: [{ face:'f', x:0, w:1.65, h:2.8 }], doorStyle: modern ? 'glass' : 'wood'
+    });
+    const front = d/2;
+    coverRect(xf.x,xf.z,w+1,d+1,xf.y+.1,false,xf.ry);
+    const mid=front+approach/2;
+    coverRect(xf.x+Math.sin(xf.ry)*mid,xf.z+Math.cos(xf.ry)*mid,2.4,approach,xf.y+.1,false,xf.ry);
+    // A stepped walk follows the change in grade from the porch to the curb.
+    const count=Math.max(1,Math.ceil(Math.abs(drop)/.18));
+    const landing=1.25;
+    block(concrete,0,front+landing/2,2.4,.24,landing,-.16);
+    const tread=(approach-landing)/count;
+    for (let i=0;i<count;i++) {
+      const top=.08-drop*(i+.5)/count;
+      block(concrete,0,front+landing+(i+.5)*tread,2.4,.24,tread,top-.24);
+    }
+    const foundation=Math.max(1.8,Math.abs(drop)+1);
+    block({hex:0xbdb6a6,texType:'concrete',wallDetail:true},0,0,w+.15,foundation,d+.15,-foundation);
+    block(trim,0,0,w+1,.25,d+1,h);
+    if (modern || split) {
+      const wing=split ? w*.44 : w*.55;
+      const upper=split ? 3.75 : 2.5;
+      const x=-(w-wing)/2;
+      block(finish,x,-1,wing,upper,d*.65,h+.25);
+      const face=d*.325-.92;
+      for (const dx of [-.23,0,.23]) {
+        parts.push(box(trim,x+wing*dx,h+.25+upper*.53,face,wing*.21,upper*.73,.18));
+        parts.push(box(GLASS,x+wing*dx,h+.25+upper*.53,face+.12,wing*.19,upper*.68,.08));
+      }
+      block(white,x,-1,wing+.6,.28,d*.65+.6,h+.25+upper);
+      if (split) parts.push({g:'prism',m:wood,p:[x,h+upper+1.53,-1],s:[wing+1.1,2,d*.65+1.1],cast:true});
+    } else {
+      const rise = villa ? 3.2 : style==='bungalow' ? 1.6 : 2.4;
+      parts.push({ g: villa ? 'pyr' : 'prism', m: wood, p: [0,h+.25+rise/2,0],
+        s: [w+1.6,rise,d+1.6], cast: true });
+      if (!villa) block(0x885b43, -w*.34, -d*.2, 1.15, 3.1, 1.2, h+.25);
+      if (siding) parts.push({g:'prism',m:wood,p:[0,3.9,front+1.15],s:[w*.66,1.35,3.2],cast:true});
+    }
+    const porch = siding ? w*.66 : villa ? w*.8 : 5.8;
+    block(trim,0,front+1.25,porch,.25,2.7,3.35);
+    for (const x of [-porch/2+.26,porch/2-.26]) block(trim,x,front+2.1,.38,3.35,.38);
+    if (villa) for (const x of [-2.5,2.5]) block(trim,x,front+2.1,.42,3.35,.42);
+    for (const x of [-w*.36,w*.36]) parts.push(shrubPart(x,.6,front+3.5,3.5,1.2,1.6));
+    const interiorStart = parts.length;
+    const y = .08;
+    sofa(parts, solids, -w*.27,y,2,0,rng()*5,2.6);
+    coffeeTable(parts, solids, -w*.27,y,3.5);
+    bed(parts, solids, -w*.28,y,-d/2+1.8);
+    counterRun(parts, solids, w*.24,y,-d/2+.5,0,4);
+    diningTable(parts, solids, w*.25,y,1);
+    ceilingLights(parts,h-.1,w,d,2,2,.65,3);
+    for (let i=interiorStart; i<parts.length; i++) parts[i].tier = 'detail';
+    return { parts, solids, doors:parts.doors };
+  }
+};
+
+const la_apartments = {
+  kind: 'building', validate: false, oriented:true,
+  build({ xf, w, d, floors, style, wall }) {
+    const { parts, solids, block } = structure();
+    const h = floors * 4.2;
+    const ribbon = style === 'glass';
+    const frame = ribbon ? 0x364a57 : 0xe8e2d5;
+    const material = { hex: wall, wallDetail: true, wallKind: style === 'stucco' ? 'plaster' : style,
+      texType: style === 'brick' ? 'brick' : 'concrete', repeatX: 8, repeatY: floors };
+    const pane = { ...GLASS, opacity:.48, hex:ribbon ? 0x98c4d7 : 0xbad4de };
+    coverRect(xf.x,xf.z,w+1,d+1,xf.y+.1,false,xf.ry);
+    block(material,0,0,w,h+6,d,-6);
+    block(frame,0,0,w+.6,.45,d+.6,h);
+    block(frame,0,0,w*.35,1.7,d*.42,h+.45);
+    const bays = Math.floor(w/4.6), sides = Math.floor(d/4.6);
+    for(let f=0; f<floors; f++) {
+      const y = f*4.2+2.2;
+      for (const s of [-1,1]) {
+        for (let i=0;i<bays;i++) {
+          const x = (i-(bays-1)/2)*w/bays;
+          const width=w/bays-.65;
+          parts.push(box(0x525963,x,y,s*(d/2+.02),width,2.75,.05),
+            box(pane,x,y,s*(d/2+.08),width,2.75,.06),
+            box(frame,x,y,s*(d/2+.13),.09,2.75,.13),
+            box(frame,x,y-1.4,s*(d/2+.13),width+.12,.12,.3));
+          if (!ribbon && f>0 && i%3===1) {
+            parts.push(box(frame,x,y-1.4,s*(d/2+.7),4,.2,1.6),
+              box(0x53626b,x,y-.84,s*(d/2+1.46),4,.94,.08));
+          }
+        }
+        for (let i=0;i<sides;i++) {
+          const z = (i-(sides-1)/2)*d/sides;
+          parts.push(box(0x525963,s*(w/2+.02),y,z,.05,2.75,d/sides-.65),
+            box(pane,s*(w/2+.08),y,z,.06,2.75,d/sides-.65),
+            box(frame,s*(w/2+.13),y,z,.13,2.75,.09));
+        }
+      }
+      parts.push(box(frame,0,y+1.83,0,w+.38,.32,d+.38));
+    }
+    parts.push(box(pane,0,1.7,d/2+.2,4,3.4,.24),box(frame,0,3.55,d/2+1,7,.25,2));
     return { parts, solids };
   }
 };
@@ -298,4 +473,4 @@ const college_track = {
   }
 };
 
-definePrefabs({ palm_house, college_hall, college_sign, college_track });
+definePrefabs({ palm_house, la_home, la_apartments, college_hall, college_sign, college_track });

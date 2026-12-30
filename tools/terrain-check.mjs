@@ -111,6 +111,12 @@ for(let x=2000;x<3300;x+=5)for(let z=0;z<2750;z+=5){
   if(ground(x,z)>PLAN.SEA) islandArea+=25;
 }
 assert(Math.abs(islandArea/1168650-2)<.03);
+let losAuraArea=0;
+for(let x=PLAN.EXTENT.minX+5;x<1150;x+=10)for(let z=760;z<PLAN.EXTENT.maxZ;z+=10){
+  if(ground(x,z)>PLAN.SEA) losAuraArea+=100;
+}
+assert(losAuraArea>=3*2741400,'Los Aura land area');
+console.log({losAuraArea});
 // Dry, playable Redrock area on the same 10 m grid as the original map.
 let desertArea=0, canyonPeak=0;
 for(let x=340;x<4100;x+=10)for(let z=-2700;z<-250;z+=10){

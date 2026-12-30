@@ -518,6 +518,20 @@ export function buildRoadRibbon(row) {
   }
   coverRoad(pts, halfW);
   addKeepoutPath(pts, halfW + 2.5, 'road', 2);
+  if (row.bulb) {
+    const {x,z} = pts.at(-1), {r} = row.bulb;
+    const disk = new THREE.RingGeometry(0,r,36,5).rotateX(-Math.PI/2);
+    const pos = disk.attributes.position;
+    for(let i=0;i<pos.count;i++) pos.setY(i,worldGround(x+pos.getX(i),z+pos.getZ(i))+dy+.003);
+    disk.computeVertexNormals();
+    const court = new THREE.Mesh(disk,mat);
+    court.position.set(x,0,z);
+    court.receiveShadow = true;
+    g.add(court);
+    coverRect(x,z,2*r,2*r,Infinity);
+    addKeepout(x,z,r+1,'culdesac');
+    mapRect(x,z,2*r,2*r);
+  }
   for (let i = 0; i < pts.length; i += 24) {
     const a = pts[i], b = pts[Math.min(pts.length - 1, i + 24)];
     mapRect((a.x + b.x) / 2, (a.z + b.z) / 2,

@@ -1027,7 +1027,8 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
       const image=new Image();
       image.onload=()=>{
         _snapshotScheduled=false;
-        if(image.naturalWidth!==1024 || image.naturalHeight!==888){useShapeMap=true;return;}
+        const aspect=(MAP_WORLD.maxX-MAP_WORLD.minX)/(MAP_WORLD.maxZ-MAP_WORLD.minZ);
+        if(Math.abs(image.naturalWidth/image.naturalHeight-aspect)>.002){useShapeMap=true;return;}
         satelliteMapCanvas=image;
         _miniLastT=0;
         if(gameState.mapOpen)renderMapCanvas(getEl('fullmap-canvas'),false);
@@ -1035,7 +1036,7 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
       // Avoid a synchronous full-world render/readback when the stock
       // capture is missing. The existing vector map remains interactive.
       image.onerror=()=>{_snapshotScheduled=false;useShapeMap=true;};
-      image.src=new URL('../assets/relief.png?v=redrock',import.meta.url).href;
+      image.src=new URL('../assets/relief.png?v=los-aura-hills',import.meta.url).href;
       return;
     }
   }
@@ -2404,12 +2405,18 @@ export function initUI() {
   const modeControls = document.querySelectorAll('[data-driving-mode]');
   function applyDrivingMode(mode) {
     gameState.settings.drivingMode = mode === 'manual' ? 'manual' : 'auto';
-    for (const control of modeControls) control.value = gameState.settings.drivingMode;
+    for (const control of modeControls) {
+      const isMatch = control.dataset.drivingMode === gameState.settings.drivingMode;
+      control.className = isMatch
+        ? 'driving-mode-choice menu-btn-primary py-2.5 px-3 text-center font-display text-sm uppercase cursor-pointer'
+        : 'driving-mode-choice menu-btn py-2.5 px-3 text-center font-display text-sm uppercase text-slate-200 cursor-pointer';
+      control.setAttribute('aria-pressed', String(isMatch));
+    }
   }
   applyDrivingMode(getPrefs().drivingMode);
   for (const control of modeControls) {
-    control.onchange = () => {
-      applyDrivingMode(control.value);
+    control.onclick = () => {
+      applyDrivingMode(control.dataset.drivingMode);
       savePrefs({ drivingMode: gameState.settings.drivingMode });
     };
   }

@@ -7,6 +7,7 @@
 // way real lots work (front doors on the street, parking behind, greenbelts between).
 // =============================================================================
 import { addZone, cityRise, STARTER_HOME, sunnyvaleCrossings, frontageShifts, palmHeights, planHeight, LOS_AURA_DZ } from './worldPlan.js';
+import { metro, centers } from './losAuraPlan.js';
 import { HOUSE_PALETTE } from './worldObjects/cityKitData.js';
 import { stripShopKinds } from './worldObjects/interiors.js';
 
@@ -558,14 +559,14 @@ function buildPalmHeights(o, roads) {
       for (const side of [-1, 1]) {
         for (const offset of [-1, 1]) {
           const hx = x + offset * w / 4;
-          const hz = z + side * (d / 2 - 21);
+          const hz = z + side * (d / 2 - 21.5);
           const style = ['villa', 'modern', 'ranch'][(i + j + (side > 0) + (offset > 0)) % 3];
           o.bld('palm_house', hx, hz, top + .03, {
-            style, w: 25, d: 17, ry: side > 0 ? 0 : PI, pool: rng() < .5,
+            style, w: 28, d: 19, ry: side > 0 ? 0 : PI, pool: rng() < .5,
             wall: pick(rng, [0xfff1dc, 0xd5c3aa, 0xf5f2ea, 0xd7dedb]),
             roof: pick(rng, style === 'villa' ? [0xb35432, 0x953c27] : [0x504b47, 0x36414d])
           });
-          o.tree(hx + side * 12, hz + side * 12, top + .03, 'oak');
+          o.tree(hx - side * 13, hz + side * 15.5, top + .03, 'oak');
         }
         o.lamp(x - side * (w / 2 - 1.3), z + side * (d / 2 - 1.3), top);
       }
@@ -630,6 +631,102 @@ function northEstates(o, roads, cfg, zone) {
   }
 }
 
+function buildMetro(o, roads) {
+  const rng = mk(hashStr('Los Aura streets'));
+  const ground = (x,z) => planHeight(x,z+LOS_AURA_DZ);
+  for (const [i,route] of metro.roads.entries()) {
+    roads.push({
+      id:'rd/la_hills_'+i, prefab:'road_ribbon', pts:route.pts, halfW:route.halfW,
+      dy:.085, center:route.major ? 0xfacc15 : undefined, bulb:route.bulb ? {r:12} : undefined,
+      name:route.major ? 'Los Aura Boulevard' : 'Residential street'
+    });
+    for(let j=9;j<route.pts.length-4;j+=17+Math.floor(rng()*10)) {
+      const [x,z]=route.pts[j], a=route.pts[j-1], b=route.pts[j+1];
+      const angle=Math.atan2(b[1]-a[1],b[0]-a[0]);
+      const offset=(route.halfW+1.2)*(rng()>.5 ? 1 : -1);
+      const px=x+Math.sin(angle)*offset, pz=z-Math.cos(angle)*offset;
+      o.lamp(px,pz,ground(px,pz)+.08);
+    }
+  }
+  for(const site of metro.sites) {
+    const {x,z,ry,w,d,kind}=site;
+    const y=ground(x,z)+.18;
+    if(kind==='tower') {
+      const center=centers.find(c=>Math.hypot(c[0]-x,c[1]-z)<220);
+      const floors=12+Math.floor(rng()*22);
+      const style=pick(rng,['glass','ribbon','slab','pilaster','deco','brutalist','round']);
+      const name=center[2]+' '+pick(rng,['PLAZA','CENTRE','TOWER','SQUARE','PARK'])+' '+Math.floor(x+3000);
+      o.add({
+        id:'la/tw_'+o.n++, prefab:'tower', at:[r1(x),r1(z)], baseY:y, noScale:true, validate:false, hillside:true,
+        w:r1(w),d:r1(d),name,floors,style,
+        frame:pick(rng,[0xe1dbcc,0x747b7c,0x343a42,0xb9a784]),
+        glass:pick(rng,[0x416679,0x517890,0x316673,0x638493]),
+        crown:pick(rng,['helipad','block','block','spire']),
+        program:[[style==='slab'?'residential':'office',floors-2],['penthouse',1]]
+      });
+      continue;
+    }
+    if(kind==='apartments') {
+      const style=pick(rng,['brick','stucco','concrete','glass']);
+      o.bld('la_apartments',x,z,y,{
+        w:r1(w),d:r1(d),ry,style,floors:3+Math.floor(rng()*7),hillside:true,
+        wall:pick(rng,style==='brick'?WALLS_BRICK:WALLS_STUCCO)
+      });
+      continue;
+    }
+    const style=pick(rng,['villa','modern','ranch','craftsman','bungalow','split']);
+    const roadY=ground(x+Math.sin(ry)*(d/2+site.setback),z+Math.cos(ry)*(d/2+site.setback));
+    o.bld('la_home',x,z,y,{
+      w:r1(w),d:r1(d),style,ry,approach:site.setback,drop:y-roadY,
+      wall:pick(rng,HOUSE_PALETTE.walls),roof:pick(rng,style==='villa'?[0xb35432,0x953c27]:HOUSE_PALETTE.roofs)
+    });
+    const side=rng()<.5 ? 1 : -1;
+    const tx=x+Math.cos(ry)*side*(w/2+2.7)+Math.sin(ry)*d*.3;
+    const tz=z-Math.sin(ry)*side*(w/2+2.7)+Math.cos(ry)*d*.3;
+    if (rng()<.46) o.prop('prop_palm',tx,tz,ground(tx,tz),rng()*PI);
+    else o.tree(tx,tz,ground(tx,tz),'oak');
+  }
+
+  const grid = (name,xs,zs,skipWest=false,skipSouth=false) => {
+    const run = (at,edges) => ({
+      at, w:16, c:(edges[0]+edges.at(-1))/2, d:edges.at(-1)-edges[0]
+    });
+    roads.push({
+      id:'rd/la_'+name, prefab:'road_grid', graded:true, top:.26, solid:false,
+      tag:'city_road', map:['#475569','#64748b'],
+      ns:run(skipWest?xs.slice(1):xs,zs), ew:run(skipSouth?zs.slice(1):zs,xs)
+    });
+    for (let i=1;i<xs.length;i++) for (let j=1;j<zs.length;j++) {
+      const x=(xs[i-1]+xs[i])/2,z=(zs[j-1]+zs[j])/2;
+      const w=xs[i]-xs[i-1]-16,d=zs[j]-zs[j-1]-16;
+      const y=ground(x,z)+.18;
+      o.lot(x,z,w,d,SIDEWALK,y-.03);
+      o.lot(x,z,w-5,d-5,LAWN,y,{surface:'grass'});
+      const count=Math.max(1,Math.floor(w/35));
+      for(let n=0;n<count;n++) {
+        const hx=x+(n+.5-count/2)*w/count;
+        const side=rng()<.5?1:-1;
+        o.bld('la_home',hx,z+side*(d/2-19),y,{
+          w:Math.min(w/count-6,18+rng()*6),d:Math.min(d-10,13+rng()*4),ry:side>0?0:PI,
+          style:pick(rng,['villa','modern','ranch','craftsman']),wall:pick(rng,HOUSE_PALETTE.walls),
+          roof:pick(rng,HOUSE_PALETTE.roofs)
+        });
+      }
+    }
+  };
+  grid('foothills',[-338,-242,-146,-50,64,178,268,358,450,542,634,726,814,910],[1006,1116],true,true);
+  roads.push({id:'rd/la_college_avenue',prefab:'road_grid',graded:true,top:.26,solid:false,
+    tag:'city_road', map:['#475569','#64748b'],ew:{at:[1116],c:286,d:1248,w:16}});
+  grid('harbor', [814,910], [860,1006]);
+  grid('east_port',[814,910],[424,494]);
+  grid('airport_north',[450,506,610,700,814],[858,1006],true,true);
+  grid('civic',[-60,64,132],[966,1006],true,true);
+  grid('airport_west',[218,268,358,450,506],[752,838]);
+  grid('port_edge',[758,796],[438,532,604,679,778,858],true);
+  for (const [x,z,name] of centers) addZone(name, x-250,x+250,z-250,z+250,2);
+  addZone('GREATER LOS AURA', -2930,1010,380,3080,1);
+}
+
 function losAura() {
   const o = new Out('la');
   const roads = [];
@@ -656,6 +753,7 @@ function losAura() {
   roads.push(gridRoad('rd/la_port', E));
   addZone('PORT OF LOS AURA', 500, 780, 430, 880, 2);
   buildPalmHeights(o, roads);
+  buildMetro(o, roads);
   return { rows: o.rows, roads };
 }
 

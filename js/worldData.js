@@ -149,6 +149,10 @@ const L_WATER = [
   { id: 'wat/frostpine_creek', prefab: 'river_system', center: 'frostCreekX',
     z: [136, 312], halfW: 5, lift: 0.24, wave: 0.12, current: [0, 0.7], flow: 0.55,
     shallow: 0x7dd3fc, deep: 0x0369a1, foam: 0xe0f2fe, keepoutStep: 12 },
+  ...[-1, 1].map((side, i) => ({
+    id: 'wat/sv_pool_' + i, prefab: 'water_surface', bounds: [side * 9 - 2.5, side * 9 + 2.5, -8.5, 8.5],
+    y: .43, bed: .38, wave: .035, seg: .6, shallow: 0x36c6cb, deep: 0x0369a1
+  })),
   { id: 'wat/emerald_w', prefab: 'water_surface', bounds: [240, 268, 146, 154],
     y: 0.14, landAware: true, bed: 'woods', wave: 0.12, current: [0.7, 0], seg: 3,
     shallow: 0x67e8f9, deep: 0x0e7490, foam: 0xe0f2fe },
@@ -432,17 +436,15 @@ const SV_NEIGHBORHOODS = [
   { until: 99, walls: [0xdcfce7, 0xf0fdf4, 0xfef9c3, 0xe0f2fe], roofs: [0x166534, 0x15803d, 0x854d0e, 0x3f6212] }
 ];
 
-const tw = (id, at, w, d, h, style, glass, frame, name, o = {}) => {
-  const lobbyH = 4.6;
-  const floors = Math.max(2, Math.round((h - lobbyH) / 3.55) + 1);
+const tw = (id, at, w, d, floors, style, glass, frame, name, o = {}) => {
   const crown = o.crown || (o.heli ? 'helipad' : 'block');
   const program = o.program || (
     style === 'slab' ? [['residential', floors - 1]]
     : style === 'brutalist' ? [['office', floors - 2], ['mech', 1]]
     : style === 'deco' ? [['office', floors - 2], ['penthouse', 1]]
     : [['office', floors - 1]]);
-  return { id, prefab: 'tower', at, w, d, floors, floorH: (h - lobbyH) / (floors - 1),
-    lobbyH, style, glass, frame, name, crown, pad: !!o.pad, program };
+  return { id, prefab: 'tower', at, w, d, floors, style, glass, frame, name, crown, pad: !!o.pad, program,
+    ...(id.startsWith('la/') ? { noScale: true, baseY: .32 } : {}) };
 };
 
 const L_PLACEMENTS = [
@@ -534,12 +536,8 @@ const L_PLACEMENTS = [
     mat: { hex: i < 4 ? 0xb4a99b : 0xd5a574, texType: i < 4 ? 'sidewalk' : 'planks',
       repeatX: w / 3, repeatY: d / 3 }
   })),
-  ...[-1, 1].flatMap((side, i) => [
-    { id: 'sv/basin_' + i, prefab: 'slab', at: [side * 9, 0], w: 6, d: 18,
-      y: 0.38, h: 0.14, mat: { hex: 0xfffaf0 }, solid: true, tag: 'plaza', reserve: false },
-    { id: 'sv/pool_' + i, prefab: 'slab', at: [side * 9, 0], w: 5, d: 17,
-      y: 0.39, h: 0.02, mat: { hex: 0x36c6cb, roughness: 0.12 }, solid: false, reserve: false }
-  ]),
+  ...[-1, 1].map((side, i) => ({ id: 'sv/basin_' + i, prefab: 'slab', at: [side * 9, 0], w: 6, d: 18,
+      y: 0.38, h: 0.14, mat: { hex: 0xfffaf0 }, solid: true, tag: 'plaza', reserve: false })),
   ...[-96, -48, 0, 48, 96].flatMap((x, i) =>
     [-14, 14].flatMap((dx, j) => [-14, 14, 62].map((z, k) => ({
       id: 'sv/palm_' + i + j + k, prefab: 'prop_palm', at: [x + dx, z], y: 0.2, s: 1.15
@@ -615,7 +613,7 @@ const L_PLACEMENTS = [
     top: 0.24, thick: 0.08, tag: 'hospital_parking', map: false },
 
   ...[-345,-310,-275,-240].map((x,i)=>({
-    ...tw('ws/tower_'+i,[x,-39],24,26,[57,82,69,49][i],i%2?'slab':'glass',
+    ...tw('ws/tower_'+i,[x,-39],24,26,[16,23,19,14][i],i%2?'slab':'glass',
       [0x416679,0x517890,0x316673,0x638493][i],0x26333e,
       ['WESTSIDE COURT','RIDGELINE RESIDENCES','AURA HILLS PLAZA','LAUREL HOUSE'][i]),
     baseY:29.12,noScale:true,validate:false
@@ -714,12 +712,12 @@ const L_PLACEMENTS = [
     text: 'STAFF ONLY', bg: '#1c1917', fg: '#f87171', w: 2.4, h: 0.45 },
 
   { id: 'tk/tower', prefab: 'tokyo_tower', at: [1240, 640], s: 0.1, baseY: 0.37, name: 'TOKYO TOWER' },
-  { ...tw('tk/tower_block',[1300,580],34,34,88,'glass',0x2a6679,0x253440,'TOKYO CENTRAL'), baseY:.37,noScale:true,validate:false },
+  { ...tw('tk/tower_block',[1300,580],34,34,24,'glass',0x2a6679,0x253440,'TOKYO CENTRAL'), baseY:.37,noScale:true,validate:false },
   { id: 'tk/scramble', prefab: 'scramble_crossing', at: [1210, 610], w: 40, d: 40, baseY: 0.37, name: 'SHIBUYA SCRAMBLE' },
-  { ...tw('tk/dept_store',[1180,640],36,34,98,'deco',0x496677,0xb6aa99,'SHINJUKU DEPT STORE',
+  { ...tw('tk/dept_store',[1180,640],36,34,27,'deco',0x496677,0xb6aa99,'SHINJUKU DEPT STORE',
       {program:[['retail',4],['office',21],['penthouse',1]],crown:'spire'}),baseY:.37,noScale:true,validate:false },
-  ...[[1120,520,71],[1300,520,111],[1360,580,65],[1240,760,86],[1360,760,58]].map(([x,z,h],i)=>({
-    ...tw('tk/central_'+i,[x,z],30,30,h,i%2?'glass':'slab',
+  ...[[1120,520,20],[1300,520,31],[1360,580,18],[1240,760,24],[1360,760,16]].map(([x,z,floors],i)=>({
+    ...tw('tk/central_'+i,[x,z],30,30,floors,i%2?'glass':'slab',
       [0x477883,0x275673,0x426684,0x3a6775,0x637485][i],0x344355,
       ['NISHI COURT','AOYAMA FINANCIAL','MINATO HEIGHTS','KANDA PLACE','SUMIDA HOUSE'][i],
       {crown:i===1?'spire':'block'}),baseY:.37,noScale:true,validate:false
@@ -760,44 +758,44 @@ const L_PLACEMENTS = [
   { id: 'jp/cherry_3', prefab: 'prop_cherry', at: [1280, 504], s: 1.2, baseY: 0.2 },
   { id: 'jp/cherry_4', prefab: 'prop_cherry', at: [1340, 506], s: 1.1, baseY: 0.2 },
 
-  tw('sv/tw_01', [-48, -96], 14.5, 14.5, 48, 'glass', 0x0284c7, 0x0f172a, 'AURA CORP HQ', { heli: true }),
-  tw('sv/tw_02', [48, -96], 14.5, 14.5, 54, 'glass', 0x0d9488, 0x1e293b, 'SUNNYVALE EXCHANGE'),
-  tw('sv/tw_03', [-96, -96], 14, 14, 42, 'glass', 0x2563eb, 0x1e293b, 'WESTSIDE TOWER', { heli: true }),
-  tw('sv/tw_04', [96, -96], 14, 14, 46, 'glass', 0x0369a1, 0x0f172a, 'EASTGATE PLAZA'),
-  tw('sv/tw_05', [0, -144], 16, 16, 64, 'deco', 0x38bdf8, 0x090d14, 'APEX PINNACLE', { heli: true }),
-  tw('sv/tw_06', [-48, -144], 14.5, 14.5, 52, 'glass', 0x1d4ed8, 0x1e293b, 'HORIZON FINANCIAL'),
-  tw('sv/tw_07', [48, -144], 14.5, 14.5, 56, 'glass', 0x0f766e, 0x0f172a, 'PACIFIC TOWERS', { heli: true }),
-  tw('sv/tw_08', [-96, -144], 14, 14, 44, 'glass', 0x4f46e5, 0x1e293b, 'NORTHERN STAR'),
-  tw('sv/tw_09', [96, -144], 14, 14, 50, 'glass', 0x0284c7, 0x0f172a, 'HARBOR VIEW HQ', { heli: true }),
-  tw('sv/tw_10', [-162, -96], 14, 14, 38, 'slab', 0x7dd3fc, 0x8c8172, 'TERRACE COURT', { pad: true }),
-  tw('sv/tw_11', [-162, -48], 14, 14, 44, 'brutalist', 0x93c5fd, 0x6b7280, 'WESTBANK HOUSE', { pad: true }),
-  tw('sv/tw_12', [-162, 0], 14, 14, 34, 'slab', 0xfcd34d, 0x9a8478, 'MERIDIAN FLATS', { pad: true }),
-  tw('sv/tw_13', [-162, 48], 14, 14, 46, 'brutalist', 0x67e8f9, 0x57534e, 'CIVIC ANNEX', { pad: true }),
-  tw('sv/tw_14', [-162, 96], 14, 14, 32, 'slab', 0xa7f3d0, 0x8c8172, 'NORTHGATE FLATS', { pad: true }),
+  tw('sv/tw_01', [-48, -96], 14.5, 14.5, 13, 'glass', 0x0284c7, 0x0f172a, 'AURA CORP HQ', { heli: true }),
+  tw('sv/tw_02', [48, -96], 14.5, 14.5, 15, 'glass', 0x0d9488, 0x1e293b, 'SUNNYVALE EXCHANGE'),
+  tw('sv/tw_03', [-96, -96], 14, 14, 12, 'glass', 0x2563eb, 0x1e293b, 'WESTSIDE TOWER', { heli: true }),
+  tw('sv/tw_04', [96, -96], 14, 14, 13, 'glass', 0x0369a1, 0x0f172a, 'EASTGATE PLAZA'),
+  tw('sv/tw_05', [0, -144], 16, 16, 18, 'deco', 0x38bdf8, 0x090d14, 'APEX PINNACLE', { heli: true }),
+  tw('sv/tw_06', [-48, -144], 14.5, 14.5, 14, 'glass', 0x1d4ed8, 0x1e293b, 'HORIZON FINANCIAL'),
+  tw('sv/tw_07', [48, -144], 14.5, 14.5, 15, 'glass', 0x0f766e, 0x0f172a, 'PACIFIC TOWERS', { heli: true }),
+  tw('sv/tw_08', [-96, -144], 14, 14, 12, 'glass', 0x4f46e5, 0x1e293b, 'NORTHERN STAR'),
+  tw('sv/tw_09', [96, -144], 14, 14, 14, 'glass', 0x0284c7, 0x0f172a, 'HARBOR VIEW HQ', { heli: true }),
+  tw('sv/tw_10', [-162, -96], 14, 14, 10, 'slab', 0x7dd3fc, 0x8c8172, 'TERRACE COURT', { pad: true }),
+  tw('sv/tw_11', [-162, -48], 14, 14, 12, 'brutalist', 0x93c5fd, 0x6b7280, 'WESTBANK HOUSE', { pad: true }),
+  tw('sv/tw_12', [-162, 0], 14, 14, 9, 'slab', 0xfcd34d, 0x9a8478, 'MERIDIAN FLATS', { pad: true }),
+  tw('sv/tw_13', [-162, 48], 14, 14, 13, 'brutalist', 0x67e8f9, 0x57534e, 'CIVIC ANNEX', { pad: true }),
+  tw('sv/tw_14', [-162, 96], 14, 14, 9, 'slab', 0xa7f3d0, 0x8c8172, 'NORTHGATE FLATS', { pad: true }),
 
-  tw('la/tw_01', [-36, 540], 18, 18, 86, 'glass', 0x38bdf8, 0xe2e8f0, 'US AURA TOWER', { crown: 'crown' }),
-  tw('la/tw_02', [12, 540], 16.5, 15, 80, 'glass', 0x0284c7, 0x0f172a, 'WILSHIRE GRAND', { crown: 'sail' }),
-  tw('la/tw_03', [-84, 540], 15.5, 15.5, 72, 'glass', 0x1e3a8a, 0xf8fafc, 'AON AURA CENTER', { heli: true }),
-  tw('la/tw_04', [60, 540], 16, 16, 68, 'glass', 0x0f766e, 0x1e293b, 'SOCAL GAS TOWER'),
-  tw('la/tw_05', [-36, 636], 18, 18, 52, 'deco', 0xe2e8f0, 0xf8fafc, 'LOS AURA CITY HALL', { crown: 'pyramid' }),
-  tw('la/tw_06', [12, 636], 15, 15, 62, 'glass', 0x2563eb, 0x0f172a, 'FIGUEROA AT WILSHIRE', { heli: true }),
-  tw('la/tw_07', [60, 588], 14.5, 14.5, 58, 'glass', 0x0d9488, 0x1e293b, 'BUNKER HILL PLAZA'),
-  tw('la/tw_08', [60, 636], 14.5, 14.5, 54, 'glass', 0x0369a1, 0x0f172a, 'BROADWAY TRADE CENTER', { heli: true }),
-  tw('la/tw_09', [104, 540], 13.5, 14.5, 50, 'glass', 0x4f46e5, 0x1e293b, 'ARTS DISTRICT TOWER'),
-  tw('la/tw_10', [104, 588], 13.5, 14.5, 46, 'glass', 0x0284c7, 0x1e293b, 'LITTLE TOKYO PLAZA', { heli: true }),
-  tw('la/tw_11', [-84, 492], 16, 16, 22, 'deco', 0xfbbf24, 0x1c1917, 'SOUTHERN EXCHANGE'),
-  tw('la/tw_12', [-36, 588], 16, 16, 60, 'brutalist', 0x93c5fd, 0x6b7280, 'HARBOR COMMERCE', { heli: true, program: [['servers',1],['hardware',1],['servers',14]] }),
-  tw('la/tw_13', [-84, 636], 16, 16, 48, 'slab', 0xfcd34d, 0x9a8478, 'CIVIC GARDENS'),
-  tw('la/tw_14', [104, 636], 14, 14, 52, 'glass', 0x22d3ee, 0x0f172a, 'EASTLAKE TOWER'),
+  tw('la/tw_01', [-36, 540], 31, 31, 55, 'round', 0x8bb5c9, 0xddd2c2, 'US AURA TOWER', { crown: 'crown' }),
+  tw('la/tw_02', [12, 540], 29, 31, 52, 'glass', 0x467f99, 0xb3c0cc, 'WILSHIRE GRAND', { crown: 'sail' }),
+  tw('la/tw_03', [-84, 540], 29, 29, 43, 'pilaster', 0x263e54, 0xe7e2d8, 'AON AURA CENTER', { heli: true }),
+  tw('la/tw_04', [60, 540], 29, 31, 38, 'ribbon', 0x3e6877, 0xc3bcaf, 'SOCAL GAS TOWER'),
+  tw('la/tw_05', [-36, 636], 31, 31, 18, 'deco', 0x718894, 0xe5ddca, 'LOS AURA CITY HALL', { crown: 'pyramid' }),
+  tw('la/tw_06', [12, 636], 28, 29, 30, 'pilaster', 0x495e6b, 0x846953, 'FIGUEROA AT WILSHIRE', { heli: true }),
+  tw('la/tw_07', [60, 588], 27, 29, 27, 'ribbon', 0x39596d, 0x313d48, 'BUNKER HILL PLAZA'),
+  tw('la/tw_08', [60, 636], 29, 28, 27, 'glass', 0x4d7790, 0x27313d, 'BROADWAY TRADE CENTER', { heli: true }),
+  tw('la/tw_09', [104, 540], 23, 31, 20, 'slab', 0x688da1, 0xc8c1b3, 'ARTS DISTRICT TOWER'),
+  tw('la/tw_10', [104, 588], 23, 30, 23, 'pilaster', 0x344b5f, 0xb6c0c8, 'LITTLE TOKYO PLAZA', { heli: true }),
+  tw('la/tw_11', [-84, 492], 28, 29, 9, 'deco', 0x4c5b63, 0xd6bc91, 'SOUTHERN EXCHANGE'),
+  tw('la/tw_12', [-36, 588], 29, 29, 17, 'brutalist', 0x93c5fd, 0x6b7280, 'HARBOR COMMERCE', { heli: true, program: [['servers',1],['hardware',1],['servers',14]] }),
+  tw('la/tw_13', [-84, 636], 30, 29, 20, 'slab', 0xfcd34d, 0x9a8478, 'CIVIC GARDENS'),
+  tw('la/tw_14', [104, 636], 23, 31, 19, 'ribbon', 0x436778, 0xb4a891, 'EASTLAKE TOWER'),
 
-  tw('wb/tw_01', [-175, 480], 16, 16, 25, 'glass', 0x0ea5e9, 0x0f172a, 'WEST BANK ONE', { heli: true, pad: true }),
-  tw('wb/tw_02', [-215, 480], 16, 16, 18, 'slab', 0xfcd34d, 0x8c8172, 'SHORELINE FLATS', { pad: true }),
-  tw('wb/tw_03', [-175, 540], 16, 16, 70, 'deco', 0x38bdf8, 0xe2e8f0, 'PACIFIC CROWN', { heli: true, pad: true }),
-  tw('wb/tw_04', [-215, 540], 16, 16, 50, 'brutalist', 0x93c5fd, 0x57534e, 'WEST BANK CIVIC', { pad: true }),
-  tw('wb/tw_05', [-175, 600], 16, 16, 58, 'glass', 0x0d9488, 0x1e293b, 'CHANNEL HOUSE', { pad: true }),
-  tw('wb/tw_06', [-215, 600], 16, 16, 40, 'slab', 0xa7f3d0, 0x9a8478, 'MARINA COURT', { pad: true }),
-  tw('wb/tw_07', [-175, 660], 16, 16, 54, 'brutalist', 0x67e8f9, 0x6b7280, 'NORTHSHORE ANNEX', { pad: true }),
-  tw('wb/tw_08', [-215, 660], 16, 16, 46, 'glass', 0x2563eb, 0x0f172a, 'NORTHSHORE TOWER', { pad: true })
+  tw('wb/tw_01', [-175, 480], 16, 16, 7, 'glass', 0x0ea5e9, 0x0f172a, 'WEST BANK ONE', { heli: true, pad: true }),
+  tw('wb/tw_02', [-215, 480], 16, 16, 5, 'slab', 0xfcd34d, 0x8c8172, 'SHORELINE FLATS', { pad: true }),
+  tw('wb/tw_03', [-175, 540], 16, 16, 19, 'deco', 0x38bdf8, 0xe2e8f0, 'PACIFIC CROWN', { heli: true, pad: true }),
+  tw('wb/tw_04', [-215, 540], 16, 16, 14, 'brutalist', 0x93c5fd, 0x57534e, 'WEST BANK CIVIC', { pad: true }),
+  tw('wb/tw_05', [-175, 600], 16, 16, 16, 'glass', 0x0d9488, 0x1e293b, 'CHANNEL HOUSE', { pad: true }),
+  tw('wb/tw_06', [-215, 600], 16, 16, 11, 'slab', 0xa7f3d0, 0x9a8478, 'MARINA COURT', { pad: true }),
+  tw('wb/tw_07', [-175, 660], 16, 16, 15, 'brutalist', 0x67e8f9, 0x6b7280, 'NORTHSHORE ANNEX', { pad: true }),
+  tw('wb/tw_08', [-215, 660], 16, 16, 13, 'glass', 0x2563eb, 0x0f172a, 'NORTHSHORE TOWER', { pad: true })
 ];
 
 const L_SYSTEMS = {

@@ -419,7 +419,10 @@ function indexWorldTile(mesh) {
 }
 function covers(mesh, x, z) {
   const b = mesh.userData.terrainBounds;
-  return mesh.userData.terrainMode === 'world' && x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+  // Float32 plane vertices can leave a sub-millimetre gap at shared tile edges.
+  const epsilon = .0001;
+  return mesh.userData.terrainMode === 'world' && x >= b.minX-epsilon && x <= b.maxX+epsilon
+    && z >= b.minZ-epsilon && z <= b.maxZ+epsilon;
 }
 
 // Conservative upper bound over a meadow chunk, including slopes on the
@@ -452,7 +455,8 @@ function sampleWorldTile(x, z, out = null) {
   const { geometry, userData, position } = lastWorldTile;
   const { sx, sz, dx, dz } = geometry.userData.gridInfo;
   const { minX, minZ } = userData.terrainBounds;
-  const u = (x - minX) / dx, v = (z - minZ) / dz;
+  const u = Math.max(0, Math.min(sx, (x - minX) / dx));
+  const v = Math.max(0, Math.min(sz, (z - minZ) / dz));
   const i = Math.min(sx - 1, Math.floor(u)), j = Math.min(sz - 1, Math.floor(v));
   const flip = u - i + v - j > 1;
   const k = j * (sx + 1) + i + (flip ? sx + 2 : 0);
@@ -2610,7 +2614,7 @@ export function buildTerrainPlane(row) {
 // Optional baked Float32 heights. Studio edits, material weights, colliders
 // and runtime sampling still run through the original live pipeline.
 let tileData=null, tileIndex=null;
-export const terrainReady=fetch(new URL('../assets/terrain.bin?v=marsh',import.meta.url))
+export const terrainReady=fetch(new URL('../assets/terrain.bin?v=los-aura-hills',import.meta.url))
   .then(r=>{if(!r.ok) throw Error(r.status);return r.arrayBuffer();})
   .then(buf=>{
     const size=new DataView(buf).getUint32(0,true);

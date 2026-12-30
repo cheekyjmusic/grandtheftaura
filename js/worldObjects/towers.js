@@ -1,7 +1,7 @@
 // =============================================================================
 // worldObjects/towers.js — DATA-DRIVEN SKYSCRAPERS
 //
-//   • four exterior archetypes (glass / deco / slab / brutalist)
+//   • glass, ribbon, pilaster, deco, slab and brutalist facades
 //   • six crown variants (helipad / block / crown / sail / pyramid / spire)
 //   • three multi-room lobby interiors, streamed by worldStream via skyscrapers[]
 //   • furnished upper floor layouts (office / dining / residential + restrooms)
@@ -14,6 +14,7 @@
 //   floor i    slab + furniture                             streamed
 // =============================================================================
 import * as THREE from 'three';
+import { TOWER_DEFAULT_FLOOR_H, TOWER_MIN_LOBBY_H } from '../worldPlan.js';
 import {
   aviationBeacons, enterableZones, mapShapes, registerBuildingLod, skyscrapers
 } from '../state.js';
@@ -32,8 +33,7 @@ import { applyWallDetail } from '../wallDetail.js';
 
 export const TOWER_WALL_T = 0.48;
 export const TOWER_DOOR_W = 4.6;
-export const TOWER_DEFAULT_FLOOR_H = 3.55;
-export const TOWER_MIN_LOBBY_H = 4.6;
+export { TOWER_DEFAULT_FLOOR_H, TOWER_MIN_LOBBY_H };
 
 // -----------------------------------------------------------------------------
 // METRICS — the single source of truth for height and floor elevation.
@@ -519,7 +519,7 @@ const tbx = (p, m, x, y, z, sx, sy, sz, cast = true) =>
 
 /** Repeated horizontal bands as ONE instanced draw call. */
 function towerBands(parent, m, w, d, y0, y1, step, thick = 0.26, grow = 0.16) {
-  const n = Math.max(0, Math.floor((y1 - y0) / step));
+  const n = Math.max(0, Math.floor((y1 - y0) / step) + 1);
   if (!n) return null;
   const t = [];
   for (let i = 0; i < n; i++) xform(t, 0, y0 + i * step, 0, w + grow, thick, d + grow);
@@ -599,7 +599,7 @@ function addGroundPodium(g, lod, p, w, d, lobbyH, headH, fm) {
   const steel = plainMat(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.78, roughness: 0.28, flatShading: false });
   const canopyW = Math.min(w - 2.4, TOWER_DOOR_W + 3.2);
   const canopyD = 2.5;
-  const canopyY = lobbyH - headH - 0.14;
+  const canopyY = Math.min(4.35, lobbyH - headH - 0.14);
   const canopyZ = d / 2 + canopyD * 0.5;
 
   // Heavy podium cornice collar separating lobby base from upper tower shaft
@@ -704,7 +704,92 @@ function addRooftopEquipment(g, lod, topW, topD, h, fm, avoidCenterRad = 0) {
   flushInstances(lod, UNIT_BOX, ventMat, capT, { cast: false });
 }
 
+// Above the rectangular lobby the circular floors step back at the same
+// elevations as the terraces. Each bay has a sill, glazing and a stone pier.
+function roundShaft(g, p, fm, gm, lod) {
+  const tiers=getDecoTiers(p);
+  const panels=[], piers=[], trims=[], spandrels=[];
+  const glass=upperGlassMat(p.glassHex,'pane');
+  const steel=frameMat(0x9ea9ac);
+  const stone=plainMat(p.frameHex,{
+    texType:'concrete',roughness:.72,
+    wd:{kind:'stone',grime:.22,pattern:2,panelX:1.8,panelY:2.4,panelStrength:.46}
+  });
+  for (const tier of tiers) {
+    const r=Math.min(p.w,p.d)*tier.scale/2;
+    const bays=Math.max(24,Math.round(r*Math.PI/4)*4);
+    const pitch=2*Math.PI/bays, span=2*r*Math.tan(pitch/2);
+    const count=Math.round(tier.th/p.floorH);
+    for(let i=0;i<bays;i++) {
+      const angle=i*pitch, s=Math.sin(angle), c=Math.cos(angle);
+      const corner=i%4===0;
+      const offset=corner ? .65 : .18;
+      xform(piers,r*s,tier.y0+tier.th/2,r*c,offset,tier.th,.52,0,angle,0);
+      const rotY=angle+pitch/2, x=r*Math.sin(rotY), z=r*Math.cos(rotY);
+      for(let f=0;f<count;f++) {
+        const y=tier.y0+f*p.floorH;
+        xform(spandrels,x,y+.42,z,span+.04,.84,.36,0,rotY,0);
+        xform(trims,x,y+.88,z,span+.06,.12,.52,0,rotY,0);
+        panels.push({x,y:y+p.floorH/2+.39,z,w:span,h:p.floorH-.78,rotY});
+      }
+    }
+    const cap=new THREE.Mesh(tGeo(new THREE.CylinderGeometry(r+.34,r+.34,.4,bays)),stone);
+    cap.position.y=tier.y1;
+    g.add(cap);
+  }
+  addGlazing(g,glass,panels);
+  flushInstances(g,UNIT_BOX,stone,piers,{cast:false});
+  flushInstances(g,UNIT_BOX,stone,spandrels,{cast:false});
+  flushInstances(lod,UNIT_BOX,steel,trims,{cast:false});
+}
+
+// Glazed bays have a separate room surface behind the same glass material
+// used for house windows. Each pane gets its own reflection and night lighting.
+function addGlazing(g, interior, panes) {
+  addPlaneInstances(g, interior, panes);
+  const key='window-glass';
+  if (!matCache.has(key)) {
+    const glass=makeMat(0x9bc9df,{
+      metalness:.12,roughness:.06,transparent:true,opacity:.38,envMapIntensity:1.7,
+      depthWrite:false,glass:true
+    });
+    matCache.set(key,tMat(glass));
+  }
+  const outer=panes.map(p=>({
+    ...p, x:p.x+.055*Math.sin(p.rotY), z:p.z+.055*Math.cos(p.rotY)
+  }));
+  addPlaneInstances(g,matCache.get(key),outer);
+}
+
+function windowRows(g,p,base,height,w,d,colsX,colsZ,frame) {
+  const panes=[], sills=[];
+  const rows=Math.round(height/p.floorH);
+  const sill=p.a==='ribbon' ? 1.2 : .68;
+  for (let i=0;i<rows;i++) {
+    const y=base+i*p.floorH;
+    const winH=p.floorH-sill-.24;
+    const wy=y+sill+winH/2;
+    for (const side of [-1,1]) {
+      for (let j=0;j<colsX;j++) {
+        const x=(j+.5-colsX/2)*w/colsX;
+        panes.push({x,y:wy,z:side*(d/2-.1),w:w/colsX-.08,h:winH,rotY:side>0?0:Math.PI});
+      }
+      for (let j=0;j<colsZ;j++) {
+        const z=(j+.5-colsZ/2)*d/colsZ;
+        panes.push({x:side*(w/2-.1),y:wy,z,w:d/colsZ-.08,h:winH,rotY:side*Math.PI/2});
+      }
+      for (const [level,thickness] of [[y+sill/2,sill],[y+p.floorH-.12,.24]]) {
+        xform(sills,0,level,side*d/2,w+.2,thickness,.34);
+        xform(sills,side*w/2,level,0,.34,thickness,d+.2);
+      }
+    }
+  }
+  addGlazing(g,upperGlassMat(p.glassHex,'pane'),panes);
+  flushInstances(g,UNIT_BOX,frame,sills,{cast:false});
+}
+
 const ARCHETYPES = {
+  round: { lobby:'finance', shaft:roundShaft },
   glass: {
     lobby: 'corporate',
     shaft(g, p, fm, gm, lod) {
@@ -717,16 +802,19 @@ const ARCHETYPES = {
       const stepX = p.w / colsX;
       const stepZ = p.d / colsZ;
 
-      // Opaque FrontSide interior-mapped curtain wall (zero hollow see-through, fast early-Z)
-      const cwGeo = createCurtainWallTubeGeo(p.w - 0.04, upper, p.d - 0.04, floorH, colsX, colsZ);
-      const glassMesh = new THREE.Mesh(cwGeo, ugm);
-      glassMesh.position.set(0, midY, 0);
-      glassMesh.castShadow = false;
-      glassMesh.receiveShadow = false;
-      g.add(glassMesh);
+      if (p.id?.startsWith('la/')) {
+        windowRows(g,p,p.lobbyH,upper,p.w,p.d,colsX,colsZ,fm);
+      } else {
+        const cwGeo = createCurtainWallTubeGeo(p.w - 0.04, upper, p.d - 0.04, floorH, colsX, colsZ);
+        const glassMesh = new THREE.Mesh(cwGeo, ugm);
+        glassMesh.position.set(0, midY, 0);
+        g.add(glassMesh);
+      }
 
-      // Subtle permanent floor-line ledges + recessed mid-tower mechanical louver band
-      towerBands(g, fm, p.w, p.d, p.lobbyH + floorH, p.h - 0.15, floorH, 0.22, 0.18);
+      // Floor-line ledges and mechanical louvers
+      const ribbon = p.a === 'ribbon';
+      if (!p.id?.startsWith('la/')) towerBands(g, fm, p.w, p.d, p.lobbyH + floorH, p.h - 0.15, floorH,
+        ribbon ? 1.15 : 0.32, ribbon ? .58 : .24);
 
       const floorCount = Math.round(upper / floorH);
       if (floorCount >= 10) {
@@ -740,12 +828,23 @@ const ARCHETYPES = {
       // Corner structural pilasters (permanent) + chamfered edge reveal ribs (LOD)
       const corners = [];
       for (const cx of [-p.w / 2, p.w / 2]) for (const cz of [-p.d / 2, p.d / 2]) {
-        xform(corners, cx, midY, cz, 0.54, upper, 0.54);
+        const width = p.a === 'pilaster' ? 1.7 : .54;
+        xform(corners, cx, midY, cz, width, upper, width);
       }
       flushInstances(g, UNIT_BOX, fm, corners, { cast: false });
 
       // Proud vertical aluminum curtain-wall mullions catching sunset/sky rim light (LOD)
       const mullions = [];
+      if (p.a === 'pilaster') {
+        const piers = [];
+        for (const s of [-1, 1]) {
+          for (let i = 2; i < colsX - 1; i += 3)
+            xform(piers, -p.w / 2 + i * stepX, midY, s * p.d / 2, .64, upper, .72);
+          for (let i = 2; i < colsZ - 1; i += 3)
+            xform(piers, s * p.w / 2, midY, -p.d / 2 + i * stepZ, .72, upper, .64);
+        }
+        flushInstances(g, UNIT_BOX, fm, piers, { cast: false });
+      }
       for (let i = 1; i < colsX; i++) {
         const mx = -p.w / 2 + i * stepX;
         for (const s of [-1, 1]) {
@@ -789,15 +888,14 @@ const ARCHETYPES = {
         const bayStepX = tw / baysX;
         const bayStepZ = td / baysZ;
 
-        // Tier-matched curtain wall tube with aligned sub-bay mullions
-        const cwGeo = createCurtainWallTubeGeo(
-          Math.max(1.0, tw - 0.24), th, Math.max(1.0, td - 0.24), floorH, baysX * 3, baysZ * 3
-        );
-        const tierGlass = new THREE.Mesh(cwGeo, ugm);
-        tierGlass.position.set(0, tierMidY, 0);
-        tierGlass.castShadow = false;
-        tierGlass.receiveShadow = false;
-        g.add(tierGlass);
+        if (p.id?.startsWith('la/')) {
+          windowRows(g,p,y,th,tw-.16,td-.16,baysX*3,baysZ*3,fm);
+        } else {
+          const cwGeo = createCurtainWallTubeGeo(tw-.24,th,td-.24,floorH,baysX*3,baysZ*3);
+          const tierGlass = new THREE.Mesh(cwGeo, ugm);
+          tierGlass.position.set(0, tierMidY, 0);
+          g.add(tierGlass);
+        }
 
         // Stepped Art Deco cornice ledge + thinner shadow reveal underneath
         xform(frameT, 0, y + th, 0, tw + 0.72, 0.36, td + 0.72);
@@ -954,7 +1052,8 @@ const ARCHETYPES = {
       xform(ribT, 0, p.h + 0.9, 0, p.w * 0.88, 1.8, p.d * 0.88);
 
       flushInstances(g, UNIT_BOX, wallMat, wallT, { cast: false });
-      addPlaneInstances(g, ugm, glassPlanes);
+      if (p.id?.startsWith('la/')) addGlazing(g,ugm,glassPlanes);
+      else addPlaneInstances(g,ugm,glassPlanes);
       flushInstances(g, UNIT_BOX, fm, ribT, { cast: false });
       flushInstances(lod, UNIT_BOX, fm, trimT, { cast: false });
     }
@@ -1053,7 +1152,8 @@ const ARCHETYPES = {
       xform(concreteT, 0, p.h + 1.1, 0, p.w + 0.85, 2.2, p.d + 0.85);
 
       flushInstances(g, UNIT_BOX, concrete, concreteT, { cast: false });
-      addPlaneInstances(g, ugm, glassPlanes);
+      if (p.id?.startsWith('la/')) addGlazing(g,ugm,glassPlanes);
+      else addPlaneInstances(g,ugm,glassPlanes);
       flushInstances(lod, UNIT_BOX, darkFrame, mullionT, { cast: false });
     }
   }
@@ -1135,31 +1235,52 @@ const CROWNS = {
     flushInstances(lod, UNIT_BOX, steel, chillers, { cast: false });
   },
   crown(g, p, lod, fm) {
-    const minSpan = Math.min(p.w, p.d);
-    const steel = plainMat(0xdbeafe, { texType: 'brushedsteel', metalness: 0.82, roughness: 0.24, flatShading: false });
-    const r1 = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.42, 0.85, 10, 28)), steel);
-    r1.rotation.x = Math.PI / 2; r1.position.y = p.h + 2.3;
-    const r2 = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.31, 0.72, 10, 28)), steel);
-    r2.rotation.x = Math.PI / 2; r2.position.y = p.h + 5.8;
-    const glow = new THREE.Mesh(tGeo(new THREE.TorusGeometry(minSpan * 0.35, 0.18, 8, 28)), mutedAccentMat(p.glassHex || 0x38bdf8));
-    glow.rotation.x = Math.PI / 2; glow.position.y = p.h + 4.1;
-    g.add(r1, r2);
-    lod.add(glow);
-    const posts = [];
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      xform(posts, Math.cos(a) * minSpan * 0.39, p.h + 3.2, Math.sin(a) * minSpan * 0.39, 0.48, 5.2, 0.48);
+    const span = Math.min(p.w, p.d);
+    const stone = plainMat(0xe1d9c9, {
+      texType: 'concrete', roughness: .7,
+      wd: { kind: 'stone', grime: .21, pattern: 2, panelX: 1.6, panelY: 2.2, panelStrength: .42 }
+    });
+    const glass = upperGlassMat(p.glassHex, 'curtain');
+    const ribs = [], lights = [];
+    for (let tier=0; tier<2; tier++) {
+      const radius = span * (tier ? .31 : .44);
+      const base = p.h + .55 + tier*5.2;
+      const drum = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(radius, radius, 5.2, 32)), glass);
+      drum.position.y = base+2.6;
+      g.add(drum);
+      for (let i=0; i<24; i++) {
+        const angle = i * Math.PI / 12;
+        const x = Math.cos(angle)*radius, z = Math.sin(angle)*radius;
+        xform(ribs,x,base+2.8,z,.52,5.6,.52);
+        xform(lights,x,base+5.4,z,.18,.14,.18);
+      }
+      const band = new THREE.Mesh(tGeo(new THREE.TorusGeometry(radius, .38, 8, 32)), stone);
+      band.rotation.x = Math.PI/2;
+      band.position.y = base+5.2;
+      g.add(band);
     }
-    flushInstances(g, UNIT_BOX, steel, posts, { cast: false });
+    flushInstances(g, UNIT_BOX, stone, ribs, { cast: false });
+    flushInstances(lod, UNIT_BOX, warmLightStripMat(), lights, { cast: false });
   },
   sail(g, p, lod, fm) {
-    const fin = tbx(g, finGlassMat(p.glassHex || 0x38bdf8), 0, p.h + 7.2, 0, p.w * 0.90, 10.6, 1.1, false);
-    if (fin) fin.rotation.z = 0.22;
-    const steel = plainMat(0xdbeafe, { texType: 'brushedsteel', metalness: 0.82, roughness: 0.22, flatShading: false });
-    const spine = tbx(g, steel, -p.w * 0.42, p.h + 7.0, 0, 0.55, 11.4, 1.35, false);
-    if (spine) spine.rotation.z = 0.22;
-    const spire = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(0.08, 0.38, 17.5, 8)), steel);
-    spire.position.set(p.w / 3, p.h + 12.2, 0);
+    const steel = plainMat(0xdbeafe, {
+      texType: 'brushedsteel', metalness: .82, roughness: .22,
+      wd: { kind: 'brushedsteel', grime: .12, pattern: 2, panelX: 1.8, panelY: 2.4, panelStrength: .3 }
+    });
+    const glass = finGlassMat(p.glassHex);
+    const sails = [], ribs = [];
+    const width = p.w*.92;
+    for (let i=0; i<18; i++) {
+      const t = (i+.5)/18, x = (t-.5)*width;
+      const z = p.d*.24*Math.sin(Math.PI*t);
+      const h = 3+14*t*t;
+      xform(sails,x,p.h+.55+h/2,z,width/18+.2,h,1.7);
+      xform(ribs,x,p.h+.55+h/2,z,.15,h+.25,1.85);
+    }
+    flushInstances(g, UNIT_BOX, glass, sails, {cast:false});
+    flushInstances(lod, UNIT_BOX, steel, ribs, {cast:false});
+    const spire = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(.09, .65, 37, 12)), steel);
+    spire.position.set(width*.46, p.h+19, 0);
     g.add(spire);
   },
   pyramid(g, p, lod, fm) {
@@ -1894,9 +2015,9 @@ export function makeTowerFloor(sk, floorIndex, group, { baseOffsetY = 0 } = {}) 
     ? baseOffsetY
     : (towerFloorY(sk.baseY, floorIndex, { floorH, lobbyH }) - sk.baseY);
 
-  const tierScale = sk.archetype === 'deco'
+  const tierScale = sk.floorPads?.[floorIndex]?.scale ?? (sk.archetype === 'deco'
     ? decoTierScaleAtY(actualOffsetY, lobbyH, totalH, floorH)
-    : 1.0;
+    : 1.0);
 
   const b = createInteriorBuilder(sk, group, baseOffsetY, tierScale, 0.10);
   const wallH = Math.max(2.7, floorH - 0.16);
@@ -2025,17 +2146,19 @@ export function buildTower(p) {
   const baseD = p.d || 18.0;
   const targetW = p.noScale ? baseW : Math.max(26.0, baseW * 1.85);
   const targetD = p.noScale ? baseD : Math.max(26.0, baseD * 1.85);
+  // Surveyed parcels already include the road builder's one metre verge.
+  const clearance = p.noScale ? 0 : 2.5;
 
   let w = null, d = null;
   for (const frac of [1.0, 0.94, 0.88, 0.82, 0.76, 0.70, 0.64, 0.58]) {
     const cw = Math.max(baseW, Math.round(targetW * frac * 10) / 10);
     const cd = Math.max(baseD, Math.round(targetD * frac * 10) / 10);
-    if (footprintClear(x, z, cw, cd)) {
+    if (footprintClear(x, z, cw, cd, clearance)) {
       w = cw; d = cd;
       break;
     }
   }
-  if (w === null && footprintClear(x, z, baseW, baseD)) {
+  if (w === null && footprintClear(x, z, baseW, baseD, clearance)) {
     w = baseW; d = baseD;
   }
   if (w === null) {
@@ -2043,7 +2166,14 @@ export function buildTower(p) {
     return null;
   }
 
-  const fm = frameMat(p.frameHex), gm = glassMat(p.glassHex);
+  const fm = p.a === 'round' || p.a === 'pilaster' || p.a === 'ribbon' || (p.a === 'deco' && p.id?.startsWith('la/'))
+    ? plainMat(p.frameHex, {
+        texType:'concrete', roughness:.7,
+        wd:{kind:'stone', grime:.28, floorH:m.floorH, baseY:baseY+lobbyH,
+          pattern:2, panelX:2.1, panelY:m.floorH/2, panelStrength:.44}
+      })
+    : frameMat(p.frameHex);
+  const gm = glassMat(p.glassHex);
   const g = new THREE.Group();
   g.position.set(x, baseY, z);
   g.userData.studioName = p.name;
@@ -2174,7 +2304,7 @@ export function buildTower(p) {
   };
 
   let topScale = 1.0;
-  if (p.a === 'deco') {
+  if (p.a === 'deco' || p.a === 'round') {
     const tiers = getDecoTiers({ lobbyH, h, floorH: m.floorH });
     for (let i = 0; i < tiers.length; i++) {
       const tier = tiers[i];
@@ -2182,7 +2312,17 @@ export function buildTower(p) {
       const td = d * tier.scale;
       const tx0 = x - tw / 2, tx1 = x + tw / 2;
       const tz0 = z - td / 2, tz1 = z + td / 2;
-      addShaftPerimeterColliders(tx0, tx1, baseY + tier.y0, baseY + tier.y1, tz0, tz1);
+      if (p.a === 'round') {
+        const r=Math.min(tw,td)/2;
+        for(let j=0;j<32;j++) {
+          const a=j*Math.PI/16, c=Math.cos(a), s=Math.sin(a);
+          const hx=r*Math.tan(Math.PI/32)+.06, hz=T/2;
+          const ex=Math.abs(c)*hx+Math.abs(s)*hz, ez=Math.abs(s)*hx+Math.abs(c)*hz;
+          const cx=x+s*r, cz=z+c*r;
+          const wall=S(cx-ex,cx+ex,baseY+tier.y0,baseY+tier.y1,cz-ez,cz+ez,'tower_wall',false);
+          wall.oriented={c,s,hx,hz};
+        }
+      } else addShaftPerimeterColliders(tx0, tx1, baseY + tier.y0, baseY + tier.y1, tz0, tz1);
 
       // Walkable setback terrace slab where a tier steps inward
       if (i > 0) {
@@ -2213,7 +2353,12 @@ export function buildTower(p) {
   const topMinX = x - topW / 2, topMaxX = x + topW / 2;
   const topMinZ = z - topD / 2, topMaxZ = z + topD / 2;
 
-  tbx(g, fm, 0, h + 0.275, 0, topW + 0.56, 0.55, topD + 0.56);
+  if (p.a==='round') {
+    const radius=Math.min(topW,topD)/2+.28;
+    const roof=new THREE.Mesh(tGeo(new THREE.CylinderGeometry(radius,radius,.55,48)),fm);
+    roof.position.y=h+.275;
+    g.add(roof);
+  } else tbx(g, fm, 0, h + 0.275, 0, topW + 0.56, 0.55, topD + 0.56);
   S(topMinX, topMaxX, baseY + h, baseY + h + 0.55, topMinZ, topMaxZ, 'skyscraper_roof', true);
 
   // ---- lobby entrance signage (LOD) -------------------------------------
@@ -2228,7 +2373,9 @@ export function buildTower(p) {
   (CROWNS[crownKey] || CROWNS.block)(g, { ...p, w: topW, d: topD, h, lobbyH }, lod, fm);
 
   const mastSteel = plainMat(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.80, roughness: 0.26, flatShading: false });
-  addMastAssembly(g, lod, topW / 2 - 1.35, h + 0.55, -topD / 2 + 1.35, 11.5, mastSteel);
+  if (crownKey !== 'sail' && crownKey !== 'crown' && crownKey !== 'pyramid') {
+    addMastAssembly(g, lod, topW / 2 - 1.35, h + 0.55, -topD / 2 + 1.35, 11.5, mastSteel);
+  }
 
   const liftRing = new THREE.Mesh(tGeo(new THREE.RingGeometry(0.85, 1.15, 20)),
     tMat(new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })));
@@ -2255,9 +2402,11 @@ export function buildTower(p) {
     roofPad: { x, y: roofY, z: z + topD / 2 - 1.8 },
     floorPads: Array.from({ length: m.floors }, (_, i) => {
       const fy = towerFloorY(baseY, i, { ...m, lobbyH });
-      const fScale = p.a === 'deco' ? decoTierScaleAtY(fy - baseY, lobbyH, h, m.floorH) : 1.0;
+      const setback = p.a === 'deco' || p.a === 'round' ? decoTierScaleAtY(fy - baseY, lobbyH, h, m.floorH) : 1;
+      // Fit the streamed furniture and lift inside the round shell.
+      const fScale = p.a === 'round' && i>0 ? setback*Math.min(w,d)/Math.hypot(w,d) : setback;
       return {
-        i, y: fy,
+        i, y: fy, scale: fScale,
         x, z: z - (d * fScale) / 2 + 3.8, cell: i === 0 ? null : `${p.id || p.name}/f${String(i).padStart(2, '0')}`
       };
     }),

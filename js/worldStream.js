@@ -236,7 +236,7 @@ function buildFromPrefab(c) {
   const out = { parts: [], solids: [], anchors: {}, nested: [] };
   const xf = { x: c.x, y: c.y, z: c.z, ry: c.ry || 0, s: c.s || 1 };
   compilePrefab(c.prefab, xf, out, rngFor(c.id), 0, true,
-    { w: c.w, d: c.d, ry: c.ry, s: c.s });
+    { w: c.w, d: c.d, ry: c.ry, s: c.s, floorH: c.floorH });
   const g = new THREE.Group();
   g.userData.studioName = `stream:${c.id}`;
   g.userData.studioSelectable = false;

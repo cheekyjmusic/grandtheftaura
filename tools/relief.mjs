@@ -4,7 +4,7 @@ import {writeFileSync} from 'node:fs';
 import {state,world,ground} from './terrain-check.mjs';
 import PLAN,{marsh,EXTENT as e,sstep,vnoise,GHOST_TOWN} from '../js/worldPlan.js';
 
-const w=1024,h=888,dx=(e.maxX-e.minX)/w,dz=(e.maxZ-e.minZ)/h;
+const w=1536,h=Math.round(w*(e.maxZ-e.minZ)/(e.maxX-e.minX)),dx=(e.maxX-e.minX)/w,dz=(e.maxZ-e.minZ)/h;
 const pixels=Buffer.alloc(w*h*4), heights=new Float32Array(w*h);
 const X=i=>e.minX+(i+.5)*dx, Z=j=>e.minZ+(j+.5)*dz;
 const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
@@ -43,6 +43,16 @@ function rect(x,z,width,depth,c){
   const a=Math.max(1,Math.round(width/dx)),b=Math.max(1,Math.round(depth/dz));
   for(let u=0;u<a;u++)for(let v=0;v<b;v++)paint(i+u-Math.floor(a/2),j+v-Math.floor(b/2),c);
 }
+function footprint(x,z,width,depth,yaw,color,round=false){
+  const radius=Math.hypot(width,depth)/2, c=Math.cos(yaw),s=Math.sin(yaw);
+  const left=Math.floor((x-radius-e.minX)/dx),right=Math.ceil((x+radius-e.minX)/dx);
+  const top=Math.floor((z-radius-e.minZ)/dz),bottom=Math.ceil((z+radius-e.minZ)/dz);
+  for(let j=top;j<=bottom;j++)for(let i=left;i<=right;i++){
+    const u=X(i)-x,v=Z(j)-z;
+    if(round ? Math.hypot(u,v)<Math.min(width,depth)/2 :
+      Math.abs(u*c-v*s)<width/2 && Math.abs(u*s+v*c)<depth/2)paint(i,j,color);
+  }
+}
 function line(points,c,width=6){
   for(let i=1;i<points.length;i++){
     const [x,z]=points[i-1], [u,v]=points[i];
@@ -64,7 +74,8 @@ for(const r of world.ROADS){
     if(end>start)rect(x,(start+end)/2,r.ns.w,end-start,street);
   }
   if(r.ew)for(const z of r.ew.at)rect(r.ew.c,z,r.ew.d,r.ew.w,street);
-  if(r.pts)line(r.pts,road,2*r.halfW);
+  if(r.pts)line(r.pts,r.id.startsWith('rd/la_hills_') ? (r.center?road:street) : road,2*r.halfW);
+  if(r.pts && r.bulb)footprint(...r.pts.at(-1),2*r.bulb.r,2*r.bulb.r,0,street,true);
   if(r.at)rect(...r.at,r.w,r.d,street);
 }
 for(const r of world.PLACEMENTS){
@@ -82,15 +93,20 @@ for(const r of world.PLACEMENTS){
     }
     continue;
   }
-  if(!r.prefab.startsWith('bld_') && !['palm_house','college_hall','tower','estate_house','kominka','machiya','house_walkin','runway','tokyo_hangar','train_station','airstrip_terminal'].includes(r.prefab))continue;
+  if(!r.prefab.startsWith('bld_') && !['la_home','la_apartments','palm_house','college_hall','tower','estate_house','kominka','machiya','house_walkin','runway','tokyo_hangar','train_station','airstrip_terminal'].includes(r.prefab))continue;
   if(r.prefab==='estate_house'){
     rect(x,z,36,24,[185,129,101]);
     rect(x,z-17,16,6,[69,177,189]);
     continue;
   }
   const c=125+vnoise(x,z)*75;
-  rect(x+4,z+5,r.w||10,r.d||10,[56,62,58]);
-  rect(x,z,r.w||10,r.d||10,[c,c*.96,c*.87]);
+  const round=r.style==='round';
+  footprint(x+4,z+5,r.w||10,r.d||10,r.ry||0,[56,62,58],round);
+  footprint(x,z,r.w||10,r.d||10,r.ry||0,[c,c*.96,c*.87],round);
+}
+for(const r of world.WATER.filter(t=>t.id.endsWith('/pool'))){
+  const [x0,x1,z0,z1]=r.bounds;
+  rect((x0+x1)/2,(z0+z1)/2,x1-x0,z1-z0,[69,177,189]);
 }
 const base=PLAN.AIRFIELD;
 rect((base.rx0+base.rx1)/2,base.rz,base.rx1-base.rx0,2*base.rh,street);

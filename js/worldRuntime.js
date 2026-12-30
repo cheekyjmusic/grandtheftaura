@@ -102,7 +102,7 @@ import {
 import {
   buildGroundIntegrity, unregisterTerrainMesh, coord, disposeTerrain, frostCreekX, maxTerrainOver,
   refreshTerrainSculpt, registerTerrainPrefabs, resetTerrain, resolveRowXZ,
-  riverSurfaceAt, sculptableTerrainMeshes, updateRiverFlow
+  riverSurfaceAt, sculptableTerrainMeshes, updateRiverFlow, worldGround
 } from './worldTerrain.js';
 
 import {
@@ -253,6 +253,20 @@ function prepRow(row) {
   }
 
   const x = Number(r.at?.[0]) || 0, z = Number(r.at?.[1]) || 0;
+  // The terrain mesh interpolates the lot edges. Seat sloping lots above
+  // the actual triangles, including the uphill corners of angled houses.
+  if (r.approach || r.hillside) {
+    const c=Math.cos(r.ry||0), s=Math.sin(r.ry||0);
+    let top=r.baseY ?? r.y;
+    for (const u of [-r.w/2,0,r.w/2]) for (const v of [-r.d/2,0,r.d/2]) {
+      top=Math.max(top,worldGround(x+u*c+v*s,z-u*s+v*c)+.12);
+    }
+    if (r.prefab==='tower') r={...r,baseY:top};
+    else if (r.approach) {
+      const front=r.d/2+r.approach;
+      r={...r,y:top,drop:top-worldGround(x+s*front,z+c*front)};
+    } else r={...r,y:top};
+  }
   for (const key of ['y', 'baseY', 'deckY', 'startY', 'endY']) {
     if (typeof r[key] === 'string') {
       const v = resolveHeight(r[key], r, x, z);
@@ -363,6 +377,7 @@ const TERRAIN_STEP = {
 
 const WATER_STEP = {
   'wat/sea_': 'terrain',
+  'wat/sv_pool_': 'district:sunnyvale',
   'wat/aura_river': 'terrain:mountains',
   'wat/seabed': 'water:seabed',
   'wat/frostpine_creek': 'biome:frostpine+woods+cove',

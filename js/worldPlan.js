@@ -1,7 +1,11 @@
+import { metro, metroHeight } from './losAuraPlan.js';
 export const EASTGATE_DRAINS = [[380,-350],[380,-489]];
 export const LOS_AURA_DZ = 900;
+export const TOWER_DEFAULT_FLOOR_H = 4.8;
+export const TOWER_MIN_LOBBY_H = 6.4;
 export const SEA = -0.15;                 
-export const EXTENT = Object.freeze({ minX: -2650, maxX: 4150, minZ: -2750, maxZ: 3150 });
+// Extend the original heightfield by two columns and four rows at its existing pitch.
+export const EXTENT = Object.freeze({ minX: -2650 - 2*6800/22, maxX: 4150, minZ: -2750, maxZ: 3150 + 4*5900/19 });
 
 export const REDROCK = {dx:420,dz:-1020};
 export const FROST = {dx:-480,dz:-745};
@@ -84,19 +88,17 @@ function sdSouth(x, z) {
   return Math.max(redrock, sdEllipse(x,z,1570,-641,471,545), cape, sdBox(x,z,960,-1200,640,680,240), Math.min(west, east, north, south,
     south + west - 310, south + east - 390, north + east - 145));
 }
-const N_WEST = -1450, N_EAST = 1000, N_NORTH = 1940;
+const N_WEST = -2970, N_EAST = 1030, N_NORTH = 3120;
 function sdNorth(x, z) {
-  const west = x - (N_WEST + (fbm(z * 0.007, 21) - 0.5) * 60);
-  const east = (N_EAST + (fbm(z * 0.009 + 4, 5) - 0.5) * 50) - x;
-  const south = z - localNorthShore(x);
-  const north = N_NORTH - z + 165 * Math.sin(x * .005 + 1)
-    + (fbm(x * .004, 31, 3) - .45) * 260;
-  let d = Math.min(west, east, south, north);
-  d = Math.min(d, sdBox(x, z, 400, 900, 520, 640, 90) + 600, north + east - 280);
-  d = Math.max(d, sdEllipse(x, z, -628, 1320, 500, 625));
-  const port = -sdBox(x, z, 905, 640, 105, 120, 28);
-  d = Math.min(d, port);
-  return d;
+  const west = x - N_WEST + 64*Math.cos(z*.0035) + 25*Math.sin(z*.012)
+    + (fbm(z*.007,21)-.5)*60;
+  const east = N_EAST - x + 40*Math.sin(z*.004) + 23*Math.cos(z*.011)
+    + (fbm(z*.009+4,5)-.5)*50;
+  const south = z - localNorthShore(x) + sstep(-650,-1100,x)*(42+36*Math.cos(x*.006)+24*Math.sin(x*.013));
+  const north = N_NORTH - z + 60*Math.sin(x*.005+1) + 32*Math.sin(x*.011)
+    + (fbm(x*.004,31,3)-.45)*50;
+  const harbor = -sdBox(x,z,990,640,190,120,35);
+  return Math.min(west, east, south, north, harbor, north+west-95, north+east-95);
 }
 function sdJapan(x, z) {
   x -= JP_DX - 800;
@@ -133,7 +135,11 @@ const BAYS = [
 function originalLandSDF(x, z, north = false) {
   const [wx, wz] = coastWarp(x, z);
   const X = x + wx, Z = z + wz;
-  let d = north ? sdNorth(X, Z) : Math.max(sdSouth(X, Z), sdJapan(x, z), sdIslets(x, z));
+  if (north) {
+    const warp = .18 + .82 * sstep(-620, -250, x) * sstep(430, 320, z);
+    return sdNorth(x + wx * warp, z + wz * warp) + (fbm(x * .05, z * .05, 3) - .5) * 5;
+  }
+  let d = Math.max(sdSouth(X, Z), sdJapan(x, z), sdIslets(x, z));
   for (let i = 0; i < BAYS.length; i++) {
     const b = BAYS[i];
     d = Math.min(d, -sdEllipse(X, Z, b[0], b[1], b[2], b[3]) );
@@ -328,17 +334,20 @@ function jungleH(x, z) {
   return h;
 }
 
+// Blend the foothills into the existing port and college approaches.
 function northH(x, z) {
-  let h = 0.18;
-  const inland = z + sstep(1018, 1250, z) * biomeDrift(z, x) * 2.3;
-  const foothills = sstep(-340, -710, x) * sstep(380, 640, z);
-  const heights = (ridge(x * 0.004 + 3, z * 0.004, 4) * 70 + fbm(x * 0.01, z * 0.01, 4) * 36) * Math.max(foothills, sstep(1018, 1370, inland));
-  h += heights * (0.35 + 0.65 * sstep(-100, -520, x)) * 0.8;
-  h += (fbm(x * 0.008 + 50, z * 0.008, 3) - 0.5) * 3 * sstep(1018, 1140, z);
-  const upland = Math.max(sstep(1040,1400,z),sstep(-450,-960,x),sstep(840,1250,x));
-  h += upland * (14 + 34 * fbm(x*.004,z*.004,4)) * sstep(400,600,z);
-  return Math.max(0.18, h);
+  const valley = 10 * sstep(-43, -57, x) + 7 * sstep(171, 185, x) * sstep(457, 443, x);
+  const ridge = 10 * sstep(-331, -345, x);
+  const base = Math.max(valley, ridge) * sstep(999,1013,z);
+  const distance = Math.max(-626-x,z-1116);
+  const weight = sstep(0,160,distance);
+  const college = 4 + 3*sstep(524,544,z) + 3*sstep(634,654,z);
+  const west = lerp(college,8,sstep(734,754,z));
+  const edge = lerp(west,12,sstep(996,1016,z));
+  const approach = lerp(base,edge,sstep(-550,-626,x));
+  return .18 + lerp(approach,metroHeight(x,z)+base,weight);
 }
+metro.gradeRoads(northH);
 
 export const FUJI = { x: 2770, z: 640, r: 210, h: 128 };
 export const VOLCANO = { x: 2690, z: 1940 };
@@ -617,7 +626,7 @@ export function planHeight(x, z) {
 function localPlanHeight(x, z, north) {
   // Beyond these conservative island bounds even maximum shoreline warp
   // leaves more than 48 m of open sea. The depth blend is saturated there.
-  const offshore = x < -1970 || x > 4140 || z < -2730 || z > 2800
+  const offshore = x < (north ? -3100 : -1970) || x > 4140 || z < -2730 || z > (north ? 3300 : 2800)
     || (x > 3400 && z > -200);
   const d = offshore ? -48 : originalLandSDF(x, z, north);
   if (d <= 0) {
@@ -636,6 +645,7 @@ function localPlanHeight(x, z, north) {
     h = japanH(x,z);
   } else if (wNorth > 0.5) {
     h = northH(x, z);
+    if (x < -626 || z > 1116) h = metro.grade(x,z,h);
   } else {
     let base;
     const urb = 1 - sstep(0, 60, Math.max(ANCHORS.sunnyvale.x0 - x, x - ANCHORS.sunnyvale.x1, ANCHORS.sunnyvale.z0 - z, z - ANCHORS.sunnyvale.z1));
@@ -718,9 +728,15 @@ function localPlanHeight(x, z, north) {
     h = lerp(.2, h, sstep(0, 52, edge));
   }
 
-  if ((x > -380 && x < 500 && z > -610 && z < 1070) || (x>2150 && x<2530 && z>250 && z<520)) h += cityRise(x,z);
+  if ((x > -380 && x < 500 && z > -610 && z < 1070) || (x>2150 && x<2530 && z>250 && z<520)) {
+    const rise = cityRise(x,z);
+    if (north && z > 750) {
+      const estate = Math.max(sstep(-53,-67,x), sstep(181,195,x)*sstep(447,433,x));
+      h += rise * estate * sstep(831,845,z) * sstep(1013,999,z);
+    } else h += rise;
+  }
   const beach = lerp(SEA + 0.02, 0.2, sstep(0, 10, d));
-  const interior = sstep(6, 40 + Math.min(162, h * 1.6), d);
+  const interior = sstep(6, north ? 44 : 40 + Math.min(162, h * 1.6), d);
   let out = lerp(beach, h, interior);
   const river = localChannel(x, z);
   if (river) out = channelHeight(out, x, z, river);
@@ -773,7 +789,11 @@ function localPlanHeight(x, z, north) {
   if (z < climbStart && z > mountainRoad.to - 36 && x > 0 && x < 290) {
     out = gradeClimb(out, x, z);
   }
-  return north ? palmHeightsGrade(x, z, out) : out;
+  if (!north) return out;
+  if (z > 999 && x >= -338) return out;
+  const palm = palmHeightsGrade(x, z, out);
+  const edge = Math.max(-626 - x, z - 1116);
+  return lerp(palm, out, sstep(-9, 9, edge));
 }
 
 export function riverBedY(z) {

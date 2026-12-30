@@ -7,7 +7,7 @@ const items=fs.readFileSync('js/items.js','utf8');
 const stubs={
   'assets.js':'import {Texture} from "three"; export const setBrightnessBumpEnabled=()=>{},detailSurface=()=>{},loadTexture=()=>new Texture(),onTextureUpgrade=()=>{},syncBrightnessBump=()=>{}',
   'levelData.js':'export const colorToHex=n=>n,terrainHeightOffset=()=>0',
-  'engine.js':"import {DirectionalLight,Group,MeshStandardMaterial,PerspectiveCamera} from 'three';export const regHigh=()=>{},realWindowGlassMat=new MeshStandardMaterial(),skyShaderMaterial={},sunDisc={material:{}},sunLight=new DirectionalLight(),camera=new PerspectiveCamera(),worldRoot=new Group(),invalidateShadows=()=>{},makeMat=color=>new MeshStandardMaterial({color})",
+  'engine.js':"import {DirectionalLight,Group,MeshStandardMaterial,PerspectiveCamera} from 'three';export const regHigh=()=>{},realWindowGlassMat=new MeshStandardMaterial(),skyShaderMaterial={},sunDisc={material:{}},sunLight=new DirectionalLight(),camera=new PerspectiveCamera(),worldRoot=new Group(),invalidateShadows=()=>{},makeMat=(color,options={})=>new MeshStandardMaterial({color,transparent:options.transparent??false,opacity:options.opacity??1})",
   'weather.js':'export const applyWetnessShader=()=>{}',
   'doors.js':'export const registerDoor=()=>{},registerDoors=()=>{},resetDoors=()=>{},setMissionDoorPresent=()=>{}',
   'audio.js':'export const sfx={explosion(){},pickup(){},uiClick(){},smash(){}}',
@@ -19,8 +19,8 @@ const stubs={
     "import {querySolidBoxes} from './worldkit.js'; export const spawnParticles=()=>{};"+
     items.slice(items.indexOf('export function traceSolid'),items.indexOf('const glassOrigin')),
   'water.js':'export const createWaterSurface=()=>{}',
-  'worldTerrain.js':'export const maxTerrainOver=()=>0,resolveRowXZ=r=>({x:r.at[0],z:r.at[1]})',
-  'foliage.js':"import {MeshStandardMaterial} from 'three';export const plantSpray=()=>{},barkMaterial=()=>new MeshStandardMaterial(),leafMaterial=barkMaterial,foliageDarkMaterial=barkMaterial",
+  'worldTerrain.js':'export const groundYForProp=()=>0,maxTerrainOver=()=>0,resolveRowXZ=r=>({x:r.at[0],z:r.at[1]})',
+  'foliage.js':"import {MeshStandardMaterial} from 'three';export const registerFoliage=()=>{},plantSpray=()=>{},barkMaterial=()=>new MeshStandardMaterial(),leafMaterial=barkMaterial,foliageDarkMaterial=barkMaterial",
 
   'vehicleAssets.js':'export const buildSportsCarMesh=()=>{},buildMotorcycleMesh=()=>{}',
   'shell.js':fs.readFileSync('js/worldObjects/shell.js','utf8').replace('export function neon(parent','export function neon(){} function skipSign(parent'),
@@ -39,7 +39,7 @@ registerHooks({
 globalThis.document={getElementById:()=>null};
 const {player,gameState,aura,AO,hooks}=await import('../js/state.js');
 const {allPlacements}=await import('../js/worldkit.js');
-const {PLACEMENTS,SYSTEMS,ROADS}=await import('../js/worldData.js');
+const {PLACEMENTS,SYSTEMS,ROADS,WATER}=await import('../js/worldData.js');
 // Load the same interior and police GLBs used by the browser.
 globalThis.window=globalThis.self=globalThis;
 globalThis.ProgressEvent=class {};
@@ -87,19 +87,29 @@ for(const row of villas.filter(r=>r.forceMansion)){
 console.log('Estate interiors, loot, alarms and cameras passed');
 
 const {waterZones}=await import('../js/state.js');
-waterZones.push({minX:-2650,maxX:4150,minZ:-2750,maxZ:3150});
+const {EXTENT}=await import('../js/worldPlan.js');
+waterZones.push({...EXTENT,landAware:true});
 const {reserveFootprint}=await import('../js/worldkit.js');
 const {Group}=await import('three');
 const {buildTower,makeTowerLobby,makeTowerFloor}=await import('../js/worldObjects/towers.js');
 const {plankMaterial}=await import('../js/worldObjects/planks.js');
-for(const {ns,ew} of ROADS.filter(r=>r.id.startsWith('rd/jx_')&&r.ns)){
-  for(const x of ns.at) reserveFootprint(x-ns.w/2-1,x+ns.w/2+1,ns.c-ns.d/2-1,ns.c+ns.d/2+1);
-  for(const z of ew.at) reserveFootprint(ew.c-ew.d/2-1,ew.c+ew.d/2+1,z-ew.w/2-1,z+ew.w/2+1);
+for(const {ns,ew} of ROADS.filter(r=>/^rd\/(jx|la)_/.test(r.id)&&r.prefab==='road_grid')){
+  if(ns) for(const x of ns.at) reserveFootprint(x-ns.w/2-1,x+ns.w/2+1,ns.c-ns.d/2-1,ns.c+ns.d/2+1);
+  if(ew) for(const z of ew.at) reserveFootprint(ew.c-ew.d/2-1,ew.c+ew.d/2+1,z-ew.w/2-1,z+ew.w/2+1);
 }
 for(const row of PLACEMENTS.filter(r=>r.prefab==='tower'&&r.noScale)){
   const tower=buildTower({...row,x:row.at[0],z:row.at[1],a:row.style,frameHex:row.frame,glassHex:row.glass});
   assert(tower,row.id);
   assert.equal(tower.floorPads.length,row.floors);
+  if(row.style==='round'){
+    assert(tower.boxes.some(b=>b.tag==='tower_wall'&&b.oriented),row.id+' curved walls');
+    assert(tower.floorPads.at(-1).scale<tower.floorPads[1].scale,row.id+' setbacks');
+  }
+  if(row.id.startsWith('la/')){
+    let glazing=false;
+    tower.group.traverse(m=>{if(m.isInstancedMesh&&m.material.transparent&&m.count>100)glazing=true;});
+    assert(glazing,row.id+' window bays');
+  }
   const lobby=new Group(), upper=new Group();
   makeTowerLobby(tower,lobby);
   makeTowerFloor(tower,2,upper);
@@ -109,7 +119,43 @@ for(const row of PLACEMENTS.filter(r=>r.prefab==='tower'&&r.noScale)){
   const xf=wood.instanceMatrix.array;
   assert(xf[13]+xf[5]/2>.10,row.id+' dining finish must clear the marble slab');
 }
-console.log('Tokyo and Westside tower placement, lobbies and upper floors passed');
+console.log('Tokyo, Westside and Los Aura tower placement, lobbies and upper floors passed');
+
+await import('../js/worldObjects/index.js');
+const {place}=await import('../js/worldkit.js');
+const {collidesHorizontally,computeSupportFloor}=await import('../js/state.js');
+for(const row of PLACEMENTS.filter(r=>r.prefab==='palm_house')){
+  const rec=place(row);
+  assert(rec,row.id);
+  const [x,z]=row.at, facing=Math.cos(row.ry);
+  const clear=(dx,dz,dy)=>!collidesHorizontally(x+dx*facing,z+dz*facing,row.y+dy,1.9,.32);
+  assert(clear(0,9.5,.08)&&clear(3,-9.3,.08)&&clear(0,5,4.48),row.id+' passages');
+  const steps=rec.boxes.filter(b=>b.tag==='stairs');
+  assert.equal(steps.length,22);
+  for(const step of steps){
+    const sx=(step.minX+step.maxX)/2, sz=(step.minZ+step.maxZ)/2;
+    assert(!collidesHorizontally(sx,sz,step.maxY,1.9,.32),row.id+' stair clearance');
+    assert(Math.abs(computeSupportFloor(sx,sz,step.maxY,.25)-step.maxY)<.21);
+  }
+  if(row.pool){
+    const pool=WATER.find(w=>w.id==='wat/'+row.id+'/pool');
+    assert(pool?.prefab==='water_surface'&&pool.y-pool.bed>1.2);
+    assert(pool.bounds[2]<z-15.5*facing&&pool.bounds[3]>z-15.5*facing);
+    for(let i=0;i<8;i++) assert(clear(3,-9.9-i*.28,(i+1)*.2),row.id+' pool steps');
+  }
+}
+console.log('Palm Heights house entrances, stairs and swimming pools passed');
+const hillside=PLACEMENTS.filter(r=>r.prefab==='la_home'&&r.approach);
+assert(hillside.some(r=>r.y>100));
+assert(ROADS.some(r=>r.id.startsWith('rd/la_hills_')&&r.bulb));
+for(const row of hillside.filter(r=>Math.abs(Math.sin(2*r.ry))>.6).slice(0,32)){
+  const rec=place(row);
+  assert.equal(rec.xf.ry,row.ry);
+  const [x,z]=row.at,c=Math.cos(row.ry),s=Math.sin(row.ry);
+  assert(!collidesHorizontally(x+s*row.d/2,z+c*row.d/2,row.y+.08,1.9,.32),row.id+' entry');
+  assert(collidesHorizontally(x+c*row.w/2,z-s*row.w/2,row.y+.08,1.9,.32),row.id+' wall');
+}
+console.log('Hillside grades, cul-de-sacs and angled house collisions passed');
 
 
 // Build the real bank without canvas signs or a WebGL renderer.

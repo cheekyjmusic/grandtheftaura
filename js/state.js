@@ -463,6 +463,17 @@ export const keys = {};
 export const inputState = { isDraggingLook: false, isPrimaryFireHeld: false, lastMouseX: 0, lastMouseY: 0 };
 
 const supportBoxes = [];
+// The spatial hash uses the enclosing box. Test angled walls in their local
+// coordinates so their broad-phase bounds don't seal a doorway.
+function overlapsFootprint(b,x,z,radius) {
+  if (x+radius <= b.minX || x-radius >= b.maxX || z+radius <= b.minZ || z-radius >= b.maxZ) return false;
+  if (!b.oriented) return true;
+  const {c,s,hx,hz}=b.oriented;
+  const dx=x-(b.minX+b.maxX)/2, dz=z-(b.minZ+b.maxZ)/2;
+  const extent=radius*(Math.abs(c)+Math.abs(s));
+  return Math.abs(dx*c-dz*s)<hx+extent && Math.abs(dx*s+dz*c)<hz+extent;
+}
+
 export function computeSupportFloor(x, z, footY, radius) {
   if (footY < -1.0 && !isInWater(x, z)) return sewerFloor(x, z);
 
@@ -482,7 +493,7 @@ export function computeSupportFloor(x, z, footY, radius) {
   const cands = querySolidBoxes(x-radius, x+radius, z-radius, z+radius, supportBoxes);
   for (let i = 0; i < cands.length; i++) {
     const b = cands[i];
-    if (x + radius > b.minX && x - radius < b.maxX && z + radius > b.minZ && z - radius < b.maxZ) {
+    if (overlapsFootprint(b,x,z,radius)) {
       let surfaceY = b.maxY;
       if (b.ramp && b.heightAt) {
         surfaceY = b.heightAt(x, z);
@@ -544,7 +555,7 @@ export function collidesHorizontally(nx, nz, footY, bodyH, radius, stepUp = 0.42
     }
     const rampStepUp = b.ramp ? 0.85 : stepUp;
     if (surfaceY <= footY + rampStepUp || bottomY >= footY + bodyH - 0.08) continue;
-    if (nx + radius > b.minX && nx - radius < b.maxX && nz + radius > b.minZ && nz - radius < b.maxZ) {
+    if (overlapsFootprint(b,nx,nz,radius)) {
       return true;
     }
   }
@@ -567,6 +578,20 @@ export function resolvePlayerOverlap(pos, bodyH, radius) {
     }
     if (boxMaxY <= minY || boxMinY >= maxY) continue;
     if (maxX <= b.minX || minX >= b.maxX || maxZ <= b.minZ || minZ >= b.maxZ) continue;
+
+    if (b.oriented) {
+      const {c,s,hx,hz}=b.oriented;
+      const dx=pos.x-(b.minX+b.maxX)/2, dz=pos.z-(b.minZ+b.maxZ)/2;
+      const u=dx*c-dz*s, v=dx*s+dz*c;
+      const extent=radius*(Math.abs(c)+Math.abs(s));
+      const du=hx+extent-Math.abs(u), dv=hz+extent-Math.abs(v);
+      if (du<=0 || dv<=0) continue;
+      const a=du<dv ? Math.sign(u||1)*Math.min(.6,du) : 0;
+      const d=du<dv ? 0 : Math.sign(v||1)*Math.min(.6,dv);
+      pos.x+=a*c+d*s;
+      pos.z+=d*c-a*s;
+      continue;
+    }
 
     const pushLeft = b.minX - maxX;
     const pushRight = b.maxX - minX;

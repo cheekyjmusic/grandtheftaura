@@ -192,6 +192,9 @@ export function registerDoor(def) {
 function addBox(d) {
   if (d.box) return;
   d.box = addSolidBox(d.x - d.hx, d.x + d.hx, d.y, d.y + d.h, d.z - d.hz, d.z + d.hz, 'door', false);
+  if (Math.abs(Math.sin(2*d.yaw))>1e-5) {
+    d.box.oriented = { c:Math.cos(d.yaw), s:Math.sin(d.yaw), hx:d.w/2, hz:.11 };
+  }
 }
 function dropBox(d) {
   if (!d.box) return;

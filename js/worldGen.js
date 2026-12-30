@@ -7,7 +7,7 @@
 // runtime (worldRuntime.js) keeps reading TERRAIN / WATER / ROADS / DISTRICTS /
 // SCATTERS / PLACEMENTS exactly as before.
 // =============================================================================
-import PLAN, { EXTENT, SEA, JP_DX, JUNGLE_DX, LOS_AURA_DZ } from './worldPlan.js';
+import PLAN, { EXTENT, SEA, JP_DX, JUNGLE_DX, LOS_AURA_DZ, TOWER_DEFAULT_FLOOR_H, TOWER_MIN_LOBBY_H } from './worldPlan.js';
 import { genCities, sunnyvaleRoads } from './worldGenCities.js';
 import { genBiomes } from './worldGenBiomes.js';
 
@@ -24,7 +24,7 @@ const shiftAt = (row, dx, dz = 0) => {
 const groundJg = (r) => ((r.prefab === 'prop_log' || r.prefab === 'prop_boulder') ? { ...r, y: Math.round(PLAN.planHeight(r.at[0], r.at[1]) * 100) / 100 } : r);
 
 // ----------------------------------------------------------------------------- terrain tiles
-const TILES_X = 22, TILES_Z = 19;
+const TILES_X = 24, TILES_Z = 23;
 function terrainTiles() {
   const out = [];
   const tw = (EXTENT.maxX - EXTENT.minX) / TILES_X, td = (EXTENT.maxZ - EXTENT.minZ) / TILES_Z;
@@ -43,7 +43,10 @@ function terrainTiles() {
     const streets = intersects(-130,475,-550,-210) || intersects(-350,-210,450+LOS_AURA_DZ,950+LOS_AURA_DZ) || intersects(-330,435,825+LOS_AURA_DZ,950+LOS_AURA_DZ);
     const rim = intersects(1490,3760,-2110,-1810);
     const fringe = PLAN.landSDF(cx,cz)<-40 || (cz < -460 && cx > 1650 && !intersects(1490,3760,-1730,-1210));
-    const cells = channel ? 128 : !land ? 4 : fringe && !streets && !rim ? 32 : 64;
+    const flat = (cz > 1900 && cx < 1150) || (cx < -700 && cz > 1100)
+      || (cz > 840 && cx < 1500) || (cz > 390 && cz < 1100 && cx < 1550)
+      || (cx < -1300 && cz < 200) || (cx > 1100 && cz > -1100 && cz < -450);
+    const cells = channel ? 128 : !land ? 4 : (fringe || flat) && !streets && !rim ? 32 : 64;
     out.push({
       id: `gnd/w_${i}_${j}`, prefab: 'terrain_heightfield', at: [cx, 0, cz], w: tw, d: td,
       seg: [cells, streets ? 128 : cells], mode: 'world', roughness: 0.95,
@@ -124,6 +127,7 @@ function moveLosAura(row) {
 }
 
 function widen(row) {
+  if (row.id.startsWith('rd/la_hills_')) return row;
   if(row.prefab==='road_grid'){
     if(row.id==='rd/sv_grid') row=sunnyvaleRoads(row);
     const lane=a=>a && {...a,w:Math.max(14,a.w)};
@@ -147,7 +151,8 @@ export function compose(L) {
   // -- water: keep the creeks / rivers; the sea is generated
   const keepWater = new Set(['wat/frostpine_creek', 'wat/emerald_w', 'wat/emerald_e', 'wat/aura_river']);
   const gen = { cities: genCities(), biomes: genBiomes() };
-  const WATER = [...seaRows(), ...L.WATER.filter((r) => keepWater.has(r.id)), ...gen.biomes.WATER].map(relocate);
+  const WATER = [...seaRows(), ...L.WATER.filter(r => keepWater.has(r.id) || r.id.startsWith('wat/sv_pool_')),
+    ...gen.biomes.WATER].map(relocate);
 
   // -- roads: drop the plate-era jungle ramp/bridge; keep the rest
   const dropRoad = new Set(['rd/jungle_ramp', 'br/jungle','rd/westside']);
@@ -160,7 +165,18 @@ export function compose(L) {
   const PLACEMENTS = [
     ...L.PLACEMENTS.filter((r) => !drop(r)).map((r) => (isJp(r.id) ? shiftAt(r, JP_DX) : isJg(r.id) ? groundJg(shiftAt(r, JUNGLE_DX)) : r)),
     ...gen.cities.PLACEMENTS, ...gen.biomes.PLACEMENTS
-  ].map(relocate).map(moveLosAura);
+  ].map(relocate).map(moveLosAura).map(row => row.prefab === 'tower'
+    ? { floorH: TOWER_DEFAULT_FLOOR_H, lobbyH: TOWER_MIN_LOBBY_H, ...row }
+    : row);
+  for (const house of PLACEMENTS) {
+    if (house.prefab !== 'palm_house' || !house.pool) continue;
+    const x = house.at[0], z = house.at[1] - 15.5 * Math.cos(house.ry);
+    WATER.push({
+      id: 'wat/' + house.id + '/pool', prefab: 'water_surface',
+      bounds: [x-9, x+9, z-3.5, z+3.5], y: house.y + 1.48, bed: house.y + .12,
+      wave: .12, seg: .6, shallow: 0x22d3ee, deep: 0x0369a1, foam: 0xf0f9ff
+    });
+  }
 
   // -- districts: Tokyo block moves with its island
   const DISTRICTS = L.DISTRICTS.map((d) => {

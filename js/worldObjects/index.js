@@ -13,7 +13,7 @@ import {
 import {
   AHC, ahRz, ahRzD, fbm, hillsH, hooks, iceZones, riverX, roadC, terrainH
 } from '../state.js';
-import { towerMetrics, towerFloorY } from './towers.js';
+import { towerMetrics, towerFloorY, TOWER_DEFAULT_FLOOR_H } from './towers.js';
 import './cityKit.js';
 import './palmHeights.js';
 import './northAura.js';
@@ -70,7 +70,7 @@ definePalette({
   sofa:         { hex: 0x334155, texType: 'fabric', roughness: 0.92 },
   monitor:      { hex: 0x0f172a, metalness: 0.5, roughness: 0.35 },
   screen:       { hex: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.8 },
-  partition:    { hex: 0xd8dee6, texType: 'siding', repeatX: 3, repeatY: 2 },
+  partition:    { hex: 0xd8dee6, texType: 'siding', repeatX: 3, repeatY: 2, wallDetail: true },
   carpet:       { hex: 0x3f4652, texType: 'fabric', repeatX: 8, repeatY: 8, roughness: 0.96 },
   ceiling:      { hex: 0xe8eef4, roughness: 0.9 },
   stripLight:   { hex: 0xfff7d6, emissive: 0xfff7d6, emissiveIntensity: 0.9 },
@@ -298,38 +298,39 @@ definePrefabs({
   office_printer_bay: PRINTER_BAY
 });
 
-function floorCore(w, d) {
+function floorCore(w, d, floorH = TOWER_DEFAULT_FLOOR_H) {
+  const height = floorH - .2;
   const cz = -d / 2 + 2.4;
   return {
     parts: [
-      { g: 'box', m: 'partition', p: [0, 1.60, cz - 1.2],    s: [7.0, 3.20, 0.24], cast: true },
-      { g: 'box', m: 'partition', p: [-3.5, 1.60, cz],       s: [0.24, 3.20, 2.6] },
-      { g: 'box', m: 'partition', p: [3.5, 1.60, cz],        s: [0.24, 3.20, 2.6] },
-      { g: 'box', m: 'steel',     p: [-1.1, 1.20, cz - 1.0], s: [1.50, 2.40, 0.12] },
-      { g: 'box', m: 'steel',     p: [1.1, 1.20, cz - 1.0],  s: [1.50, 2.40, 0.12] },
-      { g: 'box', m: 'screen',    p: [0, 2.55, cz - 1.0],    s: [0.60, 0.24, 0.06] },
+      { g: 'box', m: 'partition', p: [0, height / 2, cz - 1.2],    s: [7.0, height, 0.24], cast: true },
+      { g: 'box', m: 'partition', p: [-3.5, height / 2, cz],       s: [0.24, height, 2.6] },
+      { g: 'box', m: 'partition', p: [3.5, height / 2, cz],        s: [0.24, height, 2.6] },
+      { g: 'box', m: 'steel',     p: [-1.1, 1.65, cz - 1.0], s: [1.50, 3.30, 0.12] },
+      { g: 'box', m: 'steel',     p: [1.1, 1.65, cz - 1.0],  s: [1.50, 3.30, 0.12] },
+      { g: 'box', m: 'screen',    p: [0, 3.5, cz - 1.0],     s: [0.60, 0.24, 0.06] },
       { g: 'box', m: 'steelDull', p: [0, 0.06, cz + 1.4],    s: [3.0, 0.12, 1.6] }
     ],
     solids: [
-      { b: [-3.6, 3.6, 0, 3.2, cz - 1.35, cz - 1.05], tag: 'floor_core_wall', climb: false },
-      { b: [-3.65, -3.35, 0, 3.2, cz - 1.2, cz + 1.2], tag: 'floor_core_wall', climb: false },
-      { b: [3.35, 3.65, 0, 3.2, cz - 1.2, cz + 1.2], tag: 'floor_core_wall', climb: false }
+      { b: [-3.6, 3.6, 0, height, cz - 1.35, cz - 1.05], tag: 'floor_core_wall', climb: false },
+      { b: [-3.65, -3.35, 0, height, cz - 1.2, cz + 1.2], tag: 'floor_core_wall', climb: false },
+      { b: [3.35, 3.65, 0, height, cz - 1.2, cz + 1.2], tag: 'floor_core_wall', climb: false }
     ]
   };
 }
 
-function floorShell(w, d, floorMat = 'carpet') {
+function floorShell({ w, d, floorH = TOWER_DEFAULT_FLOOR_H }, floorMat = 'carpet') {
   return {
     parts: [
       // Lift the finish 1 cm clear of the permanent first-storey slab.
       { g: 'box', m: floorMat,  p: [0, 0.055, 0], s: [w - 0.6, 0.11, d - 0.6], recv: true },
-      { g: 'box', m: 'ceiling', p: [0, 3.30, 0], s: [w - 0.6, 0.12, d - 0.6] },
+      { g: 'box', m: 'ceiling', p: [0, floorH - .18, 0], s: [w - 0.6, 0.12, d - 0.6] },
       ...[-1, 1].map((s) => ({
-        g: 'box', m: 'stripLight', p: [s * w * 0.26, 3.18, 0], s: [1.0, 0.10, Math.max(1, d - 3.0)]
+        g: 'box', m: 'stripLight', p: [s * w * 0.26, floorH - .30, 0], s: [1.0, 0.10, Math.max(1, d - 3.0)]
       })),
-      { g: 'box', m: 'glass', p: [0, 1.70, d / 2 - 0.10],  s: [w - 1.2, 2.60, 0.06] },
-      { g: 'box', m: 'glass', p: [-w / 2 + 0.10, 1.70, 0], s: [0.06, 2.60, d - 1.2] },
-      { g: 'box', m: 'glass', p: [w / 2 - 0.10, 1.70, 0],  s: [0.06, 2.60, d - 1.2] }
+      { g: 'box', m: 'glass', p: [0, floorH / 2, d / 2 - 0.10],  s: [w - 1.2, floorH - .8, 0.06] },
+      { g: 'box', m: 'glass', p: [-w / 2 + 0.10, floorH / 2, 0], s: [0.06, floorH - .8, d - 1.2] },
+      { g: 'box', m: 'glass', p: [w / 2 - 0.10, floorH / 2, 0],  s: [0.06, floorH - .8, d - 1.2] }
     ],
     solids: [{
       b: [-w / 2 + 0.3, w / 2 - 0.3, -0.10, 0.10, -d / 2 + 0.3, d / 2 - 0.3],
@@ -344,7 +345,7 @@ const FLOOR_OFFICE = {
   doc: 'Open plan: 8 desk pods, meeting pod, printer bay, core.',
   build(ctx) {
     const w = ctx.w || 16, d = ctx.d || 16;
-    const shell = floorShell(w, d), core = floorCore(w, d);
+    const shell = floorShell(ctx), core = floorCore(w, d, ctx.floorH);
     return {
       parts: [...shell.parts, ...core.parts],
       solids: [...shell.solids, ...core.solids],
@@ -365,11 +366,16 @@ const FLOOR_RESIDENTIAL = {
   doc: 'Four apartments off a central corridor.',
   build(ctx) {
     const w = ctx.w || 16, d = ctx.d || 16;
-    const shell = floorShell(w, d, 'oakFloor'), core = floorCore(w, d);
+    const shell = floorShell(ctx, 'oakFloor'), core = floorCore(w, d, ctx.floorH);
+    const height = (ctx.floorH ?? TOWER_DEFAULT_FLOOR_H) - .2;
     const parts = [...shell.parts, ...core.parts];
     const solids = [...shell.solids, ...core.solids];
-    parts.push({ g: 'box', m: 'partition', p: [0, 1.60, 1.2], s: [w - 1.4, 3.20, 0.20], cast: true });
-    solids.push({ b: [-w / 2 + 0.7, w / 2 - 0.7, 0, 3.2, 1.10, 1.30], tag: 'corridor_wall', climb: false });
+    // Leave an open passage from the lift to the living rooms.
+    for (const s of [-1, 1]) {
+      const span = w/2 - 2.7, x = s * (span/2 + 2);
+      parts.push({ g: 'box', m: 'partition', p: [x, height/2, 1.2], s: [span, height, .2], cast: true });
+      solids.push({ b: [x-span/2, x+span/2, 0, height, 1.1, 1.3], tag: 'corridor_wall', climb: false });
+    }
     for (const sx of [-1, 1]) {
       const cx = sx * (w / 4 + 0.4);
       if (!interiorPart(parts, 'sofa', [cx,.05,3.6], 0,[2.2/2.1,.8/.92,1/.92],0x334155))
@@ -391,11 +397,11 @@ const FLOOR_MECH = {
   params: ['at', 'w', 'd'],
   doc: 'Plant room: HVAC drums, risers, catwalk. Cheap, no glazing.',
   build(ctx) {
-    const w = ctx.w || 16, d = ctx.d || 16;
+    const { w, d, floorH = TOWER_DEFAULT_FLOOR_H } = ctx;
     const parts = [
       { g: 'box', m: 'concreteDark', p: [0, 0.05, 0], s: [w - 0.6, 0.10, d - 0.6], recv: true },
-      { g: 'box', m: 'ceiling',      p: [0, 3.30, 0], s: [w - 0.6, 0.12, d - 0.6] },
-      { g: 'box', m: 'stripLight',   p: [0, 3.18, 0], s: [1.0, 0.10, Math.max(1, d - 4.0)] }
+      { g: 'box', m: 'ceiling',      p: [0, floorH - .18, 0], s: [w - 0.6, 0.12, d - 0.6] },
+      { g: 'box', m: 'stripLight',   p: [0, floorH - .30, 0], s: [1.0, 0.10, Math.max(1, d - 4.0)] }
     ];
     const solids = [{
       b: [-w / 2 + 0.3, w / 2 - 0.3, -0.10, 0.10, -d / 2 + 0.3, d / 2 - 0.3],
@@ -421,7 +427,7 @@ const FLOOR_PENTHOUSE = {
   doc: 'Top-floor suite: bar, lounge, terrace glazing.',
   build(ctx) {
     const w = ctx.w || 16, d = ctx.d || 16;
-    const shell = floorShell(w, d, 'walnutFloor'), core = floorCore(w, d);
+    const shell = floorShell(ctx, 'walnutFloor'), core = floorCore(w, d, ctx.floorH);
     return {
       parts: [...shell.parts, ...core.parts,
         { g: 'box', m: 'wood',    p: [-w / 2 + 3.0, 0.60, 2.0], s: [3.20, 1.20, 1.10], cast: true },
@@ -441,8 +447,9 @@ const FLOOR_PENTHOUSE = {
 
 // Use the regular streamed floor shell and lift core. Keep a clear aisle
 // from the lift doors to the service desk on Floor 2.
-function serverFloor({w,d},retail) {
-  const {parts,solids}=floorShell(w,d,'marbleFloor'), core=floorCore(w,d);
+function serverFloor(ctx,retail) {
+  const { w, d } = ctx;
+  const {parts,solids}=floorShell(ctx,'marbleFloor'), core=floorCore(w,d,ctx.floorH);
   parts.push(...core.parts);
   solids.push(...core.solids);
   const box=(m,p,s)=>parts.push({g:'box',m,p,s});
@@ -488,7 +495,7 @@ const FLOOR_RETAIL = {
   doc: 'Concourse retail: shelf runs + counters.',
   build(ctx) {
     const w = ctx.w || 16, d = ctx.d || 16;
-    const shell = floorShell(w, d, 'marbleFloor'), core = floorCore(w, d);
+    const shell = floorShell(ctx, 'marbleFloor'), core = floorCore(w, d, ctx.floorH);
     const parts = [...shell.parts, ...core.parts];
     const solids = [...shell.solids, ...core.solids];
     for (let i = 0; i < 3; i++) {
@@ -1309,9 +1316,10 @@ export function expandTowerFloors(rec, row, meta) {
       cells.push({
         id: `${row.id}/f${String(i).padStart(2, '0')}`, prefab,
         x: rec.x, z: rec.z, y: towerFloorY(baseY, i, m),
-        w: rec.w, d: rec.d, ry: 0,
+        w: rec.w * (rec.floorPads?.[i]?.scale ?? 1), d: rec.d * (rec.floorPads?.[i]?.scale ?? 1),
+        floorH: m.floorH, ry: 0,
         r: Math.max(rec.w, rec.d) * 1.6 + 14,
-        band: m.floorH * 2.1,
+        band: m.floorH * 1.25,
         mode: 'stream', tier: 'interior', priority: 1
       });
     }

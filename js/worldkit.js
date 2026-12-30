@@ -1615,7 +1615,7 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
   // Snap placements with elongated solids to 90° yaw so visuals and AABBs stay
   // aligned without inflating colliders (handles parametric & nested prefabs).
   let buildXf = xf;
-  if (row?.solid !== false && spec.solids?.length && !isSnappedYaw(xf.ry) &&
+  if (!def.oriented && row?.solid !== false && spec.solids?.length && !isSnappedYaw(xf.ry) &&
       needsPlacementYawSnap(spec.solids)) {
     buildXf = { ...xf, ry: snapYaw90(xf.ry) };
     if (depth === 0) out.ry = buildXf.ry;
@@ -1648,16 +1648,22 @@ export function compilePrefab(id, xf, out, rng, depth = 0, selectable = false, r
   // --- solids (row.solid === false opts the whole placement out) -----------
   if (row?.solid !== false) {
     const solids = spec.solids || [];
-    if (typeof def.build === 'function' && solids.length) {
+    if (!def.oriented && typeof def.build === 'function' && solids.length) {
       checkYaw(row?.id || id, buildXf.ry, solids, id, false);
     }
     for (const sp of solids) {
       const b = solidLocalAABB(sp);
-      out.solids.push({
-        b: xfBox(buildXf, b, isCompactSquareSolid(b, sp)),
+      const rotated = def.oriented && !isSnappedYaw(buildXf.ry);
+      const solid = {
+        b: xfBox(buildXf, b, !rotated && isCompactSquareSolid(b, sp)),
         tag: sp.tag || 'prefab_solid',
         climb: sp.climb !== false
-      });
+      };
+      if (rotated) solid.oriented = {
+        c: Math.cos(buildXf.ry), s: Math.sin(buildXf.ry),
+        hx: (b[1]-b[0])*buildXf.s/2, hz: (b[5]-b[4])*buildXf.s/2
+      };
+      out.solids.push(solid);
     }
   }
 
@@ -1934,7 +1940,9 @@ export function place(row, parent = worldRoot, opts = {}) {
     }
 
     for (const sp of out.solids) {
-      rec.boxes.push(addSolidBox(sp.b[0], sp.b[1], sp.b[2], sp.b[3], sp.b[4], sp.b[5], sp.tag, sp.climb));
+      const box = addSolidBox(sp.b[0], sp.b[1], sp.b[2], sp.b[3], sp.b[4], sp.b[5], sp.tag, sp.climb);
+      if (sp.oriented) box.oriented = sp.oriented;
+      rec.boxes.push(box);
     }
     if (out.doors.length) registerDoors(out.doors, id);
     rec.anchors = out.anchors;
