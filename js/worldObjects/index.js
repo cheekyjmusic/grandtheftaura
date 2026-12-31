@@ -1013,7 +1013,7 @@ export function registerLegacyBuilders(B = {}) {
     if (r.program?.some(([kind])=>kind==='hardware')) rec.hardwareSeller = B.buildHardwareSeller;
     if (B.registerTowerFloors) B.registerTowerFloors(rec, r, m);
     return {
-      object: rec.group, boxes: rec.boxes,
+      object: rec.group, boxes: rec.boxes, tower: rec,
       anchors: { lobby: [rec.x, rec.baseY, rec.z], roof: [rec.x, rec.roofY, rec.z] }
     };
   }, { params: ['at', 'w', 'd', 'floors', 'floorH', 'lobbyH', 'program', 'crown', 'style',

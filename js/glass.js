@@ -158,6 +158,27 @@ export function indexWindows(root, fleet) {
   }
 }
 
+// Remove panes from the hit index even if the blast only broke one window.
+export function retireWindows(rec) {
+  const root=rec.object, {x,z}=rec.xf;
+  const radius=Math.max(rec.row.w||0,rec.row.d||0,rec.data?.tower?.w||0,rec.data?.tower?.d||0,36);
+  const belongs=({mesh,i})=>{
+    if (mesh.structureOwners?.[i]===rec) return true;
+    if (root) for (let p=mesh;p;p=p.parent) if (p===root) return true;
+    return false;
+  };
+  for (let a=cell(x-radius);a<=cell(x+radius);a++) for(let b=cell(z-radius);b<=cell(z+radius);b++) {
+    const list=grid.get(key(a,b));
+    if (!list) continue;
+    for(const pane of list) {
+      if (pane.broken || !pane.faces.some(belongs)) continue;
+      pane.broken=true;
+      clearCrack(pane);
+      if (pane.cells) for (const p of pane.cells.values()) clearCrack(p);
+    }
+  }
+}
+
 function clearCrack(p) {
   p.crack?.removeFromParent();
   p.crack = null;

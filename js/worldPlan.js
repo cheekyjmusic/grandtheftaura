@@ -70,7 +70,7 @@ const smoothPts = (pts, x) => {
   return pts[pts.length - 1][1];
 };
 
-const ZS_PTS = [[-420, 345], [-60, 345], [-18, 224], [4, 151], [46, 137], [100, 145], [126, 151], [145, 214], [330, 222], [640, 222], [900, 300], [1100, 330], [1600, 330]];
+const ZS_PTS = [[-420, 345], [-176, 345], [-111, 194], [-72, 176], [-18, 169], [4, 166], [46, 165], [100, 172], [126, 179], [145, 214], [330, 222], [640, 222], [900, 300], [1100, 330], [1600, 330]];
 const ZN_PTS = [[-420, 345], [-330, 346], [-250, 340], [-190, 310], [125, 310], [190, 365], [820, 382], [900, 382]];
 export const zSouthShore = (x) => smoothPts(ZS_PTS, x) + (fbm(x * 0.012 + 3, 5) - 0.5) * 14 * sstep(-100, 40, x) * (1 - sstep(100, 170, x) * 0.0);
 const localNorthShore = (x) => smoothPts(ZN_PTS, x) + (fbm(x * 0.011, 11) - 0.5) * 12 * sstep(-300, -120, x) * (1 - sstep(-20, 60, x) * sstep(260, 120, x));
@@ -863,10 +863,10 @@ export function regionWeights(x, z, h = Infinity) {
   let shore = h < -.15 ? 1 : h >= 1.6 ? 0
     : (1 - sstep(.18, 1.6, h)) * (1 - sstep(8, 37, landSDF(x, worldZ)));
   // A broad dry berm below the last city street, feathered into the dunes.
-  if (x > -20 && x < 150 && z > 76 && z < 200) {
-    const edge = 80 + 4 * Math.sin(x * 0.085) + 2 * Math.sin(x * 0.24);
-    const beach = sstep(-20, 8, x) * (1 - sstep(126, 150, x))
-      * sstep(edge, edge + 17, z) * (1 - sstep(180, 200, z));
+  if (worldZ > 75 && worldZ < 270 && x > -144 && x < 187) {
+    const edge = 77 + 2*Math.sin(x*.085);
+    const beach = sstep(-144,-110,x)*(1-sstep(151,187,x))
+      * sstep(edge,edge+10,worldZ)*(1-sstep(246,270,worldZ));
     shore = Math.max(shore, beach);
   }
   if (worldZ > 750 && x > -250 && x < 150) {

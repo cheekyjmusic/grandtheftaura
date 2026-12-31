@@ -58,7 +58,7 @@ export function genWestHills(taken, roads) {
         const ry = Math.round(Math.atan2(-nx, -nz) / (Math.PI / 2)) * (Math.PI / 2);
         lots.push([x, z]);
         add('lot', x, z, g.hi + .02, { w: r(w + .6), d: r(d + .6), h: r(g.hi - g.lo + .25), color: 0x9a948a });
-        add('bld_house', x, z, g.hi + .04, { w, d, floors: rnd() < .35 ? 3 : 2,
+        add('bld_house', x, z, g.hi + .04, { w, d, district:'hills', variant:Math.sin(x) > 0 ? 'hip' : 'gable', floors: rnd() < .35 ? 3 : 2,
           wall: pick([0xe8dcc0, 0xc9d6df, 0xd9a58b, 0xb7c4a1, 0xf1ece2]), roof: pick(P.roofs), ry });
         const tx = x + nx * 9, tz = z + nz * 9;
         if (rnd() < .5 && !near(all, tx, tz, 7)) add('prop_tree', tx, tz, H(tx, tz));

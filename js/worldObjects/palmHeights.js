@@ -22,11 +22,18 @@ function structure() {
   return { parts, solids, block };
 }
 
+function residentialRoof(parts, mat, width, depth, base, rise, hip) {
+  const ridge = hip ? width*.49 : width;
+  parts.push({g:hip?'hipRoof':'ridgeRoof', m:mat, p:[0,base,0], s:[width,rise,depth], cast:true});
+  parts.push(box(mat,0,base+rise,0,ridge,.16,.26));
+  for(const side of [-1,1]) parts.push(box(0x494542,0,base,side*depth/2,width,.16,.15));
+}
+
 function furnishPalmHouse(parts, solids, rng) {
   const y = .08, upstairs = 4.48;
   const plaster = { hex: 0xf0e9df, wallDetail: true, wallKind: 'plaster' };
   const wall = { h: 4.18, doorH: 2.8, color: plaster };
-  wallAlongX(parts, solids, -1, -13.85, 1, [{ x: -6, w: 1.6 }, { x: -1, w: 1.35 }], wall);
+  wallAlongX(parts, solids, -1, -13.85, 1, [{ x: -6, w: 1.6 }, { x: -1, w: 1.75 }], wall);
   for (const x of [-4, 1]) wallAlongZ(parts, solids, x, -9.35, -1, [], wall);
   bed(parts, solids, -9, y, -7.7, 0, rng() * 10);
   wardrobe(parts, solids, -13.4, y, -4, Math.PI / 2);
@@ -94,10 +101,76 @@ function poolDeck(parts, solids) {
   }
 }
 
+// The street court is screened, while the ocean side opens onto a shaded deck.
+function strandTerrace(parts, block, style) {
+  const stone={hex:[0xd5cbb9,0xc3b29a,0xe9ded0][style],texType:'concrete',wallDetail:true};
+  const oak={hex:[0x986b44,0x674632,0xb27d50][style],texType:'wood'};
+  const bronze=0x342f2c, light={hex:0xffdda2,emissive:0xffbb66,emissiveIntensity:.65};
+  const beam=(m,x,y,z,w,h,d)=>parts.push({...box(m,x,y,z,w,h,d),cast:true});
+  const side=style===1 ? -1 : 1;
+  // Matching entry piers flank the working 5.6 m manor gate.
+  for(const s of [-1,1]) {
+    block(stone,s*10,20.5,14,1.95,.45);
+    block(stone,s*3.18,20.5,.76,3.24,.8);
+    beam(bronze,s*3.18,3.3,20.5,.87,.12,.92);
+    beam(light,s*3.18,2.48,20.93,.13,.86,.05);
+    for(let i=0;i<5;i++) beam(oak,s*10.2,2.04+i*.16,20.5,13.35,.115,.16);
+    block(stone,s*17.12,2, .36,2.35,37);
+    beam(bronze,s*17.12,2.39,2,.44,.08,37);
+    beam(oak,s*13.85,4.55,0,.45,9.1,19.6);
+    for(const z of [-13.8,12.32]) block(bronze,s*13.55,z,.32,4.28,.32);
+  }
+  block(stone,0,15,5.6,.1,11);
+  block(stone,7.7,13.7,9.8,.1,8.4);
+  if (style===2) {
+    // A timber-clad upper storey projects beyond the dark posts.
+    for (const s of [-1,1]) {
+      for (const z of [-9,-3,3,9]) beam(oak,s*14.34,6.62,z,.48,4.27,2.35);
+      beam(oak,0,8.6,s*10,29.2,.61,.52);
+      beam(bronze,0,8.26,s*10.16,29.2,.09,.23);
+    }
+  }
+  // Offset rooftop shade structures give each silhouette a different profile.
+  const px=side*6, span=[12,15,9][style];
+  for(const s of [-1,1]) {
+    for(const z of [-8,-1]) beam(bronze,px+s*(span/2-.2),10.46,z,.18,2.68,.18);
+    beam(bronze,px,11.8,s<0?-8:-1,span,.2,.23);
+  }
+  if (style===1) {
+    beam(stone,px,12,-4.5,span+1,.27,8.8);
+    beam(oak,px,10.46,-1,span-.48,2.68,.25);
+    beam(GLASS,px,10.46,-8,span-.48,2.68,.08);
+  } else {
+    for(let i=0;i<=18;i++) beam(oak,px+span*(i/18-.5),12,-4.5,.19,.21,8.8);
+  }
+  // Ocean loggia, timber privacy fins, glass railing and built-in daybeds.
+  block('oakFloor',0,-14.1,31,.1,9.2);
+  block(stone,0,-12,28,.29,5,4.19);
+  beam(bronze,0,4.34,-14.54,28,.16,.1);
+  block(GLASS,0,-14.36,27.6,1.08,.08,4.48);
+  beam(bronze,0,5.6,-14.36,27.8,.08,.09);
+  for(const s of [-1,1]) {
+    block(GLASS,s*13.8,-12,.08,1.08,4.78,4.48);
+    for(let i=0;i<10;i++) beam(oak,s*13.65,2.16,-9.8-i*.4,.36,4.12,.14);
+    if (style===0 || (style===2 && s<0)) {
+      for (const dx of [-2.75,2.75]) {
+        block(bronze,s*11+dx,-18.24,.14,3.24,.14);
+        beam(bronze,s*11+dx,3.28,-16.2,.16,.16,4.4);
+      }
+      for(let i=0;i<11;i++) beam(oak,s*11,3.44,-18.4+i*.4,5.84,.17,.22);
+    }
+    block(stone,s*11,-17.4,5,.52,1.8);
+    beam(0xf5eee1,s*11,.68,-17.4,4.86,.32,1.74);
+    beam(oak,s*11,.92,-16.59,5,.61,.14);
+    for(const dx of [-1.4,1.4]) beam(style===1?0xb96948:0x406361,s*11+dx,1,-16.94,.78,.42,.44);
+  }
+  for(let i=0;i<12;i++) beam(oak,side*(-12+i*.31),6.66,9.8,.12,4.22,.38);
+}
+
 const palm_house = {
   kind: 'building', validate: false, footprint: [35, 41],
-  params: ['at', 'y', 'ry', 'style', 'wall', 'roof', 'pool'],
-  build({ xf, style, wall, roof, pool, rng }) {
+  params: ['at', 'y', 'ry', 'style', 'wall', 'roof', 'pool', 'strand'],
+  build({ xf, style, wall, roof, pool, rng, strand }) {
     const { parts, solids, block } = structure();
     const villa = style === 'villa', modern = style === 'modern';
     const trim = modern ? white : cream;
@@ -109,44 +182,52 @@ const palm_house = {
     const windows = (xs, width) => [0, 4.4].flatMap(y =>
       xs.map(x => ({ x, y: y+2.14, w: width, h: modern ? 3.25 : 2.65 })));
     const sides = windows([-6,0,6], 2.75);
-    const back = windows([-10,-5,5,10], 3.1);
+    const beach = Number.isInteger(strand);
+    const back = windows([-10,-5,5,10], beach ? 4.5 : 3.1);
     addBuildingShell(parts, solids, {
       w: 28, d: 19, h: 8.8, frame: trim, sill: trim, lintel: trim,
       wall: { hex: wall, wallDetail: true, wallKind: 'plaster', roughness: .9 },
       floor: 'oakFloor', doorStyle: modern ? 'glass' : 'wood', doorColor: timber,
-      doors: [{ face:'f', x:0, w:2.6, h:3.2 }, { face:'b', x:3, w:2.6, h:3, style:'glass' }],
+      doors: [{ face:'f', x:0, w:2.6, h:3.2 }, { face:'b', x:3, w:2.6, h:3, style:'glass' },
+        ...(beach ? [{face:'b',x:-10,w:3.2,h:3,base:4.48,style:'glass'}] : [])],
       windows: { f: [...windows([-10,-5,5,10], 3.5), {x:0, y:6.6, w:3, h:2.8}],
-        b: back.filter(v => v.y > 4 || v.x !== 5), l:sides, r:sides }
+        b: back.filter(v => v.y > 4 ? !beach || v.x !== -10 : v.x !== 5), l:sides, r:sides }
     });
     furnishPalmHouse(parts, solids, rng);
     block(trim, 0, 0, 29.2, .32, 20.2, 8.8);
     if (modern) {
-      block(0x42484b, -5, -1, 13, .65, 13, 9.12);
+      if (beach) strandTerrace(parts,block,strand);
+      else block(0x42484b, -5, -1, 13, .65, 13, 9.12);
       parts.push(box(timber, 0, 4.4, 9.7, 28, .32, .65));
     } else {
       const rise = villa ? 3.4 : 2.7;
-      parts.push({ g: villa ? 'pyr' : 'prism', m: {hex: roof, texType:'shingles'},
-        p: [0,9.12+rise/2,0], s: [30,rise,21], cast: true });
+      const tile = {hex: roof, texType:'shingles'};
+      residentialRoof(parts,tile,30,21,9.12,rise,villa);
+      for(const x of [-8,8]) {
+        parts.push({g:'prism',m:tile,p:[x,9.97,7],s:[6.4,1.7,7.6],cast:true});
+        parts.push({g:'prism',m:trim,p:[x,9.86,10.82],s:[5.8,1.48,.08]});
+        parts.push(box(timber,x,9.62,10.89,1.45,.56,.09));
+      }
       if (!villa) block(0x93694e, -11, -4, 1.6, 3.7, 1.5, 9.12);
     }
-    const porch = villa ? 18 : 9;
+    const porch = beach ? 28 : villa ? 18 : 9;
     block(trim, 0, 11, porch, .28, 3.4, 4.12);
-    for (const x of [-porch/2+.4, porch/2-.4]) block(trim, x, 12.3, .46, 4.12, .46);
+    if (!beach) for (const x of [-porch/2+.4, porch/2-.4]) block(trim, x, 12.3, .46, 4.12, .46);
     if (villa) {
       parts.push(box(0x313635, 0, 5.45, 12.6, porch, .1, .1));
       for (let x=-8; x<=8; x++) parts.push(box(0x313635, x, 4.97, 12.6, .08, .96, .08));
       for (const x of [-8.9,8.9]) parts.push(box(0x313635, x, 4.97, 11.1, .08, .96, 3.2));
     }
-    parts.push(box(concrete, 0, .04, 15, 3, .08, 11), box(concrete, 10, .04, 15, 7, .08, 11));
+    if (!beach) parts.push(box(concrete, 0, .04, 15, 3, .08, 11), box(concrete, 10, .04, 15, 7, .08, 11));
     if (pool) {
       cover(0, -15.5, 20, 9);
       poolDeck(parts, solids);
     }
-    for (const x of [-17.4,17.4]) {
+    if (!beach) for (const x of [-17.4,17.4]) {
       hedgeParts(parts,x,.88,0,1.1,1.76,39);
       solids.push({ b:[x-.55,x+.55,0,1.76,-19.5,19.5], tag:'estate_hedge', climb:false });
     }
-    for (const x of [-12,-6,4,15]) parts.push(shrubPart(x,.6,17.5,3.2,1.2,1.6));
+    for (const x of beach ? [-12,-6,15] : [-12,-6,4,15]) parts.push(shrubPart(x,.6,17.5,3.2,1.2,1.6));
     return { parts, solids, doors: parts.doors };
   }
 };
@@ -195,24 +276,47 @@ const la_home = {
         parts.push(box(GLASS,x+wing*dx,h+.25+upper*.53,face+.12,wing*.19,upper*.68,.08));
       }
       block(white,x,-1,wing+.6,.28,d*.65+.6,h+.25+upper);
+      if (modern) {
+        parts.push(box(trim,x,h+upper+.65,-1,wing*.52,.24,3.2));
+        parts.push(box(0x54717b,x,h+upper+.8,-1,wing*.48,.09,2.9));
+      }
       if (split) parts.push({g:'prism',m:wood,p:[x,h+upper+1.53,-1],s:[wing+1.1,2,d*.65+1.1],cast:true});
     } else {
       const rise = villa ? 3.2 : style==='bungalow' ? 1.6 : 2.4;
-      parts.push({ g: villa ? 'pyr' : 'prism', m: wood, p: [0,h+.25+rise/2,0],
-        s: [w+1.6,rise,d+1.6], cast: true });
+      residentialRoof(parts,wood,w+1.6,d+1.6,h+.25,rise,villa);
+      if (villa) parts.push({g:'prism',m:wood,p:[0,h+1.1,front-.5],s:[w*.46,1.7,7],cast:true});
       if (!villa) block(0x885b43, -w*.34, -d*.2, 1.15, 3.1, 1.2, h+.25);
       if (siding) parts.push({g:'prism',m:wood,p:[0,3.9,front+1.15],s:[w*.66,1.35,3.2],cast:true});
     }
-    const porch = siding ? w*.66 : villa ? w*.8 : 5.8;
+    // On gentle grades extend the villa portico over the parking bay.
+    const parking = (modern || villa || split) && Math.abs(drop)<.38;
+    const porch = siding ? w*.66 : villa ? (parking ? w : w*.8) : 5.8;
     block(trim,0,front+1.25,porch,.25,2.7,3.35);
+    if (villa) parts.push(box(cream,0,3.975,front+1.25,w*.46,.75,2.7));
     for (const x of [-porch/2+.26,porch/2-.26]) block(trim,x,front+2.1,.38,3.35,.38);
     if (villa) for (const x of [-2.5,2.5]) block(trim,x,front+2.1,.42,3.35,.42);
-    for (const x of [-w*.36,w*.36]) parts.push(shrubPart(x,.6,front+3.5,3.5,1.2,1.6));
+    if (parking) {
+      const x=w*.32, c=Math.cos(xf.ry), s=Math.sin(xf.ry);
+      coverRect(xf.x+c*x+s*mid,xf.z-s*x+c*mid,4.2,approach,xf.y+.1,false,xf.ry);
+      const runs=Math.ceil(approach/2.6), length=approach/runs;
+      for(let i=0;i<runs;i++) {
+        const top=.04-drop*(i+.5)/runs;
+        block(concrete,x,front+length*(i+.5),4.2,.45,length-.018,top-.45);
+      }
+    }
+    for (const x of parking ? [-w*.36] : [-w*.36,w*.36]) parts.push(shrubPart(x,.6,front+3.5,3.5,1.2,1.6));
+    // Screen the bedroom from the entry. A wide opening faces the central aisle.
+    const divider=-d*.12, end=-w*.16;
+    block(finish,(-w/2+end)/2,divider,w/2+end,h,.16);
+    const returnLength=front+divider-2.4;
+    block(finish,end,-front+returnLength/2,.16,h,returnLength);
     const interiorStart = parts.length;
     const y = .08;
     sofa(parts, solids, -w*.27,y,2,0,rng()*5,2.6);
     coffeeTable(parts, solids, -w*.27,y,3.5);
-    bed(parts, solids, -w*.28,y,-d/2+1.8);
+    bed(parts, solids, -w*.32,y,-d/2+1.8);
+    nightstand(parts, solids, -w*.32-1.24,y,-d/2+.55);
+    rug(parts,-w*.27,y,2.8,3.8,3.1,villa?0x92634a:0x597182);
     counterRun(parts, solids, w*.24,y,-d/2+.5,0,4);
     diningTable(parts, solids, w*.25,y,1);
     ceilingLights(parts,h-.1,w,d,2,2,.65,3);

@@ -855,6 +855,9 @@ function pushBatch(geometry, material, matrix, x, z, o = {}) {
     e[8], e[9], e[10], e[11],
     e[12], e[13], e[14], e[15]
   );
+  // Keep ownership parallel to transforms. An explosion can retire one
+  // building without splitting the shared city batches or shifting glass IDs.
+  if (o.structure) (b.owners ??= [])[b.count] = o.structure;
   b.count++;
   if (x < b.minX) b.minX = x;
   if (x > b.maxX) b.maxX = x;
@@ -1002,6 +1005,7 @@ function orderBoxes(batch) {
     const offset = order[i]*16;
     for (let j=0; j<16; j++) sorted[i*16+j] = elements[offset+j];
   }
+  if (batch.owners) batch.owners = Array.from(order, i => batch.owners[i]);
   batch.elements = sorted;
   return sizes.sort().reverse();
 }
@@ -1023,6 +1027,12 @@ function* flushBatches(parent) {
       !b.material.transparent && !b.material.displacementMap && orderBoxes(b);
     const im = flushInstances(g, b.geometry, b.material, b.elements, { cast: b.cast, recv: b.recv, batchBounds: true });
     if (im) {
+      if (b.owners) {
+        im.structureOwners = b.owners;
+        for (const owner of b.owners) {
+          if (owner && owner.damageMeshes.at(-1) !== im) owner.damageMeshes.push(im);
+        }
+      }
       if (sizes) {
         im._boxSizes = sizes;
         im._boxVersion = im.instanceMatrix.version;
@@ -1270,7 +1280,18 @@ export function removeSolidBox(box) {
 
 export function removeSolidBoxes(boxes) {
   if (!boxes) return;
-  for (const b of boxes) removeSolidBox(b);
+  if (boxes.length < 24) {
+    for (const b of boxes) removeSolidBox(b);
+  } else {
+    // Compact once for large interiors rather than splicing for every wall.
+    const retired = new Set(boxes);
+    let n = 0;
+    for (const b of worldBoxes) {
+      if (retired.has(b)) unindexBox(b);
+      else worldBoxes[n++] = b;
+    }
+    worldBoxes.length = n;
+  }
   boxes.length = 0;
 }
 
@@ -1857,6 +1878,10 @@ export function place(row, parent = worldRoot, opts = {}) {
     const rng = rngFor(id);
     const rec = { id, prefab: row.prefab, xf, row, object: null, boxes: [], anchors: {}, instances: 0, data: null };
 
+    const destructible = !row.kingpinTarget && !row.kingpinHideout &&
+      /^(tower|westside_tower|house_walkin|house_suburban|estate_house|bld_house|bld_manor|palm_house|la_home|bld_block|la_apartments|penthouse|bld_warehouse|bld_strip|bld_adobe)$/.test(row.prefab);
+    if (destructible) rec.damageMeshes = [];
+
     // --- builder path ------------------------------------------------------
     if (builder) {
       const ctx = builderCtx(row, id, xf, rng, parent);
@@ -1891,6 +1916,7 @@ export function place(row, parent = worldRoot, opts = {}) {
           }
         }
       }
+      if (destructible) for (const box of rec.boxes) box.structure = rec;
       placements.set(id, rec);
       if (Object.keys(rec.anchors).length) anchorsById.set(id, rec.anchors);
       return rec;
@@ -1934,13 +1960,14 @@ export function place(row, parent = worldRoot, opts = {}) {
     } else {
       for (const p of out.parts) {
         inst(p.geometry, p.material, p.x, p.y, p.z, p.sx, p.sy, p.sz, p.rx, p.ry, p.rz,
-             { cast: p.cast, recv: p.recv, tier: p.tier });
+             { cast: p.cast, recv: p.recv, tier: p.tier, structure: destructible ? rec : null });
         rec.instances++;
       }
     }
 
     for (const sp of out.solids) {
       const box = addSolidBox(sp.b[0], sp.b[1], sp.b[2], sp.b[3], sp.b[4], sp.b[5], sp.tag, sp.climb);
+      if (destructible && (sp.tag === 'building_floor' || sp.tag === 'building_wall' || sp.tag === 'building')) box.structure = rec;
       if (sp.oriented) box.oriented = sp.oriented;
       rec.boxes.push(box);
     }

@@ -1,3 +1,4 @@
+import { houseLayout } from './houseLayout.js';
 import * as THREE from 'three';
 import { worldRoot, canvas } from './engine.js';
 import { gameState, player, hooks, npcs, pushFeed } from './state.js';
@@ -61,8 +62,8 @@ export function registerPawnSources(placements) {
     if (!(generated||walkin||suburban)) continue;
     const w=row.w || (generated?10:walkin?15:16), d=row.d || (generated?9:walkin?12.5:13.5);
     if (generated && (w<7||d<6)) continue;
-    const lz=(-d*.08+d/2-.13)/2+.35;
-    const sources=generated ? [['television',-w/2+.45,.63,lz,Math.PI/2],['book',-w*.22,.56,lz,0],['plate',w*.33,.95,d*.02+.2,0]]
+    const {loungeZ:lz,tableX,diningX,diningZ}=houseLayout(w,d);
+    const sources=generated ? [['television',-w/2+.45,.63,lz,Math.PI/2],['book',tableX,.56,lz,0],['plate',diningX,.95,diningZ,0]]
       : walkin ? [['television',w/2-.9,.14,1.2,-Math.PI/2],['book',-1.5,.72,-.2,0],['plate',w/2-1.9,1.10,-d/2+1,0]]
       : [['television',0,.14,-.6,0],['book',-w*.22,.58,1.8,0],['plate',w*.28,1.10,-d*.42,0]];
     for (const [type,x,y,z,yaw] of sources) { const pos=at(x,y,z); items.push({id:`${id}/${type}`,type,pos,origin:pos.clone(),yaw:rotation+yaw,originalYaw:rotation+yaw,scale:generated&&type==='television'?scale*.88:scale,state:'world',mesh:null}); }
@@ -139,7 +140,14 @@ export function pawnPickup() {
   notify('PICKED UP '+catalog[item.type].name.toUpperCase());
 }
 export function isCarryingPawnItem() { return !!carried; }
-export function installPawnHooks() { hooks.isCarryingPawnItem=isCarryingPawnItem; }
+export function installPawnHooks() {
+  hooks.isCarryingPawnItem=isCarryingPawnItem;
+  hooks.dropHouseItems=(id,y)=>{
+    for (const item of items) {
+      if (item.state==='world' && item.id.startsWith(id+'/') && item.pos.equals(item.origin)) item.pos.y=y+.16;
+    }
+  };
+}
 export function updatePawn() {
   for (const item of items) {
     if (item.state!=='world') continue;

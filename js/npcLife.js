@@ -1,3 +1,4 @@
+import { houseLayout } from './houseLayout.js';
 // =============================================================================
 // npcLife.js — "the city has people in it".
 //
@@ -272,9 +273,9 @@ export function extraOccupants(row, w, d, at, add) {
 
   if (row.prefab === 'bld_house') {
     if (w >= 7 && d >= 6 && hash01(k * 9.1) < 0.45) {
-      const pz = -d * 0.08;
+      const pz = houseLayout(w,d).partitionZ;
       const kid = hash01(k * 5) < 0.4;
-      add({ name: kid ? 'HOUSE KID' : 'HOUSEMATE', role: 'shopper', homeRadius: 1.6, ...at(w * 0.06, pz + 0.85), ...look(k * 3, 'civ'),
+      add({ name: kid ? 'HOUSE KID' : 'HOUSEMATE', role: 'shopper', homeRadius: 1.6, ...at(w * .32, pz - .8), ...look(k * 3, 'civ'),
         age: kid ? 'child' : 'adult', line: pick(kid ? LINES.kid : LINES.civilian, k) });
     }
   } else if (row.prefab === 'bld_block') {

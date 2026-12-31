@@ -253,8 +253,9 @@ export function shell(o) {
   registerWalls(g, boxes, floor);
   // Openable leaf (F). Very wide bays (showrooms) stay open on purpose.
   if (door && doorW <= 3.6) {
+    g.userData.shellDoor = `shell:${name || 'b'}:${x.toFixed(1)},${z.toFixed(1)}`;
     registerDoor({
-      id: `shell:${name || 'b'}:${x.toFixed(1)},${z.toFixed(1)}`,
+      id: g.userData.shellDoor,
       x, y, z: z + fz, yaw: 0, w: doorW, h: doorH,
       kind: doorW > 2.3 ? 'double' : 'single', style: doorStyle, color: doorColor
     });

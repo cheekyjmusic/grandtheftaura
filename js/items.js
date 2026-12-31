@@ -2033,6 +2033,7 @@ function consumeLeftItem(slotIndex) {
         hooks.bankBlast?.(position);
         hooks.tigerBlast?.(position);
         blastWindows(position,9);
+        hooks.structureBlast?.(position);
         breachWalls(position);
         chargeEffects(position);
       }

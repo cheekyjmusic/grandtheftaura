@@ -5,6 +5,15 @@ const gates = new Set();
 const price = 100;
 let dealer;
 export function registerGate(gate) { gates.add(gate); }
+export function retireGate(group) {
+  for (const gate of gates) {
+    if (gate.group!==group) continue;
+    gates.delete(gate);
+    gate.box.dead=true;
+    removeSolidBox(gate.box);
+  }
+  group.visible=false;
+}
 export function registerSeller(pad, centerZ) {
   dealer = {x:pad.x, y:pad.y+.1, z:centerZ+3.4};
 }

@@ -299,6 +299,11 @@ export function install({ spec = {} } = {}) {
     else if(rec.data?.loot) houses.push({...rec.data.loot,id:site+'/loot',site,taken:false});
     if (rec.data?.cameras) cameras.push(...rec.data.cameras);
   }
+  hooks.retireEstate=rec=>{
+    if (rec.prefab!=='estate_house') return;
+    for(const h of houses) if(h.site===rec.id) h.taken=true;
+    cameras=cameras.filter(c=>!rec.data?.cameras?.includes(c));
+  };
   hooks.bankBlast=bankBlast;
   hooks.bankMidnight=bankMidnight;
   aura.estates = { bankAction, bankState, syncBanks, gate, houses, applyGate, applySafe, alertSecurity };

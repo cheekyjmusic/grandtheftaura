@@ -117,7 +117,7 @@ function manor({xf,wall,roof,drive,span,rear,rng}) {
       f:[...windows([-6.2,6.2],3.1), ...[-1.92,1.92].map(x=>({x,y:1.55,w:.72,h:2.9})),{x:0,y:5.42,w:2.7,h:2.6}],
       b:windows([-6.5,-2,2,6.5],2.5),l:sides,r:sides}});
   // Ground floor suites and an open salon facing the portico.
-  wallAlongX(parts,solids,-1,-9.4,3,[{x:-3.8,w:1.35},{x:1,w:1.25}],{h:3.36});
+  wallAlongX(parts,solids,-1,-9.4,3,[{x:-3.8,w:1.85},{x:1,w:1.8}],{h:3.36,doorH:2.55});
   for(const x of [-1,3]) partition(parts,solids,x-.08,x+.08,-7.4,-1,3.5);
   bed(parts,solids,-5,.08,-6,0,3);
   wardrobe(parts,solids,-8.9,.08,-3,Math.PI/2);

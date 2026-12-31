@@ -58,7 +58,7 @@ export function planCityStreets(roads, placements, ground) {
         const walk = {alongZ:true, side, center:x, from, to};
         walks.push(walk);
         // Keep walkways clear at middle entrances, utility poles and driveways.
-        if (to-from<22 || side !== (seed%2 ? 1 : -1) || seed%5===0) continue;
+        if (to-from<22 || (side !== (seed%2 ? 1 : -1) && seed%3!==0) || seed%7===0) continue;
         const tx = x + side*(ns.w/2 + 1);
         const tz = Math.round((from + (to-from)*(seed%3 ? .31 : .69))*10)/10;
         if (obstacles.some(p => Math.abs(p.at[0]-tx)<1.8 && Math.abs(p.at[1]-tz)<1.8)) continue;
@@ -66,7 +66,7 @@ export function planCityStreets(roads, placements, ground) {
         walk.tree = tz;
         walk.lift = seed%3 === 0 ? .14 : .035;
         placements.push({id:(sunny ? 'sv/' : 'la/')+'curb_tree_'+tx+'_'+tz,
-          prefab:'prop_tree', at:[tx,tz], y:y+.135, s:.93, variant:'oak', validate:false});
+          prefab:'prop_tree', at:[tx,tz], y:y+.135, s:.68 + (seed%8)*.05, variant:seed%4 ? 'oak' : 'birch', validate:false});
       }
     }
     row.walks = walks;

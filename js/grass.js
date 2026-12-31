@@ -282,6 +282,8 @@ function isBlockedByObstacle(x, y, z) {
 function sampleForestGrassPoint(wx, wz, out, water, roads, pad=1) {
   if (wx <= WORLD_BOUNDS.minX + 1.5 || wx >= WORLD_BOUNDS.maxX - 1.5) return false;
   if (wz <= WORLD_BOUNDS.minZ + 1.5 || wz >= WORLD_BOUNDS.maxZ - 1.5) return false;
+  // Include the full width of distant grass cards at the edge of the sand.
+  if (wx > -117-pad && wx < 160+pad && wz > 82-pad && wz < 255) return false;
   if (onFreeway(wx, wz, pad)) return false;
   const layer = coverAt(wx, wz);
   if (layer && !layer.grass) return false;

@@ -1026,6 +1026,7 @@ export function getNearestElevatorPad() {
   if (gameState.inCar || meteorDrop.active || legBreak.active) return null;
   for (let i = 0; i < skyscrapers.length; i++) {
     const sk = skyscrapers[i];
+    if (sk.destroyed) continue;
     const lobbyDx = player.x - sk.lobbyPad.x, lobbyDz = player.z - sk.lobbyPad.z;
     if (lobbyDx * lobbyDx + lobbyDz * lobbyDz < 4.84 && Math.abs(player.y - sk.lobbyPad.y) < 1.5) {
       return { sk, toRoof: true, dest: sk.roofPad };

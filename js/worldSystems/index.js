@@ -10,6 +10,7 @@
 // updateEdgeBarrier() is NOT in the update list — worldRuntime calls it
 // separately so it keeps ticking even if a system throws.
 // =============================================================================
+import * as damage from './buildingDamage.js';
 import * as sewer from './sewer.js';
 import * as estates from './estates.js';
 import * as armory from './armory.js';
@@ -25,8 +26,8 @@ import nuclear from './nuclear.js';
 export const systems = { sewer, estates, armory, airport, atmosphere, edgeBarrier, towerLift, hideout, concertHall, nuclear };
 
 // nuclear was missing from TICK: its gate-ram / SCRAM / meltdown logic never advanced.
-const TICK = [sewer, estates, armory, airport, concertHall, atmosphere, nuclear];
-const ALL = [interceptor, sewer, estates, armory, airport, atmosphere, edgeBarrier, towerLift, hideout, concertHall];
+const TICK = [damage, sewer, estates, armory, airport, concertHall, atmosphere, nuclear];
+const ALL = [damage, interceptor, sewer, estates, armory, airport, atmosphere, edgeBarrier, towerLift, hideout, concertHall];
 
 export function updateWorldSystems(dt, elapsed) {
   for (const s of TICK) {

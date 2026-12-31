@@ -479,6 +479,18 @@ export function install() {
   startLoop();
 }
 
+export function retireLift(sk) {
+  const i = lifts.findIndex(lift=>lift.sk===sk);
+  if (i<0) return;
+  const [lift] = lifts.splice(i,1);
+  if (lockedLift===lift) unlockPlayerFromLift();
+  lift.cabin.removeFromParent();
+  lift.cabin.traverse(child=>{
+    child.geometry?.dispose();
+    if (child.material) for (const m of [child.material].flat()) m.dispose();
+  });
+}
+
 export function reset() {
   unlockPlayerFromLift();
 

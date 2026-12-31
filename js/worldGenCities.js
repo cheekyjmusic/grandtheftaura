@@ -36,7 +36,7 @@ class Out {
     return this.add({ id: this.id('lot'), prefab: 'lot', at: [r1(x), r1(z)], w: r1(w), d: r1(d), color, y: Math.round(top * 100) / 100, h: 0.14, validate: false, ...extra });
   }
   bld(prefab, x, z, top, o) { return this.add({ id: this.id(prefab.replace('bld_', '')), prefab, at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, validate: false, ...o }); }
-  tree(x, z, top, variant) { return this.add({ id: this.id('tree'), prefab: 'prop_tree', at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, variant, s: 0.85, validate: false }); }
+  tree(x, z, top, variant) { return this.add({ id: this.id('tree'), prefab: 'prop_tree', at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, variant, s: r1(.62 + .53 * mk(hashStr(x + ":" + z))()), validate: false }); }
   lamp(x, z, top) { return this.add({ id: this.id('lamp'), prefab: 'prop_lamppost', at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, validate: false }); }
   prop(prefab, x, z, top, ry = 0, extra = {}) {
     return this.add({ id: this.id(prefab.replace('prop_', 'p_')), prefab, at: [r1(x), r1(z)], y: Math.round(top * 100) / 100, ry, validate: false, ...extra });
@@ -55,19 +55,26 @@ const A = {
     const belt = d > 50 ? d * 0.26 : 0;
     const depth = (d - belt) / 2;
     const n = Math.max(2, Math.floor(w / 16));
+    const garden = o.prefix === 'la' || (o.prefix.startsWith('sv') && z < -408);
+    const district = o.prefix === 'eg' ? 'eastgate' : garden ? 'garden' : 'standard';
+    const hd = Math.min(district === 'eastgate' ? 14 : 14.5, depth - (depth < 14 ? 3 : 4.6));
     for (const side of [1, -1]) {
       const cz = z + side * (belt / 2 + depth / 2);
       o.lot(x, cz, w - 1.2, depth - 1, LAWN, lt, { surface: 'grass' });
-      const hd = Math.min(13, depth - 5);
       for (let i = 0; i < n; i++) {
         const hx = x - w / 2 + (i + 0.5) * (w / n);
         const hw = Math.min(14.5, w / n - 3);
-        const setback = Math.min(depth - hd - .8, 3.5 + .95 * Math.sin(hx * .19 + cz * .37));
+        const setback = Math.min(depth - hd - .65, (garden ? 6 : 3.6) + .65 * Math.sin(hx * .19 + cz * .37));
         o.bld('bld_house', hx, z + side * (belt / 2 + depth - setback - hd / 2), lt, {
-          w: r1(hw), d: r1(hd), floors: rng() < 0.35 ? 2 : 1, wall: pick(rng, HOUSE_PALETTE.walls), roof: pick(rng, HOUSE_PALETTE.roofs),
+          district, setback: r1(setback), w: r1(hw), d: r1(hd), floors: rng() < 0.35 ? 2 : 1, wall: pick(rng, HOUSE_PALETTE.walls), roof: pick(rng, HOUSE_PALETTE.roofs),
           variant: rng() < 0.12 ? 'flat' : rng() < 0.3 ? 'hip' : 'gable', garage: rng() < 0.6, ry: side > 0 ? 0 : PI
         });
-        if (rng() < 0.55) o.tree(hx + (rng() - 0.5) * 3, z + side * (belt / 2 + depth - 1.4), lt, pick(rng, ['oak', 'birch']));
+        if (rng() < .55) {
+          // Shade the outer edge of the yard, opposite the parking pad.
+          const tx = hx + side * (hw / 2 + .35 + rng() * .4);
+          const tree = o.tree(tx, z + side * (d / 2 - setback * .6), lt, pick(rng, ['oak', 'birch']));
+          tree.s = Math.min(tree.s, setback < 3 ? .65 : .9);
+        }
       }
     }
     if (belt) {
@@ -86,11 +93,11 @@ const A = {
       for (let i = 0; i < n; i++) {
         o.bld('bld_house', x - w / 2 + (i + 0.5) * hw, z + side * (d / 2 - hd / 2 - 1.2), top + 0.03, {
           w: r1(hw - 0.15), d: r1(hd), floors: 3, wall: rng() < 0.7 ? wall : pick(rng, [...WALLS_BRICK, ...WALLS_STUCCO]),
-          roof: pick(rng, HOUSE_PALETTE.roofs), variant: 'flat', ry: side > 0 ? 0 : PI
+          roof: pick(rng, HOUSE_PALETTE.roofs), variant: 'flat', district: 'terrace', setback: 1.2, ry: side > 0 ? 0 : PI
         });
       }
     }
-    for (let i = 0; i < 3; i++) o.tree(x - w / 2 + 4 + i * (w - 8) / 2, z + d / 2 + 0.2, top, 'birch');
+    for (let i = 0; i < 3; i++) o.tree(x - w / 2 + Math.round((i+1)*n/4)*hw, z + d / 2 + .2, top, 'birch').s = .7;
     o.lot(x, z, w - 1, 2.6, ASPHALT, top + 0.02);
   },
   midrise(c) {
@@ -140,7 +147,30 @@ const A = {
     o.lot(x, z, w - 1, d - 1, 0x4f8f3f, top + 0.03, { surface: 'grass' });
     o.lot(x, z, 3, d - 2, PAVER, top + 0.05); o.lot(x, z, w - 2, 3, PAVER, top + 0.05);
     o.lot(x, z, 9, 9, 0x5aa0b8, top + 0.07);
-    for (let i = 0; i < 9; i++) o.tree(x + (rng() - 0.5) * (w - 6), z + (rng() - 0.5) * (d - 6), top + 0.03, pick(rng, ['oak', 'oak', 'birch']));
+    // Reserve the existing nine IDs and random draws so other blocks keep their identities.
+    const grove = mk(hashStr('park:'+x+','+z)), planted = [];
+    const count = Math.min(25, Math.max(9, Math.round(w*d/105)));
+    for (let i=0; i<count; i++) {
+      const random = i<9 ? rng : grove;
+      let dx = (random()-.5)*(w-6), dz = (random()-.5)*(d-6);
+      const variant = pick(random,['oak','oak','birch']);
+      const id = i<9 ? o.id('tree') : o.prefix+'/park_'+x+'_'+z+'_'+i;
+      const s = r1(i<6 ? .95+grove()*.45 : .55+grove()*.48);
+      for (let attempt=0; attempt<48; attempt++) {
+        // Leave the cross paths, fountain, benches and picnic areas open.
+        const ax=Math.abs(dx), az=Math.abs(dz);
+        if (ax>3 && az>3 && Math.max(ax,az)>6 && !(ax<10 && az<5 || az<10 && ax<5)
+            && Math.hypot(ax-w*.27,az-d*.27)>3.6
+            && Math.hypot(dx+w/2-5,dz-d/2+5)>3
+            && planted.every(t=>Math.hypot(dx-t.dx,dz-t.dz)>2.6*(s+t.s))) {
+          planted.push({dx,dz,s});
+          o.add({id,prefab:'prop_tree',at:[r1(x+dx),r1(z+dz)],y:top+.03,s,variant,validate:false});
+          break;
+        }
+        dx=(grove()-.5)*(w-5);
+        dz=(grove()-.5)*(d-5);
+      }
+    }
     o.bench(x - 6, z + 3.2, top + 0.05, 0); o.bench(x + 6, z - 3.2, top + 0.05, PI);
   },
   school(c) {
@@ -214,9 +244,9 @@ const LIFE = {
     for (const side of [1, -1]) for (let i = 0; i < n; i++) {
       const hx = x - w / 2 + (i + 0.5) * (w / n);
       const ez = z + side * (belt / 2 + depth - 0.95);
-      if (life() < 0.55) o.prop('prop_trashcan', hx + 3.4, ez, lt, 0);
-      if (life() < 0.18) o.prop('prop_hydrant_s', hx - 3.6, ez, lt, 0);
-      if (life() < 0.12) o.prop('prop_bikerack', hx - 2.6, z + side * (belt / 2 + depth - 4.2), lt, side > 0 ? 0 : PI);
+      if (life() < 0.55) o.prop('prop_trashcan', hx + side * 5.7, ez, lt, 0);
+      if (life() < 0.18) o.prop('prop_hydrant_s', hx - side * (w/n/2-.6), ez, lt, 0);
+      if (life() < 0.12) o.prop('prop_bikerack', hx - side * (w/n/2-1), z + side * (d/2 - 1.65), lt, side > 0 ? 0 : PI);
     }
   },
   rowhouses(c) {
@@ -228,7 +258,7 @@ const LIFE = {
         const hx = x - w / 2 + (i + 0.5) * hw;
         const roll = life();
         if (roll < 0.28) o.prop('prop_trashcan', hx + hw * 0.36, fz, top, side > 0 ? 0 : PI);
-        else if (roll < 0.42) o.prop('prop_planter', hx - hw * 0.12, fz, top, side > 0 ? 0 : PI);
+        else if (roll < 0.42) o.prop('prop_planter', hx - hw * 0.34, fz, top, side > 0 ? 0 : PI);
         else if (roll < 0.52) o.prop('prop_hydrant_s', hx + hw * 0.4, fz, top, 0);
         else if (roll < 0.6) o.prop('prop_newsbox', hx + hw * 0.4, fz, top, side > 0 ? 0 : PI);
       }
@@ -696,10 +726,10 @@ function northEstates(o, roads, cfg, zone) {
       const x=(left+right)/2+s*width/2, front=z+side*(d/2-1.6);
       const drive=15+Math.floor(rng()*5);
       o.lot(x,z,width-.5,d-1.5,LAWN,y+.03,{surface:'grass'});
-      o.bld('bld_manor',x,front-side*drive,y+.03,{w:19,d:15,drive,
+      const manor=o.bld('bld_manor',x,front-side*drive,y+.03,{w:19,d:15,drive,
         rear:d-3.2-drive, span:width-.8, ry:side>0?0:PI,
         wall:pick(rng,[0xf1e4ca,0xe2d7c4,0xeceae1]), roof:pick(rng,[0x45454a,0x3c4956,0x584c47])});
-      o.bld('manor_gate',x,front,y+.03,{ry:side>0?0:PI});
+      manor.gateId=o.bld('manor_gate',x,front,y+.03,{ry:side>0?0:PI}).id;
       for (const dx of [-1,1]) o.tree(x+dx*width*.28,front-side*(d-9),y+.03,'oak');
       o.lamp(x+width*.35,front+side,y);
     }
@@ -833,7 +863,7 @@ function losAura() {
 }
 
 export function genCities() {
-  addZone('SUNNYVALE BEACH', -126, 130, -72, 85, 3);
+  addZone('SUNNYVALE BEACH', -126, 150, -72, 217, 3);
   addZone('SUNSET STRAND', 0, 132, 85, 155, 3);
   const sv = sunnyvaleSouth();
   const eg = eastgate();

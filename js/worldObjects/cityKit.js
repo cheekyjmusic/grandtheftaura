@@ -1,3 +1,4 @@
+import { houseExterior } from './houseExterior.js';
 import { storeLayout, fridgeLayout } from '../storeLayout.js';
 import { interiorPart, interiorParts } from '../interiorModels.js';
 import { rifleTable } from '../kingpinProps.js';
@@ -20,6 +21,7 @@ defineGeo('prism', () => {
   for (let i=0; i<p.length; i+=3) [p[i+1],p[i+2]] = [p[i+2],p[i+1]];
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(p.flat(), 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(p.flatMap(([x,y,z],i) => [(i<12?z:x)+.5,y+.5]),2));
   g.computeVertexNormals();
   return g;
 });
@@ -48,7 +50,7 @@ export function addBuildingShell(parts, solids, o) {
     const windows = faceWindows[face] || [];
     const openings = [
       ...windows.map((v) => ({ ...v, kind: 'window' })),
-      ...faceDoors.map((v) => ({ ...v, y: (v.h ?? 2.4) / 2, kind: 'door' }))
+      ...faceDoors.map((v) => ({ ...v, y: (v.base ?? 0) + (v.h ?? 2.4) / 2, kind: 'door' }))
     ];
     const xs = [-length / 2, length / 2];
     const ys = [0, h];
@@ -141,18 +143,19 @@ export function addBuildingShell(parts, solids, o) {
           if (!interiorPart(parts, "blind", p, alongX ? 0 : Math.PI/2, [opening.w-.1,opening.h*drop,1])) parts.push(box(0xe8e3d6, p, S(opening.w - 0.1, opening.h * drop, 0.03)));
         }
       } else {
+        const base = opening.base ?? 0;
         const trim = o.frame ?? 0x475569;
         for (const side of [-1, 1]) {
-          parts.push(box(trim, P(opening.x + side * (halfW + 0.06), opening.h / 2, outer + depthSign * 0.03), S(0.12, opening.h, 0.16)));
+          parts.push(box(trim, P(opening.x + side * (halfW + 0.06), opening.y, outer + depthSign * 0.03), S(0.12, opening.h, 0.16)));
         }
-        parts.push(box(trim, P(opening.x, opening.h + 0.06, outer + depthSign * 0.03), S(opening.w + 0.24, 0.12, 0.16)));
-        parts.push(box(0x8a8a86, P(opening.x, 0.03, mid), S(opening.w, 0.06, wallDepth + 0.1)));       
+        parts.push(box(trim, P(opening.x, base + opening.h + 0.06, outer + depthSign * 0.03), S(opening.w + 0.24, 0.12, 0.16)));
+        parts.push(box(0x8a8a86, P(opening.x, base + 0.03, mid), S(opening.w, 0.06, wallDepth + 0.1)));
         if (opening.openable !== false) {
           const big = opening.w > 3.4 && opening.h > 3.6;
           const kind = opening.kind2 || (big ? 'roller' : (opening.w > 2.45 ? 'double' : 'single'));
           const style = opening.style || o.doorStyle || (kind === 'roller' ? 'garage' : 'wood');
           parts.doors.push({
-            p: P(opening.x, 0, mid),
+            p: P(opening.x, base, mid),
             ry: face === 'f' ? 0 : face === 'b' ? Math.PI : face === 'r' ? Math.PI / 2 : -Math.PI / 2,
             w: opening.w, h: opening.h, kind, style,
             color: opening.color ?? o.doorColor ?? 0x6b4a2f,
@@ -219,39 +222,34 @@ function addWindowRow(count, length, y, width = 1.25, height = 1.3, spacing = 3.
 }
 
 const bld_house = {
-  kind: 'building', validate: false, params: ['at', 'w', 'd', 'floors', 'wall', 'roof', 'variant', 'ry', 'y', 'kingpinTarget'],
+  kind: 'building', validate: false, params: ['at', 'w', 'd', 'floors', 'wall', 'roof', 'variant', 'ry', 'y', 'kingpinTarget', 'district', 'setback', 'garage'],
   footprint: (r) => [num(r.w, 10), num(r.d, 9)],
   build(ctx) {
     const w = num(ctx.w, 10), d = num(ctx.d, 9), fl = num(ctx.floors, 1), H = fl * 3.0;
-    const wall = { hex: ctx.wall ?? HOUSE_WALLS[0], texType: 'siding', repeatX: 3, repeatY: 2, roughness: 0.9, wallDetail: true };
+    const seed = hash01((ctx.xf?.x ?? w)*.731 + (ctx.xf?.z ?? d)*1.353);
+    const worn = ctx.district === 'eastgate';
+    const brick = ctx.district === 'terrace' || (worn && seed < .4);
+    const finish = worn ? [0xad9880,0xb4afa0,0x929889,0x94725b][Math.floor(seed*4)] : ctx.wall ?? HOUSE_WALLS[0];
+    const wall = { hex: finish, texType: brick ? 'brick' : 'siding', repeatX: 3, repeatY: 2, roughness: 0.9, wallDetail: true };
     const v = ctx.variant || 'gable';
     const roof = { hex: ctx.roof ?? HOUSE_ROOFS[0], texType: v === 'flat' ? 'concrete' : 'shingles', roughness: .84 };
     const parts = [], solids = [], frontCount = Math.max(2, Math.round(w / 3.6));
     const front = [], back = [], sides = [];
     for (let floor = 0; floor < fl; floor++) {
       const wy = 1.7 + floor * 3;
-      front.push(...addWindowRow(frontCount, w, wy, 1.1, 1.2, 3.0).filter((v) => Math.abs(v.x - w * 0.18) > 1.15));
+      front.push(...addWindowRow(frontCount, w, wy, 1.1, 1.2, 3.0).filter((v) => Math.abs(v.x - w * 0.18) > 1.52));
       back.push(...addWindowRow(frontCount, w, wy, 1.1, 1.2, 3.0));
       sides.push(...addWindowRow(2, d, wy, 1.0, 1.2, 3.2));
     }
     addBuildingShell(parts, solids, {
       w, d, h: H, wall, floor: { hex: 0xd6d3d1, texType: 'concrete', roughness: 0.85 }, frame: 0x6b7280,
-      doorX: w * 0.18, doors: [{ face: 'f', x: w * 0.18, w: 1.3, h: 2.3, locked: Boolean(ctx.kingpinTarget) }],
+      doorX: w * 0.18, doors: [{ face: 'f', x: w * 0.18, w: 1.75, h: 2.45, locked: Boolean(ctx.kingpinTarget) }],
       boardedWindows: Boolean(ctx.kingpinTarget),
       doorColor: HOUSE_DOORS[Math.floor(hash01(w * 3.1 + d * 1.7 + (ctx.wall || 0) * 0.00001) * HOUSE_DOORS.length)], doorStyle: 'wood',
       sill: 0xe4ded0, windows: { f: front, b: back, l: sides, r: sides }
     });
-    parts.push(box(0x8a8478, [0, 0.12, 0], [w + 0.3, 0.24, d + 0.3]));
-    if (v === 'flat') {
-      parts.push(box(roof, [0, H + 0.18, 0], [w + 0.5, 0.36, d + 0.5], { cast: true }));
-      parts.push(box(0x2a2f36, [w * 0.18, H + 0.6, -d * 0.1], [1.4, 0.5, 1.4]));
-    } else if (v === 'hip') {
-      parts.push({ g: 'pyr', m: roof, p: [0, H + 1.2, 0], s: [w + 0.9, 2.4, d + 0.9], cast: true });
-    } else {
-      parts.push({ g: 'prism', m: roof, p: [0, H + 1.25, 0], s: [w + 0.8, 2.5, d + 0.8], cast: true });
-    }
-    parts.push(box(0xd8d2c4, [w * 0.18, 0.1, d / 2 + 0.9], [2.4, 0.2, 1.7]));
-    if (v !== 'flat') parts.push(box(roof, [w * 0.18, 2.75, d / 2 + 0.9], [2.6, 0.18, 1.9]));
+    parts.push(box(0x8a8478, [0, -.09, 0], [w + .25, .24, d + .25]));
+    houseExterior(parts, solids, ctx, w, d, H, roof, v, seed);
     if (w >= 7 && d >= 6) {
       furnishHouse(parts, solids, w, d, hash01(w * 1.37 + d * 2.11 + fl), true);
     } else {
@@ -261,8 +259,6 @@ const bld_house = {
       toilet(parts, solids, w*.31, .06, -d*.03);
 
     }
-    if (ctx.garage) parts.push(box(0xcfcac0, [-w * 0.25, 1.2, d / 2 + 0.06], [w * 0.4, 2.4, 0.1]));
-    if (v === 'gable' && w > 8) parts.push(box(0x6d3b2b, [-w * 0.28, H + 2.2, 0], [0.8, 1.8, 0.8]));
     return { parts, solids, doors: parts.doors };
   }
 };

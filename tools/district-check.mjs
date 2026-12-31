@@ -9,8 +9,7 @@ const stubs={
   'levelData.js':'export const colorToHex=n=>n,terrainHeightOffset=()=>0',
   'engine.js':"import {DirectionalLight,Group,MeshStandardMaterial,PerspectiveCamera} from 'three';export const regHigh=()=>{},realWindowGlassMat=new MeshStandardMaterial(),skyShaderMaterial={},sunDisc={material:{}},sunLight=new DirectionalLight(),camera=new PerspectiveCamera(),worldRoot=new Group(),invalidateShadows=()=>{},makeMat=(color,options={})=>new MeshStandardMaterial({color,transparent:options.transparent??false,opacity:options.opacity??1})",
   'weather.js':'export const applyWetnessShader=()=>{}',
-  'doors.js':'export const registerDoor=()=>{},registerDoors=()=>{},resetDoors=()=>{},setMissionDoorPresent=()=>{}',
-  'audio.js':'export const sfx={explosion(){},pickup(){},uiClick(){},smash(){}}',
+  'audio.js':'export const sfx={playAt(){},explosion(){},pickup(){},uiClick(){},smash(){}}',
   'itemModels.js':"import {Mesh,BoxGeometry} from 'three'; export const itemModel=()=>new Mesh(new BoxGeometry(.08,.23,.08))",
   'items.js':"import {sfx} from './audio.js';import {gameState,player,hooks} from './state.js';import {Group} from 'three';import {detonatePlacedProps} from './propPlacement.js';export const buildDynamiteMesh=()=>new Group();"+
     "import {blastWindows} from './glass.js';import {breachWalls} from './breach.js';const chargeEffects=()=>{},shakeGround=()=>{};"+
@@ -37,9 +36,6 @@ registerHooks({
   }
 });
 globalThis.document={getElementById:()=>null};
-const {player,gameState,aura,AO,hooks}=await import('../js/state.js');
-const {allPlacements}=await import('../js/worldkit.js');
-const {PLACEMENTS,SYSTEMS,ROADS,WATER}=await import('../js/worldData.js');
 // Load the same interior and police GLBs used by the browser.
 globalThis.window=globalThis.self=globalThis;
 globalThis.ProgressEvent=class {};
@@ -48,6 +44,9 @@ globalThis.fetch=async request=>new Response(await fs.promises.readFile(new URL(
 await Promise.all([import('../js/interiorModels.js'),import('../js/kingpinProps.js')]);
 globalThis.fetch=originalFetch;
 delete globalThis.window;
+const {player,gameState,aura,AO,hooks}=await import('../js/state.js');
+const {allPlacements}=await import('../js/worldkit.js');
+const {PLACEMENTS,SYSTEMS,ROADS,WATER}=await import('../js/worldData.js');
 const {buildEstateHouse}=await import('../js/worldObjects/estates.js');
 const security=await import('../js/worldSystems/estates.js');
 Object.assign(hooks,{mpIsGuest:()=>false,mpWorldEvent(){},updateHUD(){},syncEquippedMeshes(){}});
@@ -143,13 +142,49 @@ console.log('Tokyo, Westside, Sunnyvale and Los Aura tower placement, glazing, l
 
 await import('../js/worldObjects/index.js');
 const {place}=await import('../js/worldkit.js');
+const {setDoorOpenRemote}=await import('../js/doors.js');
 const {collidesHorizontally,computeSupportFloor}=await import('../js/state.js');
+// Test the full routes with open leaves, including a little steering tolerance.
+// Sweep each axis-aligned segment against local solids before world rotation.
+const { getPrefab } = await import('../js/worldkit.js');
+const homes = PLACEMENTS.filter(r => r.prefab === 'bld_house');
+let fenced = 0, eastgate = 0;
+for (const row of homes) {
+  const [x,z] = row.at;
+  const {parts, solids, doors} = getPrefab(row.prefab).build({...row, xf:{x,z}});
+  assert.equal(doors.length,3,row.id);
+  assert(doors.every(d => d.w >= 1.6 && d.h >= 2.3),row.id);
+  assert(parts.every(p => p.p.every(Number.isFinite) && p.s.every(v => v>0)),row.id);
+  const entry = doors[0].p[0], partition = doors[1].p[2], aisle = partition+.72;
+  const radius = player.radius+.1;
+  function walk(x1,z1,x2,z2) {
+    const hit = solids.find(({b}) => b[2]<player.height+.08 && b[3]>.16 &&
+      Math.max(x1,x2)+radius>b[0] && Math.min(x1,x2)-radius<b[1] &&
+      Math.max(z1,z2)+radius>b[4] && Math.min(z1,z2)-radius<b[5]);
+    assert(!hit, row.id+' blocked by '+JSON.stringify(hit)+' on '+[x1,z1,x2,z2]);
+  }
+  walk(entry,row.d/2+(row.setback??1.5),entry,aisle);
+  for (const destination of [doors[1].p[0],doors[2].p[0],row.w*.33]) {
+    walk(entry,aisle,destination,aisle);
+    walk(destination,aisle,destination,partition-.9);
+  }
+  if (row.id.startsWith('eg/')) {
+    eastgate++;
+    assert(parts.some(p=>p.g==='yardGrass'));
+    if (solids.some(s=>s.tag==='yard_fence')) fenced++;
+  }
+}
+assert(fenced>0 && fenced<eastgate);
+console.log('Open door routes passed in',homes.length,'houses, including',eastgate,'Eastgate yards with',fenced,'gates');
+
 for(const row of PLACEMENTS.filter(r=>r.prefab==='palm_house')){
   const rec=place(row);
   assert(rec,row.id);
   const [x,z]=row.at, facing=Math.cos(row.ry);
   const clear=(dx,dz,dy)=>!collidesHorizontally(x+dx*facing,z+dz*facing,row.y+dy,1.9,.32);
+  for(let i=0;i<3;i++) setDoorOpenRemote(row.id+'#'+i,true);
   assert(clear(0,9.5,.08)&&clear(3,-9.3,.08)&&clear(0,5,4.48),row.id+' passages');
+  if(row.strand!==undefined) assert(clear(-10,-9.5,4.48),row.id+' balcony');
   const steps=rec.boxes.filter(b=>b.tag==='stairs');
   assert.equal(steps.length,22);
   for(const step of steps){
@@ -171,6 +206,7 @@ assert(ROADS.some(r=>r.id.startsWith('rd/la_hills_')&&r.bulb));
 for(const row of hillside.filter(r=>Math.abs(Math.sin(2*r.ry))>.6).slice(0,32)){
   const rec=place(row);
   assert.equal(rec.xf.ry,row.ry);
+  setDoorOpenRemote(row.id+'#0',true);
   const [x,z]=row.at,c=Math.cos(row.ry),s=Math.sin(row.ry);
   assert(!collidesHorizontally(x+s*row.d/2,z+c*row.d/2,row.y+.08,1.9,.32),row.id+' entry');
   assert(collidesHorizontally(x+c*row.w/2,z-s*row.w/2,row.y+.08,1.9,.32),row.id+' wall');
@@ -394,3 +430,62 @@ assert.equal(gameState.dynamiteCount,15);
 mission.restoreMission({kingpinStage:'house'});
 assert(allPlacements().get(pyramid.id).object.visible && allPlacements().get(house.id).object.visible);
 console.log('Dina objectives, supplies, charge counts and restoration passed');
+
+// Exercise the same batched homes, gates and tower adapter as the live world.
+const damage=await import('../js/worldSystems/buildingDamage.js');
+const {flushWorld}=await import('../js/worldkit.js');
+const {registerLegacyBuilders}=await import('../js/worldObjects/index.js');
+const {planHeight,SEA,regionWeights}=await import('../js/worldPlan.js');
+for(const x of [-90,-50,-15,10,45,75,100,120]) {
+  assert(planHeight(x,155)>SEA,'dry beach at '+x);
+  assert(regionWeights(x,145,planHeight(x,145)).shore>.95,'sand at '+x);
+}
+for(const r of PLACEMENTS.filter(r=>/^sc\/(sailboat|buoy|rowboat)/.test(r.id))) {
+  assert(planHeight(...r.at)<SEA,r.id+' afloat');
+}
+const strand=PLACEMENTS.filter(r=>r.strand!==undefined);
+assert.equal(strand.length,3);
+for(const gate of PLACEMENTS.filter(r=>r.id.startsWith('sv/strand_gate_'))) {
+  assert.equal(place(gate).boxes[0].tag,'manor_gate');
+}
+registerLegacyBuilders({tower:buildTower});
+const testTower=place({...PLACEMENTS.find(r=>r.id==='sv/tw_06'),id:'test/tower',at:[-1800,200],baseY:.2});
+assert(testTower?.data?.tower);
+const [home,neighbor]=strand.map(r=>allPlacements().get(r.id));
+flushWorld(worldRoot);
+const shared=home.damageMeshes.find(m=>m.structureOwners.includes(neighbor));
+assert(shared,'test must exercise shared housing batches');
+const houseBoxes=[...home.boxes];
+const target=home.row.at;
+const strandGate=allPlacements().get(home.row.gateId);
+const gateBox=strandGate.boxes[0];
+assert(indexed(gateBox));
+function playBlast(x,y,z) {
+  Object.assign(player,{x,y,z});
+  gameState.activeRightWeapon='dynamite';
+  camera.position.set(x,y+1,z);
+  camera.lookAt(x+1,y+1,z);
+  assert(placeProp(),'game placement');
+  useLeftHandItem();
+}
+playBlast(target[0]-15.5,home.row.y,target[1]);
+assert(!strandGate.object.visible && !indexed(gateBox));
+assert(home.destroyed && !neighbor.destroyed && !home.boxes.length);
+assert(!houseBoxes.some(indexed) && neighbor.boxes.every(indexed));
+for(let i=0;i<shared.structureOwners.length;i++){
+  const owner=shared.structureOwners[i];
+  if(owner!==home && owner!==neighbor) continue;
+  assert.equal(shared.instanceMatrix.array[i*16+13]===0,owner===home);
+}
+const sk=testTower.data.tower;
+const impact={x:sk.minX,y:sk.baseY+10,z:sk.z};
+hooks.structureBlast(impact);
+assert(!testTower.destroyed,'upper facade cannot trigger collapse');
+playBlast(sk.minX-1.5,sk.baseY,sk.z);
+assert(sk.destroyed && !sk.boxes.length && sk.group.visible);
+damage.update(.85);
+assert(sk.group.position.y<sk.baseY && sk.group.scale.y===1 && Math.abs(sk.group.rotation.z)>.001);
+damage.update(10);
+assert(!sk.group.visible);
+damage.reset();
+console.log('Sunnyvale shoreline, strand gates, isolated batch damage and tower collapse passed');

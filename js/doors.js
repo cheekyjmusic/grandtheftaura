@@ -209,6 +209,20 @@ export function registerDoors(list, placementId) {
   }
 }
 
+export function retireDoors(placementId, shellDoor) {
+  for (let i=shellDoor ? -1 : 0; ; i++) {
+    const d = byId.get(i<0 ? shellDoor : placementId+'#'+i);
+    if (!d) break;
+    d.removed = true;
+    const index=animating.indexOf(d);
+    if (index>=0) animating.splice(index,1);
+    if (d.rolling) rollerSound(d,'cancel');
+    dropBox(d);
+    if (d.group) disposeMesh(d);
+  }
+  scanTimer = 0;
+}
+
 // The mission house has one locked entrance, independent of its mesh.
 export function setMissionDoorPresent(placementId, present) {
   const d = byId.get(placementId+'#0');
@@ -388,7 +402,7 @@ function doorSound(d, opening, kicked = false) {
 }
 
 export function setDoorOpen(d, open, silent = false, opts = null) {
-  if (!d || d.open === open || (open && d.locked)) return false;
+  if (!d || d.removed || d.open === open || (open && d.locked)) return false;
   const kick = Boolean(open && opts && opts.kick && d.kind !== 'roller');
   const kickDir = kick ? (opts.kickDir === -1 ? -1 : 1) : 1;
   d.open = open;

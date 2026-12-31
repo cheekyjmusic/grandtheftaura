@@ -231,6 +231,14 @@ for(let k=0;k<lawn.count;k++){
 assert(blades>20);
 console.log({blades});
 clearCover();
+// Both near blades and distant cards must stay off the strand.
+coverRect(0,136,260,98,1,true);
+for (const [cx,cz,level] of [[-4,7,0],[4,8,0],[0,2,1]]) {
+  const beach=chunkGenerator(cx,cz,level);
+  do {result=beach.next();} while(!result.done);
+  assert(!result.value?.count,'grass on Sunnyvale sand');
+}
+clearCover();
 // Even an explicitly painted lawn must stop at the freeway and diagonal pavement.
 coverRect(state.I88.x,8,96,48,1,true);
 coverRoad([{x:168,z:0},{x:184,z:16}],2);

@@ -1,3 +1,4 @@
+import { houseLayout } from '../houseLayout.js';
 import { bathroomMirrorMaterial } from '../bathroomMirrors.js';
 import { interiorPart, interiorParts } from '../interiorModels.js';
 // =============================================================================
@@ -365,8 +366,8 @@ export function wallAlongZ(parts, solids, x, za, zb, gaps = [], opts = {}) {
  */
 export function furnishHouse(parts, solids, w, d, seed = 0, removableTV = false) {
   const hw = w / 2 - 0.13, hd = d / 2 - 0.13;
-  const pz = -d * 0.08;                         // wall between back rooms and the living room
-  const xv1 = -w * 0.10, xv2 = w * 0.20;        // bedroom | bath | kitchen
+  const { partitionZ: pz, loungeZ: lz, tableX, diningX, diningZ } = houseLayout(w,d);
+  const xv1 = -w * .085, xv2 = w * .19;
   const n = Math.floor(seed * 100);
 
   // floors
@@ -377,9 +378,9 @@ export function furnishHouse(parts, solids, w, d, seed = 0, removableTV = false)
 
   // partitions — bedroom + bathroom doorways carry real openable doors
   wallAlongX(parts, solids, pz, -hw, xv2, [
-    { x: xv1 - 0.75, w: 0.9, hinge: 1 },
-    { x: (xv1 + xv2) / 2, w: 0.85, hinge: -1 }
-  ]);
+    { x: xv1 - 1.05, w: 1.65, hinge: 1 },
+    { x: (xv1 + xv2) / 2, w: 1.6, hinge: -1 }
+  ], { doorH: 2.35 });
   wallAlongZ(parts, solids, xv1, -hd, pz);
   wallAlongZ(parts, solids, xv2, -hd, pz);
 
@@ -392,7 +393,7 @@ export function furnishHouse(parts, solids, w, d, seed = 0, removableTV = false)
   bed(parts, solids, bx + 0.15, 0.07, -hd + 1.1, 0, n);
   nightstand(parts, solids, bx + 1.2, 0.07, -hd + 0.28, 0);
   nightstand(parts, solids, bx - 0.95, 0.07, -hd + 0.28, 0);
-  wardrobe(parts, solids, -hw + 0.3, 0.07, pz - 1.25, Math.PI / 2, pickH([0x7a5a3a, 0x9a8a72, 0x4a4038], n));
+  if (pz + hd > 4.3) wardrobe(parts, solids, -hw + 0.3, 0.07, pz - 1.25, Math.PI / 2, pickH([0x7a5a3a, 0x9a8a72, 0x4a4038], n));
   rug(parts, bx + 0.1, 0.07, pz - 1.2, 1.5, 1.0, pickH(FABRICS, n + 5));
   wallArt(parts, bx + 0.1, 1.75, -hd + 0.03, 0, 0.9, 0.55, n);
 
@@ -403,32 +404,24 @@ export function furnishHouse(parts, solids, w, d, seed = 0, removableTV = false)
   bathSink(parts, solids, xv2 - 0.32, 0.07, -hd + 1.25, -Math.PI / 2);
 
   // kitchen
-  const kx = (xv2 + hw) / 2;
-  counterRun(parts, solids, kx, 0.07, -hd + 0.34, 0, hw - xv2 - 0.85, { upper: true, sinkOffset: -.2 });
-  sinkBasin(parts, kx - 0.2, 0.07, -hd + 0.34, 0);
-  stove(parts, solids, hw - 0.35, 0.07, -hd + 0.34, 0);
-  fridge(parts, solids, xv2 + 0.5, 0.07, -hd + 0.45, 0);
-  // peninsula with two stools separates kitchen from living room
-  counterRun(parts, solids, kx + 0.1, 0.07, pz + 0.42, Math.PI, hw - xv2 - 0.9, { cab: 0xcfc6b2, top: 0x6b4a2f });
-  for (const sx of [-0.55, 0.55]) {
-    if (interiorPart(parts, "stool", [kx+sx,.07,pz+.95])) continue;
-    parts.push(box(0x2f343b, [kx + sx, 0.07 + 0.34, pz + 0.95], [0.34, 0.06, 0.34]));
-    parts.push(box(0x444a52, [kx + sx, 0.07 + 0.17, pz + 0.95], [0.06, 0.34, 0.06]));
-  }
+  const kx = (xv2 + hw) / 2 + .08;
+  // A single appliance wall leaves the full kitchen entrance open.
+  counterRun(parts, solids, kx, .07, -hd + .34, 0, hw - xv2 - 1.56, { upper:true, sinkOffset:0 });
+  sinkBasin(parts, kx, .07, -hd + .34, 0);
+  stove(parts, solids, hw - .35, .07, -hd + .34, 0);
+  fridge(parts, solids, xv2 + .46, .07, -hd + .45, 0);
 
-  // living room
-  const lz = (pz + hd) / 2 + 0.35;
-  tvUnit(parts, solids, -hw + 0.32, 0.07, lz, Math.PI / 2, 1.5, removableTV);
-  sofa(parts, solids, -w * 0.06, 0.07, lz, -Math.PI / 2, n, Math.min(2.2, d * 0.28));
-  coffeeTable(parts, solids, -w * 0.22, 0.07, lz, Math.PI / 2);
-  rug(parts, -w * 0.2, 0.07, lz, 2.0, Math.min(2.6, d * 0.34), pickH(FABRICS, n + 11), 0xe0d3b4, Math.PI / 2);
-  armchair(parts, solids, -w * 0.2, 0.07, pz + 1.1, Math.PI, n + 4);
-  floorLamp(parts, -w * 0.06, 0.07, lz + Math.min(1.5, d * 0.17));
+  // Keep a cross aisle in front of both doors and an uninterrupted entry lane.
+  tvUnit(parts, solids, -hw + .32, .07, lz, Math.PI / 2, 1.5, removableTV);
+  sofa(parts, solids, -w * .115, .07, lz, -Math.PI / 2, n, Math.min(2.4, d * .23));
+  coffeeTable(parts, solids, tableX, .07, lz, Math.PI / 2);
+  rug(parts, tableX, .07, lz, 2, Math.min(2.6, d * .3), pickH(FABRICS, n + 11), 0xe0d3b4, Math.PI / 2);
+  if (d >= 9 && w >= 10) armchair(parts, solids, -hw + .67, .07, pz + .8, Math.PI / 2, n + 4);
+  floorLamp(parts, -w * .115, .07, hd - .23);
   wallArt(parts, -hw + 0.03, 1.8, lz, Math.PI / 2, 1.1, 0.7, n + 2);
-  diningTable(parts, solids, w * 0.33, 0.07, d * 0.02 + 0.2, 0, 4);
-  plant(parts, solids, hw - 0.4, 0.07, hd - 0.45, n, 1.1);
-  plant(parts, solids, -hw + 0.4, 0.07, hd - 0.45, n + 2, 0.8);
-  bookshelf(parts, solids, -hw + 0.2, 0.07, hd - 1.5, Math.PI / 2, 1.2, 1.9, n);
+  diningTable(parts, solids, diningX, .07, diningZ, 0, w >= 10 ? 4 : 2);
+  plant(parts, solids, -hw + .4, .07, hd - .4, n, 1.1);
+  if (d > 10) bookshelf(parts, solids, hw - .2, .07, pz + .8, -Math.PI / 2, 1.2, 1.9, n);
 }
 
 // ============================================================================= BLOCK / RETAIL / LOBBY
