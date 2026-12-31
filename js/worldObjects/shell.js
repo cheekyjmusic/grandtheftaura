@@ -185,22 +185,24 @@ export function shell(o) {
 
   // Only the pane disappears on impact. Keep masonry and mullions indexed.
   function glazedWall(side, fixed, start, end, left, right, count) {
+    const { showroom, height = 4.35 } = o.glazing;
     const piece=(a,b,low,high,depth,mat,kind=tag)=>{
       const mid=(a+b)/2, span=b-a;
       const cx=side?fixed:mid, cz=side?mid:fixed;
       const bw=side?depth:span, bd=side?span:depth;
       makeBox(g,bw,high-low,bd,cx,(high+low)/2,cz,mat);
-      solid(x+cx-bw/2,x+cx+bw/2,y+low,y+high,z+cz-bd/2,z+cz+bd/2,kind,false);
+      const box = solid(x+cx-bw/2,x+cx+bw/2,y+low,y+high,z+cz-bd/2,z+cz+bd/2,kind,false);
+      if (showroom && kind === 'window_glass') box.showroom = true;
     };
     piece(start,left,0,h,t,wallMat);
     piece(right,end,0,h,t,wallMat);
-    piece(left,right,4.35,h,t,wallMat);
-    piece(left,right,0,.1,t,wallMat);
+    piece(left,right,height,h,t,wallMat);
+    if (!showroom) piece(left,right,0,.1,t,wallMat);
     const step=(right-left)/count;
     for(let i=0;i<count;i++){
       const a=left+i*step;
-      piece(a,a+.1,.1,4.35,t,o.glazing.frame);
-      piece(a+.1,a+step,.1,4.35,.09,o.glazing.glass,'window_glass');
+      piece(a,a+.1,showroom ? 0 : .1,height,t,o.glazing.frame);
+      piece(a+.1,a+step,showroom ? 0 : .1,height,.09,o.glazing.glass,'window_glass');
     }
   }
 
@@ -208,7 +210,8 @@ export function shell(o) {
   for (const s of [-1, 1]) {
     const sx = s * (w / 2 - t / 2);
     if(o.glazing){
-      glazedWall(true,sx,-d/2+t,d/2-t,.7,d/2-1.6,5);
+      if (o.glazing.showroom) glazedWall(true,sx,-d/2+t,d/2-t,-12,14,3);
+      else glazedWall(true,sx,-d/2+t,d/2-t,.7,d/2-1.6,5);
       continue;
     }
     if (side) {
@@ -231,7 +234,7 @@ export function shell(o) {
   for (const s of [-1, 1]) {
     const px = s * (doorW / 2 + segW / 2);
     if(o.glazing){
-      glazedWall(false,fz,px-segW/2,px+segW/2,px-segW/2+1.5,px+segW/2-1.5,4);
+      glazedWall(false,fz,px-segW/2,px+segW/2,px-segW/2+1.5,px+segW/2-1.5,o.glazing.showroom ? 3 : 4);
       continue;
     }
     if (frontSpec) {

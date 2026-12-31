@@ -1,7 +1,7 @@
 import { crushBody, restorePanel } from './vehicleDamage.js';
 import { strikeGate } from './worldSystems/interceptor.js';
 import { markVehicleHit, clearBulletMarks } from './vehicleImpacts.js';
-import { breakVehicleWindows, resetGlass, shootVehicleWindow } from './glass.js';
+import { driveThroughGlass, breakVehicleWindows, resetGlass, shootVehicleWindow } from './glass.js';
 import { updateLodBranch } from './perfCull.js';
 import * as THREE from 'three';
 import { levelData } from './levelData.js';
@@ -3066,6 +3066,8 @@ export function stepVehicleDriving(dt, elapsed) {
     }
   }
 
+  const halfExtents = computeVehicleHalfExtents(v);
+  driveThroughGlass(body.body.translation(), v.yaw + yawStep, halfExtents, v.velX, v.velZ, dt);
   body.body.setLinvel({ x: v.velX, y: targetVy, z: v.velZ }, true);
   body.body.setAngvel({ x: 0, y: dyn ? dyn.r : steerYawRate + (v.yawVel || 0), z: 0 }, true);
   if (!v._cmd) v._cmd = { x: 0, z: 0, r: 0 };
@@ -3081,7 +3083,6 @@ export function stepVehicleDriving(dt, elapsed) {
 
   const pose = body.getInterpolatedPose ? body.getInterpolatedPose() : null;
   const pos = pose || body.body.translation();
-  const halfExtents = computeVehicleHalfExtents(v);
   v.x = pos.x;
   v.y = pos.y - halfExtents.y;          
   v.z = pos.z;

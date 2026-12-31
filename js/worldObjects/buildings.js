@@ -562,7 +562,134 @@ export function buildHotdogStore(x, z) {
   };
 }
 
-export function buildCarDealership(x, z) {
+function buildSunnyvaleGallery(x, z) {
+  const w = 64, d = 32, h = 12, y = .18;
+  const name = 'AURA EXOTIC MOTORS';
+  const stone = M(0x202329, { texType: 'granite', roughness: .32 });
+  const gold = M(0xe4b66f, { metalness: .76, roughness: .23 });
+  const walnut = M(0x633521, { texType: 'wood', roughness: .44 });
+  const marble = M(0xfff3de, { texType: 'marble', repeatX: 10, repeatY: 5, roughness: .19, clearcoat: .8 });
+  const carpet = M(0xa40c23, { texType: 'cloth', roughness: .94 });
+  const light = WARM_GLOW();
+  const glass = M(0xb9e2ed, { glass: true, transparent: true, opacity: .17, roughness: .07, depthWrite: false });
+  glass.userData.buildingWindow = true;
+  const S = shell({
+    x, z, w, d, h, y, name, t: .45, doorW: 10, doorH: 7, door: false,
+    wallMat: stone, floorMat: marble, floorT: .1,
+    glazing: { showroom: true, height: 9.5, frame: gold, glass }
+  });
+  const { g, solid, minX, maxX, minZ, maxZ } = S;
+  flatRoof(S, stone, { over: 2.4, thick: .5 });
+  solid(minX, maxX, y, y + .1, minZ, maxZ, 'dealer_floor', true);
+  const batch = makeBoxBatcher();
+  const box = (mat, width, height, depth, cx, cy, cz) =>
+    batch.add(g, width, height, depth, cx, cy, cz, mat, { recv: true });
+
+  // Stepped cornice and a deep, illuminated porte-cochère.
+  for (const level of [9.55, 11.85, 12.48]) {
+    box(gold, 66.6, .12, .24, 0, level, 17.15);
+    for (const side of [-1, 1]) box(gold, .24, .12, 34.4, side * 33.15, level, 0);
+  }
+  box(stone, 66.2, 2.3, 34.2, 0, 10.7, 0);
+  box(light, 65.6, .07, .12, 0, 9.49, 17);
+  box(stone, 14, .55, 6, 0, 7.15, 18);
+  box(gold, 14.1, .1, 6.1, 0, 7.4, 18);
+  for (let i = -13; i <= 13; i++) {
+    box(i % 4 === 0 ? light : walnut, .32, .09, 5, i * .49, 6.84, 18.45);
+  }
+  neon(g, name, 0, 10.72, 17.26, '#17191e', '#ffe0a2', 17, 1.65);
+  for (const side of [-1, 1]) {
+    for (const cx of [5.75, 31.25]) {
+      box(marble, 1.45, 9.5, .7, side * cx, 4.75, 16.2);
+      for (const offset of [-.52, -.26, 0, .26, .52]) {
+        box(gold, .075, 9.5, .13, side * cx + offset, 4.75, 16.59);
+      }
+    }
+    for (let i = 0; i < 23; i++) {
+      box(gold, .09, 1.7, .18, side * (10 + i), 10.7, 17.16);
+    }
+  }
+
+  // Gold-edged velvet runners, flush display discs and suspended halo lights.
+  function runner(cx, cz, width, depth) {
+    box(carpet, width, .026, depth, cx, .114, cz);
+    for (const side of [-1, 1]) {
+      for (const inset of [.09, .2]) box(gold, .034, .009, depth, cx + side * (width / 2 - inset), .131, cz);
+    }
+  }
+  runner(0, 3.5, 5.6, 25);
+  // Velvet ropes follow the pedestrian entrance, clear of the display lanes.
+  const posts = [], caps = [];
+  const cord = sharedGeo('gallery_cord', () => new THREE.TubeGeometry(
+    new THREE.QuadraticBezierCurve3(new THREE.Vector3(), new THREE.Vector3(0, -.7, 1.5), new THREE.Vector3(0, 0, 3)),
+    12, .047, 6, false
+  ));
+  const ropes = [];
+  for (const side of [-1, 1]) {
+    const px = side * 3.25;
+    for (let pz = 3; pz <= 15; pz += 3) {
+      box(stone, .46, .09, .46, px, .145, pz);
+      xform(posts, px, .68, pz);
+      xform(caps, px, 1.21, pz);
+      if (pz < 15) xform(ropes, px, 1.12, pz);
+    }
+    const labelX = side * 12.25;
+    box(stone, 3.2, 1.28, .62, labelX, .74, 3);
+    box(gold, 3.25, .06, .68, labelX, 1.4, 3);
+    neon(g, side < 0 ? 'APEX GT' : 'MIDNIGHT', labelX, .86, 3.43, '#181920', '#ffdf96', 3, .66);
+    solid(x + labelX - 1.6, x + labelX + 1.6, y, y + 1.43, z + 2.69, z + 3.31, 'dealer_plinth', true);
+    for (const px of [5.72, 30.9]) placeInterior(g, 'plant', [side * px, .1, 14], 0, [2, 2, 2]);
+  }
+  flushInstances(g, sharedGeo('gallery_post', () => new THREE.CylinderGeometry(.04, .065, 1, 12)), gold, posts);
+  flushInstances(g, sharedGeo('gallery_cap', () => new THREE.SphereGeometry(.1, 12, 8)), gold, caps);
+  flushInstances(g, cord, carpet, ropes);
+  const halos = [];
+  const discs = [];
+  for (const cx of [-18.5, 18.5]) {
+    runner(cx, 6.5, 4.6, 19);
+    xform(discs, cx, .145, -3, 5, .09, 5);
+    xform(halos, cx, .194, -3, 4.86, 4.86, 4.86, Math.PI / 2);
+    for (const radius of [3.2, 4.4, 5.6]) {
+      const level = 5.6 + radius * .55;
+      xform(halos, cx, level, -3, radius, radius, radius, Math.PI / 2);
+      for (const side of [-1, 1]) box(gold, .04, h - level, .04, cx + side * radius, (h + level) / 2, -3);
+    }
+    for (const side of [-1, 1]) {
+      box(walnut, .4, .38, 30, cx + side * 6, 9.34, 0);
+      box(light, .08, .04, 29, cx + side * 6, 9.13, 0);
+    }
+  }
+  flushInstances(g, sharedGeo('gallery_disc', () => new THREE.CylinderGeometry(1, 1, 1, 64)), stone, discs);
+  flushInstances(g, sharedGeo('gallery_halo', () => new THREE.TorusGeometry(1, .012, 8, 64)), light, halos);
+
+  // Ribbed walnut backdrop, reception and two furnished consultation salons.
+  for (let i = -61; i <= 61; i++) box(walnut, .27, 9.5, .32, i * .5, 4.75, -15.35);
+  neon(g, 'A U R A', 0, 5.8, -15, '#221814', '#ffe5ae', 10, 2.7);
+  box(marble, 9, 1.12, 1.65, 0, .66, -9.8);
+  box(gold, 9.1, .09, 1.75, 0, 1.23, -9.8);
+  box(light, 8.8, .06, .08, 0, .25, -8.96);
+  solid(x - 4.5, x + 4.5, y, y + 1.28, z - 10.63, z - 8.97, 'reception', true);
+  for (const side of [-1, 1]) {
+    const cx = side * 26;
+    placeInterior(g, 'chair', [side * 2, .1, -11.5]);
+    placeInterior(g, 'sofa', [cx, .1, -12.7], 0, [1.55, 1, 1], 0x732034);
+    placeInterior(g, 'coffee_table', [cx, .1, -10.9], 0, [1.6, 1, 1.3]);
+    placeInterior(g, 'floor_lamp', [cx + side * 2.3, .1, -12.7]);
+    for (const px of [6, 30]) placeInterior(g, 'plant', [side * px, .1, -13], 0, [2, 2, 2]);
+    solid(x + cx - 1.6, x + cx + 1.6, y, y + .95, z - 13.16, z - 12.24, 'sofa', true);
+    solid(x + cx - .8, x + cx + .8, y, y + .52, z - 11.26, z - 10.54, 'coffee_table', true);
+  }
+  batch.flush();
+  zone(name, minX + .5, maxX - .5, minZ + .5, maxZ - .3);
+  mapRect(x, z, w, d, '#202329', '#e4b66f', true);
+  return { object: g, boxes: S.boxes, anchors: {
+    turntable: [x - 18.5, y + .19, z - 3], turntable2: [x + 18.5, y + .19, z - 3],
+    office: [x, y, z - 11.5], lounge: [x - 26, y, z - 11], driveExit: [x, y, maxZ + 3]
+  } };
+}
+
+export function buildCarDealership(x, z, sunnyvale = false) {
+  if (sunnyvale) return buildSunnyvaleGallery(x, z);
   const w = 64, d = 32, h = 7.0, y = 0.18;
   const dark = M(0x1e293b, { texType: 'concrete', repeatX: 5, repeatY: 2, roughness: 0.45 });
   const wallMatOffice = M(0x0f172a, { texType: 'concrete', wallDetail: true, roughness: 0.5 });

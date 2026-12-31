@@ -999,7 +999,7 @@ export function registerLegacyBuilders(B = {}) {
   reg('shop_pawn', (r) => B.shop_pawn(r.at[0], r.at[1]), { footprint: [22, 18], params: ['at'] });
   reg('shop_hotdog', (r) => B.shop_hotdog(r.at[0], r.at[1]), { footprint: [11.4, 9.6], params: ['at'] });
   reg('shop_bank',   (r) => B.shop_bank(r.at[0], r.at[1]),   { footprint: [35, 35], params: ['at'] });
-  reg('shop_dealer', (r) => B.shop_dealer(r.at[0], r.at[1]), { footprint: [15.6, 12.6], params: ['at'] });
+  reg('shop_dealer', (r) => B.shop_dealer(r.at[0], r.at[1], r.id === 'sv/dealer'), { footprint: [15.6, 12.6], params: ['at'] });
   reg('shop_armory', (r) => B.shop_armory(r), { footprint: [20, 22], params: ['at', 'w', 'd', 'h', 'baseY', 'ammo'] });
 
   reg('tower', (r) => {

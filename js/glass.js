@@ -8,6 +8,7 @@ import { shardMeshFor, worldShards, resetShards, burst, crackMesh } from './glas
 let vehicles = [];
 
 const grid = new Map();
+const showroomPanes = [];
 const cell = n => Math.floor(n / 12);
 const key = (x,z) => x * 1048576 + z;
 const zero = new THREE.Matrix4().makeScale(0,0,0);
@@ -88,6 +89,7 @@ function cutCurtain(p) {
 // share damage, and city windows keep a reference to their solid collider.
 export function clearWindows() {
   grid.clear();
+  showroomPanes.length = 0;
   vehicles = [];
 }
 
@@ -144,6 +146,7 @@ export function indexWindows(root, fleet) {
     }
   });
   for (const p of centers.values()) {
+    if (p.solid?.showroom) showroomPanes.push(p);
     const {min,max} = p.box;
     for (let x=cell(min.x); x<=cell(max.x); x++) {
       for (let z=cell(min.z); z<=cell(max.z); z++) {
@@ -353,6 +356,32 @@ export function hitWindow(origin,dir,length,bat=false,includeVehicles=true) {
     if (hit) { best = hit; ray.far = hit.distance; }
   }
   return best ? applyHit(best,bat) : Infinity;
+}
+
+// Sweep the driven chassis up to the next physics step. Test each bay
+// separately so neighbouring panes and the structural posts stay intact.
+export function driveThroughGlass(position, yaw, half, vx, vz, dt) {
+  const sin = Math.abs(Math.sin(yaw)), cos = Math.abs(Math.cos(yaw));
+  const reachX = half.x * cos + half.z * sin;
+  const reachZ = half.z * cos + half.x * sin;
+  for (const pane of showroomPanes) {
+    if (pane.broken) continue;
+    const { min, max } = pane.box;
+    if (position.y + half.y < min.y || position.y - half.y > max.y) continue;
+    const side = max.x - min.x < max.z - min.z;
+    const normalSpeed = side ? vx : vz;
+    if (Math.abs(normalSpeed) < 2) continue;
+    const gap = side
+      ? (vx > 0 ? min.x - position.x : position.x - max.x) - reachX
+      : (vz > 0 ? min.z - position.z : position.z - max.z) - reachZ;
+    const time = Math.max(0, gap - .04) / Math.abs(normalSpeed);
+    if (gap < -.15 || time > Math.max(dt, 1 / 60)) continue;
+    const contact = side ? position.z + vz * time : position.x + vx * time;
+    if (side ? contact + reachZ < min.z || contact - reachZ > max.z
+             : contact + reachX < min.x || contact - reachX > max.x) continue;
+    shatter(pane);
+    playBreak(pane.box.clampPoint(position, new THREE.Vector3()));
+  }
 }
 
 export function blastWindows(center,radius) {

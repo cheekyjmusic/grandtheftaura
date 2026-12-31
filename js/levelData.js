@@ -4935,10 +4935,10 @@ export const DEFAULT_LEVEL_DATA = {
 { id: 'veh_boat_2', type: 'boat', name: 'Marlin Sport', pos: [-228, 0.1, -86], yaw: 1.57, color: 0xf97316 },
 { id: 'veh_boat_tokyo', type: 'boat', name: 'Tokyo Bay Cruiser', pos: [895, 0.1, 10], yaw: -1.57, color: 0x10b981 },
 
-    {"id":"veh_apex_gt","type":"vehicle","name":"AURA APEX GT SUPERCAR","pos":[14,0.25,-48],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#f97316","accentHex":"#0f172a","isCoupe":true,"isSupercar":true}},
+    {"id":"veh_apex_gt","type":"vehicle","name":"AURA APEX GT SUPERCAR","pos":[5.5,0.31,-51],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#f97316","accentHex":"#0f172a","isCoupe":true,"isSupercar":true}},
 
     {"id":"veh_crimson_coupe","type":"vehicle","name":"CRIMSON SPORTS COUPE","pos":[-19.5,0.12,6],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#dc2626","accentHex":"#f8fafc","isCoupe":true,"isSupercar":false}},
-        {"id":"veh_midnight_sedan","type":"vehicle","name":"MIDNIGHT MUSCLE SEDAN","pos":[26,0.25,-48],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#1d4ed8","accentHex":"#38bdf8","isCoupe":false,"isSupercar":false}},
+        {"id":"veh_midnight_sedan","type":"vehicle","name":"MIDNIGHT MUSCLE SEDAN","pos":[42.5,0.31,-51],"rot":[0,0,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#1d4ed8","accentHex":"#38bdf8","isCoupe":false,"isSupercar":false}},
 
     {"id":"veh_slate_suv","type":"vehicle","name":"SLATE URBAN SUV","pos":[-24,0.12,-67.5],"rot":[0,1.5707963267948966,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#e2e8f0","accentHex":"#f59e0b","isCoupe":false,"isSupercar":false}},
     {"id":"veh_desert_interceptor","type":"vehicle","name":"REDROCK DESERT INTERCEPTOR","pos":[664,0.12,-980],"rot":[0,-1.5707963267948966,0],"scale":[1,1,1],"texture":"","texRepeat":[1,1],"color":"","vehicle":{"bodyHex":"#f59e0b","accentHex":"#1e293b","isCoupe":true,"isSupercar":false}},
