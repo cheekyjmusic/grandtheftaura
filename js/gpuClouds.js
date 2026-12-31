@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { TSL } from './gpu.js';
 import { sunLight, hemiLight, SUN_OFFSET } from './engine.js';
 import { weatherUniforms } from './weather.js';
-import { airUniforms } from './renderDistance.js';
+import { airUniforms, airFogUniforms } from './renderDistance.js';
 
 export const BASE = 430, TOP = 680;
 
@@ -26,16 +26,21 @@ export function createClouds(camera, depthTexture) {
     pos: uniform(new THREE.Vector3()), right: uniform(new THREE.Vector3()), up: uniform(new THREE.Vector3()),
     back: uniform(new THREE.Vector3()), ray: uniform(new THREE.Vector4()), depth: uniform(new THREE.Vector2()),
     sunDir: uniform(SUN_OFFSET.clone().normalize()), sun: uniform(new THREE.Color()), sky: uniform(new THREE.Color()),
-    haze: uniform(new THREE.Color()), cover: uniform(.34), drift: uniform(0), day: uniform(1)
+    haze: uniform(new THREE.Color()), cover: uniform(.34), radius: uniform(1200), drift: uniform(0), day: uniform(1)
   };
   // Three octaves of one small tiling volume.
   const density = p => {
     const q = p.add(vec3(u.drift, 0, u.drift.mul(.4)));
     const at = s => texture3D(noise, q.div(s)).level(0).r;
-    const shape = at(3900).mul(.62).add(at(1300).mul(.26)).add(at(430).mul(.12));
+    const edge = mix(float(.66), float(.40), u.cover);
+    // Skip finer octaves where they cannot reach the cloud threshold.
+    const shape = at(3900).mul(.62).toVar();
+    If(shape.add(.38).greaterThan(edge), () => {
+      shape.addAssign(at(1300).mul(.26));
+      If(shape.add(.12).greaterThan(edge), () => { shape.addAssign(at(430).mul(.12)); });
+    });
     const h = p.y.sub(BASE).div(TOP - BASE);
     const profile = smoothstep(0, .18, h).mul(smoothstep(.5, 1, h).oneMinus());
-    const edge = mix(float(.66), float(.40), u.cover);
     return smoothstep(edge, edge.add(.14), shape).mul(profile);
   };
   const march = Fn(() => {
@@ -72,9 +77,11 @@ export function createClouds(camera, depthTexture) {
       });
     });
     // Aerial perspective: a light blue veil and sun scatter, without thicker fog.
-    const far = raw.lessThan(.99999).select(smoothstep(160, 1400, scene), float(0));
-    const veil = far.mul(.13);
-    const scatter = dir.dot(u.sunDir).max(0).pow(10).mul(smoothstep(30, 700, scene)).mul(.09);
+    // Builds from the camera outward and melts into the sky at the draw limit.
+    const near = scene.div(u.radius), n2 = near.mul(near), n4 = n2.mul(n2);
+    const thick = scene.div(-700).exp().oneMinus().mul(n4.mul(n4).mul(-5).exp());
+    const veil = raw.lessThan(.99999).select(thick, float(0)).mul(.14);
+    const scatter = dir.dot(u.sunDir).max(0).pow(10).mul(scene.div(-300).exp().oneMinus()).mul(.09);
     const out = color.add(u.haze.mul(veil).mul(clear)).add(u.sun.mul(scatter).mul(u.day));
     return vec4(out, clear.mul(veil.oneMinus()));
   });
@@ -94,6 +101,7 @@ export function createClouds(camera, depthTexture) {
       u.up.value.set(e[4], e[5], e[6]);
       u.back.value.set(e[8], e[9], e[10]);
       u.ray.value.set(1 / P[0], 1 / P[5], P[8] / P[0], P[9] / P[5]);
+      u.radius.value = airFogUniforms.uRDFade.value.y;
       u.depth.value.set(camera.near, 1 - camera.near / camera.far);
       u.sun.value.copy(sunLight.color).multiplyScalar(Math.min(1.3, sunLight.intensity * .5));
       u.sky.value.copy(hemiLight.color).multiplyScalar(.9);

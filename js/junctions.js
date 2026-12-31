@@ -1,6 +1,7 @@
 // Signs and the traffic controller consume the same graded road approaches.
 // Bucket by cross-street so a car only scans the intersections on its street.
 const streets = new Map();
+export const cityStopSetback = 5.2;
 export function resetStops() { streets.clear(); }
 const key = z => Math.floor(z / 24);
 export function roadStops(row) {
@@ -11,7 +12,7 @@ export function roadStops(row) {
     if (ns.gaps?.some(g => g.x === x && z > g.from && z < g.to)) continue;
     if (Math.abs(z - ns.c) > ns.d/2 + 1 || Math.abs(x - ew.c) > ew.d/2 + 1) continue;
     for (const dir of [-1,1]) {
-      const line = x - dir * (ns.w/2 + (row.cross ? 4 : 2.2));
+      const line = x - dir * (ns.w/2 + (row.walks ? cityStopSetback : row.cross ? 4 : 2.2));
       if (Math.abs(line - ew.c) > ew.d/2 - 6) continue;
       const stop = { line, z, dir, width:ew.w/2 };
       stops.push(stop);

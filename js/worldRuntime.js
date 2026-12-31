@@ -44,7 +44,7 @@
 import { clearBulletMarks, clearWorldMarks } from './vehicleImpacts.js';
 import { installMechanic } from './mechanicShop.js';
 import { clearWindows, indexWindows } from './glass.js';
-import { EXTENT as PLAN_EXTENT, LOS_AURA_DZ } from './worldPlan.js';
+import { EXTENT as PLAN_EXTENT, LOS_AURA_DZ, HILLS_DX } from './worldPlan.js';
 import * as THREE from 'three';
 import { colorToHex, levelData } from './levelData.js';
 import {
@@ -200,7 +200,7 @@ function lodgeFounding() {
   const a = anchor('fp/lodge', 'floor');
   if (a) return a[1];
   const r = PLACEMENTS.find((p) => p.id === 'fp/lodge');
-  if (!r) return terrainH(-550, -606) + 0.12;
+  if (!r) return terrainH(-550 + HILLS_DX, -606) + 0.12;
   const w = r.w ?? 11, d = r.d ?? 9;
   return maxTerrainOver(r.at[0] - w / 2, r.at[0] + w / 2, r.at[1] - d / 2, r.at[1] + d / 2) + 0.12;
 }

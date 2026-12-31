@@ -1,4 +1,4 @@
-import { jungleCover } from '../worldPlan.js';
+import { jungleCover, HILLS_DX } from '../worldPlan.js';
 import { interiorPart } from '../interiorModels.js';
 import { propPart, propMesh } from '../propModels.js';
 import { coverRect } from '../groundCover.js';
@@ -1090,7 +1090,7 @@ function avoidClear(x, z, spec, pad = 0) {
   for (const a of f.avoid || []) {
     const r = (a.r || 0) + pad;
     if (a.path && PATHS[a.path]) {
-      if (a.maxDist !== undefined && (-196 - x) >= a.maxDist) continue;
+      if (a.maxDist !== undefined && (-196 + HILLS_DX - x) >= a.maxDist) continue;
       const d = a.path === 'ahRz'
         ? Math.abs(z - ahRz(x)) / Math.hypot(1, ahRzD(x))
         : Math.abs(x - PATHS[a.path](x, z));
@@ -1236,9 +1236,7 @@ export function expandDistricts(districts = []) {
     const B = D.blocks;
     if (B) {
       for (const bx of B.xs) for (const bz of B.zs) {
-        const bw = B.widthRule==='bx<=-96 ? 40 : bx>=96 ? 44 : (bz<=-96 ? 40 : 42)'
-          ? (bx<=-96 ? 40 : bx>=96 ? 44 : bz<=-96 ? 40 : 42)
-          : B.widthRule === 'bx===104 ? 28 : 36' && bx===104 ? 28 : 36;
+        const bw = B.widths?.[bx] ?? B.width ?? 36;
 
         B.layers.forEach((L, li) => {
           let surface = L.surface, color = L.color;

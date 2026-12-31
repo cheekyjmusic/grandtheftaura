@@ -57,14 +57,14 @@ function tileCellsAt(tx, tz) {
   const cx = tx * TILE_SIZE + TILE_SIZE * 0.5;
   const cz = tz * TILE_SIZE + TILE_SIZE * 0.5;
   if (PLAN.landSDF(cx, cz) < -70) return TILE_FLAT_CELLS;      // open sea
-  if (cx > -400 && cx < 520 && ((cz < -180 && cz > -600) || cz > 1310 && cz < 1980)) return TILE_STEEP_CELLS;
-  if (cx > -460 && cx < 150 && cz > -560 && cz < 150) return TILE_FLAT_CELLS; // Sunnyvale plain
+  if (cx > -620 && cx < 520 && ((cz < -180 && cz > -600) || cz > 1310 && cz < 1980)) return TILE_STEEP_CELLS;
+  if (cx > -600 && cx < 150 && cz > -560 && cz < 150) return TILE_FLAT_CELLS; // Sunnyvale plain
   if (cx > -330 && cx < 880 && cz > 1290 && cz < 1860) return TILE_FLAT_CELLS;  // Los Aura plain
   if (cx > 100 && cx < 300 && cz > -585 && cz < 108) return TILE_STEEP_CELLS;
   if (cx > -196 && cx < 248 && cz > -172 && cz < 108) return TILE_FLAT_CELLS;
-  const steep = (cx < -196 && cx > -600 && cz > -502 && cz < 172) ||
+  const steep = (cx < -196 + PLAN.HILLS_DX && cx > -600 + PLAN.HILLS_DX && cz > -502 && cz < 172) ||
                 cz <= -172 ||
-                (cx >= -1180 && cx <= -530 && cz >= -637 && cz <= -410);
+                (cx >= -1180 + PLAN.HILLS_DX && cx <= -530 + PLAN.HILLS_DX && cz >= -637 && cz <= -410);
   return steep ? TILE_STEEP_CELLS : TILE_STD_CELLS;
 }
 
@@ -2623,7 +2623,7 @@ export function buildTerrainPlane(row) {
 // Optional baked Float32 heights. Studio edits, material weights, colliders
 // and runtime sampling still run through the original live pipeline.
 let tileData=null, tileIndex=null;
-export const terrainReady=fetch(new URL('../assets/terrain.bin?v=los-aura-hills',import.meta.url))
+export const terrainReady=fetch(new URL('../assets/terrain.bin?v=sunnyvale-west',import.meta.url))
   .then(r=>{if(!r.ok) throw Error(r.status);return r.arrayBuffer();})
   .then(buf=>{
     const size=new DataView(buf).getUint32(0,true);

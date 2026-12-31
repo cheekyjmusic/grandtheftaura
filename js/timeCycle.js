@@ -151,8 +151,8 @@ function sampleAtmosphere(elev) {
   const counter = 100 * (1 - 2 * day);
   rimLight.position.set(counter * _sunDir.x, 58, counter * _sunDir.z);
   rimLight.color.copy(timeUniforms.uSkyAmbient.value);
-  dayNightBase.sunIntensity = THREE.MathUtils.lerp(k0.sunInt, k1.sunInt, t) * solar + SKY_KEYS[0].sunInt * lunar;
-  dayNightBase.hemiIntensity = THREE.MathUtils.lerp(k0.hemiInt, k1.hemiInt, t) * .74 + .22 * (1 - solar - lunar);
+  dayNightBase.sunIntensity = THREE.MathUtils.lerp(k0.sunInt, k1.sunInt, t) * solar * 1.18 + SKY_KEYS[0].sunInt * lunar;
+  dayNightBase.hemiIntensity = THREE.MathUtils.lerp(k0.hemiInt, k1.hemiInt, t) * .58 + .22 * (1 - solar - lunar);
   dayNightBase.rimIntensity = THREE.MathUtils.lerp(k0.rim, k1.rim, t);
 }
 
@@ -518,7 +518,7 @@ export function updateTimeCycle(dt, elapsed = 0) {
   //  - a little more image-based ambient from the sky environment
   //  - street lamps ramp up and lay down their ground light pools
   if (renderer) renderer.toneMappingExposure = 1.06 + 0.36 * nightFactor + 0.075 * sunsetFactor;
-  scene.environmentIntensity = 0.40 + 0.05 * nightFactor;
+  scene.environmentIntensity = 0.34 + 0.11 * nightFactor;
   const nightQ = Math.round(nightFactor * 20) / 20;
   if (nightQ !== cycle.lastLampNight) {
     cycle.lastLampNight = nightQ;

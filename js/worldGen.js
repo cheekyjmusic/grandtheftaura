@@ -9,8 +9,10 @@
 // =============================================================================
 import PLAN, { EXTENT, SEA, JP_DX, JUNGLE_DX, LOS_AURA_DZ, TOWER_DEFAULT_FLOOR_H, TOWER_MIN_LOBBY_H } from './worldPlan.js';
 import { genCities, sunnyvaleRoads } from './worldGenCities.js';
+import { genUpper } from './worldGenUpper.js';
 import { genWestHills } from './worldGenWestHills.js';
 import { genBiomes } from './worldGenBiomes.js';
+import { planCityStreets } from './cityStreetPlan.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 
@@ -39,18 +41,22 @@ function terrainTiles() {
     }
     // Nested grids keep banks resolvable without spending vertices offshore.
     const intersects = (l, r, t, b) => x0 < r && x0 + tw > l && z0 < b && z0 + td > t;
-    const channel = intersects(-30, 110, -1010, -580) || intersects(-950, -850, -620, -420)
-      || intersects(860, 1035, -710, 300) || intersects(235, 325, 140, 160);
-    const streets = intersects(-130,475,-550,-210) || intersects(-350,-210,450+LOS_AURA_DZ,950+LOS_AURA_DZ) || intersects(-330,435,825+LOS_AURA_DZ,950+LOS_AURA_DZ);
+    const channel = intersects(-950 + PLAN.HILLS_DX, -850 + PLAN.HILLS_DX, -620, -420);
+    const river = intersects(-30,110,-1010,-580) || intersects(860,1035,-710,300);
+    const stream = intersects(235,325,140,160);
+    const streets = intersects(-620,475,-550,-210) || intersects(-350,-210,450+LOS_AURA_DZ,950+LOS_AURA_DZ) || intersects(-330,435,825+LOS_AURA_DZ,950+LOS_AURA_DZ);
     const rim = intersects(1490,3760,-2110,-1810);
     const fringe = PLAN.landSDF(cx,cz)<-40 || (cz < -460 && cx > 1650 && !intersects(1490,3760,-1730,-1210));
     const flat = (cz > 1900 && cx < 1150) || (cx < -700 && cz > 1100)
       || (cz > 840 && cx < 1500) || (cz > 390 && cz < 1100 && cx < 1550)
       || (cx < -1300 && cz < 200) || (cx > 1100 && cz > -1100 && cz < -450);
     const cells = channel ? 128 : !land ? 4 : (fringe || flat) && !streets && !rim ? 32 : 64;
+    // Resolve river banks across X and street grades along Z. Keep more
+    // lateral samples where the grid meets the hills and the freeway.
+    const streetX = cx < -500 || Math.abs(cx) < 100 ? 64 : 32;
     out.push({
       id: `gnd/w_${i}_${j}`, prefab: 'terrain_heightfield', at: [cx, 0, cz], w: tw, d: td,
-      seg: [cells, streets ? 128 : cells], mode: 'world', roughness: 0.95,
+      seg: [river ? 128 : streets ? streetX : cells, streets || stream ? 128 : cells], mode: 'world', roughness: 0.95,
       name: `World terrain ${i},${j}`
     });
   }
@@ -94,7 +100,10 @@ function moveDistrict(data, {dx,dz}) {
 }
 
 function relocate(row) {
-  if (row.id==='rd/frost_access') return row;
+  const dx = PLAN.HILLS_DX;
+  if (row.id === 'rd/hills') return {...row, from:row.from+dx, to:row.to+dx};
+  if (/^ah\/(?!hospital)|^ws\/|^sc\/hills_|^rd\/(hills_villas|westside_row|frost_access)$/.test(row.id))
+    return moveDistrict(row,{dx,dz:0});
   if (row.id.startsWith('rr/cactus') || row.id.startsWith('rr/boulder')) {
     const plant=moveDistrict(row,PLAN.REDROCK);
     plant.y+=PLAN.planHeight(...plant.at)-.02;
@@ -205,6 +214,8 @@ export function compose(L) {
   }
 
   const SYSTEMS = { ...L.SYSTEMS };
+  const [gx,gz] = SYSTEMS.estates.gateApproach;
+  SYSTEMS.estates = {...SYSTEMS.estates,gateApproach:[gx+PLAN.HILLS_DX,gz]};
   const arm = L.SYSTEMS.armory;
   const shift = r=>shiftAt(r,0,LOS_AURA_DZ);
   SYSTEMS.armory={...shift(arm),dumpster:shift(arm.dumpster),ammo:shift(arm.ammo),stock:arm.stock.map(shift)};
@@ -218,9 +229,15 @@ export function compose(L) {
       japan: 'JAPAN — WELCOME TO THE ISLAND OF AURAFUJI'
     }
   };
+  WATER.push({ id: 'wat/great_lake', prefab: 'water_surface', bounds: [-750, 90, -1700, -1200], y: .14,
+    wave: .16, current: [.4, .2], seg: 12, shallow: 6809849, deep: 805486, foam: 14742270 });
+  const upper = genUpper();
+  ROADS.push(...upper.ROADS);
+  PLACEMENTS.push(...upper.PLACEMENTS);
   const hills = genWestHills(PLACEMENTS, ROADS);
   ROADS.push(...hills.ROADS);
   PLACEMENTS.push(...hills.PLACEMENTS);
+  planCityStreets(ROADS, PLACEMENTS, PLAN.planHeight);
   return { TERRAIN, WATER, ROADS, DISTRICTS, SCATTERS, PLACEMENTS, SYSTEMS, GEN: gen };
 }
 

@@ -373,7 +373,7 @@ function japan() {
 }
 
 function range() {
-  const avoid = [{bounds:[570,-1690,1390,-718]}, {bounds:[-1200,-660,-480,-390]},
+  const avoid = [{bounds:[570,-1690,1390,-718]}, {bounds:[-1200+PLAN.HILLS_DX,-660,-480+PLAN.HILLS_DX,-390]}, {bounds:[-620,-570,130,90]},
     { path: 'roadC', r: 32 }, { path: 'riverX', r: 8 },
     ...PLAN.hamlets.map(([x,z]) => ({bounds:[x-54,z-29,x+54,z+29],r:2}))];
   return [
@@ -381,7 +381,7 @@ function range() {
     { id: 'sc/mt2_pines_e', prefab: 'prop_pine', tall: true, bounds: [310, -1860, 1530, -635], count: 6300, tries: 29000, s: [0.8, 2.1], yScale: [0.9, 1.5], filter: { hMin: 2.5, hMax: 118, slopeMax: 1.05, groveMin: 0.26, avoid } },
     { id: 'sc/mt2_snow', prefab: 'prop_pine', tall: true, snow: true, bounds: [-830, -1660, 1530, -590], count: 1800, tries: 23000, s: [0.7, 1.6], yScale: [0.9, 1.3], filter: { hMin: 104, hMax: 195, slopeMax: 1.15, groveMin: 0.24, avoid } },
     { id: 'sc/mt2_rocks', prefab: 'prop_boulder', bounds: [-830, -1660, 1530, -590], count: 650, tries: 11000, s: [0.6, 2.8], yScale: [0.7, 0.7], filter: { slopeMin: 0.28, avoid } },
-    { id: 'sc/west_coast_pines', prefab: 'prop_pine', tall: true, bounds: [-1420, -430, -850, 340], count: 1400, tries: 9000, s: [0.8, 1.8], filter: { hMin: 12, hMax: 105, slopeMax: 1.05, groveMin: 0.34, avoid } }
+    { id: 'sc/west_coast_pines', prefab: 'prop_pine', tall: true, bounds: [-1420+PLAN.HILLS_DX, -430, -850+PLAN.HILLS_DX, 340], count: 1400, tries: 9000, s: [0.8, 1.8], filter: { hMin: 12, hMax: 105, slopeMax: 1.05, groveMin: 0.34, avoid } }
   ];
 }
 
@@ -418,6 +418,7 @@ export function genBiomes() {
     ...mountainLinks,
     ribbon('rd/mtn_pass', [[120,-560],[120,-574],[125,-587],[136,-596],[145,-596]],
       {halfW: 6, dy: .09, samples: 32, name: 'Sunnyvale Pass'}),
+    ribbon('rd/hills_approach',[[-600,24],[-624,24],[-647,8],[-665,-5],[-676,0]],{halfW:6,name:'Hillside Drive',samples:64}),
     ribbon('rd/hills_villas',[[-209,-100],[-260,-100],[-360,-100],[-409,-100]],{halfW:6,name:'Laurel Drive',samples:170}),
     ribbon('rd/westside_row',[[-231,-12],[-265,-12],[-325,-12],[-370,-12],[-373,-44],[-373,-100]],{halfW:6,name:'Westside Avenue',samples:120}),
     ribbon('rd/frost_access',[[-409,-100],[-447,-166],[-504,-290],[-502,-424],[-506,-547]],{halfW:6,name:'Frostpine Parkway',samples:270}),

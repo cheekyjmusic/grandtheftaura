@@ -22,6 +22,7 @@ import { makeMat, sunLight, worldRoot } from '../engine.js';
 import { airUniforms } from '../renderDistance.js';
 import { addMaterialEffect } from '../gpu.js';
 import { architecturalGlass } from '../gpuWorld/glass.js';
+import { skyline, GRID, CELL, NEIGHBORS } from '../towerReflections.js';
 import {
   UNIT_BOX, addSolidBox, batchStaticGroup, flushInstances, footprintClear, geo, makeBox, xform
 } from '../worldkit.js';
@@ -229,6 +230,7 @@ function createArchitecturalGlassMat(cacheKey, {
     paneShimmer, airUniforms, sunLight), 'tower:' + [mode,baseAlpha,reflectStrength,paneShimmer]);
   mat.customProgramCacheKey = () => (transparent ? 'aura-arch-glass-v2-lobby' : 'aura-arch-glass-v2-opaque');
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTowers = { value: skyline };
     shader.uniforms.uMode = { value: mode };
     shader.uniforms.uBaseAlpha = { value: baseAlpha };
     shader.uniforms.uReflectStrength = { value: reflectStrength };
@@ -259,6 +261,7 @@ function createArchitecturalGlassMat(cacheKey, {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uMode;
+        uniform highp sampler2D uTowers;
         uniform float uBaseAlpha;
         uniform float uReflectStrength;
         uniform float uPaneShimmer;
@@ -285,12 +288,13 @@ function createArchitecturalGlassMat(cacheKey, {
             ? floor(vGlassUv)
             : floor(vec2((vGlassPosW.x + vGlassPosW.z) * 0.34, vGlassPosW.y * 0.28));
           vec2 j = (fract(sin(pId * vec2(127.1, 311.7) + vTowerSeed * 17.3) * 43758.5453) - 0.5)
-                 * (0.044 * uPaneShimmer);
+                 * (0.012 * uPaneShimmer);
           N_pane = normalize(N_f + T_f * j.x + B_f * (j.y * 0.62));
         }
 
         float ndotv = clamp(abs(dot(N_pane, V_g)), 0.0, 1.0);
-        float fresnel = 0.09 + 0.91 * pow(max(1.0 - ndotv, 0.0001), 3.15);
+        float coating = uMode < 1.5 ? 0.52 : 0.19;
+        float fresnel = coating + (1.0 - coating) * pow(1.0 - ndotv, 4.0);
 
         vec3 R_g = reflect(-V_g, N_pane);
         float upMask = smoothstep(-0.04, 0.04, R_g.y);
@@ -303,13 +307,38 @@ function createArchitecturalGlassMat(cacheKey, {
         vec3 cloudCol = uAirHaze * 0.65 + uAirGlow * 0.28;
         upperRefl = mix(upperRefl, cloudCol, cloud * 0.20 * smoothstep(0.02, 0.35, R_g.y));
 
-        // Grounded urban silhouette reflection below horizon
-        float cityGrid = step(0.66, fract(sin(dot(floor(R_g.xz * 16.0), vec2(12.9898, 78.233))) * 43758.5453));
-        vec3 lowerRefl = mix(vec3(0.022, 0.028, 0.044), fogC * 0.34, smoothstep(-0.38, 0.0, R_g.y));
-        vec3 windowBokeh = mix(vec3(0.65, 0.52, 0.30), vec3(0.42, 0.48, 0.56), 0.35);
-        lowerRefl += windowBokeh * cityGrid * (0.09 + 0.14 * nightFactor) * smoothstep(-0.42, -0.02, R_g.y);
+        vec3 ground = mix(vec3(0.022, 0.028, 0.044), fogC * 0.34, smoothstep(-0.38, 0.0, R_g.y));
+        vec3 envRefl = mix(ground, upperRefl, upMask);
 
-        vec3 envRefl = mix(lowerRefl, upperRefl, upMask);
+        // Same local reflection grid as the WebGPU path in gpuWorld/glass.js.
+        ivec2 cell = ivec2(floor(vGlassPosW.xz / ${CELL}.0)) + ivec2(${GRID/2});
+        vec3 inv = 1.0 / mix(R_g, vec3(.00001), lessThan(abs(R_g), vec3(.00001)));
+        float nearest = 320.0;
+        vec3 face = vec3(0.);
+        for (int i = 0; i < ${NEIGHBORS}; i++) {
+          vec4 box = texelFetch(uTowers, ivec2(cell.x * ${NEIGHBORS} + i, cell.y), 0);
+          if (box.w == 0.) break;
+          vec2 size = vec2(floor(box.w / 4096.), mod(box.w,4096.)) / 16.;
+          vec3 a = (vec3(box.x - size.x, 0., box.y - size.y) - vGlassPosW) * inv;
+          vec3 b = (vec3(box.x + size.x, box.z, box.y + size.y) - vGlassPosW) * inv;
+          vec3 lo = min(a,b), hi = max(a,b);
+          float d = max(max(lo.x,lo.z),lo.y);
+          if (d > 1. && d < nearest && d < min(min(hi.x,hi.z),hi.y)) {
+            nearest = d;
+            face = step(vec3(d),lo);
+          }
+        }
+        float cover = 1. - smoothstep(200.,320.,nearest);
+        if (cover > 0.) {
+          vec3 hit = vGlassPosW + R_g * nearest;
+          vec2 bay = vec2(hit.x + hit.z, hit.y) / vec2(2.7,4.8);
+          float paneMask = step(.12,fract(bay.x)) * step(.27,fract(bay.y)) * (1. - face.y);
+          float lit = step(.72,fract(dot(floor(bay),vec2(.618,.373))));
+          float shade = dot(face,vec3(.16,.36,.27)) * (1. - .43 * paneMask);
+          vec3 facade = fogC * shade + vec3(.46,.32,.17) * (paneMask * lit * nightFactor);
+          envRefl = mix(envRefl,facade,cover);
+        }
+        envRefl *= clamp(vec3(.48) + sqrt(diffuseColor.rgb) * 1.35, vec3(.48), vec3(1.));
 
         // Real-sun specular highlight evaluated in view space
         vec3 R_v = normalize((viewMatrix * vec4(R_g, 0.0)).xyz);
@@ -319,7 +348,7 @@ function createArchitecturalGlassMat(cacheKey, {
           sunDirV = normalize(directionalLights[0].direction);
           sunCol = clamp(directionalLights[0].color, vec3(0.0), vec3(2.2));
         #endif
-        float sunAlign = max(dot(R_v, sunDirV), 0.0);
+        float sunAlign = max(dot(R_v, sunDirV), 0.0) * (1. - cover);
         float sunSpec = pow(max(sunAlign, 0.0001), 180.0) * 1.15 + pow(max(sunAlign, 0.0001), 22.0) * 0.16;
 
         if (uMode > 1.5 && uMode < 2.5) {
@@ -644,7 +673,7 @@ function addMastAssembly(parent, lod, xPos, yBase, zPos, height, steel) {
 }
 
 /** Rooftop membrane, metal parapet coping, stairwell bulkhead, and instanced HVAC units. */
-function addRooftopEquipment(g, lod, topW, topD, h, fm, avoidCenterRad = 0) {
+function addRooftopEquipment(g, lod, topW, topD, h, fm, avoidCenterRad = 0, round = false) {
   const dark = darkTrimMat();
   const deck = roofDeckMat();
   const hvacMat = plainMat(0x94a3b8, {
@@ -655,6 +684,19 @@ function addRooftopEquipment(g, lod, topW, topD, h, fm, avoidCenterRad = 0) {
     metalness: 0.65, roughness: 0.42,
     wd: { kind: 'louver', grime: 0.20, pattern: 3, panelX: 1.0, panelY: 1.0, panelStrength: 0.55 }
   });
+
+  // Keep the cylindrical silhouette all the way to the parapet. A rectangular
+  // deck, corner chillers and a corner stair bulkhead would hang in midair.
+  if (round) {
+    const radius = Math.min(topW, topD) / 2;
+    const drum = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(radius, radius, .64, 48, 1, true)), dark);
+    drum.position.y = h + .84;
+    const coping = new THREE.Mesh(tGeo(new THREE.TorusGeometry(radius, .14, 6, 48)), fm);
+    coping.rotation.x = Math.PI / 2;
+    coping.position.y = h + 1.16;
+    g.add(drum, coping);
+    return;
+  }
 
   // Gravel/membrane roof surface slightly proud of roof slab to avoid z-fighting
   tbx(g, deck, 0, h + 0.565, 0, Math.max(1.0, topW - 0.65), 0.03, Math.max(1.0, topD - 0.65), false);
@@ -737,34 +779,18 @@ function roundShaft(g, p, fm, gm, lod) {
     cap.position.y=tier.y1;
     g.add(cap);
   }
-  addGlazing(g,glass,panels);
+  addPlaneInstances(g,glass,panels);
   flushInstances(g,UNIT_BOX,stone,piers,{cast:false});
   flushInstances(g,UNIT_BOX,stone,spandrels,{cast:false});
   flushInstances(lod,UNIT_BOX,steel,trims,{cast:false});
 }
 
-// Glazed bays have a separate room surface behind the same glass material
-// used for house windows. Each pane gets its own reflection and night lighting.
-function addGlazing(g, interior, panes) {
-  addPlaneInstances(g, interior, panes);
-  const key='window-glass';
-  if (!matCache.has(key)) {
-    const glass=makeMat(0x9bc9df,{
-      metalness:.12,roughness:.06,transparent:true,opacity:.38,envMapIntensity:1.7,
-      depthWrite:false,glass:true
-    });
-    matCache.set(key,tMat(glass));
-  }
-  const outer=panes.map(p=>({
-    ...p, x:p.x+.055*Math.sin(p.rotY), z:p.z+.055*Math.cos(p.rotY)
-  }));
-  addPlaneInstances(g,matCache.get(key),outer);
-}
+const isDowntown = p => p.id?.startsWith('la/') || p.id?.startsWith('sv/');
 
 function windowRows(g,p,base,height,w,d,colsX,colsZ,frame) {
   const panes=[], sills=[];
   const rows=Math.round(height/p.floorH);
-  const sill=p.a==='ribbon' ? 1.2 : .68;
+  const sill=p.a==='ribbon' ? 1.2 : p.a==='glass' ? .24 : .68;
   for (let i=0;i<rows;i++) {
     const y=base+i*p.floorH;
     const winH=p.floorH-sill-.24;
@@ -772,11 +798,11 @@ function windowRows(g,p,base,height,w,d,colsX,colsZ,frame) {
     for (const side of [-1,1]) {
       for (let j=0;j<colsX;j++) {
         const x=(j+.5-colsX/2)*w/colsX;
-        panes.push({x,y:wy,z:side*(d/2-.1),w:w/colsX-.08,h:winH,rotY:side>0?0:Math.PI});
+        panes.push({x,y:wy,z:side*(d/2-.1),w:w/colsX,h:winH,rotY:side>0?0:Math.PI});
       }
       for (let j=0;j<colsZ;j++) {
         const z=(j+.5-colsZ/2)*d/colsZ;
-        panes.push({x:side*(w/2-.1),y:wy,z,w:d/colsZ-.08,h:winH,rotY:side*Math.PI/2});
+        panes.push({x:side*(w/2-.1),y:wy,z,w:d/colsZ,h:winH,rotY:side*Math.PI/2});
       }
       for (const [level,thickness] of [[y+sill/2,sill],[y+p.floorH-.12,.24]]) {
         xform(sills,0,level,side*d/2,w+.2,thickness,.34);
@@ -784,8 +810,68 @@ function windowRows(g,p,base,height,w,d,colsX,colsZ,frame) {
       }
     }
   }
-  addGlazing(g,upperGlassMat(p.glassHex,'pane'),panes);
-  flushInstances(g,UNIT_BOX,frame,sills,{cast:false});
+  // The architectural shader draws both the room and reflection. One
+  // instance per bay also leaves a clean opening when a pane breaks.
+  addPlaneInstances(g,upperGlassMat(p.glassHex,'pane'),panes);
+  flushInstances(g,UNIT_BOX,p.a==='pilaster' ? darkTrimMat() : frame,sills,{cast:false});
+}
+
+// Lay out a facade in its own horizontal coordinate system, then rotate the
+// details around the building. Nothing crosses an occupied floor or lift pad.
+function downtownDetails(g, lod, p, fm, colsX, colsZ) {
+  const stone = [], metal = [], reveals = [];
+  const upper = p.h - p.lobbyH, mid = p.lobbyH + upper / 2;
+  const rows = Math.round(upper / p.floorH);
+  for (let face = 0; face < 4; face++) {
+    const yaw = face * Math.PI / 2, c = Math.cos(yaw), s = Math.sin(yaw);
+    const span = face % 2 ? p.d : p.w;
+    const depth = (face % 2 ? p.w : p.d) / 2;
+    const cols = face % 2 ? colsZ : colsX;
+    const pitch = span / cols;
+    function detail(batch, u, y, out, w, h, d, turn = 0) {
+      xform(batch, c*u+s*(depth+out), y, c*(depth+out)-s*u, w,h,d, 0,yaw+turn,0);
+    }
+    if (p.a === 'pilaster') {
+      // Bundled limestone piers and grooved capitals above dark spandrels.
+      for (let i = 1; i < cols; i += 2) {
+        const u = i * pitch - span / 2;
+        const rise = i === 1 || i === cols - 1 ? 3.1 : 1.6;
+        detail(stone,u,mid+rise/2,.19,.86,upper+rise,.56);
+        for (const off of [-.32,.32]) detail(stone,u+off,mid+rise/2,.52,.19,upper+rise,.26);
+        detail(metal,u,p.h+rise,.27,1.04,.21,.88);
+        detail(reveals,u,mid,.48,.11,upper,.06);
+      }
+    } else if (p.a === 'ribbon') {
+      // Projecting sunshades and shadow gaps wrap the corners continuously.
+      for (let i = 0; i < rows; i++) {
+        const y = p.lobbyH + i * p.floorH;
+        detail(stone,0,y+1.08,.36,span+1.48,.23,.76);
+        detail(reveals,0,y+.88,.18,span+.58,.14,.22);
+        if (i % 5 === 4) detail(metal,0,y+.46,.25,span+.84,.36,.34);
+      }
+    } else {
+      // Pairs of angled silver fins pick up opposing highlights. On the
+      // spired tower the fins ascend toward the high end of the roof sail.
+      for (let i = 1; i < cols; i += 2) {
+        const t = i / cols, u = span * (t - .5);
+        const rise = p.crown === 'sail' && !(face % 2)
+          ? 1 + 6 * (face === 0 ? t : 1-t) ** 2 : 1.2;
+        for (const sign of [-1,1])
+          detail(metal,u+sign*.12,mid+rise/2,.17,.085,upper+rise,.49,sign*.38);
+      }
+      detail(metal,0,p.h+.25,.24,span+.78,.38,.3);
+    }
+    // Recessed ventilation strips at service levels, mounted outside the
+    // facade so the full width of the floor remains usable.
+    for (let i = 10; i < rows - 2; i += 11) {
+      const y = p.lobbyH + i*p.floorH;
+      detail(reveals,0,y,.23,span-.55,1.42,.16);
+      for (let j = -2; j <= 2; j++) detail(metal,0,y+j*.29,.32,span-.56,.07,.18);
+    }
+  }
+  flushInstances(g,UNIT_BOX,fm,stone,{cast:false});
+  flushInstances(g,UNIT_BOX,frameMat(0xaab6bd),metal,{cast:false});
+  flushInstances(lod,UNIT_BOX,darkTrimMat(),reveals,{cast:false});
 }
 
 const ARCHETYPES = {
@@ -802,8 +888,9 @@ const ARCHETYPES = {
       const stepX = p.w / colsX;
       const stepZ = p.d / colsZ;
 
-      if (p.id?.startsWith('la/')) {
+      if (isDowntown(p)) {
         windowRows(g,p,p.lobbyH,upper,p.w,p.d,colsX,colsZ,fm);
+        downtownDetails(g,lod,p,fm,colsX,colsZ);
       } else {
         const cwGeo = createCurtainWallTubeGeo(p.w - 0.04, upper, p.d - 0.04, floorH, colsX, colsZ);
         const glassMesh = new THREE.Mesh(cwGeo, ugm);
@@ -813,11 +900,11 @@ const ARCHETYPES = {
 
       // Floor-line ledges and mechanical louvers
       const ribbon = p.a === 'ribbon';
-      if (!p.id?.startsWith('la/')) towerBands(g, fm, p.w, p.d, p.lobbyH + floorH, p.h - 0.15, floorH,
+      if (!isDowntown(p)) towerBands(g, fm, p.w, p.d, p.lobbyH + floorH, p.h - 0.15, floorH,
         ribbon ? 1.15 : 0.32, ribbon ? .58 : .24);
 
       const floorCount = Math.round(upper / floorH);
-      if (floorCount >= 10) {
+      if (!isDowntown(p) && floorCount >= 10) {
         const mechIdx = Math.floor(floorCount * 0.5);
         const mechY = p.lobbyH + mechIdx * floorH + floorH * 0.5;
         tbx(g, louverMat(), 0, mechY, 0, p.w + 0.08, floorH - 0.18, p.d + 0.08, false);
@@ -835,7 +922,7 @@ const ARCHETYPES = {
 
       // Proud vertical aluminum curtain-wall mullions catching sunset/sky rim light (LOD)
       const mullions = [];
-      if (p.a === 'pilaster') {
+      if (!isDowntown(p) && p.a === 'pilaster') {
         const piers = [];
         for (const s of [-1, 1]) {
           for (let i = 2; i < colsX - 1; i += 3)
@@ -888,7 +975,7 @@ const ARCHETYPES = {
         const bayStepX = tw / baysX;
         const bayStepZ = td / baysZ;
 
-        if (p.id?.startsWith('la/')) {
+        if (isDowntown(p)) {
           windowRows(g,p,y,th,tw-.16,td-.16,baysX*3,baysZ*3,fm);
         } else {
           const cwGeo = createCurtainWallTubeGeo(tw-.24,th,td-.24,floorH,baysX*3,baysZ*3);
@@ -953,6 +1040,8 @@ const ARCHETYPES = {
       flushInstances(g, UNIT_BOX, goldTrim, finTipT, { cast: false });
       flushInstances(lod, UNIT_BOX, bronzeMat, mullionT, { cast: false });
 
+      // A helipad or a sculpted civic crown needs the entire center of the roof.
+      if (isDowntown(p) && p.crown && p.crown !== 'block') return;
       // Art Deco stepped lantern cap + tapered finial needle (replaces plain yellow block)
       const topTier = tiers[tiers.length - 1];
       const topW = p.w * (topTier ? topTier.scale : 0.68);
@@ -1049,11 +1138,23 @@ const ARCHETYPES = {
       xform(ribT, 0, p.lobbyH + upper / 2, -p.d / 2 - 0.07, 0.44, upper, 0.18);
       xform(ribT,  p.w / 2 + 0.07, p.lobbyH + upper / 2, 0, 0.18, upper, 0.44);
       xform(ribT, -p.w / 2 - 0.07, p.lobbyH + upper / 2, 0, 0.18, upper, 0.44);
-      xform(ribT, 0, p.h + 0.9, 0, p.w * 0.88, 1.8, p.d * 0.88);
+      if (isDowntown(p)) {
+        // Projecting paired bay surrounds on the residential elevations.
+        // Keep the roof deck clear for the lift and helipad.
+        for (const side of [-1,1]) {
+          const z = side*(p.d/2+.32);
+          for (let i=1; i+2<baysX; i+=4) {
+            const cx = (i+1)*bayPitchX-p.w/2;
+            for (const edge of [-1,1])
+              xform(ribT,cx+edge*bayPitchX,p.lobbyH+upper/2,z,.36,upper,.7);
+            for (let j=0; j<=rows; j+=2)
+              xform(ribT,cx,p.lobbyH+j*rowPitch,z,2*bayPitchX+.44,.34,.9);
+          }
+        }
+      } else xform(ribT, 0, p.h + 0.9, 0, p.w * 0.88, 1.8, p.d * 0.88);
 
       flushInstances(g, UNIT_BOX, wallMat, wallT, { cast: false });
-      if (p.id?.startsWith('la/')) addGlazing(g,ugm,glassPlanes);
-      else addPlaneInstances(g,ugm,glassPlanes);
+      addPlaneInstances(g,ugm,glassPlanes);
       flushInstances(g, UNIT_BOX, fm, ribT, { cast: false });
       flushInstances(lod, UNIT_BOX, fm, trimT, { cast: false });
     }
@@ -1149,11 +1250,18 @@ const ARCHETYPES = {
       for (const cx of [-p.w / 2, p.w / 2]) for (const cz of [-p.d / 2, p.d / 2]) {
         xform(concreteT, cx, p.lobbyH + upper / 2, cz, 0.78, upper, 0.78);
       }
-      xform(concreteT, 0, p.h + 1.1, 0, p.w + 0.85, 2.2, p.d + 0.85);
+      if (isDowntown(p)) {
+        for (const side of [-1,1]) {
+          // Heavy hollow perimeter beams cast a deep shadow line under the coping.
+          for (const [y,reach] of [[p.h-.84,.46],[p.h+.22,.84]]) {
+            xform(concreteT,0,y,side*(p.d/2+reach/2),p.w+reach*2,.58,reach);
+            xform(concreteT,side*(p.w/2+reach/2),y,0,reach,.58,p.d);
+          }
+        }
+      } else xform(concreteT, 0, p.h + 1.1, 0, p.w + 0.85, 2.2, p.d + 0.85);
 
       flushInstances(g, UNIT_BOX, concrete, concreteT, { cast: false });
-      if (p.id?.startsWith('la/')) addGlazing(g,ugm,glassPlanes);
-      else addPlaneInstances(g,ugm,glassPlanes);
+      addPlaneInstances(g,ugm,glassPlanes);
       flushInstances(lod, UNIT_BOX, darkFrame, mullionT, { cast: false });
     }
   }
@@ -1268,19 +1376,32 @@ const CROWNS = {
       wd: { kind: 'brushedsteel', grime: .12, pattern: 2, panelX: 1.8, panelY: 2.4, panelStrength: .3 }
     });
     const glass = finGlassMat(p.glassHex);
-    const sails = [], ribs = [];
+    // Two bowed glass skins share a continuous rising top rail. Using actual
+    // surface normals makes the reflected skyline sweep across each curve.
+    const vertices = [], uv = [], indices = [], ribs = [], rail = [];
     const width = p.w*.92;
-    for (let i=0; i<18; i++) {
-      const t = (i+.5)/18, x = (t-.5)*width;
+    const base = p.h+.55;
+    for (let i=0; i<=36; i++) {
+      const t = i/36, x = (t-.5)*width;
       const z = p.d*.24*Math.sin(Math.PI*t);
       const h = 3+14*t*t;
-      xform(sails,x,p.h+.55+h/2,z,width/18+.2,h,1.7);
-      xform(ribs,x,p.h+.55+h/2,z,.15,h+.25,1.85);
+      const n = vertices.length/3;
+      vertices.push(x,base,z+.18, x,base+h,z+.18, x,base,z-.18, x,base+h,z-.18);
+      uv.push(t,0,t,h/17,t,0,t,h/17);
+      if (i<36) indices.push(n,n+4,n+1, n+1,n+4,n+5, n+2,n+3,n+6, n+3,n+7,n+6);
+      rail.push(new THREE.Vector3(x,base+h,z));
+      if (i%2===0) xform(ribs,x,base+h/2,z,.13,h+.1,.54);
     }
-    flushInstances(g, UNIT_BOX, glass, sails, {cast:false});
+    const sail = new THREE.BufferGeometry();
+    sail.setAttribute('position', new THREE.Float32BufferAttribute(vertices,3));
+    sail.setAttribute('uv', new THREE.Float32BufferAttribute(uv,2));
+    sail.setIndex(indices);
+    sail.computeVertexNormals();
+    const railGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rail),36,.24,8);
+    g.add(new THREE.Mesh(tGeo(sail),glass), new THREE.Mesh(tGeo(railGeo),steel));
     flushInstances(lod, UNIT_BOX, steel, ribs, {cast:false});
     const spire = new THREE.Mesh(tGeo(new THREE.CylinderGeometry(.09, .65, 37, 12)), steel);
-    spire.position.set(width*.46, p.h+19, 0);
+    spire.position.set(width*.5, p.h+19, 0);
     g.add(spire);
   },
   pyramid(g, p, lod, fm) {
@@ -2148,11 +2269,14 @@ export function buildTower(p) {
   const targetD = p.noScale ? baseD : Math.max(26.0, baseD * 1.85);
   // Surveyed parcels already include the road builder's one metre verge.
   const clearance = p.noScale ? 0 : 2.5;
+  // A surveyed parcel can still have a tree or utility pole at its edge.
+  const minW = p.noScale && isDowntown(p) ? Math.min(baseW,26) : baseW;
+  const minD = p.noScale && isDowntown(p) ? Math.min(baseD,26) : baseD;
 
   let w = null, d = null;
   for (const frac of [1.0, 0.94, 0.88, 0.82, 0.76, 0.70, 0.64, 0.58]) {
-    const cw = Math.max(baseW, Math.round(targetW * frac * 10) / 10);
-    const cd = Math.max(baseD, Math.round(targetD * frac * 10) / 10);
+    const cw = Math.max(minW, Math.round(targetW * frac * 10) / 10);
+    const cd = Math.max(minD, Math.round(targetD * frac * 10) / 10);
     if (footprintClear(x, z, cw, cd, clearance)) {
       w = cw; d = cd;
       break;
@@ -2166,7 +2290,7 @@ export function buildTower(p) {
     return null;
   }
 
-  const fm = p.a === 'round' || p.a === 'pilaster' || p.a === 'ribbon' || (p.a === 'deco' && p.id?.startsWith('la/'))
+  const fm = p.a === 'round' || p.a === 'pilaster' || p.a === 'ribbon' || (p.a === 'deco' && isDowntown(p))
     ? plainMat(p.frameHex, {
         texType:'concrete', roughness:.7,
         wd:{kind:'stone', grime:.28, floorH:m.floorH, baseY:baseY+lobbyH,
@@ -2348,8 +2472,8 @@ export function buildTower(p) {
   A.shaft(g, { ...p, w, d, h, lobbyH, floorH: m.floorH }, fm, gm, lod);
   addGroundPodium(g, lod, p, w, d, lobbyH, headH, fm);
 
-  const topW = w * topScale;
-  const topD = d * topScale;
+  const topW = (p.a === 'round' ? Math.min(w,d) : w) * topScale;
+  const topD = (p.a === 'round' ? Math.min(w,d) : d) * topScale;
   const topMinX = x - topW / 2, topMaxX = x + topW / 2;
   const topMinZ = z - topD / 2, topMaxZ = z + topD / 2;
 
@@ -2368,13 +2492,14 @@ export function buildTower(p) {
   const crownKey = p.crown || (p.heli ? 'helipad' : 'block');
   const radEst = Math.min(6.8, Math.max(4.6, Math.min(topW, topD) * 0.25));
   const avoidRad = crownKey === 'helipad' ? radEst + 1.2 : Math.max(topW, topD) * 0.36;
-  addRooftopEquipment(g, lod, topW, topD, h, fm, avoidRad);
+  addRooftopEquipment(g, lod, topW, topD, h, fm, avoidRad, p.a === 'round');
 
   (CROWNS[crownKey] || CROWNS.block)(g, { ...p, w: topW, d: topD, h, lobbyH }, lod, fm);
 
   const mastSteel = plainMat(0xcbd5e1, { texType: 'brushedsteel', metalness: 0.80, roughness: 0.26, flatShading: false });
   if (crownKey !== 'sail' && crownKey !== 'crown' && crownKey !== 'pyramid') {
-    addMastAssembly(g, lod, topW / 2 - 1.35, h + 0.55, -topD / 2 + 1.35, 11.5, mastSteel);
+    const inset = p.a === 'round' ? Math.SQRT1_2 : 1;
+    addMastAssembly(g, lod, (topW / 2 - 1.35)*inset, h + 0.55, (-topD / 2 + 1.35)*inset, 11.5, mastSteel);
   }
 
   const liftRing = new THREE.Mesh(tGeo(new THREE.RingGeometry(0.85, 1.15, 20)),

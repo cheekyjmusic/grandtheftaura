@@ -1,7 +1,7 @@
 import { updatePawn } from './pawn.js';
 import { mechanicFrame, prepareMechanic } from './mechanic.js';
 import { prepareAmbulanceFleet, prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
-import { STARTER_HOME, basinWeight } from './worldPlan.js';
+import { STARTER_HOME, planHeight, basinWeight } from './worldPlan.js';
 import { loadRedrockModels } from './redrockModels.js';
 import { seedDesert } from './redrock.js';
 import { prepareHideout } from './worldSystems/kingpin.js';
@@ -11,7 +11,7 @@ import { getStreamCells, allPlacements } from './worldkit.js';
 import { timing, sample, skipFrame } from './sessionStats.js';
 import { worldBoxes, npcs } from './state.js';
 import { vehicles, prepareVehicleEffects, updateMenuVehicles, spawnStarterBicycle, registerGasPumps } from './vehicles.js';
-import { prepareIntroCells, streamStats, cullRooms, restoreRooms } from './worldStream.js';
+import { updateWorldStream, setStreamFocus, prepareIntroCells, streamStats, cullRooms, restoreRooms } from './worldStream.js';
 import { registerPerfSources } from './engine.js';             
 import * as THREE from 'three';
 import { GPU, recoverRenderer } from './gpu.js';
@@ -42,6 +42,7 @@ import { updateFoliage } from './worldObjects/foliage.js';
 import { buildCityTrafficAsync, updateCityTraffic } from './traffic.js';
 import { getJetState, initAircraft, updateAircraft, isAircraftFlying, supersonicBlend } from './aircraft.js';
 import { updateOrbitalView } from './orbitalView.js';
+import { updateMoonBase } from './moonBase.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist, trimBoxDraws } from './perfCull.js';
 import { filterViewDraws, initOcclusion } from './occlusion.js';
 import { airUniforms, filmicGrade, rainMist, getRenderDistance, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
@@ -615,14 +616,14 @@ function updateMotion(dt, flying) {
       Math.abs(localRotation.w) > 0.96 && travel.length() < 2 + dt * 430) {
     // Fixed shutter duration keeps blur independent of display refresh.
     turn.set(localRotation.x, localRotation.y, localRotation.z)
-      .multiplyScalar(-Math.sign(localRotation.w) * 0.006 / dt).clampLength(0, 0.010);
+      .multiplyScalar(-Math.sign(localRotation.w) * 0.014 / dt).clampLength(0, 0.028);
     const speed = Math.abs(jet ? jet.speed : car ? car.speed : 0);
     const fast = jet ? THREE.MathUtils.smoothstep(speed, 65, 235) : THREE.MathUtils.smoothstep(speed, 8, 70);
     const sonic = jet ? supersonicBlend(jet) : 0;
     const boost = car?.nitroActive && !gameState.isPassenger ? 1 : 0;
     // Extend the sample spacing while keeping the original tap thresholds.
     const shutter = 0.002 + (jet ? 0.008 : 0.013) * fast + 0.007 * sonic;
-    const limit = THREE.MathUtils.clamp(composer.renderTarget2.height * 0.022, 11, 25);
+    const limit = THREE.MathUtils.clamp(composer.renderTarget2.height * 0.034, 16, 38);
     u.uMotion.value.set(0.25 + fast * 0.65 + sonic * 0.4,
       limit * (1 + fast * 0.8 + sonic + boost * 0.4), sonic / 420,
       1.5 + fast * 0.45 + sonic * 0.2 + boost * 0.55);
@@ -830,10 +831,37 @@ function refreshMaterials(root){
   if (gameState.settings.graphics !== 'low') applySmoothShading(root, gameState.settings.graphics);
 }
 let orbitStart = 0;
+// Start-menu tour: [x, z, look height, orbit radius, camera height].
+// The first stop (null) is the original home-district view.
+const MENU_SHOTS = [null,
+  [-550, 210, 16, 105, 48],   // St. Aura Cathedral
+  [2340, 640, 18, 120, 58],   // Tokyo Tower
+  [248, 1465, 10, 135, 62],   // Los Aura Airport
+  [984, -70, 8, 100, 46],     // Jungle temple
+  [50, 1680, 24, 145, 70]     // Nuclear facility
+];
+const SHOT_SECONDS = 12, SHOT_FADE = .9;
+function menuShotPose(shot, t) {
+  const [x, z, look, radius, height] = shot;
+  const ground = planHeight(x, z), ang = .8 + t * .025;
+  const cx = x + Math.cos(ang) * radius, cz = z + Math.sin(ang) * radius;
+  camera.position.set(cx, Math.max(ground + height, planHeight(cx, cz) + 25), cz);
+  camera.lookAt(x, ground + look, z);
+}
 function positionMenuCamera(elapsed) {
-  const ang = GPU ? .12 * Math.sin(elapsed * .18) : elapsed * .16;
-  camera.position.set(Math.cos(ang) * 76, 36 + Math.sin(elapsed * 0.4) * 3, Math.sin(ang) * 76 - 24);
-  camera.lookAt(0, 6, -32);
+  const index = Math.floor(elapsed / SHOT_SECONDS) % MENU_SHOTS.length;
+  const t = elapsed % SHOT_SECONDS, shot = MENU_SHOTS[index];
+  if (shot) menuShotPose(shot, t);
+  else {
+    const ang = GPU ? .12 * Math.sin(elapsed * .18) : elapsed * .16;
+    camera.position.set(Math.cos(ang) * 76, 36 + Math.sin(elapsed * 0.4) * 3, Math.sin(ang) * 76 - 24);
+    camera.lookAt(0, 6, -32);
+  }
+  // Dip to black around each cut. The very first view has no fade-in.
+  const edge = elapsed < SHOT_FADE ? SHOT_FADE : Math.min(t, SHOT_SECONDS - t);
+  const fade = document.getElementById('menu-fade');
+  if (fade) fade.style.opacity = Math.max(0, 1 - edge / SHOT_FADE).toFixed(3);
+  setStreamFocus(shot ? { x: shot[0], y: planHeight(shot[0], shot[1]), z: shot[1] } : null);
   updateMenuVehicles();
 }
 
@@ -864,6 +892,11 @@ async function prepareOpeningShots(samples) {
       [790,155,-270, 1210,32,-230],  // Highland ruins and kapok groves
       [1490,180,-190, 2130,30,-90]   // Eastern city and coastal forest
     ];
+    for (const shot of MENU_SHOTS) {
+      if (!shot) continue;
+      menuShotPose(shot, 0);
+      aerial.push([...camera.position.toArray(), shot[0], planHeight(shot[0], shot[1]) + shot[2], shot[1]]);
+    }
     const views = [...openingViews, ...aerial];
     for (const [index, view] of views.entries()) {
       const flight = index >= openingViews.length;
@@ -1302,7 +1335,13 @@ function animate(now) {
   if (gameState.screen === 'start') {
     if (!orbitStart) orbitStart = elapsed;
     positionMenuCamera(elapsed - orbitStart);
-  } else if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
+    updateWorldStream();
+  } else {
+    setStreamFocus(null);
+    const fade = document.getElementById('menu-fade');
+    if (fade && fade.style.opacity !== '0') fade.style.opacity = '0';
+  }
+  if (gameState.screen === 'playing' && (windowFocused || multiplayer.mode !== 'single')) {
     stepPhysics(dt);
     updateAircraft(dt, elapsed);
     desert.update(dt,elapsed,camera.position,vehicles);
@@ -1352,6 +1391,7 @@ function animate(now) {
   updateWorldWobble(elapsed, 0);
   updateDetailCull(camera, renderScale.dyn);
   updatePropPlacement();
+  updateMoonBase(camera);
   const space = updateOrbitalView(renderer, camera, {
     active: gameState.screen === 'playing' && !AT.on,
     flying: flyingNow,

@@ -2191,6 +2191,7 @@ export function makeRegionResidents() {
     { n: 'NORTH LOS AURA', xs: [-312, -228, -144, 188, 272, 356], zs: [880, 964], say: ['"We moved up here for the hills."', '"You can see the Aura sign from my porch."'] },
     { n: 'PORT WORKER', xs: [506, 590, 674], zs: [480, 564, 648, 732, 816], say: ['"Container yard is that way. Hard hat required."', '"Another shift, another thousand crates."'] },
     { n: 'TOKYO SOUTH', xs: [2190, 2250, 2310, 2370, 2430, 2490], zs: [836, 896, 956], say: ['"Konnichiwa! Welcome to Tokyo."', '"The konbini has everything you need."'] },
+    { n: 'SUNNYVALE WEST', xs: [-600,-516,-450,-390,-312,-252,-192], zs: [48,0,-48,-96,-144,-192,-243,-336,-387,-480], say: ['"You can see the whole skyline from Laurel Park."', '"The market stalls open early on Grand Avenue."', '"Watch your step around those tree roots."'] },
     { n: 'TOKYO NORTH', xs: [2190, 2250, 2310, 2370, 2430, 2490], zs: [324, 384, 444], say: ['"The trains here are never late."', '"Mt. Aurafuji looks beautiful today."'] }
   ];
   let idx = 0;
@@ -2284,8 +2285,8 @@ export function makeSunnyvaleResidents() {
         age: idx % 4 === 0 ? 'senior' : idx % 5 === 0 ? 'teen' : 'adult',
         aggro: 'passive',
         role: 'patrol',
-        x: bx + 21,
-        z: bz + 6,
+        x: bx + 15.6,
+        z: bz + 2,
         yaw: hash01(idx * 3.3 + 1.7) * 6.283,
         shirt: shirts[idx % shirts.length],
         pants: pants[idx % pants.length],

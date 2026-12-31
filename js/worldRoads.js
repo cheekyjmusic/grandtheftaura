@@ -4,6 +4,8 @@ import { addMaterialEffect } from './gpu.js';
 import { drains, pavement as roadSurface } from './gpuWorld/surfaces.js';
 import { plankMaterial } from './worldObjects/planks.js';
 import { addStopSigns, pavementWear } from './roadDetails.js';
+import { buildCityStreets } from './cityStreets.js';
+import { clearWalks } from './cityStreetPlan.js';
 import { coverRect, coverRoad } from './groundCover.js';
 import { loadTexture, syncBrightnessBump } from './assets.js';
 import { weatherUniforms, applyWetnessShader } from './weather.js';
@@ -290,15 +292,18 @@ export function buildRoadGrid(row) {
       const utility = [];
       const verge = c + a.w / 2 + 0.72;
       for (let p = a.c - a.d / 2 + 18; p < a.c + a.d / 2 - 6; p += 24) {
-        if (other?.at.some(o => Math.abs(p-o) < other.w / 2 + 3)) continue;
+        if (other?.at.some(o => Math.abs(p-o) < other.w / 2 + (row.walks ? 6.6 : 3))) continue;
         const side = drains.length % 2 ? 1 : -1;
         const edge = c + side * (a.w / 2 - 0.38);
         drains.push(isNS ? [edge,height(edge,p)+0.009,p,true] : [p,height(p,edge)+0.009,edge,false]);
-        if (!row.boulevard && isNS && a.at.indexOf(c) % 2 === 0) utility.push([verge,p]);
+        if (!row.boulevard && isNS && a.at.indexOf(c) % 2 === 0) {
+          if (row.walks?.some(w => w.alongZ && w.center===c && w.side===1 && Math.abs(w.tree-p)<1.8)) continue;
+          utility.push([verge,p]);
+        }
       }
       distributionLine(g, utility, true, height);
       const dash = row.dash ?? { span: a.d / 2 - 4, step: 8 };
-      if (dash) {
+      if (dash && !row.walks) {
         for (let t = -dash.span; t <= dash.span; t += dash.step) {
           const p = a.c + t;
           if(row.id==='rd/eg_grid' && isNS && c===380 && Math.abs(p+432)<7) continue;
@@ -331,6 +336,17 @@ export function buildRoadGrid(row) {
     g.add(shoulder);
   }
   trenchDrains(g, drains);
+  if (row.walks) {
+    buildCityStreets(g,row,height,{
+      white:whiteLineMat(), gold:yellowLineMat(),
+      concrete:cached('sidewalk-panels', () => {
+        const mat = makeMat(0xffffff,{texType:'concrete', roughness:.89, repeatX:.5, repeatY:.5});
+        mat.vertexColors = true;
+        return mat;
+      }),
+      tactile:cached('curb-warnings', () => makeMat(0xffbb37,{texType:'tactile',repeatX:2,repeatY:2}))
+    });
+  }
   addStopSigns(g,row,height);
   if (paintTransforms.length) {
     const dashGeo = new THREE.PlaneGeometry(0.18, 2.5).rotateX(-Math.PI/2);
@@ -1167,6 +1183,7 @@ export const ROAD_BUILDERS = {
 
 export function resetRoads() {
   resetStops();
+  clearWalks();
   lastLoop = null;
   heightRefs.clear();
 }

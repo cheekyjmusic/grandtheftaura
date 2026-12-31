@@ -1,24 +1,26 @@
 <!doctype html>
 <meta charset="utf-8">
+<base href="../">
 <title>WebGPU world material check</title>
 <script type="importmap">
-{"imports":{"three":"../vendor/webgpu/three.webgpu.js","three/webgpu":"../vendor/webgpu/three.webgpu.js","three/tsl":"../vendor/webgpu/three.tsl.js"}}
+{"imports":{"three":"./vendor/webgpu/three.webgpu.js","three/webgpu":"./vendor/webgpu/three.webgpu.js","three/tsl":"./vendor/webgpu/three.tsl.js","three/addons/":"./vendor/"}}
 </script>
 <pre id="result">Running WebGPU material checks…</pre>
 <script type="module">
 import * as T from 'three';
-import { createGPUComposer } from '../js/gpuPost.js';
-import { installDetailCull, updateDetailCull, setCullMaxDist } from '../js/perfCull.js';
-import { installCityLighting } from '../js/gpuLighting.js';
-import { characterSurface } from '../js/gpuCharacters.js';
-import { addMaterialEffect, installGPUHooks } from '../js/gpu.js';
-import { airUniforms } from '../js/renderDistance.js';
-import { blendTerrain } from '../js/gpuWorld/terrain.js';
-import { meadow } from '../js/gpuWorld/vegetation.js';
-import { wetSurface } from '../js/gpuWorld/wet.js';
-import { architecturalGlass } from '../js/gpuWorld/glass.js';
-import { applyWallDetail } from '../js/wallDetail.js';
-import { syncSurface } from '../js/surfaceDetail.js';
+import { createGPUComposer } from './js/gpuPost.js';
+import { installDetailCull, updateDetailCull, setCullMaxDist } from './js/perfCull.js';
+import { installCityLighting } from './js/gpuLighting.js';
+import { characterSurface } from './js/gpuCharacters.js';
+import { addMaterialEffect, installGPUHooks } from './js/gpu.js';
+import { airUniforms } from './js/renderDistance.js';
+import { blendTerrain } from './js/gpuWorld/terrain.js';
+import { meadow } from './js/gpuWorld/vegetation.js';
+import { wetSurface } from './js/gpuWorld/wet.js';
+import { architecturalGlass } from './js/gpuWorld/glass.js';
+import { indexSkyline } from './js/towerReflections.js';
+import { applyWallDetail } from './js/wallDetail.js';
+import { syncSurface } from './js/surfaceDetail.js';
 
 const result = document.querySelector('#result');
 const renderer = new T.WebGPURenderer();
@@ -55,6 +57,7 @@ async function draw(name, material, geometry = new T.BoxGeometry()) {
   mesh.dispose();
   geometry.dispose();
   material.dispose();
+  return data;
 }
 
 try {
@@ -84,7 +87,11 @@ try {
 
   const glass = new T.MeshStandardMaterial({map:tile()});
   addMaterialEffect(glass,m => architecturalGlass(m,0,1,.9,1,airUniforms,sun),'tower');
-  await draw('Office glass',glass);
+  const sky = await draw('Office glass',glass.clone());
+  indexSkyline([{x:0,z:60,w:18,d:22,minX:-9,maxX:9,minZ:49,maxZ:71,roofY:80}]);
+  const reflected = await draw('Office glass with facing tower',glass);
+  indexSkyline([]);
+  if (!reflected.some((v,i) => v !== sky[i])) throw new Error('Tower missing from reflection');
 
   const grass = new T.MeshLambertMaterial({map:tile(),side:T.DoubleSide,alphaTest:.36});
   const blades = new T.PlaneGeometry();

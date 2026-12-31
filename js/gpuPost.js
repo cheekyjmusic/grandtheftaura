@@ -4,6 +4,7 @@ import { bloom } from '../vendor/webgpu/BloomNode.js';
 import { fxaa } from '../vendor/webgpu/FXAANode.js';
 
 import { createClouds } from './gpuClouds.js';
+import { airUniforms } from './renderDistance.js';
 
 const { uniform, texture, vec2, vec3, vec4, mix, smoothstep, Fn, If, uv } = TSL;
 
@@ -29,7 +30,7 @@ function contactAO(depth, u, z) {
       occ.addAssign(pair(step.mul(vec2(-.42, .42)), width.mul(.594)));
       occ.mulAssign(.5);
     });
-    ao.subAssign(occ.mul(.17).min(.3).mul(smoothstep(20, 42, z).oneMinus()));
+    ao.subAssign(occ.mul(.25).min(.42).mul(smoothstep(20, 42, z).oneMinus()));
   });
   return ao;
 }
@@ -90,6 +91,27 @@ function gradedFrame(color, glow, depth, sky, u) {
     // Cloud layer and haze fade out as the orbital view takes over.
     const air = mix(sky.sample(center.flipY()).level(0), vec4(0, 0, 0, 1), u.uSpace);
     hdr.assign(hdr.mul(air.a).add(air.rgb));
+    If(u.uSun.z.greaterThan(.001), () => {
+      const sun = u.uSun.xy, aspect = vec2(u.uPixel.y.div(u.uPixel.x), 1);
+      const open = (x, y) => {
+        const at = sun.add(vec2(x, y).mul(u.uPixel)).flipY();
+        return depth.sample(at).level(0).r.greaterThanEqual(.99999).select(1, 0).mul(sky.sample(at).level(0).a);
+      };
+      const seen = open(0, 0).add(open(7, 0)).add(open(-7, 0)).add(open(0, 7)).add(open(0, -7)).mul(.2);
+      const q = coord.sub(sun).mul(aspect), r = q.length();
+      const core = r.mul(-45).exp().mul(2.2);
+      const halo = r.mul(r).mul(70).add(1).reciprocal().mul(.22);
+      const angle = TSL.atan(q.y, q.x);
+      const rays = angle.mul(3).add(.35).cos().abs().pow(90).add(angle.mul(7).add(1.7).cos().abs().pow(160).mul(.5))
+        .mul(r.mul(-8).exp()).mul(.7);
+      const streak = q.y.abs().mul(-240).exp().mul(q.x.abs().mul(-4).exp()).mul(.18);
+      const ghost = (k, size, tint) => smoothstep(size * .6, size,
+        coord.sub(vec2(.5).add(vec2(.5).sub(sun).mul(k))).mul(aspect).length()).oneMinus().mul(tint);
+      const ghosts = ghost(.45, .035, vec3(.018, .03, .022)).add(ghost(.9, .075, vec3(.01, .016, .034)))
+        .add(ghost(1.35, .022, vec3(.045, .025, .012)));
+      const glare = vec3(1, .86, .64).mul(core.add(halo).add(rays).add(streak).add(.018)).add(ghosts);
+      hdr.addAssign(glare.mul(seen).mul(u.uSun.z));
+    });
     const fall = smoothstep(.5, 1, p.length().mul(2)).max(.00001).pow(.45);
     hdr.mulAssign(fall.mul(u.uVigInt).mul(.7).oneMinus());
     hdr.assign(mix(hdr, vec3(.015, .02, .045), u.uAltitude));
@@ -115,7 +137,10 @@ function gradedFrame(color, glow, depth, sky, u) {
     // Vibrance: lift muted colours more than already saturated ones.
     const chroma = graded.r.max(graded.g).max(graded.b).sub(graded.r.min(graded.g).min(graded.b));
     const vivid = mix(vec3(graded.dot(vec3(.2126, .7152, .0722))), graded, chroma.oneMinus().max(0).mul(.16).add(1));
-    return vec4(TSL.sRGBTransferOETF(vivid.clamp()).add(noise.mul(.85 / 255)), 1);
+    // Gentle filmic S-curve for depth without crushing shadows.
+    const curved = vivid.clamp().toVar();
+    const film = mix(curved, curved.mul(curved).mul(curved.mul(-2).add(3)), .1);
+    return vec4(TSL.sRGBTransferOETF(film).add(noise.mul(.85 / 255)), 1);
   })();
 }
 
@@ -135,7 +160,7 @@ export function createGPUComposer(renderer, scene, camera, mirage) {
     uFocal: uniform(new THREE.Vector2()), uPixel: uniform(new THREE.Vector2()),
     uTurn: uniform(new THREE.Vector3()), uTravel: uniform(new THREE.Vector3()),
     uMotion: uniform(new THREE.Vector4()), uWind: uniform(new THREE.Vector2()),
-    uHeat: uniform(mirage.value), uDepthParams: uniform(new THREE.Vector4())
+    uHeat: uniform(mirage.value), uSun: uniform(new THREE.Vector3()), uDepthParams: uniform(new THREE.Vector4())
   };
   const color = texture(hdr.texture);
   const glow = bloom(color.clamp(0, 6), .13, .5, 1.2);
@@ -151,7 +176,21 @@ export function createGPUComposer(renderer, scene, camera, mirage) {
   const detail = at(0, 0).mul(4).sub(at(1, 0)).sub(at(-1, 0)).sub(at(0, 1)).sub(at(0, -1));
   const flat = smoothstep(.25, .8, detail.length()).oneMinus();
   const aa = quad(vec4(smoothed.rgb.add(detail.mul(flat).mul(.13).clamp(-.05, .05)).clamp(), 1));
+  const sunPoint = new THREE.Vector3();
+  function placeSun() {
+    const overlay = document.getElementById('sun-lens-flare');
+    if (overlay && overlay.style.display !== 'none') overlay.style.display = 'none';
+    const dir = airUniforms.uAirSun.value;
+    sunPoint.copy(dir).multiplyScalar(1000).add(camera.position).applyMatrix4(camera.matrixWorldInverse);
+    const ahead = sunPoint.z < 0;
+    sunPoint.applyMatrix4(camera.projectionMatrix);
+    const edge = Math.max(Math.abs(sunPoint.x), Math.abs(sunPoint.y));
+    const strength = ahead && dir.y > 0 && u.uSpace.value < 1
+      ? airUniforms.uAirOutdoor.value * airUniforms.uAirGlow.value.r * THREE.MathUtils.clamp((1 - edge) / .12, 0, 1) : 0;
+    u.uSun.value.set(sunPoint.x * .5 + .5, sunPoint.y * .5 + .5, strength);
+  }
   function present() {
+    placeSun();
     const mapping = renderer.toneMapping, space = renderer.outputColorSpace;
     try {
       if (u.uSpace.value < 1) clouds.render(renderer);

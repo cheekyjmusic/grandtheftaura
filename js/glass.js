@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { sfx } from './audio.js';
-import { worldBoxes, gameState } from './state.js';
+import { worldBoxes, gameState, skyscrapers } from './state.js';
+import { indexSkyline } from './towerReflections.js';
 import { removeSolidBox, unindexBox } from './worldkit.js';
+import { cabin } from './gpuWorld/glass.js';
+import { shardMeshFor, worldShards, resetShards, burst, crackMesh } from './glassShards.js';
 let vehicles = [];
 
 const grid = new Map();
@@ -90,7 +93,9 @@ export function clearWindows() {
 
 export function indexWindows(root, fleet) {
   clearWindows();
-  vehicles = fleet;
+  indexSkyline(skyscrapers);
+  vehicles = cabin.fleet = fleet;
+  resetShards(root);
   const matrix = new THREE.Matrix4(), size = new THREE.Vector3();
   const centers = new Map();
   const centerKey = (x,y,z) => Math.round(x*5) + '/' + Math.round(y*5) + '/' + Math.round(z*5);
@@ -150,36 +155,47 @@ export function indexWindows(root, fleet) {
   }
 }
 
-const crackMat = new THREE.LineBasicMaterial({color:0xd7f4ff, transparent:true, opacity:.87, depthWrite:false});
 function clearCrack(p) {
-  if (!p.crack) return;
-  p.crack.removeFromParent();
-  p.crack.geometry.dispose();
+  p.crack?.removeFromParent();
   p.crack = null;
 }
 
 function crack(p, hit, normal, parent) {
   if (!p.crack) {
-    const vertices = [];
-    for (let i=0; i<9; i++) {
-      const a = i * 2.4, x = Math.cos(a), y = Math.sin(a);
-      const r = .12 + Math.random() * .09;
-      vertices.push(0,0,0, x*.07,y*.07,0, x*.07,y*.07,0, x*r-y*.03,y*r+x*.03,0,
-        x*.07,y*.07,0, x*.11+y*.04,y*.11-x*.04,0);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
-    const lines = p.crack = new THREE.LineSegments(geo,crackMat);
-    lines.position.copy(hit).addScaledVector(normal,.006);
-    lines.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),normal);
-    lines.renderOrder = 10;
-    parent.attach(lines);
-  } else p.crack.scale.multiplyScalar(1.75);
+    p.crack = crackMesh(hit, normal);
+    parent.attach(p.crack);
+  } else p.crack.scale.multiplyScalar(1.6);
+}
+
+// Corners of a static pane, in world space.
+function corners(p) {
+  if (p.face) {
+    const {start,step,cols,floors,mesh,axis} = p.face;
+    const x = p.id%cols, y = Math.floor(p.id/cols);
+    return [[x,y],[x+1,y],[x+1,y+1],[x,y+1]].map(([u,v]) => {
+      const c = start.clone();
+      c[axis] += u*step[axis];
+      c.y += Math.min(v,floors)*step.y;
+      return c.applyMatrix4(mesh.matrixWorld);
+    });
+  }
+  const box = p.inverse ? p.local : p.box;
+  const mid = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  const u = size.x<size.z ? 'z' : 'x';
+  return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b]) => {
+    const c = mid.clone();
+    c[u] += a*size[u]/2;
+    c.y += b*size.y/2;
+    return p.inverse ? c.applyMatrix4(p.world) : c;
+  });
 }
 
 function shatter(p, blast=false) {
   clearCrack(p);
   p.broken = true;
+  const quad = corners(p);
+  worldShards(quad);
+  burst(quad, blast ? 3 : 8);
   if (p.face) return cutCurtain(p);
   if (p.solid && !blast) removeSolidBox(p.solid);
   for (const {mesh,i} of p.faces) {
@@ -211,6 +227,7 @@ function windows(v) {
 function breakPart(mesh,p) {
   clearCrack(p);
   p.broken = true;
+  p.shards = shardMeshFor(mesh, p.range);
   if (!p.range) { mesh.visible = false; return; }
   if (!mesh.userData._deformCloned) {
     mesh.geometry = mesh.geometry.clone();
@@ -226,6 +243,9 @@ export function resetGlass(v) {
   for (const {mesh,panes} of cache.get(v.root) || []) {
     for (const p of panes) {
       clearCrack(p);
+      p.shards?.removeFromParent();
+      p.shards?.geometry.dispose();
+      p.shards = null;
       if (p.saved) {
         mesh.geometry.index.array.set(p.saved,p.range.start);
         mesh.geometry.index.needsUpdate = true;

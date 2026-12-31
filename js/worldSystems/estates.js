@@ -1,3 +1,4 @@
+import { HILLS_DX } from '../worldPlan.js';
 import * as THREE from 'three';
 import { worldRoot } from '../engine.js';
 import { kingpinProp } from '../kingpinProps.js';
@@ -336,9 +337,10 @@ export function update(dt) {
     if (spotted) { AO.calm=0; AO.spawnT=Math.min(AO.spawnT,.5); }
     if(AO.heat<=.001) AO.estateAlarm=null;
   }
-  if (!under() && player.x < -196 && player.x>-610 && Math.abs(player.z)<190) {
-    gameState.zoneName = player.x < -430 ? 'AURA ESTATES'
-      : (player.x > -350 && player.x < -220 && Math.abs(player.z) < 105)
+  const hillX = player.x - HILLS_DX;
+  if (!under() && hillX < -196 && hillX>-610 && Math.abs(player.z)<190) {
+    gameState.zoneName = hillX < -430 ? 'AURA ESTATES'
+      : (hillX > -350 && hillX < -220 && Math.abs(player.z) < 105)
         ? 'WESTSIDE DISTRICT' : 'AURA HILLS';
   }
 }

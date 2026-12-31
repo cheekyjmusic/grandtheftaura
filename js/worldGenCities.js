@@ -403,6 +403,80 @@ const gridRoad = (id, cfg) => {
 
 // ----------------------------------------------------------------------------- SUNNYVALE (south of the civic core)
 export const southStreet = i => -216 - 48*i + (frontageShifts.south[i] || 0);
+// Wider blocks at the foothills and a denser financial spine approaching
+// the original civic core. Each row shares the through streets to Eastgate.
+const westAvenues = [-600, -516, -450, -390, -312, -252, -192, -120];
+const westBlocks = [
+  ['hospital','civic','park','apartments','midrise','strip','Civic Annex'],
+  ['park','apartments','strip','midrise','plaza','apartments','Meridian Flats'],
+  ['houses','midrise','apartments','Orchid','midrise','Atlantic','Westbank House'],
+  ['strip','park','midrise','plaza','Crescent','Northgate Flats','Terrace Court'],
+  ['apartments','civic','Wilshire','midrise','Atlas','Union','plaza'],
+  ['houses','strip','apartments','Grand','park','midrise','Mariposa'],
+  ['park','rowhouses','strip','midrise','apartments','civic','midrise'],
+  ['houses','apartments','park','strip','midrise','apartments','strip'],
+  ['rowhouses','houses','civic','park','rowhouses','houses','apartments'],
+  ['strip','midrise','apartments','plaza','strip','midrise','park'],
+  ['park','houses','rowhouses','houses','park','apartments','civic'],
+  ['houses','rowhouses','park','strip','houses','rowhouses','strip'],
+  ['industrial','industrial','strip','industrial','industrial','lot','industrial']
+];
+const westTowers = {
+  Orchid: [19,'slab',0x607884,0xddd4c5,'block'],
+  Atlantic: [24,'glass',0x3d657a,0x253642,'helipad'],
+  Crescent: [32,'round',0x527c8b,0xcac9c1,'block'],
+  Wilshire: [16,'ribbon',0x38505d,0xc9beb0,'block'],
+  Atlas: [38,'glass',0x416d82,0x364753,'sail'],
+  Union: [27,'pilaster',0x304553,0xb69882,'helipad'],
+  Grand: [23,'deco',0x384d5a,0xe0ceb2,'spire'],
+  Mariposa: [18,'ribbon',0x5c858e,0x9c8678,'block']
+};
+
+function sunnyvaleWest() {
+  const o = new Out('sv/west');
+  for (const [j,row] of westBlocks.entries()) {
+    const north = j < 6 ? 72 - j*48 : southStreet(j-6);
+    const south = j < 6 ? north-48 : southStreet(j-5);
+    const z = (north+south)/2, d = north-south-20;
+    for (const [i,kind] of row.entries()) {
+      const left = westAvenues[i], right = westAvenues[i+1];
+      const x = (left+right)/2, w = right-left-20;
+      const top = .18 + cityRise(x,z);
+      const rng = mk(hashStr('west:'+i+','+j));
+      // Continuous concrete apron, with a three metre walk outside each parcel.
+      o.lot(x,z,w+3,d+3,SIDEWALK,top-.015);
+      const c = {o,x,z,w,d,top,rng,dens:i/7,life:mk(hashStr('west:life:'+i+','+j))};
+      if (A[kind]) {
+        A[kind](c);
+        LIFE[kind]?.(c);
+      } else if (kind !== 'hospital') {
+        // Five existing landmark towers keep their persistent placement IDs.
+        const tower = westTowers[kind];
+        if (tower) {
+          const [floors,style,glass,frame,crown] = tower;
+          o.add({id:'sv/tw_'+kind.toLowerCase(), prefab:'tower', name:kind.toUpperCase()+' TOWER',
+            at:[x,z], w:Math.min(34,w-8), d:26, baseY:top+.04, noScale:true,
+            floors,style,glass,frame,crown,program:[[style==='slab'?'residential':'office',floors-2],['penthouse',1]]});
+        }
+        o.lot(x,z,w,d,PAVER,top);
+        for (const side of [-1,1]) {
+          o.prop('prop_palm',x+side*(w/2-2),z-9,top);
+          o.bench(x+side*(w/2-2),z+5,top,side*PI/2);
+        }
+      }
+      o.lamp(left+9,north-8,top);
+      o.lamp(right-9,south+8,top);
+    }
+  }
+  addZone('SUNNYVALE MEDICAL DISTRICT',-608,-390,-72,84,3);
+  addZone('GRAND AVENUE',-390,-120,-216,84,3);
+  addZone('LAUREL PARK',-608,-390,-216,-72,3);
+  addZone('WEST MARKET',-608,-120,-408,-216,3);
+  addZone('CEDAR HEIGHTS',-608,-120,-504,-408,3);
+  addZone('SUNNYVALE RAIL YARDS',-608,-120,-565,-504,3);
+  return o.rows;
+}
+
 export function sunnyvaleRoads(road) {
   const gaps = [
     // The dealership spans two parcels. Keep both driveways off the through road.
@@ -411,7 +485,8 @@ export function sunnyvaleRoads(road) {
     {x:24, from:-504, to:-456}
   ];
   const at = road.ew.at.map(z => z > -216 ? z : southStreet((-216-z)/48));
-  return {...road, ns:{...road.ns,gaps}, ew:{...road.ew,at}};
+  const xs = [...westAvenues.slice(0,-1), ...road.ns.at];
+  return {...road, ns:{...road.ns,at:xs,gaps}, ew:{...road.ew,at,c:-240,d:744}};
 }
 
 function sunnyvaleSouth() {
@@ -765,7 +840,7 @@ export function genCities() {
   const la = losAura();
   return {
     ROADS: [...eg.roads, ...la.roads],
-    PLACEMENTS: [...sv, ...eg.rows, ...la.rows],
+    PLACEMENTS: [...sv, ...sunnyvaleWest(), ...eg.rows, ...la.rows],
     DISTRICTS: [],
     // legacy filler removed: identical one-per-block houses and trees south of the civic core
     dropIf: (r) => (r.prefab === 'house_suburban' && r.id.startsWith('sv/')) || (r.id.startsWith('sv/') && r.prefab === 'prop_tree' && r.at && r.at[1] < -216),

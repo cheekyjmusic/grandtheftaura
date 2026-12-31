@@ -1,5 +1,5 @@
 // Sunnyvale West Hills: winding streets that follow the natural terrain.
-import { planHeight as H, addZone } from './worldPlan.js';
+import { planHeight as H, addZone, HILLS_DX } from './worldPlan.js';
 import { HOUSE_PALETTE as P } from './worldObjects/cityKitData.js';
 
 export function genWestHills(taken, roads) {
@@ -11,14 +11,14 @@ export function genWestHills(taken, roads) {
   const streets = [];
   for (let i = 0; i < 8; i++) {
     const pts = [];
-    for (let x = -130; x >= -590; x -= 20) {
-      const bend = Math.min(1, (-130 - x) / 80);    // leave Sunnyvale square-on
-      pts.push([x, r(-420 + i * 76 + bend * (24 * Math.sin(x * .017 + i * 1.9) + 10 * Math.sin(x * .047 + i)))]);
+    for (let x = -120; x >= -580; x -= 20) {
+      const bend = Math.min(1, (-120 - x) / 80);    // leave Sunnyvale square-on
+      pts.push([x+HILLS_DX, r([-456,-360,-270,-216,-120,-24,24,72][i] + bend * (24 * Math.sin(x * .017 + i * 1.9) + 10 * Math.sin(x * .047 + i)))]);
     }
     streets.push(pts);
   }
   const avenue = [];
-  for (let z = -440; z <= 140; z += 20) avenue.push([r(-355 + 38 * Math.sin(z * .013) + 12 * Math.sin(z * .041)), z]);
+  for (let z = -440; z <= 140; z += 20) avenue.push([HILLS_DX+r(-355 + 38 * Math.sin(z * .013) + 12 * Math.sin(z * .041)), z]);
   streets.push(avenue);
 
   const near = (pts, x, z, gap) => pts.some(p => Math.hypot(p[0] - x, p[1] - z) < gap);
@@ -69,6 +69,6 @@ export function genWestHills(taken, roads) {
       }
     }
   }
-  addZone('WEST HILLS', -600, -135, -450, 150, 2);
+  addZone('WEST HILLS', -600+HILLS_DX, -135+HILLS_DX, -450, 150, 2);
   return { ROADS, PLACEMENTS, houses: lots.length };
 }

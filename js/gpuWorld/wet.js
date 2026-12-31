@@ -1,3 +1,4 @@
+import { ANCHORS } from '../worldPlan.js';
 import { TSL } from '../gpu.js';
 import { inView } from './shared.js';
 
@@ -77,7 +78,7 @@ const shader = /* wgsl */ `fn soakedSurface(color: vec3f, rough: f32, vWetWorldP
   }
   var snowAmount: f32 = 0.0;
   if (uSnowAccumulation > 0.001 && indoorSurface < 0.5) {
-    let snowRegion = step(-1180.0, vWetWorldPos.x) * step(vWetWorldPos.x, -530.0)
+    let snowRegion = step(${ANCHORS.frost.x0}.0, vWetWorldPos.x) * step(vWetWorldPos.x, ${ANCHORS.frost.x1}.0)
                      * step(-637.0, vWetWorldPos.z) * step(vWetWorldPos.z, -410.0);
     if (snowRegion > 0.5) {
       snowAmount = uSnowAccumulation * smoothstep(0.25, 0.82, clamp(vWetWorldNorm.y, 0.0, 1.0));

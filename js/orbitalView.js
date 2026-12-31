@@ -11,6 +11,7 @@ import { weatherUniforms } from './weather.js';
 import { BASE, TOP, noiseTexture } from './gpuClouds.js';
 import { createOrbitalMap, stepOrbitalMap, EXTENT } from './orbitalMap.js';
 import { gameState, pushFeed } from './state.js';
+import { updateMoon } from './space.js';
 
 export const SPACE_ALTITUDE = TOP * 2;      // twice the height of the cloud tops
 const FADE_START = TOP + 80, FADE_END = 1120;
@@ -32,6 +33,7 @@ const uniforms = {
 
 let shell = null, map = null, noise = null, boxClouds = null;
 let compiled = false, inSpace = false;
+export const isInSpace = () => inSpace;
 
 const vertexShader = `
   varying vec3 vRay;
@@ -290,6 +292,8 @@ function placeBodies() {
   set(_sun, azimuth, Math.max(elevation, -.3));
   const night = 1 - smooth(real.y, -.15, .15);
   set(_moon, azimuth + 1.9, .28).lerp(real.clone().negate(), night).normalize();
+  _moon.y = Math.max(_moon.y, .28);      // always up, away from the planet
+  _moon.normalize();
   uniforms.uSunDir.value.copy(_sun);
   uniforms.uMoonDir.value.copy(_moon);
 }
@@ -325,7 +329,10 @@ export function updateOrbitalView(renderer, camera, { active, flying, target = n
     inSpace = !inSpace;
     if (inSpace) pushFeed('YOU HAVE REACHED SPACE', 'border-l-sky-400');
   }
-  if (!alpha) return 0;
+  if (!alpha) {
+    updateMoon(skyGroup, camera, _moon, _sun, 0, false);
+    return 0;
+  }
 
   uniforms.uAlpha.value = alpha;
   uniforms.uAlt.value = altitude;
@@ -340,6 +347,8 @@ export function updateOrbitalView(renderer, camera, { active, flying, target = n
   renderer.getDrawingBufferSize(_size);
   uniforms.uPixel.value = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) / Math.max(1, _size.y);
   placeBodies();
+  updateMoon(skyGroup, camera, _moon, _sun, alpha, inSpace);
+  uniforms.uMoonDir.value.copy(_moon);
   shell.position.set(0, 0, 0);
   skyGroup.position.copy(camera.position);
   sunDisc.material.opacity *= 1 - alpha;

@@ -185,7 +185,7 @@ for(let x=air.hangerX0;x<=air.rx1;x+=4){
   for(let z=air.rz-air.rh;z<=air.rz+air.rh;z+=3) assert(Math.abs(ground(x,z)-air.y)<.01,'air base');
 }
 assert.equal(PLAN.planBiome(air.spawnX,air.rz),'desert');
-assert.equal(PLAN.planBiome(-870,-505),'alpine');
+assert.equal(PLAN.planBiome(-870+PLAN.HILLS_DX,-505),'alpine');
 assert.notEqual(PLAN.planBiome(-390,240),'alpine');
 assert.notEqual(PLAN.planBiome(250,60),'desert');
 const paddies=world.PLACEMENTS.filter(r=>r.prefab==='prop_paddy');
@@ -253,7 +253,7 @@ for(let cx=8;cx<=11;cx++){
 }
 assert(roadside>500);
 assert(FAR_RANGE>=120);
-const farRoad=chunkGenerator(Math.floor(state.I88.x/(CHUNK_SIZE*FAR_SCALE)),0,true);
+const farRoad=chunkGenerator(Math.floor(state.I88.x/(CHUNK_SIZE*FAR_SCALE)),0,1);
 do {result=farRoad.next();} while(!result.done);
 const verge=result.value;
 assert(verge?.count>0 && verge.userData.farMeadow);

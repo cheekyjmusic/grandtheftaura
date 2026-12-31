@@ -7,6 +7,9 @@ import { rigFighter } from './fighterRig.js';
 import { frontierModel } from './redrockModels.js';
 import { PAD, addSiteSolid, buildSites, clearSites, nearbyLift, rideLift } from './redrockSites.js';
 import { createPlume } from './particles.js';
+import { isInSpace } from './orbitalView.js';
+import { atomicPulse, moonBarrier } from './space.js';
+import { registerJet, lunarFlight, moonBusy, onMoon, resetMoonBase } from './moonBase.js';
 import { blastWindows, hitWindow } from './glass.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
@@ -3082,7 +3085,9 @@ function updateAircraftFlame(ac, throttle, afterburner, active, elapsed) {
   const exhausts = ac?.mesh?.userData?.exhausts;
   if (exhausts) {
     for (const plume of exhausts) {
-      plume.visible = active;
+      const pulsing = ac.id === 'jet' && isInSpace();
+      atomicPulse(plume, active && pulsing, throttle, afterburner, elapsed);
+      plume.visible = active && !pulsing;
       const uniforms = plume.material.uniforms;
       uniforms.clockTime.value = elapsed;
       uniforms.power.value = 0.16 + 0.7 * clamp(throttle || 0, 0, 1) + (afterburner ? 0.55 : 0);
@@ -3553,7 +3558,21 @@ function updateAbandonedAircraft(dt) {
   }
 }
 
+registerJet({
+  get state() { return jetState; },
+  park() {
+    jetState.ground = true; jetState.speed = jetState.throttle = 0; jetState.afterburner = false;
+    endJetFlight();
+  },
+  turn(q) {
+    const ac = activeAircraft;
+    ac.q.copy(q); jetState.q.copy(q);
+    ac.mesh.quaternion.copy(q);
+  }
+});
+
 export function leaveJet() {
+  if (moonBusy()) return;
   if (jetPassenger) {
     const flight = hooks.mpJetRemoteState() || passengerFlight;
     jetPassenger = false;
@@ -4956,8 +4975,9 @@ function jetUpdate(dt) {
 
   const isJetHoverCapable = jetState.type === 'jet' && goldJetActive;
   const target = jetState.throttle * sp.maxSpeed + (jetState.afterburner ? sp.afterburnerSpeed - sp.maxSpeed : 0);
-  const deceleration = jetState.ground ? (key('KeyS') && jetState.throttle < 0.02 ? 72 : 4) : (isJetHoverCapable && key('KeyS') ? 65 : 7);
-  const climbDrag = (isJetHoverCapable && jetState.throttle <= 0.01 && jetState.speed < 2) ? 0 : (_vForward.y * 9 * dt);
+  const zeroG = jetState.type === 'jet' && !jetState.ground && isInSpace();
+  const deceleration = zeroG ? (key('KeyS') ? 60 : 0) : jetState.ground ? (key('KeyS') && jetState.throttle < 0.02 ? 72 : 4) : (isJetHoverCapable && key('KeyS') ? 65 : 7);
+  const climbDrag = zeroG || (isJetHoverCapable && jetState.throttle <= 0.01 && jetState.speed < 2) ? 0 : (_vForward.y * 9 * dt);
   const previousSpeed = jetState.speed;
   jetState.speed = clamp(jetState.speed + clamp(target - jetState.speed, -deceleration * dt, (jetState.afterburner ? sp.abAccelRate : sp.accelRate) * dt) - climbDrag, 0, sp.absMaxSpeed);
   if (previousSpeed < SOUND_SPEED && jetState.speed >= SOUND_SPEED) jetState.sonicKick = 1;
@@ -4972,16 +4992,16 @@ function jetUpdate(dt) {
     const roll = Math.atan2(_vLeft.y, _vUp.y);
     let pitch = jetState.pitchRate * sp.pitchAuthority * authority;
     let rollInput = jetState.rollRate * sp.rollAuthority * authority;
-    let yaw = (jetState.yawRate * sp.yawAuthority + _vLeft.y * 0.65) * authority;
+    let yaw = (jetState.yawRate * sp.yawAuthority + (zeroG ? 0 : _vLeft.y * 0.65)) * authority;
 
-    if (Math.abs(jetState.rollRate) < 0.06) {
+    if (!zeroG && Math.abs(jetState.rollRate) < 0.06) {
       rollInput -= clamp(roll, -1.4, 1.4) * 1.45 * (1 - 0.55 * Math.abs(jetState.pitchRate));
     }
-    if (Math.abs(jetState.pitchRate) < 0.05 && _vForward.y < -0.12 && _vForward.y > -0.75) {
+    if (!zeroG && Math.abs(jetState.pitchRate) < 0.05 && _vForward.y < -0.12 && _vForward.y > -0.75) {
       pitch += clamp(-_vForward.y * 0.45, 0, 0.25);
     }
 
-    if (isJetHoverCapable || !sp.canStall) {
+    if (zeroG || isJetHoverCapable || !sp.canStall) {
       jetState.sink = 0;
     } else if (sp.stallSpeed > 0 && jetState.speed < sp.stallSpeed) {
       const stallRatio = 1 - jetState.speed / sp.stallSpeed;
@@ -5002,13 +5022,13 @@ function jetUpdate(dt) {
       jetState.warning = 'WING DAMAGE - COUNTERSTEER';
     }
     // Ease the nose over near the top, only while it still points upward.
-    if (jetState.pos.y > AIRSPACE.jetCeiling && _vForward.y > 0) pitch -= (jetState.pos.y - AIRSPACE.jetCeiling) * 0.004;
+    if (!zeroG && jetState.pos.y > AIRSPACE.jetCeiling && _vForward.y > 0) pitch -= (jetState.pos.y - AIRSPACE.jetCeiling) * 0.004;
 
     _e0.set(-pitch * dt, -yaw * dt, rollInput * dt, 'XYZ');
     _q0.setFromEuler(_e0);
     jetState.q.multiply(_q0).normalize();
 
-    if (jetState.pos.x < AIRSPACE.minX || jetState.pos.x > AIRSPACE.maxX || jetState.pos.z < AIRSPACE.minZ || jetState.pos.z > AIRSPACE.maxZ) {
+    if (!zeroG && (jetState.pos.x < AIRSPACE.minX || jetState.pos.x > AIRSPACE.maxX || jetState.pos.z < AIRSPACE.minZ || jetState.pos.z > AIRSPACE.maxZ)) {
       const tx = AIRSPACE.centerX - jetState.pos.x;
       const tz = AIRSPACE.centerZ - jetState.pos.z;
       const targetYaw = Math.atan2(tx, tz);
@@ -5038,7 +5058,8 @@ function jetUpdate(dt) {
   _vForward.copy(Z_FORWARD).applyQuaternion(jetState.q);
   _vUp.copy(Y_UP).applyQuaternion(jetState.q);
   jetState.pos.addScaledVector(_vForward, jetState.speed * dt);
-  if (!jetState.ground) jetState.pos.y = Math.min(AIRSPACE.jetCeiling + 100, jetState.pos.y - jetState.sink * dt);
+  if (!jetState.ground) jetState.pos.y = Math.min(zeroG ? Infinity : AIRSPACE.jetCeiling + 100, jetState.pos.y - jetState.sink * dt);
+  if (zeroG && moonBarrier(jetState)) return;
 
   const gh = groundHeight(jetState.pos.x, jetState.pos.z, prevGroundY);
   jetState.agl = jetState.pos.y - sp.gearHeight - gh;
@@ -5062,12 +5083,19 @@ function jetUpdate(dt) {
   } else if (jetState.agl <= 0 && (jetState.verticalSpeed <= 0.2 || jetState.agl < -2.2)) {
     const ahead = (groundHeight(jetState.pos.x + _vForward.x * 6, jetState.pos.z + _vForward.z * 6, gh) - gh) / 6;
     const overOcean = isWaterSurface(jetState.pos.x, jetState.pos.z);
-    if (!overOcean && _vUp.y > 0.65 && jetState.verticalSpeed > -24 && _vForward.y > -0.35 && _vForward.y < 0.55 && ahead < 0.35 && jetState.speed < 75 && jetState.agl > -2.5) {
+    const violent = jetState.verticalSpeed < -60 || _vUp.y < -0.2 || (_vForward.y < -0.6 && jetState.speed > 60) || ahead > 1.2;
+    if (!overOcean && !violent && _vUp.y > 0.35 && _vForward.y > -0.5) {
       jetState.ground = true;
       jetState.gp = 0;
       jetState.sink = 0;
       jetState.pos.y = gh + sp.gearHeight;
       pushFeed('TOUCHDOWN', 'border-l-emerald-400');
+    } else if (!overOcean && !violent) {
+      jetState.pos.y = gh + sp.gearHeight + 0.3;
+      jetState.sink = 0;
+      jetState.speed *= 0.85;
+      _e0.setFromQuaternion(jetState.q, 'YXZ');
+      jetState.q.setFromEuler(_e0.set(-0.08, _e0.y, 0, 'YXZ'));
     } else {
       return crash(overOcean ? 'CRASHED INTO THE OCEAN' : 'CRASHED', !overOcean && jetState.verticalSpeed < -45 && _vForward.y < -0.65);
     }
@@ -5094,7 +5122,7 @@ function jetUpdate(dt) {
     }
   }
   for (const b of worldBoxes) {
-    if ((b.type && b.type !== 'solid') || b.solid === false || b.tag === 'ocean_wall' || b.maxY - b.minY < 2.2) continue;
+    if ((b.type && b.type !== 'solid') || b.solid === false || b.tag === 'ocean_wall' || b.tag === 'moonbase' || b.maxY - b.minY < 2.2) continue;
     if (previous.x + span + sp.halfLength + movement.length() < b.minX || previous.x - span - sp.halfLength - movement.length() > b.maxX || previous.z + span + sp.halfLength + movement.length() < b.minZ || previous.z - span - sp.halfLength - movement.length() > b.maxZ) continue;
     const noseHit = aircraftImpact(nose, previous, movement, b, 0.55);
     const hullHit = aircraftImpact(body, previous, movement, b, sp.id === 'jet' ? 1.15 : 1.7);
@@ -5341,6 +5369,11 @@ export function initAircraft() {
   bindWindowEvent('keydown', event => {
     if (gameState.screen !== 'playing' || gameState.introActive) return;
     if (isUiBlocked()) return;
+    if (moonBusy()) {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      return;
+    }
     keysJet[event.code] = true;
     if (event.code === 'KeyF') {
       if (jetState.flying || jetPassenger) { event.stopImmediatePropagation(); event.preventDefault(); if (!event.repeat) leaveJet(); }
@@ -5355,7 +5388,7 @@ export function initAircraft() {
       }
       return;
     }
-    if (event.code === 'KeyJ' && !jetState.flying && !gameState.inCar && !meteorDrop.active && !event.repeat) {
+    if (event.code === 'KeyJ' && !onMoon() && !jetState.flying && !gameState.inCar && !meteorDrop.active && !event.repeat) {
       event.stopImmediatePropagation(); event.preventDefault(); warpToAirBunker(); return;
     }
     if (!jetState.flying) return;
@@ -5537,6 +5570,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
     updateCrashCamera(dt, elapsed, stepPlayer);
     return true;
   }
+  const lunar = lunarFlight(dt);
   if (!jetState.flying) {
     if (stepPlayer) stepSimulation(dt, elapsed);
     jetVisuals(elapsed);
@@ -5553,7 +5587,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   }
 
   if (isUiBlocked()) clearJetKeys();
-  jetUpdate(dt);
+  if (!lunar) jetUpdate(dt);
 
   if (!jetState.flying) {
     if (jetState.crashCamTimer > 0) {
@@ -5714,6 +5748,7 @@ export function drawAircraftMapOverlay(canvas, centerOnPlayer) {
 
 export function setAircraftScreen(screen) {
   if (screen === 'start') {
+    resetMoonBase();
     if (jetState.flying) endJetFlight();
     clearTransientEntities();
     clearParachute();

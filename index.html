@@ -1183,6 +1183,9 @@
     <link rel="stylesheet" href="styles/nightshift.css">
 </head>
 <body class="menu-active">
+    <div id="menu-fade" style="position:fixed;inset:0;z-index:1;background:#000;opacity:0;pointer-events:none"></div>
+    <div aria-hidden="true" style="position:fixed;left:0;right:0;top:0;height:5vh;background:#000;z-index:1;pointer-events:none"></div>
+    <div aria-hidden="true" style="position:fixed;left:0;right:0;bottom:0;height:5vh;background:#000;z-index:1;pointer-events:none"></div>
     <!-- Loading uses the start menu itself; the right panel shows the bar and locked buttons -->
     <div id="loading-screen" class="is-hidden" aria-hidden="true"></div>
     <div id="orientation-lock" aria-live="polite" class="glass-panel-glossy-amber"><div><div class="rotate-icon" aria-hidden="true">&#8635;</div><div class="font-display text-3xl uppercase text-amber-300 mt-4">Rotate to Play</div><p class="text-sm text-slate-300 mt-2">Grand Theft Aura is designed for landscape mode.</p></div></div>
@@ -1799,7 +1802,7 @@
                 clearTimeout(fallbackTimer);
                 if (loadingProgress) loadingProgress.style.width = '100%';
                 if (loadingPercent) loadingPercent.textContent = '100%';
-                revealMenu(true);
+                revealMenu(false);
             });
         })();
     </script>

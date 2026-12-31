@@ -372,14 +372,18 @@ export async function prepareIntroCells(focus, slice) {
   }
 }
 
+let streamFocus = null;
+export function setStreamFocus(focus) { streamFocus = focus; }
+
 export function updateWorldStream() {
-  const px = player.x, pz = player.z;
+  const focus = streamFocus || player;
+  const px = focus.x, pz = focus.z;
 
   let unloaded = 0;
   const unloadLimit = Math.max(0, Math.floor(opts.unloadPerFrame));
   for (const c of active) {
     const d2 = dist2(px, pz, c.x, c.z);
-    if (wantsActive(c, d2) || unloaded >= unloadLimit) continue;
+    if (streamFocus || wantsActive(c, d2) || unloaded >= unloadLimit) continue;
     // Keep teardown bounded too: removing many distant cells at once can hitch
     // after a teleport or other large player-position change.
     // destroy=false keeps c.group (and its compiled geometry) cached, so crossing
@@ -410,10 +414,10 @@ export function updateWorldStream() {
       const c = arr[i];
       if (c.active) continue;
       const d2 = dist2(px, pz, c.x, c.z);
-      if (!wantsActive(c, d2)) continue;
+      if (!wantsActive(c, d2, focus)) continue;
       c._d2 = d2;
       c._urgent = d2 < urgent2
-        && (c.band === 0 || Math.abs((player.y || 0) - c.y) <= c.band);
+        && (c.band === 0 || Math.abs((focus.y || 0) - c.y) <= c.band);
       if (loadLimit === 0) continue;
       let at = 0;
       while (at < candidates.length && compare(candidates[at], c) <= 0) at++;

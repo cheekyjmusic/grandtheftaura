@@ -88,7 +88,7 @@ export function addStopSigns(group,row,height) {
   const panels=new THREE.InstancedMesh(new THREE.CircleGeometry(.56,8,Math.PI/8),steel,stops.length);
   const fronts=new THREE.InstancedMesh(new THREE.PlaneGeometry(1.04,1.04),
     enamel,stops.length);
-  const bars=new THREE.InstancedMesh(new THREE.PlaneGeometry(.4,1).rotateX(-Math.PI/2),
+  const bars=row.walks ? null : new THREE.InstancedMesh(new THREE.PlaneGeometry(.4,1).rotateX(-Math.PI/2),
     new THREE.MeshStandardMaterial({color:0xe5e1cd,polygonOffset:true,polygonOffsetFactor:-2}),stops.length);
   const m=new THREE.Matrix4();
   stops.forEach(({line:x,z,dir,width},i)=>{
@@ -96,10 +96,12 @@ export function addStopSigns(group,row,height) {
     posts.setMatrixAt(i,m.makeTranslation(x,y+1.19,verge));
     panels.setMatrixAt(i,m.makeRotationY(dir*Math.PI/2).setPosition(x,y+2.32,verge));
     fronts.setMatrixAt(i,m.makeRotationY(-dir*Math.PI/2).setPosition(x-dir*.065,y+2.32,verge));
+    if (!bars) return;
     const lane=z+dir*width/2;
     const slope=(height(x,lane+width/2)-height(x,lane-width/2))/width;
     m.makeRotationX(-Math.atan(slope)).scale(new THREE.Vector3(1,1,width-.64));
     bars.setMatrixAt(i,m.setPosition(x,height(x,lane)+.018,lane));
   });
-  group.add(posts,panels,fronts,bars);
+  group.add(posts,panels,fronts);
+  if (bars) group.add(bars);
 }

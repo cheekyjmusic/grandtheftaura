@@ -28,6 +28,7 @@ import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateSky
 import { tigers } from './verdant.js';
 import { clearWantedLevel, copFrame, hurtCop, damageNpc, damageWildlife, bears, deer, rats, killRat, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket, canPickpocket } from './npcs.js';
 import { advanceJet, ski, jetPrompt, getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
+import { moonWalking } from './moonBase.js';
 import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
 
 const _craterGeo = new THREE.CircleGeometry(3.4, 24);
@@ -3881,8 +3882,13 @@ export function stepSimulation(dt, elapsed) {
       } else if (!crouchInput && canStand) {
         player.crouching = false;
       }
-      const moveFwd = locked ? 0 : (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
-      const moveRight = locked ? 0 : (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
+      const airlock = moonWalking();
+      if (airlock) {
+        player.yaw = Math.PI;
+        player.pitch = 0;
+      }
+      const moveFwd = airlock ? 1 : locked ? 0 : (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
+      const moveRight = locked || airlock ? 0 : (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
       const shiftHeld = Boolean(keys['ShiftLeft'] || keys['ShiftRight']);
       if (!shiftHeld) {
         player.sprintExhausted = false;
@@ -4797,7 +4803,7 @@ export function stepSimulation(dt, elapsed) {
     if (gameState.thirdPerson) {
       if (swimState.jet && ski.model) poseJetHands(ski.model, playerRig);
       resetFpWallTuck();
-      const isFrontCam = gameState.thirdPerson === 2 || gameState.thirdPersonFront === true;
+      const isFrontCam = !moonWalking() && (gameState.thirdPerson === 2 || gameState.thirdPersonFront === true);
       const camSign = isFrontCam ? -1 : 1;
       const basePivotY = legBreak.active
         ? player.y + 0.55 + (1 - lbPose.k) * 0.9

@@ -1,3 +1,4 @@
+import { vehicleGlass } from './gpuWorld/glass.js';
 import { limitAtStop } from './junctions.js';
 import { REDROCK, LOS_AURA_DZ, I88, mountainRoad, roadC } from './worldPlan.js';
 import * as THREE from 'three';
@@ -85,6 +86,7 @@ function trafficGlassMaterial() {
       depthWrite: false, side: THREE.DoubleSide
     });
     _trafficGlass.userData.vehicleWindow = true;
+    vehicleGlass(_trafficGlass);
     _trafficGlass.userData.authoredPBR = true;
   }
   return _trafficGlass;
@@ -221,7 +223,9 @@ function freewayTrafficRoute() {
 }
 
 const [cityRoute, cityRouteRev] = createTwoWayRoutes([[-120, -168], [120, -168], [120, 72], [-120, 72]]);
-const [southRoute, southRouteRev] = createTwoWayRoutes([[-120, -528], [120, -528], [120, -192], [-120, -192]]);
+const [southRoute, southRouteRev] = createTwoWayRoutes([[-120, -552], [120, -552], [120, -216], [-120, -216]]);
+
+southRoute.graded = southRouteRev.graded = true;
 
 function wrapDistance(d, total) {
   let rem = d % total;
@@ -566,10 +570,12 @@ function attachTrafficDriver(vehicle, route, progress, speed, driverId, colorInd
 }
 
 const EXTRA_ROUTES = [
+  { name: 'GRAND AVENUE', n: 12, speed: 12, twoWay: true, graded: true, pts: [[-516, 24], [-72, 24], [-72, -168], [-516, -168]] },
+  { name: 'WEST MARKET', n: 14, speed: 12, twoWay: true, graded: true, pts: [[-600, -120], [-252, -120], [-252, -504], [-600, -504]] },
   { name: 'EASTGATE',      n: 14, speed: 13.0, twoWay: true,  pts: [[212, -122], [464, -122], [464, -542], [212, -542]] },
   { name: 'EASTGATE CENTRAL', n: 10, speed: 11.5, twoWay: true, pts: [[296, -206], [380, -206], [380, -458], [296, -458]] },
   { name: 'EASTGATE CROSS TOWN', n: 8, speed: 12.0, twoWay: true, pts: [[212, -290], [464, -290], [464, -374], [212, -374]] },
-  { name: 'SUNNYVALE LOCAL', n: 10, speed: 10.8, twoWay: true, pts: [[-72, -216], [72, -216], [72, -504], [-72, -504]] },
+  { name: 'SUNNYVALE LOCAL', graded: true, n: 10, speed: 10.8, twoWay: true, pts: [[-72, -216], [72, -216], [72, -504], [-72, -504]] },
   { name: 'CITY LOCAL', n: 8, speed: 11.0, twoWay: true, pts: [[-72, -120], [72, -120], [72, 24], [-72, 24]] },
   { name: 'WEST LOS AURA', n: 6, speed: 12.5, twoWay: true,  pts: [[-338, 424], [-234, 424], [-234, 744], [-338, 744]] },
   { name: 'PALM HEIGHTS', n: 8, speed: 11.5, twoWay: true, laneOffset: 4.3, graded: true,

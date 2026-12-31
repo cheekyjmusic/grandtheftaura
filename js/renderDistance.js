@@ -127,12 +127,12 @@ const airFog = `
     vec3 ray = delta / max(range, 0.001);
     // Two-point Gauss integration along the ray. The boundary layer has
     // a 48 m scale height. Above it the air stays clear even over a valley.
-    vec2 heights = max(vec2(0.0), cameraPosition.y + delta.y * vec2(0.211325, 0.788675));
-    vec2 layer = exp(heights * (-1.0 / 48.0));
-    float lowAir = 0.5 * (layer.x + layer.y);
+    vec2 h = max(vec2(0.0), vec2(cameraPosition.y, cameraPosition.y + delta.y)) / 48.0;
+    float dh = h.y - h.x;
+    float lowAir = abs(dh) < 0.01 ? exp(-h.x) : (exp(-h.x) - exp(-h.y)) / dh;
     float grazing = 1.0 - smoothstep(0.015, 0.12, abs(ray.y));
     float dusk = 1.0 - smoothstep(0.0, 0.36, abs(uAirSun.y));
-    optical *= 0.145 + lowAir * (0.285 + 0.22 * dusk);
+    optical *= 0.13 + lowAir * (0.26 + 0.22 * dusk);
     optical += range * (max(0.0, density - 0.001) * lowAir
       + uRainMist * (0.0013 + 0.0038 * lowAir));
     // Heat over hot ground also reads on the direct-render graphics tier.
@@ -145,9 +145,10 @@ const airFog = `
     // Wavelength-dependent extinction leaves a cooler veil over ridges.
     // Moisture shifts the scattering toward neutral grey.
     vec3 extinction = mix(vec3(0.78, 0.98, 1.32), vec3(1.0), clamp(uRainMist,0.0,1.0));
-    vec3 transmission = exp(-optical * extinction);
-    float edge = smoothstep(uRDFade.x, uRDFade.y, length(delta.xz));
-    return mix(skyRadiance(ray), surface, transmission * (1.0 - edge));
+    float r = length(delta.xz) / uRDFade.y;
+    float r2 = r * r, r4 = r2 * r2;
+    vec3 transmission = exp(-(optical + 5.0 * r4 * r4) * extinction);
+    return mix(skyRadiance(ray), surface, transmission);
   }
 `;
 

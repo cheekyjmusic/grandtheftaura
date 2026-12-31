@@ -95,6 +95,36 @@ assert.equal(limitAtStop(car,12,.1),12);
 assert(pavementWear().image.data.some(n=>n===255));
 assert.equal(pavementWear(),pavementWear());
 
+const { planCityStreets, walkFloor, clearWalks } = await import('../js/cityStreetPlan.js');
+const { buildCityStreets } = await import('../js/cityStreets.js');
+const grid = {id:'rd/sv_grid',
+  ns:{at:[-72,-24,24,72],w:14,c:0,d:168,gaps:[{x:24,from:-72,to:-24}]},
+  ew:{at:[72,24,-24,-72],w:14,c:0,d:168}};
+const trees = [], streets = new THREE.Group();
+const grade = (x,z) => z*.014+x*.01;
+const streetY = (x,z) => grade(x,z)+.085;
+planCityStreets([grid],trees,grade);
+assert.equal(grid.walks.length,34);
+assert(!grid.walks.some(w=>w.alongZ && w.center===24 && w.to===-31));
+assert.equal(trees.length,grid.walks.filter(w=>Number.isFinite(w.tree)).length);
+const stripe = new THREE.MeshStandardMaterial();
+buildCityStreets(streets,grid,streetY,{white:stripe,gold:stripe,tactile:stripe,
+  concrete:new THREE.MeshStandardMaterial({vertexColors:true})});
+for (const mesh of streets.children) {
+  const {position,normal} = mesh.geometry.attributes;
+  assert(position.array.every(Number.isFinite));
+  for(let i=0;i<normal.count;i++) assert(normal.getY(i)>=-.001);
+}
+const lifted = grid.walks.find(w=>w.lift>.1);
+assert(lifted);
+const tx = lifted.center+lifted.side*7.4, tz = lifted.tree-.75;
+assert(walkFloor(tx,tz)>streetY(tx,tz)+.24);
+assert(Math.abs(walkFloor(-64.7,-62)-streetY(-64.7,-62)-.044)<.002);
+assert.equal(walkFloor(-72,-62),-Infinity);
+assert(roadStops(grid).every(s=>grid.ns.at.some(x=>Math.abs(Math.abs(s.line-x)-12.2)<1e-5)));
+clearWalks();
+assert.equal(walkFloor(tx,tz),-Infinity);
+
 for (const [w,d] of [[36,24],[66,21],[25,16]]) {
   const { center, halfRun, aisles, checkout, tillZ, productZ } = storeLayout(w,d);
   assert(center+halfRun+1 < tillZ-1.6);
@@ -103,4 +133,4 @@ for (const [w,d] of [[36,24],[66,21],[25,16]]) {
   assert(aisles.every(x=>Math.abs(x)+1<w/2));
   assert(checkout.every((x,i)=>x>2.8 && x+1<w/2 && (!i || x-checkout[i-1]>3)));
 }
-console.log('Ocean mesh, bathymetry, vehicle levels, stop controls, pavement and stores passed');
+console.log('Ocean mesh, bathymetry, vehicle levels, stop controls, pavement, sidewalks and stores passed');

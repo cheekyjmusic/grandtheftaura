@@ -1,3 +1,4 @@
+import { ANCHORS } from '../worldPlan.js';
 import { TSL } from '../gpu.js';
 import { faceCoordinates, inView, instanceFrame, live, sample } from './shared.js';
 
@@ -158,7 +159,7 @@ export function brick(m, scale, bump, grime, baseY, tint, weather) {
   const mask = (x0,x1,z0,z1) => step(x0,p.x).mul(step(p.x,x1)).mul(step(z0,p.z)).mul(step(p.z,z1));
   const b = live(weather.uIndoorBounds);
   const indoor = mask(b.x,b.y,b.z,b.w).mul(live(weather.uIndoors));
-  const snow = mask(-1180,-530,-637,-410).mul(indoor.oneMinus()).mul(smoothstep(.35,.82,n.y)).mul(live(weather.uSnowAccumulation));
+  const snow = mask(ANCHORS.frost.x0,ANCHORS.frost.x1,ANCHORS.frost.z0,ANCHORS.frost.z1).mul(indoor.oneMinus()).mul(smoothstep(.35,.82,n.y)).mul(live(weather.uSnowAccumulation));
   m.colorNode = mix(m.colorNode.rgb.mul(vec3(tint.r,tint.g,tint.b)).mul(damp).mul(stain).mul(under),vec3(.88,.93,.98),snow);
   if (m.bumpMap) {
     const h = (x,y) => sample(m,'bumpMap',coord.add(vec2(x,y))).r;

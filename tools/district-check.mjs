@@ -90,14 +90,28 @@ const {waterZones}=await import('../js/state.js');
 const {EXTENT}=await import('../js/worldPlan.js');
 waterZones.push({...EXTENT,landAware:true});
 const {reserveFootprint}=await import('../js/worldkit.js');
+const city=ROADS.find(r=>r.id==='rd/sv_grid');
+const span=values=>Math.max(...values)-Math.min(...values);
+assert.equal(span(city.ns.at)*span(city.ew.at),3*240*624,'Sunnyvale street grid area');
+for (const x of city.ns.at.slice(0,-1)) for (const z of city.ew.at.slice(1)) {
+  if (x>=-120) continue;
+  const nextX=city.ns.at[city.ns.at.indexOf(x)+1];
+  const nextZ=city.ew.at[city.ew.at.indexOf(z)-1];
+  assert(PLACEMENTS.some(r=>r.id.startsWith('sv/west/') && r.prefab==='lot' &&
+    r.at[0]===(x+nextX)/2 && r.at[1]===(z+nextZ)/2),'missing west block '+[x,z]);
+}
+for (const r of ROADS.filter(r=>r.id.startsWith('rd/desert_') && r.prefab==='road_run')) {
+  const [x,z]=r.at;
+  reserveFootprint(x-r.w/2-1,x+r.w/2+1,z-r.d/2-1,z+r.d/2+1);
+}
 const {Group}=await import('three');
 const {buildTower,makeTowerLobby,makeTowerFloor}=await import('../js/worldObjects/towers.js');
 const {plankMaterial}=await import('../js/worldObjects/planks.js');
-for(const {ns,ew} of ROADS.filter(r=>/^rd\/(jx|la)_/.test(r.id)&&r.prefab==='road_grid')){
+for(const {ns,ew} of ROADS.filter(r=>/^rd\/(jx|la|sv)_/.test(r.id)&&r.prefab==='road_grid')){
   if(ns) for(const x of ns.at) reserveFootprint(x-ns.w/2-1,x+ns.w/2+1,ns.c-ns.d/2-1,ns.c+ns.d/2+1);
   if(ew) for(const z of ew.at) reserveFootprint(ew.c-ew.d/2-1,ew.c+ew.d/2+1,z-ew.w/2-1,z+ew.w/2+1);
 }
-for(const row of PLACEMENTS.filter(r=>r.prefab==='tower'&&r.noScale)){
+for(const row of PLACEMENTS.filter(r=>r.prefab==='tower'&&(r.noScale||r.id.startsWith('sv/')))){
   const tower=buildTower({...row,x:row.at[0],z:row.at[1],a:row.style,frameHex:row.frame,glassHex:row.glass});
   assert(tower,row.id);
   assert.equal(tower.floorPads.length,row.floors);
@@ -105,10 +119,16 @@ for(const row of PLACEMENTS.filter(r=>r.prefab==='tower'&&r.noScale)){
     assert(tower.boxes.some(b=>b.tag==='tower_wall'&&b.oriented),row.id+' curved walls');
     assert(tower.floorPads.at(-1).scale<tower.floorPads[1].scale,row.id+' setbacks');
   }
-  if(row.id.startsWith('la/')){
-    let glazing=false;
-    tower.group.traverse(m=>{if(m.isInstancedMesh&&m.material.transparent&&m.count>100)glazing=true;});
-    assert(glazing,row.id+' window bays');
+  if(/^(la|sv)\//.test(row.id)){
+    let bays=0, lobbyPanes=0;
+    tower.group.traverse(m=>{
+      if(!m.isInstancedMesh||!m.material.userData.buildingWindow)return;
+      if(m.material.transparent)lobbyPanes+=m.count;
+      else if(m.material.depthWrite)bays+=m.count;
+      assert(m.instanceMatrix.array.every(Number.isFinite),row.id+' window transforms');
+    });
+    assert(bays>100,row.id+' reflective breakable window bays');
+    assert(lobbyPanes>=5,row.id+' transparent lobby glazing');
   }
   const lobby=new Group(), upper=new Group();
   makeTowerLobby(tower,lobby);
@@ -119,7 +139,7 @@ for(const row of PLACEMENTS.filter(r=>r.prefab==='tower'&&r.noScale)){
   const xf=wood.instanceMatrix.array;
   assert(xf[13]+xf[5]/2>.10,row.id+' dining finish must clear the marble slab');
 }
-console.log('Tokyo, Westside and Los Aura tower placement, lobbies and upper floors passed');
+console.log('Tokyo, Westside, Sunnyvale and Los Aura tower placement, glazing, lobbies and upper floors passed');
 
 await import('../js/worldObjects/index.js');
 const {place}=await import('../js/worldkit.js');

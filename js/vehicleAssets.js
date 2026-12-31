@@ -1,3 +1,4 @@
+import { vehicleGlass } from './gpuWorld/glass.js';
 import { vehicleLevels } from './vehicleLod.js';
 import * as THREE from 'three';
 import { createPlume } from './particles.js';
@@ -41,6 +42,7 @@ const materials = {
   })
 };
 materials.glass.userData.vehicleWindow = true;
+vehicleGlass(materials.glass);
 
 // Preload once so traffic, multiplayer and world builders can spawn synchronously.
 async function loadTemplate(id) {

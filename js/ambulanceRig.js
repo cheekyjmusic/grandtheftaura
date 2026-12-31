@@ -1,3 +1,4 @@
+import { vehicleGlass } from './gpuWorld/glass.js';
 import { fitAmbulance } from './ambulanceInterior.js';
 import * as THREE from 'three';
 import { vehicleLevels } from './vehicleLod.js';
@@ -42,6 +43,7 @@ export function ambulanceTemplate(scene) {
       color:0x7498a5,transparent:true,opacity:.22,depthWrite:false,roughness:.18,side:THREE.DoubleSide
     });
     glass.userData.vehicleWindow = true;
+    vehicleGlass(glass);
     const indices = parts.map(()=>[]);
     const p = geo.attributes.position;
     const points = [new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()];

@@ -1,4 +1,5 @@
 import { terrainHeightOffset } from './levelData.js';
+import { walkFloor } from './cityStreetPlan.js';
 import { querySolidBoxes } from './worldkit.js';
 import PLAN, { EASTGATE_DRAINS, vnoise, LOS_AURA_DZ } from './worldPlan.js';
 
@@ -479,6 +480,8 @@ export function computeSupportFloor(x, z, footY, radius) {
 
   const groundH = terrainH(x, z);
   let highest = groundH > -90 ? groundH : 0;
+  const sidewalk = walkFloor(x,z);
+  if (sidewalk <= footY + .42 && sidewalk > highest) highest = sidewalk;
 
   for (let r = 0; r < driveableRamps.length; r++) {
     const rm = driveableRamps[r];
@@ -690,17 +693,17 @@ export function ridgedFbm(x, z, o = 4, smooth = 0.06) {
 export const roadC = PLAN.roadC;
 export const roadH = PLAN.roadH;
 
-export const AHC = { px: -480, pz: -45 };
+export const AHC = { px: -480 + PLAN.HILLS_DX, pz: -45 };
 export const CAR_PTS = [[2.2, 0], [2.1, .9], [2.1, -.9], [0, .95], [0, -.95], [-2.1, .9], [-2.1, -.9], [-2.2, 0]];
 
-export const ahRz = x => 45 * Math.sin(Math.min(-196 - x, 236) * .02);
-export const ahRzD = x => (-196 - x) < 236 ? .9 * Math.cos((-196 - x) * .02) : 0;
-export const ahRy = x => 38 * sstep(0, 230, -196 - x);
+export const ahRz = x => 45 * Math.sin(Math.min(-196 + PLAN.HILLS_DX - x, 236) * .02);
+export const ahRzD = x => (-196 + PLAN.HILLS_DX - x) < 236 ? .9 * Math.cos((-196 + PLAN.HILLS_DX - x) * .02) : 0;
+export const ahRy = x => 38 * sstep(0, 230, -196 + PLAN.HILLS_DX - x);
 
 export const AIRFIELD = PLAN.AIRFIELD;
 
 export function hillsH(x, z) {
-  const env = sstep(0, 110, -196 - x);
+  const env = sstep(0, 110, -196 + PLAN.HILLS_DX - x);
   const wx = x + (fbm(x * 0.0036 + 14.3, z * 0.0036 - 6.1, 3) - 0.5) * 88;
   const wz = z + (fbm(x * 0.0036 - 9.7, z * 0.0036 + 17.8, 3) - 0.5) * 88;
   const mass = fbm(wx * 0.0048 + 20, wz * 0.0048, 4);
@@ -714,13 +717,13 @@ export function hillsH(x, z) {
   const pl = 1 - sstep(70, 118, Math.hypot(x - AHC.px, z - AHC.pz));
   let h = hm * (1 - pl) + 38 * pl;
 
-  const s = -196 - x;
+  const s = -196 + PLAN.HILLS_DX - x;
   if (s >= 0 && s < 300) {
     const w = sstep(7, 28, Math.abs(z - ahRz(x)) / Math.hypot(1, ahRzD(x)));
     h = ahRy(x) * (1 - w) + h * w;
   }
 
-  const townEdge = Math.hypot(Math.max(Math.abs(x + 285) - 62, 0), Math.max(Math.abs(z) - 94, 0));
+  const townEdge = Math.hypot(Math.max(Math.abs(x - PLAN.HILLS_DX + 285) - 62, 0), Math.max(Math.abs(z) - 94, 0));
   const town = 1 - sstep(0, 34, townEdge);
   const townRoad = sstep(13, 25, Math.abs(z - ahRz(x)) / Math.hypot(1, ahRzD(x)));
   const townBlend = town * townRoad;
@@ -735,7 +738,7 @@ export function alpineH(x, z) {
   return 0.02 + Math.max(0, 8 + Math.sin(x * 0.02) * 3 + Math.cos(z * 0.03) * 2);
 }
 
-export const HILLS_BOUNDS = Object.freeze({ minX: -600, maxX: 248, minZ: -502, maxZ: 320 });
+export const HILLS_BOUNDS = Object.freeze({ minX: -600 + PLAN.HILLS_DX, maxX: -600, minZ: -502, maxZ: 320 });
 
 export function legacyMountainsH(x, z) {
   const t = Math.max(0, -585 - z);
