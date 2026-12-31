@@ -1,3 +1,4 @@
+import { outsideHabitat } from "./moonBase.js";
 import { useInterceptor } from './worldSystems/interceptor.js';
 import { pawnPickup, tryTalkPawn, pawnIsOpen, closePawn, isCarryingPawnItem } from './pawn.js';
 import { tryTalkToKingpin, kingpinKey } from './worldSystems/kingpin.js';
@@ -277,7 +278,7 @@ window.addEventListener('keydown', (e) => {
     } else if ((player.grounded || player.coyote > 0) && gameState.stamina >= 5) {
       player.jumpBuffer=0;
       if(player.crouching || player.slideTimer>0){player.crouchJumped=true;player.slideTimer=0;}
-      player.vy = levelData.params.player.jumpForce;
+      player.vy = outsideHabitat(player.x, player.z) ? 2.35 : levelData.params.player.jumpForce;
       player.coyote = 0;
       player.grounded = false;
       player.peakAirY = player.y;

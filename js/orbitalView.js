@@ -11,6 +11,7 @@ import { weatherUniforms } from './weather.js';
 import { BASE, TOP, noiseTexture } from './gpuClouds.js';
 import { createOrbitalMap, stepOrbitalMap, EXTENT } from './orbitalMap.js';
 import { gameState, pushFeed } from './state.js';
+import { onMoon } from './moonBase.js';
 import { updateMoon } from './space.js';
 
 export const SPACE_ALTITUDE = TOP * 2;      // twice the height of the cloud tops
@@ -303,6 +304,14 @@ function placeBodies() {
  * Returns 0 (normal world) to 1 (planet view only) for the post stack.
  */
 export function updateOrbitalView(renderer, camera, { active, flying, target = null }) {
+  if (onMoon() && active) {
+    skyGroup.visible = false;
+    if (camera.far !== 1000) {
+      camera.far = 1000;
+      camera.updateProjectionMatrix();
+    }
+    return 1;
+  }
   const altitude = active ? camera.position.y : 0;
   // Prepare while the player is still low, so the climb itself never hitches.
   if (active && (flying || altitude > 250)) {

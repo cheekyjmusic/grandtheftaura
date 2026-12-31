@@ -1,5 +1,6 @@
 // Outer space: a moon you can fly to, and the jet's atomic pulse drive.
 import * as THREE from 'three';
+import { randomStream } from './lunarSurface.js';
 import { pushFeed } from './state.js';
 import { arriveAtMoon, onMoon } from './moonBase.js';
 
@@ -11,6 +12,7 @@ let moon = null, locked = false, armed = true, size = RADIUS;
 const aim = new THREE.Vector3();
 
 function moonTexture() {
+  const rand = randomStream(1969);
   const canvas = document.createElement('canvas');
   const W = canvas.width = 2048, H = canvas.height = 1024;
   const g = canvas.getContext('2d');
@@ -32,33 +34,44 @@ function moonTexture() {
   };
   const spot = (count, min, max, stops) => {
     for (let i=0; i<count; i++) {
-      blot(Math.random()*W, H*(.04+.92*Math.random()), min+(max-min)*Math.random()**3, stops);
+      blot(rand()*W, H*(.04+.92*rand()), min+(max-min)*rand()**3, stops);
     }
   };
   spot(24, 60, 220, [[0,'rgba(48,49,52,.55)'],[.6,'rgba(52,52,55,.4)'],[1,'rgba(60,60,60,0)']]);
   spot(5000, 2, 9, [[0,'rgba(40,40,40,.4)'],[1,'rgba(40,40,40,0)']]);
   spot(700, 5, 60, [[0,'rgba(44,44,46,.75)'],[.66,'rgba(62,62,63,.7)'],
     [.8,'rgba(205,204,198,.75)'],[1,'rgba(150,150,148,0)']]);
+  const pixels = g.getImageData(0,0,W,H);
+  for (let i=0; i<pixels.data.length; i+=4) {
+    const grain = (rand()-.5)*22;
+    for (let j=0;j<3;j++) pixels.data[i+j] += grain;
+  }
+  g.putImageData(pixels,0,0);
   const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
   return map;
 }
 
 function build(sun) {
-  const geo = new THREE.SphereGeometry(1, 96, 64);
+  const geo = new THREE.SphereGeometry(1, 192, 128);
   const { position, normal } = geo.attributes;
   const colors = [], v = new THREE.Vector3(), light = sun.clone().normalize();
   for (let i=0; i<position.count; i++) {
     v.fromBufferAttribute(position,i);
     const rough = Math.sin(v.x*13+v.y*7) * Math.sin(v.y*17-v.z*11) * Math.sin(v.z*19+v.x*5);
     const fine = Math.sin(v.x*41)*Math.sin(v.y*37)*Math.sin(v.z*43);
-    const lit = .16 + .95*Math.max(0, v.dot(light));
-    colors.push(lit,lit,lit);
-    v.multiplyScalar(1 + rough*.018 + fine*.007);
+
+    v.multiplyScalar(1 + rough*.005 + fine*.002);
     position.setXYZ(i,v.x,v.y,v.z);
   }
-  normal.needsUpdate = true;
+  geo.computeVertexNormals();
+  for (let i=0; i<normal.count; i++) {
+    const mu = v.fromBufferAttribute(normal,i).dot(light);
+    const lit = .085 + 1.25*Math.sqrt(Math.max(0,mu));
+    colors.push(lit,lit,lit+.025);
+  }
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
   moon = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: moonTexture(),
     vertexColors: true, transparent: true, fog: false }));
@@ -106,7 +119,8 @@ export function moonBarrier(state) {
   if (distance > ARRIVE + 2500) armed = true;
   if (armed && distance < ARRIVE) {
     armed = false;
-    arriveAtMoon(center, aim, moon.material.map);
+    arriveAtMoon(center, aim);
+    return onMoon();
   }
 }
 

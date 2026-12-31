@@ -9,7 +9,7 @@ import { PAD, addSiteSolid, buildSites, clearSites, nearbyLift, rideLift } from 
 import { createPlume } from './particles.js';
 import { isInSpace } from './orbitalView.js';
 import { atomicPulse, moonBarrier } from './space.js';
-import { registerJet, lunarFlight, moonBusy, onMoon, resetMoonBase } from './moonBase.js';
+import { registerJet, lunarFlight, moonBusy, onMoon, resetMoonBase, useLunarSuit, byLocker, wearingSuit } from './moonBase.js';
 import { blastWindows, hitWindow } from './glass.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
@@ -3417,7 +3417,8 @@ export function boardJet() {
 
   sfx.unlock(); startEngineAudio();
   const hud = hudEls.root || document.getElementById('jet-hud'); if (hud) hud.style.display = 'block';
-  pushFeed(targetAc.id==='kestrel' ? 'KESTREL   •   SPACE / C LIFT & DESCEND   •   W/S FLY   •   A/D TURN   •   F EXIT'
+  if (onMoon()) pushFeed('SELENE 01  /  LAUNCH SEQUENCE', 'border-l-sky-400');
+  else pushFeed(targetAc.id==='kestrel' ? 'KESTREL   •   SPACE / C LIFT & DESCEND   •   W/S FLY   •   A/D TURN   •   F EXIT'
     : `${targetAc.specs.name} READY — W/S THROTTLE, MOUSE DOWN = PITCH UP, A/D ROLL`, 'border-l-sky-400');
   if (targetAc.id === 'jet') hooks.mpWorldEvent({ t: 'jet_board' });
   return true;
@@ -3563,11 +3564,6 @@ registerJet({
   park() {
     jetState.ground = true; jetState.speed = jetState.throttle = 0; jetState.afterburner = false;
     endJetFlight();
-  },
-  turn(q) {
-    const ac = activeAircraft;
-    ac.q.copy(q); jetState.q.copy(q);
-    ac.mesh.quaternion.copy(q);
   }
 });
 
@@ -5311,16 +5307,21 @@ function jetVisuals(elapsed) {
 
 export function getAircraftInteractionHint(pin) {
   if (jetPassenger || jetState.flying) return '';
+  if (byLocker()) {
+    pin?.at({x:player.x<0?-4.6:4.6,y:7000,z:45.4}, 1.5);
+    return wearingSuit() ? '[F] STOW EVA SUIT' : '[F] EQUIP EVA SUIT';
+  }
   const lift=nearbyLift();
   if(lift){pin?.at(lift,1);return '[F] LIFT TO '+lift.label;}
   const nearest = findNearestBoardableAircraft();
   if (nearest) pin?.at(nearest.pos, 1);
+  if (nearest && onMoon()) return '[F] LAUNCH TO EARTH';
   if (nearest) return nearest.id==='kestrel'?'[F] FLY KESTREL':'[F] DRIVE';
   return '';
 }
 
 export function applyJetLookDelta(dx, dy) {
-  if (!jetState.flying || isUiBlocked()) return;
+  if (moonBusy() || !jetState.flying || isUiBlocked()) return;
   jetState.sx = clamp(jetState.sx + dx * 0.0018, -1, 1);
   jetState.sy = clamp(jetState.sy + dy * 0.0018 * (jetState.inverted ? -1 : 1), -1, 1);
 }
@@ -5359,6 +5360,11 @@ export function initAircraft() {
   hooks.drawAircraftMapOverlay = drawAircraftMapOverlay;
   hooks.setAircraftScreen = setAircraftScreen;
   hooks.releaseAircraftForRespawn = () => {
+    if (onMoon()) {
+      resetMoonBase();
+      if (jetState.flying) endJetFlight();
+      resetAircraft(strikeJetRecord);
+    }
     if (jetPassenger) leaveJet();
     if (jetState.flying) leaveJet();
     clearParachute();
@@ -5369,13 +5375,18 @@ export function initAircraft() {
   bindWindowEvent('keydown', event => {
     if (gameState.screen !== 'playing' || gameState.introActive) return;
     if (isUiBlocked()) return;
-    if (moonBusy()) {
+    if (moonBusy() && event.code !== 'Escape') {
       event.stopImmediatePropagation();
       event.preventDefault();
       return;
     }
     keysJet[event.code] = true;
     if (event.code === 'KeyF') {
+      if (!event.repeat && useLunarSuit()) {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        return;
+      }
       if (jetState.flying || jetPassenger) { event.stopImmediatePropagation(); event.preventDefault(); if (!event.repeat) leaveJet(); }
       else if (nearbyLift()) { event.stopImmediatePropagation(); event.preventDefault(); if(!event.repeat)rideLift(nearbyLift()); }
       else if (nearJet()) { event.stopImmediatePropagation(); if (!event.repeat) boardJet(); }
@@ -5441,6 +5452,7 @@ export function initAircraft() {
     }
     if (!jetState.flying || gameState.screen !== 'playing' || isUiBlocked()) return;
     event.stopImmediatePropagation();
+    if (moonBusy()) return;
     if (document.pointerLockElement === canvas) {
       jetState.sx = clamp(jetState.sx + (event.movementX || 0) * 0.0018, -1, 1);
       jetState.sy = clamp(jetState.sy + (event.movementY || 0) * 0.0018 * (jetState.inverted ? -1 : 1), -1, 1);
@@ -5571,6 +5583,9 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
     return true;
   }
   const lunar = lunarFlight(dt);
+  if (hudEls.root && lunar && jetState.flying) {
+    hudEls.root.style.display = moonBusy() ? 'none' : 'block';
+  }
   if (!jetState.flying) {
     if (stepPlayer) stepSimulation(dt, elapsed);
     jetVisuals(elapsed);

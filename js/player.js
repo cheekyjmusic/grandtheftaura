@@ -28,7 +28,8 @@ import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateSky
 import { tigers } from './verdant.js';
 import { clearWantedLevel, copFrame, hurtCop, damageNpc, damageWildlife, bears, deer, rats, killRat, pp, ratFrame, reviveRats, setFaceMood, updateNPCs, updatePickpocket, canPickpocket } from './npcs.js';
 import { advanceJet, ski, jetPrompt, getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
-import { moonWalking } from './moonBase.js';
+import { onMoon, wearingSuit, boundEVA, outsideHabitat, lunarFloor } from './moonBase.js';
+import { fitSuit } from './lunarSuit.js';
 import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
 
 const _craterGeo = new THREE.CircleGeometry(3.4, 24);
@@ -3245,8 +3246,11 @@ function enforceCameraClearance() {
   cam.set(cx, cy, cz);
 }
 
+let showSuit;
 let wasKingpinCutscene=false;
 export function stepSimulation(dt, elapsed) {
+  if (wearingSuit() && !showSuit) showSuit = fitSuit(playerRig);
+  showSuit?.(wearingSuit());
   resetTreatmentPose();
   // The rider and chase camera must use the same simulation tick as the hull.
   if (swimState.jet) advanceJet(dt, elapsed);
@@ -3867,6 +3871,7 @@ export function stepSimulation(dt, elapsed) {
       player.ragdoll = !player.grounded && !legBreak.active
         && player.vy < -6.5 && (player.peakAirY - player.y) > 4.5;
       const locked = legBreak.active || player.ragdoll;
+      const eva = outsideHabitat(player.x, player.z);
       const realFall = (player._airTime || 0) > 0.2;
       player.jumpBuffer=Math.max(0,(player.jumpBuffer||0)-dt);
       const crouchInput = !locked && Boolean(keys['KeyC'] || keys['ControlLeft']);
@@ -3876,20 +3881,15 @@ export function stepSimulation(dt, elapsed) {
         player.crouchJumped = false;
       }
       if(!locked && player.jumpBuffer>0 && (player.grounded||player.coyote>0) && gameState.stamina>=5) {
-        player.jumpBuffer=0;player.vy=levelData.params.player.jumpForce;player.grounded=false;
+        player.jumpBuffer=0;player.vy=eva ? 2.35 : levelData.params.player.jumpForce;player.grounded=false;
         player.coyote=0;gameState.stamina-=5;player.peakAirY=player.y;
       } else if (crouchInput && !player.crouchJumped) {
         player.crouching = true;
       } else if (!crouchInput && canStand) {
         player.crouching = false;
       }
-      const airlock = moonWalking();
-      if (airlock) {
-        player.yaw = Math.PI;
-        player.pitch = 0;
-      }
-      const moveFwd = airlock ? 1 : locked ? 0 : (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
-      const moveRight = locked || airlock ? 0 : (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
+      const moveFwd = locked ? 0 : (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
+      const moveRight = locked ? 0 : (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
       const shiftHeld = Boolean(keys['ShiftLeft'] || keys['ShiftRight']);
       if (!shiftHeld) {
         player.sprintExhausted = false;
@@ -4031,12 +4031,18 @@ export function stepSimulation(dt, elapsed) {
         if (!collidesHorizontally(player.x, player.z + driftZ, player.y, bodyH, player.radius)
           && !collidesWithVehicle(player.x, player.z + driftZ, player.y, bodyH, player.radius)) player.z += driftZ;
       }
+      if (onMoon()) boundEVA();
       const previousY = player.y;
       const bedHere = wbHere ? getWaterBedAt(player.x, player.z) : null;
       const inWaterColumn = wbHere !== null && waterSurf !== null && bedHere !== null
         && (waterSurf - bedHere) > 0.22
         && player.y <= waterSurf + 0.15;
-      player.vy -= 19.5 * dt * (player.vy < 0 ? 1.28 : (keys['Space'] ? 1 : 1.9));
+      if (eva) {
+        // Limit upward speed when crossing the threshold during a station jump.
+        player.vy = Math.min(player.vy, 2.35) - 1.62 * dt;
+      } else {
+        player.vy -= 19.5 * dt * (player.vy < 0 ? 1.28 : (keys['Space'] ? 1 : 1.9));
+      }
       if (inWaterColumn && player.y < waterSurf) {
         player.vy = Math.max(player.vy, -4.5);
         player.vy *= Math.pow(0.45, dt);
@@ -4045,6 +4051,7 @@ export function stepSimulation(dt, elapsed) {
       if (!player.grounded && player.y > player.peakAirY) player.peakAirY = player.y;
       const wasGrounded = player.grounded;
       let supportY = computeSupportFloor(player.x, player.z, previousY, player.radius);
+      if (onMoon()) supportY = Math.max(supportY, lunarFloor(player.x, player.z));
       if (inWaterColumn && bedHere < supportY) {
         supportY = bedHere;
       }
@@ -4096,7 +4103,7 @@ export function stepSimulation(dt, elapsed) {
           }
         } else {
           if (!player.grounded) {
-            if (fallDist > 3.6 && !inWaterColumn && realFall) {
+            if (fallDist > 3.6 && !inWaterColumn && realFall && (!eva || impactSpeed > 6)) {
               const fallDmg = Math.min(65, (fallDist - 3.6) * 8.5);
               const survived = gameState.hp > fallDmg;
               applyPlayerDamage(fallDmg, 'FALL IMPACT');
@@ -4130,7 +4137,7 @@ export function stepSimulation(dt, elapsed) {
     player.coyote = player.grounded ? 0.12 : Math.max(0, (player.coyote || 0) - dt);
     if (!swimState.active) {
       const hereGroundH = terrainH(player.x, player.z);
-      if (player.grounded && hereGroundH > -90 && !isPlayerUnderground()) {
+      if (!onMoon() && player.grounded && hereGroundH > -90 && !isPlayerUnderground()) {
         if (!player.lastSafe) player.lastSafe = { x: 0, y: 0, z: 0 };
         player.lastSafe.x = player.x;
         player.lastSafe.y = player.y;
@@ -4804,7 +4811,7 @@ export function stepSimulation(dt, elapsed) {
     if (gameState.thirdPerson) {
       if (swimState.jet && ski.model) poseJetHands(ski.model, playerRig);
       resetFpWallTuck();
-      const isFrontCam = !moonWalking() && (gameState.thirdPerson === 2 || gameState.thirdPersonFront === true);
+      const isFrontCam = (gameState.thirdPerson === 2 || gameState.thirdPersonFront === true);
       const camSign = isFrontCam ? -1 : 1;
       const basePivotY = legBreak.active
         ? player.y + 0.55 + (1 - lbPose.k) * 0.9
