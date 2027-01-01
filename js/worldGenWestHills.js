@@ -15,10 +15,20 @@ export function genWestHills(taken, roads) {
       const bend = Math.min(1, (-120 - x) / 80);    // leave Sunnyvale square-on
       pts.push([x+HILLS_DX, r([-456,-360,-270,-216,-120,-24,24,72][i] + bend * (24 * Math.sin(x * .017 + i * 1.9) + 10 * Math.sin(x * .047 + i)))]);
     }
+    // Keep the through streets above the villas and the Ridgeline towers.
+    for (const p of pts) {
+      if (p[0] > -690 || p[0] < -910) continue;
+      if (i === 4) p[1] = Math.max(p[1], -101);
+      if (i === 5) p[1] = Math.max(p[1], -14);
+    }
     streets.push(pts);
   }
   const avenue = [];
   for (let z = -440; z <= 140; z += 20) avenue.push([HILLS_DX+r(-355 + 38 * Math.sin(z * .013) + 12 * Math.sin(z * .041)), z]);
+  for (const p of avenue) {
+    if (p[1] >= -180 && p[1] <= -100) p[0] = -833;
+    if (p[1] >= -80 && p[1] <= 0) p[0] = -858;
+  }
   streets.push(avenue);
 
   const near = (pts, x, z, gap) => pts.some(p => Math.hypot(p[0] - x, p[1] - z) < gap);

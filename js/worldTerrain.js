@@ -6,7 +6,7 @@ import { loadTexture } from './assets.js';
 import { finishRockGeometry, fractureTexture, stoneMaterial, stoneReliefGLSL } from './rock.js';
 import { airFogUniforms, waterAir } from './renderDistance.js';
 import { shaderMaterial } from './water/gpu.js';
-import { clearCover, coverRect } from './groundCover.js';
+import { clearCover, coverRect, roadAt } from './groundCover.js';
 import * as THREE from 'three';
 import { levelData, terrainHeightOffset } from './levelData.js';
 import {
@@ -890,7 +890,7 @@ function buildCliffRockKit(mesh, row, parent, suffix = '') {
       const wx = mesh.position.x + pos.getX(i);
       const wy = mesh.position.y + pos.getY(i);
       const wz = mesh.position.z + pos.getZ(i);
-      if (wy < 1.8) continue;
+      if (wy < 1.8 || roadAt(wx,wz,6)) continue;
       const cellKey = ((Math.floor(wx / cellSize) + 4096) * 8192) + (Math.floor(wz / cellSize) + 4096);
       if (usedCells.has(cellKey)) continue;
       if (wz >= PLAN.mountainRoad.to && wz <= PLAN.mountainRoad.from && Math.abs(wx - roadC(wz)) < 32) continue;
@@ -931,7 +931,7 @@ function buildCliffRockKit(mesh, row, parent, suffix = '') {
         const run = scaleBase + rng()*4, side = (rng()-.5)*6;
         const x = wx + nx*run - nz*side, z = wz + nz*run + nx*side;
         const y = sampleWorldTile(x,z);
-        if (y == null || y < 1 || y >= wy || Math.abs(x-riverX(z)) < 11) continue;
+        if (roadAt(x,z,1) || y == null || y < 1 || y >= wy || Math.abs(x-riverX(z)) < 11) continue;
         if (z >= PLAN.mountainRoad.to && z <= PLAN.mountainRoad.from && Math.abs(x-roadC(z)) < 32) continue;
         if (z >= I88.southEnd && z <= I88.northEnd && Math.abs(x-I88.x) < 16) continue;
         const size = .13 + .65*rng()**2;

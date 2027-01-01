@@ -7,7 +7,7 @@ import PLAN, { canyonZ, GHOST_TOWN } from '../js/worldPlan.js';
 const stubs = {
   'assets.js': 'export const loadTexture=()=>null, syncBrightnessBump=()=>{}',
   'levelData.js': 'export const levelData={}, terrainHeightOffset=()=>0',
-  'worldkit.js': 'import {BoxGeometry} from \'three\'; export const UNIT_BOX=new BoxGeometry(), dist2=0, geo=0, inst=0, reserveFootprint=()=>{}, signBoxMaterials=0, querySolidBoxes=()=>[], addSolidBox=0, addRamp=0, defineGeo=()=>{}, prefabs={}, definePrefabs=p=>Object.assign(prefabs,p), groundMat=kind=>kind, groundTexture=kind=>kind, makeBox=0, registerBuilder=0, resolveMat=()=>undefined, rngFor=()=>{let n=42;return ()=>(n=(Math.imul(n,1664525)+1013904223)>>>0)/4294967296}',
+  'worldkit.js': 'import {BoxGeometry} from \'three\'; export const UNIT_BOX=new BoxGeometry(), dist2=0, geo=0, inst=()=>{}, reserveFootprint=()=>{}, signBoxMaterials=0, querySolidBoxes=()=>[], addSolidBox=(...args)=>args, addRamp=0, defineGeo=()=>{}, prefabs={}, definePrefabs=p=>Object.assign(prefabs,p), groundMat=kind=>kind, groundTexture=kind=>kind, makeBox=0, registerBuilder=0, resolveMat=()=>undefined, rngFor=()=>{let n=42;return ()=>(n=(Math.imul(n,1664525)+1013904223)>>>0)/4294967296}',
   'engine.js': "import {Group,MeshStandardMaterial} from 'three';export const scene=new Group(), sunLight=null, camera=null, procTextures={}, worldRoot=new Group(), makeMat=()=>new MeshStandardMaterial()",
   'water.js': 'export const OCEAN_HIGHLIGHT=String(), buildOceanSeabed=0, createWaterSurface=0, getOceanBedY=0, registerFloatingProp=0, waterBodies=[]',
   'items.js': 'export const spawnParticles=0',

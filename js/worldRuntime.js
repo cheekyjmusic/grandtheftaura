@@ -41,6 +41,7 @@
 // SYSTEM INSTALL ORDER IS LOAD-BEARING: estates installs before armory,
 // because armory CHAINS aura.ahF / aura.ahHint onto whatever estates left.
 // =============================================================================
+import { blocksRoad } from './groundCover.js';
 import { clearBulletMarks, clearWorldMarks } from './vehicleImpacts.js';
 import { installMechanic } from './mechanicShop.js';
 import { clearWindows, indexWindows } from './glass.js';
@@ -117,7 +118,7 @@ import { TOWER_BUILDERS, buildSkyscraper, buildSkyscraperBase, embellishTower,
   makeTowerLobby, disposeTowerInteriors, resetTowerSystem, towerMetrics } from './worldObjects/towers.js';
 import { ESTATE_BUILDERS, resetEstates } from './worldObjects/estates.js';
 import { AIRPORT_BUILDERS, resetAirport } from './worldObjects/airport.js';
-import { ROAD_BUILDERS, defineHeightRef, resetRoads, disposeRoads, loopNearest } from './worldRoads.js';
+import { creekStation, indexRoadNetwork, ROAD_BUILDERS, defineHeightRef, resetRoads, disposeRoads, loopNearest } from './worldRoads.js';
 import { neon, wallWithWindow } from './worldObjects/shell.js';
 
 import {
@@ -187,12 +188,7 @@ export function defineWorldHeightRef(name, fn) { heightRefs.set(name, fn); }
 function frostLoopCreekStation() {
   const loop = getPlacement('rd/frost_loop')?.data;
   if (!loop?.pts) return null;
-  let best = null, bd = Infinity;
-  for (const p of loop.pts) {
-    if (p.z < 270 || p.z > 316) continue;
-    const d = Math.abs(p.x - frostCreekX(p.z));
-    if (d < bd) { bd = d; best = p; }
-  }
+  const best = creekStation(loop.pts);
   return best ? { ...best, dy: loop.dy, halfW: loop.halfW } : null;
 }
 
@@ -276,7 +272,10 @@ function prepRow(row) {
   return r;
 }
 
-function placeRow(row, parent) { return place(prepRow(row), parent); }
+function placeRow(row, parent) {
+  const prepared = prepRow(row);
+  return blocksRoad(prepared) ? null : place(prepared, parent);
+}
 function placeRows(rows, parent) {
   let built = 0;
   for (const row of rows || []) if (placeRow(row, parent)) built++;
@@ -721,6 +720,7 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
 
   clearBuiltWorld();
   registerEverything();
+  indexRoadNetwork(ROADS, PLACEMENTS);
 
   beginBuild({
     chunkSize: WORLD.chunkSize ?? 128,
@@ -782,6 +782,7 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
 
   clearBuiltWorld();
   registerEverything();
+  indexRoadNetwork(ROADS, PLACEMENTS);
 
   beginBuild({
     chunkSize: WORLD.chunkSize ?? 128,

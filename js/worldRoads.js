@@ -6,12 +6,12 @@ import { plankMaterial } from './worldObjects/planks.js';
 import { addStopSigns, pavementWear } from './roadDetails.js';
 import { buildCityStreets } from './cityStreets.js';
 import { clearWalks } from './cityStreetPlan.js';
-import { coverRect, coverRoad } from './groundCover.js';
+import { coverRect, coverRoad, indexRoad, resetRoadIndex, roadAt } from './groundCover.js';
 import { loadTexture, syncBrightnessBump } from './assets.js';
 import { weatherUniforms, applyWetnessShader } from './weather.js';
 import * as THREE from 'three';
 import {
-  I88, ahRy, ahRz, aviationBeacons, mapShapes, roadC, terrainH
+  I88, riverX, ahRy, ahRz, aviationBeacons, mapShapes, roadC, terrainH
 } from './state.js';
 import { makeMat, worldRoot } from './engine.js';
 import {
@@ -20,7 +20,7 @@ import {
 } from './worldkit.js';
 import { addKeepout, addKeepoutPath } from './worldObjects/keepouts.js';
 import { loopNormals, ribbonGeometry, worldGround } from './worldTerrain.js';
-import { sunnyvaleCrossings } from './worldPlan.js';
+import { FROST, frostCreekX, mountainSites, sunnyvaleCrossings } from './worldPlan.js';
 
 const matCache = new Map();
 const ownedMats = [];
@@ -298,7 +298,7 @@ export function buildRoadGrid(row) {
         drains.push(isNS ? [edge,height(edge,p)+0.009,p,true] : [p,height(p,edge)+0.009,edge,false]);
         if (!row.boulevard && isNS && a.at.indexOf(c) % 2 === 0) {
           if (row.walks?.some(w => w.alongZ && w.center===c && w.side===1 && Math.abs(w.tree-p)<1.8)) continue;
-          utility.push([verge,p]);
+          if (!roadAt(verge,p,.2)) utility.push([verge,p]);
         }
       }
       distributionLine(g, utility, true, height);
@@ -397,7 +397,7 @@ export function buildRoadRun(row) {
   if (row.id === 'rd/desert_hwy') {
     const poles = [];
     for (let px = I88.x + 26; px < x + w/2; px += 36) {
-      if (Math.abs(px - I88.x) > I88.halfW + 2 && Math.abs(px - 300) > 11)
+      if (!roadAt(px,z+d/2+1.2,.2))
         poles.push([px,z + d/2 + 1.2]);
     }
     distributionLine(g, poles, false, top);
@@ -461,6 +461,154 @@ function ribbonMesh(parent, pts, halfW, dy, mat, name, opts = {}) {
   return mesh;
 }
 
+function ribbonPoints(row, indexing = false) {
+  let pts;
+  if (row.path === 'mountain') {
+    pts = [];
+    for (let z = row.to; z <= row.from; z += row.step) {
+      const x = roadC(z);
+      pts.push(new THREE.Vector3(x, terrainH(x, z), z));
+    }
+  } else if (row.path === 'hills') {
+    pts = [];
+    const from = num(row.from, -196), to = num(row.to, -470), step = num(row.step, 3);
+    for (let x = from; x >= to; x -= step) pts.push(new THREE.Vector3(x, terrainH(x,ahRz(x)), ahRz(x)));
+  } else {
+    const raw = (row.pts || []).map(resolvePt);
+    if (row.samples && raw.length === 2) {
+      pts = Array.from({ length: row.samples + 1 }, (_, i) => {
+        const point = raw[0].clone().lerp(raw[1], i / row.samples);
+        if (!indexing) point.y = terrainH(point.x, point.z);
+        return point;
+      });
+    } else if (row.samples && raw.length > 2) {
+      const curve = new THREE.CatmullRomCurve3(raw, false, 'catmullrom', 0.5);
+      pts = curve.getSpacedPoints(row.samples);
+      if (!indexing) for (const p of pts) p.y = terrainH(p.x, p.z);
+    } else pts = raw;
+  }
+  return pts;
+}
+
+function loopPoints(row) {
+  const N = num(row.samples, 420);
+  const curve = new THREE.CatmullRomCurve3(
+    (row.pts || []).map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'catmullrom', 0.5);
+  const pts = curve.getSpacedPoints(N);
+  for (const p of pts) p.y = terrainH(p.x, p.z);
+  return pts;
+}
+
+export function creekStation(pts) {
+  let best, nearest = Infinity;
+  for (const p of pts) {
+    if (p.z < 270 + FROST.dz || p.z > 316 + FROST.dz) continue;
+    const d = Math.abs(p.x - frostCreekX(p.z));
+    if (d < nearest) { nearest = d; best = p; }
+  }
+  return best;
+}
+
+// Build before any district or terrain clutter, including roads drawn later.
+export function indexRoadNetwork(rows, placements = []) {
+  resetRoadIndex();
+  const loop = rows.find(r => r.prefab === 'road_loop');
+  lastLoop = loop ? { pts: loopPoints(loop) } : null;
+  const extra = placements.filter(r => r.prefab === 'road_run' || r.prefab === 'runway');
+  for (const row of [...rows, ...extra]) {
+    const rect = (x,z,w,d,yaw) => indexRoad(x,z,w,d,yaw,row.id);
+    switch (row.prefab) {
+      case 'road_grid':
+        for (const axis of [row.ns,row.ew]) {
+          if (!axis) continue;
+          for (const c of axis.at) {
+            let start = axis.c-axis.d/2;
+            const gaps = (axis.gaps || []).filter(g=>g.x===c).sort((a,b)=>a.from-b.from);
+            for (const gap of [...gaps,{from:axis.c+axis.d/2}]) {
+              const mid = (start+gap.from)/2, length = gap.from-start;
+              if (length>0) {
+                if (axis===row.ns) rect(c,mid,axis.w,length);
+                else rect(mid,c,length,axis.w);
+              }
+              start = gap.to;
+            }
+          }
+        }
+        break;
+      case 'road_loop':
+      case 'road_ribbon': {
+        const pts = row===loop ? lastLoop.pts : ribbonPoints(row, true);
+        for (let i=1;i<pts.length;i++) {
+          const a=pts[i-1], b=pts[i], dx=b.x-a.x, dz=b.z-a.z;
+          rect((a.x+b.x)/2,(a.z+b.z)/2,2*row.halfW,Math.hypot(dx,dz)+.5,Math.atan2(dx,dz));
+        }
+        if (row.bulb) rect(pts.at(-1).x,pts.at(-1).z,2*row.bulb.r,2*row.bulb.r);
+        break;
+      }
+      case 'freeway_i88':
+        rect(I88.x,(I88.southEnd+I88.northEnd)/2,2*I88.halfW,I88.northEnd-I88.southEnd);
+        break;
+      case 'ramp_driveable': {
+        const [a,b,c,d] = row.bounds;
+        rect((a+b)/2,(c+d)/2,b-a,d-c);
+        break;
+      }
+      case 'bridge_river': {
+        const frost = row.at[1] === 'loopCross';
+        const z = frost ? creekStation(lastLoop.pts).z : row.at[1];
+        rect(frost ? frostCreekX(z) : riverX(z),z,row.span+(row.approachRamps?6.4:0),row.deckW);
+        break;
+      }
+      case 'runway':
+      case 'road_run':
+      case 'bridge_deck':
+        rect(row.at[0],row.at[1],row.w,row.d);
+        if (row.bulb) rect(row.at[0],row.at[1]+row.d/2-1,2*row.bulb.r,2*row.bulb.r);
+    }
+  }
+}
+
+function mountainRails(row, pts, boxes) {
+  const metal = railMat(), reflector = paint(0xffba42);
+  const rotation = new THREE.Euler();
+  for (const side of [-1,1]) {
+    let prev, postDistance = 0;
+    for (let i=1; i<pts.length-1; i++) {
+      const a=pts[i-1], b=pts[i+1], p=pts[i];
+      const offset=side*(row.halfW+.38)/Math.hypot(b.x-a.x,b.z-a.z);
+      const x=p.x+(b.z-a.z)*offset, z=p.z-(b.x-a.x)*offset;
+      // Leave both ends and driveways open, even on oblique approaches.
+      if (roadAt(x,z,2,row.id) || mountainSites.some(site =>
+          Math.sign(site.x-roadC(site.z))===side && Math.abs(z-site.z)<(site.gas?11:5))) {
+        prev=null;
+        continue;
+      }
+      const y=worldGround(x,z)+row.dy;
+      if (prev) {
+        const dx=x-prev.x, dy=y-prev.y, dz=z-prev.z;
+        const length=Math.hypot(dx,dy,dz);
+        rotation.set(-Math.atan2(dy,Math.hypot(dx,dz)),Math.atan2(dx,dz),0,'YXZ').reorder('XYZ');
+        inst(UNIT_BOX,metal,(x+prev.x)/2,(y+prev.y)/2+.73,(z+prev.z)/2,
+          .15,.36,length+.05,rotation.x,rotation.y,rotation.z);
+        // Short colliders follow the bend without cutting across the lane.
+        const n=Math.ceil(length/1.25);
+        for (let j=0;j<n;j++) {
+          const t=(j+.5)/n, cx=prev.x+dx*t, cy=prev.y+dy*t, cz=prev.z+dz*t;
+          const hw=.1+Math.abs(dx)/(2*n), hd=.1+Math.abs(dz)/(2*n);
+          boxes.push(addSolidBox(cx-hw,cx+hw,cy-.12,cy+1,cz-hd,cz+hd,'guardrail',true));
+        }
+        postDistance+=length;
+      }
+      if (!prev || postDistance>=4) {
+        inst(UNIT_BOX,metal,x,y+.39,z,.14,1.12,.14);
+        inst(UNIT_BOX,reflector,x,y+.97,z,.17,.1,.17);
+        postDistance=0;
+      }
+      prev={x,y,z};
+    }
+  }
+}
+
 export function buildRoadRibbon(row) {
   const parent = P(row);
   const g = new THREE.Group();
@@ -489,31 +637,7 @@ export function buildRoadRibbon(row) {
     return { object: g, boxes };
   }
 
-  let pts;
-  if (row.path === 'mountain') {
-    pts = [];
-    for (let z = row.to; z <= row.from; z += row.step) {
-      const x = roadC(z);
-      pts.push(new THREE.Vector3(x, terrainH(x, z), z));
-    }
-  } else if (row.path === 'hills') {
-    pts = [];
-    const from = num(row.from, -196), to = num(row.to, -470), step = num(row.step, 3);
-    for (let x = from; x >= to; x -= step) pts.push(new THREE.Vector3(x, terrainH(x,ahRz(x)), ahRz(x)));
-  } else {
-    const raw = (row.pts || []).map(resolvePt);
-    if (row.samples && raw.length === 2) {
-      pts = Array.from({ length: row.samples + 1 }, (_, i) => {
-        const point = raw[0].clone().lerp(raw[1], i / row.samples);
-        point.y = terrainH(point.x, point.z);
-        return point;
-      });
-    } else if (row.samples && raw.length > 2) {
-      const curve = new THREE.CatmullRomCurve3(raw, false, 'catmullrom', 0.5);
-      pts = curve.getSpacedPoints(row.samples);
-      for (const p of pts) p.y = terrainH(p.x, p.z);
-    } else pts = raw;
-  }
+  const pts = ribbonPoints(row);
   if (pts.length < 2) return { object: g, boxes };
 
   const mat = surfaceMat({ ...row, surface: row.surface || 'asphalt' }, halfW * 2, 40);
@@ -522,6 +646,7 @@ export function buildRoadRibbon(row) {
   const cols = mountain ? Array.from({length: 21}, (_, i) => i / 10 - 1)
     : drape ? [-1,-.75,-.5,-.25,0,.25,.5,.75,1] : undefined;
   ribbonMesh(g, pts, halfW, dy, mat, row.name || 'Scenic road', { uvScale: row.uvScale ?? 8, drape, cols });
+  if (row.path === 'mountain') mountainRails(row, pts, boxes);
   if (mountain) {
     for (const side of [-1, 1]) {
       ribbonMesh(g, pts, .085, dy + .012, whiteLineMat(), 'Shoulder line', { drape, offset: side * (halfW - 1) });
@@ -600,12 +725,9 @@ export function buildRoadLoop(row) {
   parent.add(g);
   const boxes = [];
 
-  const N = num(row.samples, 420);
   const halfW = num(row.halfW, 4.5), dy = num(row.dy, 0.12);
-  const curve = new THREE.CatmullRomCurve3(
-    (row.pts || []).map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'catmullrom', 0.5);
-  const pts = curve.getSpacedPoints(N);
-  for (const p of pts) p.y = terrainH(p.x, p.z);
+  const pts = loopPoints(row);
+  const N = pts.length - 1;
   const sm = pts.map((p, i) => {
     const a = pts[(i - 2 + pts.length) % pts.length].y, b = pts[(i - 1 + pts.length) % pts.length].y;
     const c = pts[(i + 1) % pts.length].y, d = pts[(i + 2) % pts.length].y;
@@ -639,7 +761,7 @@ export function buildRoadLoop(row) {
         const p = pts[i], { nx, nz } = normalAt(i);
         const ex = p.x + nx * side * (halfW + 0.35), ez = p.z + nz * side * (halfW + 0.35);
         const drop = p.y - terrainH(p.x + nx * side * (halfW + 3.2), p.z + nz * side * (halfW + 3.2));
-        if (drop > 2.3 && beams < 190) {
+        if (drop > 2.3 && beams < 190 && !roadAt(ex,ez,4,row.id)) {
           const post = new THREE.Mesh(postGeo, rm);
           post.position.set(ex, p.y + dy + 0.45, ez);
           post.castShadow = true;
@@ -740,9 +862,23 @@ export function buildFreeway(row) {
     for (let z = Math.ceil(z0 / 8) * 8; z < z1; z += 8)
       inst(UNIT_BOX, stud, X, yAt(z) + 0.025, z, 0.13, 0.045, 0.12);
   };
+  // One continuous driving surface. Keep the individual support boxes and
+  // ramps for foot traffic, ray queries and the spatial streaming index.
+  const vertices = [], indices = [];
+  const surface = { minX: X-HW, maxX: X+HW, minZ: F.southEnd, maxZ: F.northEnd,
+    minY: F.northY, maxY: F.bridgeY, vertices, indices };
+  function section(z0, z1, yAt, count) {
+    for (let i = vertices.length ? 1 : 0; i <= count; i++) {
+      const z = z0 + (z1-z0)*i/count, y = yAt(z), k = vertices.length/3;
+      vertices.push(X-HW,y,z, X+HW,y,z);
+      if (k) indices.push(k-2,k,k-1, k-1,k,k+1);
+    }
+  }
   const flat = (z0, z1, y, thick = 0.14, m = fwy) => {
     box(W, thick, z1 - z0, m, X, y - thick / 2, (z0 + z1) / 2);
     S(X - HW, X + HW, y - thick, y, z0, z1, 'i88_surface', true);
+    boxes.at(-1).physicsSurface = surface;
+    section(z0, z1, () => y, Math.ceil((z1-z0)/64));
     markings(z0, z1, () => y, 0);
   };
   const pierGeo = new THREE.CylinderGeometry(0.8, 0.95, 1, 10);
@@ -751,6 +887,7 @@ export function buildFreeway(row) {
   const support = (z, height) => {
     // Keep the entire carriageway clear beneath each crossing.
     if (z < F.deckEnd && crossings.some(crossing => Math.abs(z - crossing) < 11)) return;
+    if ([-8.4,8.4].some(dx => roadAt(X+dx,z,1.2,row.id))) return;
     for (const s of [-1, 1]) {
       const px = X + s * 8.4;
       const foot = Math.min(0, terrainH(px, z) - .3);
@@ -776,11 +913,12 @@ export function buildFreeway(row) {
       g.add(mesh);
     };
     slab(X, W, 0.5, -0.25, deck);
+    section(z0, z1, yAt, 40);
     for (let i = 0; i < 40;) {
       const next = i === 8 ? 32 : i + 1;
       const a = z0 + run * i / 40, b = z0 + run * next / 40;
       addRamp({ minX: X - HW, maxX: X + HW, minZ: a, maxZ: b,
-        startY: yAt(a), endY: yAt(b), axis: 'z', dir: 1 });
+        startY: yAt(a), endY: yAt(b), axis: 'z', dir: 1 }).physicsSurface = surface;
       i = next;
     }
     markings(z0, z1, yAt, true);
@@ -917,6 +1055,10 @@ export function buildFreeway(row) {
     if (Number.isFinite(spec)) return spec;
     if (spec === 'deck') return F.deckY;
     if (spec === 'ground') return F.groundY;
+    if (spec === 'descent') {
+      const t = (z - F.rampDownStart) / (F.rampDownEnd - F.rampDownStart);
+      return F.bridgeY + (F.northY - F.bridgeY) * grade(t);
+    }
     if (spec === 'bridge') return F.bridgeY;
     if (spec === 'north') return F.northY;
     if (spec === 'deck+') {
@@ -1003,8 +1145,11 @@ export function buildBridgeDeck(row) {
   const rail = num(row.rails, 0);
   if (rail > 0) {
     for (const s of [-1, 1]) {
-      makeBox(g, w, rail, 0.24, x, y + rail / 2, z + s * (d / 2 - 0.12), mat, { cast: true, recv: true });
-      boxes.push(addSolidBox(x - w / 2, x + w / 2, y, y + rail, z + s * (d / 2 - 0.12) - 0.12, z + s * (d / 2 - 0.12) + 0.12, 'bridge_rail', true));
+      const alongZ = row.axis === 'z';
+      const rw = alongZ ? .24 : w, rd = alongZ ? d : .24;
+      const rx = x + s*(w-rw)/2, rz = z + s*(d-rd)/2;
+      makeBox(g, rw, rail, rd, rx, y + rail/2, rz, mat, { cast: true, recv: true });
+      boxes.push(addSolidBox(rx-rw/2, rx+rw/2, y, y+rail, rz-rd/2, rz+rd/2, 'bridge_rail', true));
     }
   }
   addKeepout(x, z, Math.max(w, d) / 2 + 2, 'bridge');
@@ -1182,6 +1327,7 @@ export const ROAD_BUILDERS = {
 };
 
 export function resetRoads() {
+  resetRoadIndex();
   resetStops();
   clearWalks();
   lastLoop = null;

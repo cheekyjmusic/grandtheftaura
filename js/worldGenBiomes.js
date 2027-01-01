@@ -61,7 +61,7 @@ function desert() {
   frontage(o, { x: 645, z: -255, axis: 'z', len: 120, gap: 16, off: 14, rng, sideSkip: 0.25, mk: (px, pz, ry) => {
     o.bld('bld_adobe', px, pz, g(px, pz), { w: r1(8 + rng() * 3), d: r1(8 + rng() * 2), floors: 1, wall: pick(rng, [0xb08a5c, 0xa57b4f, 0x9a7048]), ry });
   } });
-  o.add({ id: o.id('saloon'), prefab: 'house_walkin', at: [661, -228], w: 12, d: 9, wall: 0x8a5a3a, roof: 0x4a2f1f, name: 'DUSTBOWL SALOON', baseY: g(661, -228), validate: false });
+  o.add({ id: o.id('saloon'), prefab: 'house_walkin', at: [650, -230], w: 12, d: 9, wall: 0x8a5a3a, roof: 0x4a2f1f, name: 'DUSTBOWL SALOON', baseY: g(650, -230), validate: false });
   o.add({ id: o.id('wt'), prefab: 'prop_water_tower', at: [676, -290], y: g(676, -290), validate: false });
   o.bld('bld_warehouse', 712, -352, g(712, -352), { w: 26, d: 16, h: 9, wall: 0x7d6b55, doors: 2, ry: PI });     
   o.add({ id: o.id('silo'), prefab: 'prop_silo', at: [740, -356], y: g(740, -356), color: 0x8c7a62, validate: false });
@@ -310,7 +310,7 @@ function japan() {
   o.add({ id: o.id('kimono'), prefab: 'shop_kimono', at: [2590, 1024], ry: PI, validate: false });
   o.add({ id: o.id('pottery'), prefab: 'shop_pottery', at: [2546, 996], ry: 0, validate: false });
   o.add({ id: o.id('onsen'), prefab: 'onsen', at: [2600, 1050], w: 14, d: 14, ry: PI, validate: false });
-  o.add({ id: o.id('garden'), prefab: 'japanese_garden', at: [2510, 1050], w: 18, d: 18, validate: false });
+  o.add({ id: o.id('garden'), prefab: 'japanese_garden', at: [2507, 1033], w: 18, d: 18, validate: false });
   o.add({ id: o.id('shrine'), prefab: 'shrine', at: [2562, 1056], w: 12, d: 14, ry: PI, validate: false });
   o.add({ id: o.id('torii'), prefab: 'prop_torii', at: [2562, 1030], ry: 0, s: 1.4, validate: false });
   o.add({ id: o.id('tea'), prefab: 'tea_house', at: [2536, 1062], ry: PI, validate: false });
@@ -320,7 +320,7 @@ function japan() {
   for (let i = 0; i < 14; i++) o.add({ id: o.id('maple'), prefab: i % 2 ? 'prop_cherry' : 'prop_maple', at: [r1(2470 + rng() * 190), r1(960 + rng() * 120)], validate: false });
   addZone('KYOTO HIGHLANDS', 2460, 2660, 950, 1110, 3);
 
-  o.add({ id: o.id('lodge'), prefab: 'house_walkin', at: [2630, 700], w: 11, d: 9, wall: 0xdad2c0, roof: 0x7c2d12, name: 'FUJI 5TH STATION', baseY: 18.0, validate: false });
+  o.add({ id: o.id('lodge'), prefab: 'house_walkin', at: [2619, 698], w: 11, d: 9, wall: 0xdad2c0, roof: 0x7c2d12, name: 'FUJI 5TH STATION', baseY: 18.0, validate: false });
   o.add({ id: o.id('torii'), prefab: 'prop_torii', at: [2618, 712], y: 18, ry: PI / 2, s: 1.2, validate: false });
   addZone('MT. AURAFUJI', 2560, 2980, 430, 850, 3);
 
@@ -432,7 +432,7 @@ export function genBiomes() {
     ribbon('rd/la_school_link', [[-60, 838], [-44, 820], [18, 802], [88, 780], [136, 760]], { halfW: 5.8, name: 'School Parkway' }),
     ribbon('rd/la_east_parkway', [[152, 860], [172, 854], [188, 838]], { halfW: 5.8, name: 'Harbor Parkway' }),
     ribbon('rd/la_dock_link', [[440, 838], [470, 836], [492, 824], [506, 816]], { halfW: 5.8, name: 'Dock Road' }),
-    ribbon('rd/la_north_connector', [[152, 910], [152, 860], [148, 808], [136, 760], [124, 732], [124, 660], [60, 660], [-12, 660], [-60, 660], [-108, 660], [-180, 660], [-234, 660]], { halfW: 6.2, center: 0xfacc15, name: 'Los Aura North Connector' }),
+    ribbon('rd/la_north_connector', [[152, 910], [152, 860], [148, 808], [136, 760], [124, 732], [124, 660], [60, 660], [-12, 660], [-60, 660], [-108, 660], [-145, 660]], { halfW: 6.2, center: 0xfacc15, name: 'Los Aura North Connector' }),
     ribbon('rd/i88_exit14_downtown', [[141, 448], [136, 448], [131, 452], [127, 458], [128, 464], [124, 468]], { halfW: 5.2, dy: 0.16, center: 0xfacc15, name: 'I-88 Downtown Exit 14' }),
     ribbon('rd/i88_exit16_airport', [[163, 534], [170, 535], [177, 540], [183, 548], [188, 556], [190, 564]], { halfW: 5.2, dy: 0.16, center: 0xfacc15, name: 'I-88 Airport Exit 16' }),
     ribbon('rd/i88_exit18_port', [[163, 640], [170, 642], [179, 648], [186, 659], [192, 674], [203, 680]], { halfW: 5.5, dy: 0.16, center: 0xfacc15, name: 'I-88 Port District Exit 18' }),

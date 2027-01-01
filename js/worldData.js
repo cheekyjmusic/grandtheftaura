@@ -213,7 +213,7 @@ const L_ROADS = [
       { z: -110, y: 'deck', text: 'SUNNYVALE  •  MOUNTAIN PASS' },
       { z: 44, y: 'deck', text: 'I-88 NORTH  •  LOS AURA' },
       { z: 206, y: 'deck+', text: 'OCEAN BRIDGE  •  KEEP RIGHT', bg: '#0f172a', fg: '#facc15' },
-      { z: 362, y: 'bridge', text: 'WELCOME TO LOS AURA  •  DOWNTOWN / LAX / SPEEDWAY', w: 17.5 },
+      { z: 362, y: 'descent', text: 'WELCOME TO LOS AURA  •  DOWNTOWN / LAX / SPEEDWAY', w: 17.5 },
       { z: 432, y: 'north', text: 'DOWNTOWN LOS AURA   EXIT 14' },
       { z: 518, y: 'north', text: 'LOS AURA INTL AIRPORT   EXIT 16' },
       { z: 624, y: 'north', text: 'LOS AURA PORT   EXIT 18' }
@@ -267,7 +267,7 @@ const L_ROADS = [
     top: 0.18, thick: 0.12, tag: 'biome_road', gap: [146.9, 153.1],
     map: ['#334155', '#475569'], name: 'Forest Road',
     dash: { from: 80, to: 206, step: 6, y: 0.19, len: 2.5, wide: 0.26, thick: 0.02 } },
-  { id: 'br/woods', prefab: 'bridge_deck', at: [268, 150], w: 14, d: 6, y: 0.29,
+  { id: 'br/woods', prefab: 'bridge_deck', at: [268, 150], axis: 'z', w: 14, d: 6.2, y: 0.18,
     rails: 0.9, tag: 'footbridge' },
   { id: 'rd/cove', prefab: 'road_run', at: [72, 141], w: 12, d: 134,
     top: 0.18, thick: 0.12, tag: 'biome_road', map: ['#334155', '#475569'],
@@ -280,7 +280,7 @@ const L_ROADS = [
     rails: 0.85, tag: 'jungle_bridge' },
 
   { id: 'rd/mtn_hwy', prefab: 'road_ribbon', at: [0, 0], path: 'mountain',
-    ...mountainRoad, step: 2, name: 'Mountain Highway',
+    ...mountainRoad, step: 1, name: 'Mountain Highway',
     color: 0x23262b, center: 0xe9c33a },
   { id: 'br/aura_1', prefab: 'bridge_river', at: ['riverX', -675], river: 'wat/aura_river',
     deckY: 'river+0.3', span: 16, deckW: 4.2 },
@@ -584,13 +584,13 @@ const L_PLACEMENTS = [
           [bx, bz], hood.walls[(xi + zi) % hood.walls.length],
           hood.roofs[(xi * 2 + zi) % hood.roofs.length], ry);
       })),
-  ...[[-16.8, 13.0], [16.8, 32.0], [-32.0, -16.8], [32.0, -32.0], [-16.8, -80.0]]
+  ...[[-15.8, 13.0], [15.8, 32.0], [-32.0, -15.8], [32.0, -32.0], [-15.8, -80.0]]
     .map(([x, z], i) => ({ id: `sv/hydrant_${i + 1}`, prefab: 'prop_hydrant', at: [x, z] })),
   ...[[-82.0, -82.0], [82.0, -82.0], [-82.0, -130.0], [82.0, -130.0]]
     .map(([x, z], i) => ({ id: `sv/sttree_${i + 1}`, prefab: 'prop_tree', at: [x, z], s: 0.95 })),
   ...[[-24, -24], [72, -24], [-24, 72], [72, 72], [-24, -192], [72, -192]]
     .map(([x, z], i) => ({ id: `sv/stoplight_${i + 1}`, prefab: 'prop_traffic_light',
-      at: [x - 7, z - 7], baseY: 0.2 })),
+      at: [x - 8.5, z - 8.5], baseY: 0.2 })),
 
   { id: 'mtn/rock_1', prefab: 'prop_boulder', at: ['riverX-2', -635], y: 'terrain', r: 1.0 },
   { id: 'mtn/rock_2', prefab: 'prop_boulder', at: ['riverX+2', -715], y: 'terrain', r: 1.25 },

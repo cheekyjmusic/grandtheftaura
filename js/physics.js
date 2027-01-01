@@ -432,23 +432,8 @@ function reconcileChunkSolids(chunk, candidates = colliderCell(chunk.cx, chunk.c
     const b = candidates[i];
     if (!b || b.dead || b.lampPost) continue;
     if (b.maxX <= minX || b.minX >= maxX || b.maxZ <= minZ || b.minZ >= maxZ) continue;
-    const bSig = boxGeomSig(b);
-    currentBoxes.add(b);
-    if (!chunk.boxes.has(b)) {
-      chunk.boxes.add(b);
-      acquireBoxRef(b, bSig);
-    } else {
-      refreshBoxEntry(b, bSig);
-    }
+    currentBoxes.add(b.physicsSurface ?? b);
   }
-
-  for (const b of chunk.boxes) {
-    if (!currentBoxes.has(b) || b.dead) {
-      chunk.boxes.delete(b);
-      releaseBoxRef(b);
-    }
-  }
-  currentBoxes.clear();
 
   // 2. Reconcile standalone driveableRamps overlapping this chunk
   const currentRamps = _currentRamps;
@@ -467,6 +452,10 @@ function reconcileChunkSolids(chunk, candidates = colliderCell(chunk.cx, chunk.c
     const rMinZ = Math.min(rz0, rz1);
     const rMaxZ = Math.max(rz0, rz1);
     if (rMaxX <= minX || rMinX >= maxX || rMaxZ <= minZ || rMinZ >= maxZ) continue;
+    if (r.physicsSurface) {
+      currentBoxes.add(r.physicsSurface);
+      continue;
+    }
     const rSig = rampGeomSig(r);
     currentRamps.add(r);
     if (!chunk.ramps.has(r)) {
@@ -476,6 +465,23 @@ function reconcileChunkSolids(chunk, candidates = colliderCell(chunk.cx, chunk.c
       refreshRampEntry(r, rSig);
     }
   }
+
+  // A deck may span several cells and include both ramps and boxes.
+  for (const b of currentBoxes) {
+    if (!chunk.boxes.has(b)) {
+      chunk.boxes.add(b);
+      acquireBoxRef(b);
+    } else {
+      refreshBoxEntry(b, boxGeomSig(b));
+    }
+  }
+  for (const b of chunk.boxes) {
+    if (!currentBoxes.has(b) || b.dead) {
+      chunk.boxes.delete(b);
+      releaseBoxRef(b);
+    }
+  }
+  currentBoxes.clear();
 
   for (const r of chunk.ramps) {
     if (!currentRamps.has(r) || r.dead) {
@@ -594,6 +600,12 @@ function buildTerrainChunkCollider(cx, cz) {
 }
 
 function createStaticBoxOrRampCollider(b) {
+  if (b.vertices && b.indices) {
+    // Long, thin cuboids can generate spurious lateral impulses at speed.
+    const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(b.vertices),
+      new Uint32Array(b.indices), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES);
+    return world.createCollider(desc.setFriction(.7).setRestitution(0));
+  }
   if (b.ramp) {
     return createRampWedgeCollider(b);
   }
