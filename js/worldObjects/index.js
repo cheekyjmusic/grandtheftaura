@@ -15,6 +15,7 @@ import {
 } from '../state.js';
 import { towerMetrics, towerFloorY, TOWER_DEFAULT_FLOOR_H } from './towers.js';
 import './cityKit.js';
+import './montAura.js';
 import './palmHeights.js';
 import './northAura.js';
 import './streetLife.js';

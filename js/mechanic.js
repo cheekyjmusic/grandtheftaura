@@ -289,7 +289,7 @@ export function mechanicFrame(renderer,eye,car,dt) {
     cullMechanic(eye.position);
     const distance=car?.x-bay.x;
     const approaching=gameState.screen==='playing' && gameState.inCar && !gameState.isPassenger &&
-       !gameState.inventoryOpen && !gameState.mapOpen && !gameState.settingsOpen && !gameState.kingpinDialogueActive &&
+       !gameState.quickTransportOpen && !gameState.inventoryOpen && !gameState.mapOpen && !gameState.settingsOpen && !gameState.kingpinDialogueActive &&
        !gameState.introActive && !gameState.weaponWheelOpen && car && !car.entryAnim && !car.destroyed && canCustomize(car) &&
        Math.abs(car.z-bay.z)<=3.25 && Math.abs(car.y-bay.y)<=1.1 && Math.abs(car.roll)<=.55 &&
        distance>=10 && distance<=32 && Math.abs(Math.sin(car.yaw))>=.45 && car.velX<0;

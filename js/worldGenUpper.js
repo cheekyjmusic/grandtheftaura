@@ -1,7 +1,7 @@
 // Upper city streets and buildings, using the same enterable prefabs as Sunnyvale.
 import { planHeight as H, addZone } from './worldPlan.js';
 import { HOUSE_PALETTE as P } from './worldObjects/cityKitData.js';
-import { UPPER, RAMP_PTS, upperInside } from './upperCity.js';
+import { UPPER, RAMP_PTS, upperInside, CATHEDRAL } from './upperCity.js';
 
 export function genUpper() {
   const ROADS = [], PLACEMENTS = [];
@@ -12,6 +12,10 @@ export function genUpper() {
   const streets = [0, 1, 2, 3, 4].map(curve);
   streets.forEach(f => road(Array.from({ length: 55 }, (_, k) => [-1390 + k * 20, f(-1390 + k * 20)]), 'Upper City street'));
   road([...RAMP_PTS, [-1340, streets[3](-1340)]], 'Cliff Road');
+  const { x: cx, z: cz } = CATHEDRAL;
+  PLACEMENTS.push({ id: 'up/cathedral', prefab: 'cathedral', at: [cx, cz], w: 38, d: 50,
+    baseY: 'maxTerrain+0.12', name: 'ST. AURA CATHEDRAL', cullR: 150 });
+  road([[cx, streets[0](cx)], [cx, cz + 50], [cx, cz + 28]], 'Cathedral Approach');
 
   const walls = [0xd8c7a8, 0xc9d6df, 0xd9a58b, 0xb7c4a1, 0xece7de];
   streets.forEach((f, s) => {
@@ -21,6 +25,7 @@ export function genUpper() {
         const w = downtown ? 22 : 10 + (n % 3), d = downtown ? 14 : 11;
         const px = x + 7 * Math.sin(n * 2.4), z = f(px) + side * (17 + (n % 4));
         n++;
+        if (s === 0 && side < 0 && Math.abs(px - cx) < 18) continue;
         if (upperInside(px, z) < 24 || (px < -1310 && s < 4)) continue;
         PLACEMENTS.push({ id: `up/n_${n}`, prefab: downtown ? 'bld_block' : 'bld_house',
           at: [px, z], y: H(px, z) + .15, validate: false, w, d, wall: walls[n % 5],

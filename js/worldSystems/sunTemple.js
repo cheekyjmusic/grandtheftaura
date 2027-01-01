@@ -316,7 +316,7 @@ export function templeFrame(dt,rig,...items) {
     // Sprinting can skip the final tread or leave grounded false over the lip.
     if (Math.abs(player.x-X)>4.8 || z<4.5 || z>7.95 || player.y<Y-1.2 || player.y>Y+2 ||
         player.ragdoll || game.kingpinDialogueActive || game.inventoryOpen || game.mapOpen ||
-        game.settingsOpen || game.weaponWheelOpen) return false;
+        game.quickTransportOpen || game.settingsOpen || game.weaponWheelOpen) return false;
     begin(rig,items);
   }
   time+=dt;

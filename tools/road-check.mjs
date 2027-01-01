@@ -41,6 +41,27 @@ await terrain.terrainReady;
 const roads=await import('../js/worldRoads.js');
 const {roadAt,blocksRoad}=await import('../js/groundCover.js');
 roads.indexRoadNetwork(world.ROADS, world.PLACEMENTS);
+const mont=world.ROADS.filter(r=>r.id.startsWith('rd/mont_'));
+const {walkFloor}=await import('../js/cityStreetPlan.js');
+let testedWalks=0;
+assert(mont.length>470);
+for (const row of mont) {
+  const {object,pts}=roads.buildRoadRibbon(row);
+  assert(pts.length>=2 && object.children.length,row.id);
+  for(const mesh of object.children)
+    assert(mesh.geometry.attributes.position.array.every(Number.isFinite),row.id);
+  for(const p of pts) assert(roadAt(p.x,p.z),row.id);
+  if(row.garmarCrossing) assert.equal(object.children.length,9);
+  const walk=object.children.find(m=>m.geometry.attributes.color);
+  if(walk) {
+    const p=walk.geometry.attributes.position;
+    const x=(p.getX(0)+p.getX(1)+p.getX(2))/3;
+    const z=(p.getZ(0)+p.getZ(1)+p.getZ(2))/3;
+    assert(Number.isFinite(walkFloor(x,z)),row.id);
+    testedWalks++;
+  }
+}
+assert(testedWalks>150);
 for(const row of world.ROADS) {
   if(row.prefab!=='road_ribbon' || !Array.isArray(row.pts?.[0])) continue;
   assert(blocksRoad({prefab:'prop_tree',at:row.pts[0]}), row.id);

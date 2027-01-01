@@ -1,0 +1,142 @@
+#quick-transport {
+  width: min(1040px, 94vw);
+  max-width: none;
+  max-height: 92dvh;
+  margin: auto;
+  padding: clamp(14px, 2vw, 26px);
+  color: #fff;
+  background: #10151e;
+  border: 1px solid #394454;
+  border-radius: 16px;
+  box-shadow: 0 20px 75px #0009;
+  font-family: "Chakra Petch", sans-serif;
+  color-scheme: dark;
+}
+
+#quick-transport::backdrop {
+  background: #050912bd;
+  backdrop-filter: blur(6px);
+}
+
+#quick-transport header,
+#quick-transport .transport-go {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+#quick-transport header {
+  margin-bottom: 16px;
+}
+
+#quick-transport h2 {
+  font-size: clamp(22px, 2.8vw, 32px);
+  font-weight: 700;
+}
+
+#quick-transport .transport-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: #262e3a;
+  font-size: 26px;
+  line-height: 1;
+}
+
+#quick-transport .transport-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: clamp(12px, 2vw, 24px);
+  align-items: start;
+}
+
+#quick-transport .transport-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  max-height: min(65dvh, 540px);
+  overflow-y: auto;
+  padding: 3px 10px 3px 3px;
+  scrollbar-width: thin;
+  scrollbar-color: #738193 #202631;
+  overscroll-behavior: contain;
+}
+
+#quick-transport .transport-grid button {
+  position: relative;
+  border: 2px solid #303946;
+  border-radius: 10px;
+  overflow: hidden;
+  text-align: left;
+}
+
+#quick-transport canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #686d74;
+  border-radius: 8px;
+}
+
+#quick-transport .transport-grid span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 28px 10px 9px;
+  background: linear-gradient(transparent, #070a10f5);
+  font: 700 clamp(14px, 1.5vw, 18px)/1.1 "Archivo Narrow", sans-serif;
+  text-shadow: 0 1px 3px #000;
+}
+
+#quick-transport .transport-grid button:hover {
+  border-color: #b9c7d7;
+}
+
+#quick-transport .transport-grid button[aria-pressed="true"] {
+  border-color: #ffbb42;
+}
+
+#quick-transport button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 1px;
+}
+
+#quick-transport h3 {
+  margin: 14px 0;
+  font-size: clamp(19px, 2vw, 26px);
+  line-height: 1.2;
+  font-weight: 700;
+}
+
+#quick-transport .transport-go {
+  width: 100%;
+  padding: 14px 18px;
+  border-radius: 9px;
+  background: #ffbb42;
+  color: #161819;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+#quick-transport .transport-go:hover {
+  background: #ffd178;
+}
+
+#quick-transport [role="status"] {
+  margin-top: 8px;
+  color: #ffce81;
+}
+
+@media (max-width: 680px) {
+  #quick-transport .transport-layout {
+    grid-template-columns: 1fr;
+  }
+
+  #quick-transport .transport-grid {
+    max-height: 30dvh;
+  }
+
+  #quick-transport section canvas {
+    max-height: 24dvh;
+    object-fit: contain;
+  }
+}

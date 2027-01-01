@@ -5,7 +5,8 @@ import { GPU } from './gpu.js';
 // active view before yielding so the readback cannot redirect a game frame.
 export async function renderThumbnail(renderer, scene, camera, canvas) {
   const { width, height } = canvas;
-  const target = new GPU.RenderTarget(width, height, { samples: 4 });
+  const Target = GPU ? GPU.RenderTarget : THREE.WebGLRenderTarget;
+  const target = new Target(width, height, { samples: 4 });
   const previous = renderer.getRenderTarget();
   const color = renderer.getClearColor(new THREE.Color());
   const alpha = renderer.getClearAlpha();
@@ -17,7 +18,12 @@ export async function renderThumbnail(renderer, scene, camera, canvas) {
       renderer.setClearColor(0, 0);
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
-      read = renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+      if (GPU) {
+        read = renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height);
+      } else {
+        const buffer = new Uint8Array(width * height * 4);
+        read = renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height, buffer);
+      }
     } finally {
       renderer.setRenderTarget(previous);
       renderer.setClearColor(color, alpha);

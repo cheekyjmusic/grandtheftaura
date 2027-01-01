@@ -1,4 +1,5 @@
 import { objective as demolitionObjective } from './worldSystems/demolition.js';
+import { drawStreets } from './streetMap.js';
 import { closePawn, pawnInventory, savePawnState, restorePawnState } from './pawn.js';
 import * as THREE from 'three';
 import { GPU } from './gpu.js';
@@ -461,6 +462,7 @@ function applyFramelessMapModal() {
   }
 }
 
+const MAP_PIXEL_RATIO = 2;
 function sizeFullMapCanvas(cv) {
   if (!cv) return;
   const spanX = Math.max(1, MAP_WORLD.maxX - MAP_WORLD.minX);
@@ -476,9 +478,9 @@ function sizeFullMapCanvas(cv) {
   }
   cw = Math.max(360, cw);
   ch = Math.max(260, ch);
-  if (cv.width !== cw || cv.height !== ch) {
-    cv.width = cw;
-    cv.height = ch;
+  if (cv.width !== cw * MAP_PIXEL_RATIO || cv.height !== ch * MAP_PIXEL_RATIO) {
+    cv.width = cw * MAP_PIXEL_RATIO;
+    cv.height = ch * MAP_PIXEL_RATIO;
   }
   cv.style.setProperty('width', cw + 'px', 'important');
   cv.style.setProperty('height', ch + 'px', 'important');
@@ -488,7 +490,7 @@ function getStaticShapesCanvas() {
   if (staticShapesCanvas) return staticShapesCanvas;
   const spanX = MAP_WORLD.maxX - MAP_WORLD.minX;
   const spanZ = MAP_WORLD.maxZ - MAP_WORLD.minZ;
-  const w = 768;
+  const w = 2048;
   const h = Math.max(256, Math.round(w * spanZ / spanX));
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
@@ -508,7 +510,7 @@ const MAP_WORLD = { minX: PLAN_EXT.minX, maxX: PLAN_EXT.maxX, minZ: PLAN_EXT.min
 
 const FULL_MAP_EDGE_INSET = 0.85;
 const FULL_MAP_MIN_ZOOM = 1;
-const FULL_MAP_MAX_ZOOM = 8;
+const FULL_MAP_MAX_ZOOM = 32;
 const fullMapView = { zoom: 1, panX: 0, panZ: 0 };
 let _fullMapLastGestureScale = 1;
 let _fullMapGestureActive = false;
@@ -579,8 +581,8 @@ function zoomFullMapByFactor(factor, clientX, clientY) {
   const cv = getEl('fullmap-canvas');
   if (!cv || cv.width <= 0 || cv.height <= 0) return;
 
-  const W = cv.width;
-  const H = cv.height;
+  const W = cv.width / MAP_PIXEL_RATIO;
+  const H = cv.height / MAP_PIXEL_RATIO;
   const cx = W * 0.5;
   const cy = H * 0.5;
   const base = getBaseFullMapTransform(W, H);
@@ -745,16 +747,17 @@ function bindFullMapZoomControls() {
       }
       const rect = cv.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const dxPx = (e.clientX - _fullMapDrag.lastX) * (cv.width / rect.width);
-      const dyPx = (e.clientY - _fullMapDrag.lastY) * (cv.height / rect.height);
+      const W = cv.width / MAP_PIXEL_RATIO, H = cv.height / MAP_PIXEL_RATIO;
+      const dxPx = (e.clientX - _fullMapDrag.lastX) * (W / rect.width);
+      const dyPx = (e.clientY - _fullMapDrag.lastY) * (H / rect.height);
       _fullMapDrag.lastX = e.clientX;
       _fullMapDrag.lastY = e.clientY;
 
-      const { scale } = getFullMapTransform(cv.width, cv.height);
+      const { scale } = getFullMapTransform(W, H);
       if (!Number.isFinite(scale) || scale <= 0) return;
       fullMapView.panX -= dxPx / scale;
       fullMapView.panZ -= dyPx / scale;
-      clampFullMapPan(cv.width, cv.height);
+      clampFullMapPan(W, H);
       renderMapCanvas(cv, false);
     });
 
@@ -942,7 +945,7 @@ export async function captureSatelliteSnapshot(force = false) {
     const bounds = MAP_WORLD;
     const spanX = bounds.maxX - bounds.minX;
     const spanZ = bounds.maxZ - bounds.minZ;
-    const maxDim = Math.min(1024, (renderer.capabilities && renderer.capabilities.maxTextureSize) || 1024);
+    const maxDim = Math.min(2048, renderer.capabilities?.maxTextureSize || 1024);
     const dimScale = maxDim / Math.max(spanX, spanZ, 1);
     const w = Math.max(256, Math.round(spanX * dimScale));
     const h = Math.max(256, Math.round(spanZ * dimScale));
@@ -1036,7 +1039,7 @@ export function scheduleSatelliteSnapshot(force = false, delayMs = 60) {
       // Avoid a synchronous full-world render/readback when the stock
       // capture is missing. The existing vector map remains interactive.
       image.onerror=()=>{_snapshotScheduled=false;useShapeMap=true;};
-      image.src=new URL('../assets/relief.png?v=los-aura-hills',import.meta.url).href;
+      image.src=new URL('../assets/relief.png?v=street-map',import.meta.url).href;
       return;
     }
   }
@@ -1513,8 +1516,9 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
   if (!canvasEl) return;
 
   const ctx = canvasEl.getContext('2d');
-  const W = canvasEl.width;
-  const H = canvasEl.height;
+  const W = canvasEl.width / MAP_PIXEL_RATIO;
+  const H = canvasEl.height / MAP_PIXEL_RATIO;
+  ctx.setTransform(MAP_PIXEL_RATIO, 0, 0, MAP_PIXEL_RATIO, 0, 0);
   const TWO_PI = Math.PI * 2;
   ctx.clearRect(0, 0, W, H);
 
@@ -1551,6 +1555,7 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
 
     ctx.restore();
 
+    drawStreets(ctx, W, H, scale, player.x, player.z, false);
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(player.yaw);
@@ -1619,6 +1624,7 @@ export function renderMapCanvasBase(canvasEl, centerOnPlayer) {
       ctx.drawImage(shapes, toCanvasX(MAP_WORLD.minX), toCanvasY(MAP_WORLD.minZ), mapW, mapH);
     }
 
+    if (fullMapView.zoom >= 2) drawStreets(ctx, W, H, scale, refX, refZ, fullMapView.zoom >= 4);
     const px = toCanvasX(player.x);
     const py = toCanvasY(player.z);
     ctx.save();
@@ -1690,6 +1696,7 @@ export function setScreen(nextScreen) {
 }
 
 export function closeSubModals() {
+  hooks.closeQuickTransport?.();
   hideWeaponWheel();
   closePawn();
   gameState.inventoryOpen = false;
@@ -2228,7 +2235,7 @@ export function buildAuraUI() {
 }
 
 const MAP_REGION_LABELS = [
-  ['AURA HILLS', -470 + PLAN_FULL.HILLS_DX, -250], ['SOUTHERN RANGE', 205, -1100], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1390, -540], ['CANOPY COURT', 1740, -602], ['SUN TEMPLE',984,-70],
+  ["MONT' AURA", -2475, -775], ['GARMAR PLAZA', -2818, 165], ['AURA HILLS', -470 + PLAN_FULL.HILLS_DX, -250], ['SOUTHERN RANGE', 205, -1100], ['SOUTHERN RANGE', -420, -850], ['VERDANT RANGE', 1390, -540], ['CANOPY COURT', 1740, -602], ['SUN TEMPLE',984,-70],
   ['SUNNYVALE', -240, -300], ['EASTGATE', 340, -340], ['REDROCK DESERT', 2350, -1100], ['REDROCK AIR BASE', 796, -1290], ['VERDANT JUNGLE', 1220, -40],
   ['COPPER NARROWS', 2500, -1960], ['MERCY', 3650, -850],
   ['FROSTPINE', -860 + PLAN_FULL.HILLS_DX, -530], ['GOLDEN GATE', 152, 300 + LOS_AURA_DZ / 2], ['LOS AURA', 20, 640 + LOS_AURA_DZ], ['PORT', 640, 650 + LOS_AURA_DZ], ['AURA HEIGHTS', -250, 1180 + LOS_AURA_DZ],
@@ -2247,12 +2254,13 @@ export function renderMapCanvas(cv, center) {
   }
   renderMapCanvasBase(cv, center);
   const ctx = cv.getContext('2d');
-  const full = center ? null : getFullMapTransform(cv.width, cv.height);
+  const W = cv.width / MAP_PIXEL_RATIO, H = cv.height / MAP_PIXEL_RATIO;
+  const full = center ? null : getFullMapTransform(W, H);
   const sc = center ? 0.65 : full.scale;
   const rx = center ? player.x : full.refX;
   const rz = center ? player.z : full.refZ;
-  const X = (w) => cv.width / 2 + (w - rx) * sc;
-  const Y = (w) => cv.height / 2 + (w - rz) * sc;
+  const X = (w) => W / 2 + (w - rx) * sc;
+  const Y = (w) => H / 2 + (w - rz) * sc;
   const TWO_PI = Math.PI * 2;
   const sirenCol = Math.sin(performance.now() / 120) > 0 ? '#ef4444' : '#3b82f6';
 
@@ -2275,7 +2283,7 @@ export function renderMapCanvas(cv, center) {
     }
     ctx.save();
     ctx.globalCompositeOperation = 'destination-in';
-    ctx.drawImage(getFullMapEdgeMask(cv.width, cv.height), 0, 0);
+    ctx.drawImage(getFullMapEdgeMask(cv.width, cv.height), 0, 0, W, H);
     ctx.restore();
     const coordinates = `X ${Math.round(player.x)}  Y ${Math.round(player.y)}  Z ${Math.round(player.z)}`;
     ctx.save();
@@ -2284,9 +2292,9 @@ export function renderMapCanvas(cv, center) {
     ctx.textBaseline = 'top';
     const labelWidth = ctx.measureText(coordinates).width + 20;
     ctx.fillStyle = 'rgba(3, 8, 16, 0.85)';
-    ctx.fillRect(cv.width - labelWidth - 12, 12, labelWidth, 30);
+    ctx.fillRect(W - labelWidth - 12, 12, labelWidth, 30);
     ctx.fillStyle = '#fbbf24';
-    ctx.fillText(coordinates, cv.width - 22, 20);
+    ctx.fillText(coordinates, W - 22, 20);
     ctx.restore();
 
     // One marker per property, shared by the vault and its contents.
@@ -2313,10 +2321,10 @@ export function renderMapCanvas(cv, center) {
   if (goal) {
     let x = X(goal.row.at[0]), y = Y(goal.row.at[1]);
     if (center) {
-      const dx = x-cv.width/2, dy = y-cv.height/2;
-      const ratio = Math.max(1, Math.abs(dx)/(cv.width/2-10), Math.abs(dy)/(cv.height/2-10));
-      x = cv.width/2 + dx/ratio;
-      y = cv.height/2 + dy/ratio;
+      const dx = x-W/2, dy = y-H/2;
+      const ratio = Math.max(1, Math.abs(dx)/(W/2-10), Math.abs(dy)/(H/2-10));
+      x = W/2 + dx/ratio;
+      y = H/2 + dy/ratio;
     }
     ctx.save();
     ctx.translate(x,y);

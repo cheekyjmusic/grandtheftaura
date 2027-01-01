@@ -11,8 +11,11 @@ import PLAN, { EXTENT, SEA, JP_DX, JUNGLE_DX, LOS_AURA_DZ, TOWER_DEFAULT_FLOOR_H
 import { genCities, sunnyvaleRoads } from './worldGenCities.js';
 import { genUpper } from './worldGenUpper.js';
 import { genWestHills } from './worldGenWestHills.js';
+import { montStreets } from './montRoads.js';
+import { montPlacements } from './montBuildings.js';
 import { genBiomes } from './worldGenBiomes.js';
 import { planCityStreets } from './cityStreetPlan.js';
+import { nameStreets } from './streetNames.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 
@@ -41,7 +44,8 @@ function terrainTiles() {
     }
     // Nested grids keep banks resolvable without spending vertices offshore.
     const intersects = (l, r, t, b) => x0 < r && x0 + tw > l && z0 < b && z0 + td > t;
-    const channel = intersects(-950 + PLAN.HILLS_DX, -850 + PLAN.HILLS_DX, -620, -420);
+    // The creek swings west only downstream of the first bend.
+    const channel = intersects(-1398,-1330,-620,-420) || intersects(-1430,-1398,-570,-480);
     const river = intersects(-30,110,-1010,-580) || intersects(860,1035,-710,300);
     const stream = intersects(235,325,140,160);
     const streets = intersects(-620,475,-550,-210) || intersects(-350,-210,450+LOS_AURA_DZ,950+LOS_AURA_DZ) || intersects(-330,435,825+LOS_AURA_DZ,950+LOS_AURA_DZ);
@@ -49,7 +53,10 @@ function terrainTiles() {
     const fringe = PLAN.landSDF(cx,cz)<-40 || (cz < -460 && cx > 1650 && !intersects(1490,3760,-1730,-1210));
     const flat = (cz > 1900 && cx < 1150) || (cx < -700 && cz > 1100)
       || (cz > 840 && cx < 1500) || (cz > 390 && cz < 1100 && cx < 1550)
-      || (cx < -1300 && cz < 200) || (cx > 1100 && cz > -1100 && cz < -450);
+      || (cx < -1300 && cz < 360)
+      || (cx > 790 && cx < 1010 && cz > -1500 && cz < -950) // level runway
+      || (cx > 1100 && cz < 950 && cz > 120 && cx < 2200) // low coastal shelf
+      || (cx > 1100 && cz > -1100 && cz < -450);
     const cells = channel ? 128 : !land ? 4 : (fringe || flat) && !streets && !rim ? 32 : 64;
     // Resolve river banks across X and street grades along Z. Keep more
     // lateral samples where the grid meets the hills and the freeway.
@@ -238,6 +245,10 @@ export function compose(L) {
   ROADS.push(...hills.ROADS);
   PLACEMENTS.push(...hills.PLACEMENTS);
   planCityStreets(ROADS, PLACEMENTS, PLAN.planHeight);
+  const streets = montStreets(hills.ROADS);
+  ROADS.push(...streets);
+  nameStreets(ROADS, PLACEMENTS);
+  PLACEMENTS.push(...montPlacements(streets, PLAN.planHeight));
   return { TERRAIN, WATER, ROADS, DISTRICTS, SCATTERS, PLACEMENTS, SYSTEMS, GEN: gen };
 }
 

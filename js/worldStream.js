@@ -363,13 +363,34 @@ function wantsActive(c, d2, focus = player) {
 
 // Prime just the intro block without unloading the menu camera's district.
 export async function prepareIntroCells(focus, slice) {
-  const nearby = buckets.get(bucketKey(Math.floor(focus.x / CELL), Math.floor(focus.z / CELL)));
-  for (const c of nearby || []) {
-    const d2 = dist2(focus.x, focus.z, c.x, c.z);
-    if (c.active || c.mode === 'inverse' || d2 > 65 ** 2 || !wantsActive(c, d2, focus)) continue;
-    activate(c);
+  for (const cell of nearbyCells(focus)) {
+    activate(cell);
     await slice();
   }
+}
+
+function nearbyCells(focus) {
+  const nearby = buckets.get(bucketKey(Math.floor(focus.x / CELL), Math.floor(focus.z / CELL)));
+  return (nearby || []).filter(c => {
+    const d2 = dist2(focus.x, focus.z, c.x, c.z);
+    return !c.active && c.mode !== 'inverse' && d2 <= 65 ** 2 && wantsActive(c, d2, focus);
+  });
+}
+
+// Load collision geometry before testing arrival points. Preview callers can
+// release just the cells they activated, leaving the opening view intact.
+export function primeArrivalCells(focus) {
+  const loaded = nearbyCells(focus);
+  const release = () => {
+    for (const cell of loaded) deactivate(cell);
+  };
+  try {
+    for (const cell of loaded) activate(cell);
+  } catch (error) {
+    release();
+    throw error;
+  }
+  return release;
 }
 
 let streamFocus = null;

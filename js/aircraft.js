@@ -80,6 +80,7 @@ import { sfx } from './audio.js';
 import { spawnParticles } from './items.js';
 import { createNeonSign } from './world.js';
 import { damageNpc, hurtCop } from './npcs.js';
+import { exitCurrentCar } from './vehicles.js';
 import { enhancePerFrame, fpRoot, stepSimulation } from './player.js';
 
 export { AIRFIELD };
@@ -701,7 +702,7 @@ const effects = [];
 const debris = [];
 const beaconMeshes = [];
 
-const isUiBlocked = () => !!(gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen);
+const isUiBlocked = () => !!(gameState.quickTransportOpen || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen);
 
 function clearJetKeys() {
   missilePress = null;
@@ -3359,17 +3360,20 @@ function resetAircraft(ac) {
   }
 }
 
-function placePlayerAt(x, z, fx, fz) {
-  let placed = false;
+function placePlayerAt(x, z, fx, fz, requireClear = false) {
+  let spot;
   for (const [ox, oz] of [[0,0],[2,0],[-2,0],[0,2],[0,-2],[4,4],[-4,-4],[6,0],[0,6],[-6,0],[0,-6]]) {
     const px = x + ox, pz = z + oz, g = groundHeight(px, pz), y = computeSupportFloor(px, pz, g + 0.5, 0.42);
     if (!collidesHorizontally(px, pz, y, 1.75, 0.42)) {
-      player.x = px; player.y = y; player.z = pz;
-      placed = true;
+      spot = { x: px, y, z: pz };
       break;
     }
   }
-  if (!placed) {
+  if (!spot && requireClear) return false;
+  if (requireClear && gameState.inCar) exitCurrentCar(true);
+  if (spot) {
+    Object.assign(player, spot);
+  } else {
     const g = groundHeight(x, z);
     player.x = x;
     player.y = computeSupportFloor(x, z, g + 0.5, 0.42);
@@ -3377,9 +3381,14 @@ function placePlayerAt(x, z, fx, fz) {
   }
   player.vy = 0; player.pvx = 0; player.pvz = 0; player.grounded = true; player.peakAirY = player.y; player.pitch = 0;
   player.yaw = Math.atan2(-fx, -fz);
+  return true;
 }
 
-function hangarSpawn() { placePlayerAt(AIRFIELD.spawnX-11, AIRFIELD.rz, 1, 0); }
+export function transportPlayer(x, z, yaw) {
+  if (!placePlayerAt(x, z, -Math.sin(yaw), -Math.cos(yaw), true)) return false;
+  clearParachute();
+  return true;
+}
 
 function clearParachute() {
   chuteActive = false;
@@ -3435,12 +3444,6 @@ function nearJet() {
 export function isJetFlying() { return jetState.flying; }
 export function isNearJet() { return nearJet(); }
 export function getJetState() { return jetState; }
-export function warpToAirBunker() {
-  if (hooks.inArena?.()) return false;
-  if (gameState.inCar || meteorDrop.active || jetState.flying) return false;
-  clearParachute();
-  hangarSpawn(); pushFeed('WARPED TO THE REDROCK AIR BASE — FACE THE HANGAR AND GO IN', 'border-l-sky-400'); return true;
-}
 
 function stopEngineAudio() {
   const a = jetState.au;
@@ -5528,7 +5531,7 @@ export function initAircraft() {
 
   bindWindowEvent('keydown', event => {
     if (gameState.screen !== 'playing' || gameState.introActive) return;
-    if (isUiBlocked()) return;
+    if (isUiBlocked() || event.code === 'KeyT') return;
     if (moonBusy() && event.code !== 'Escape') {
       event.stopImmediatePropagation();
       event.preventDefault();
@@ -5553,9 +5556,6 @@ export function initAircraft() {
       }
       return;
     }
-    if (event.code === 'KeyJ' && !onMoon() && !jetState.flying && !gameState.inCar && !meteorDrop.active && !event.repeat) {
-      event.stopImmediatePropagation(); event.preventDefault(); warpToAirBunker(); return;
-    }
     if (!jetState.flying) return;
     else if (event.code === 'KeyY' && !event.repeat) {
       jetState.inverted = !jetState.inverted;
@@ -5577,7 +5577,7 @@ export function initAircraft() {
         setJetGold(!goldJetActive, true);
       }
     }
-    if (['KeyE', 'KeyQ', 'KeyB', 'KeyN', 'KeyV', 'KeyC', 'KeyU', 'KeyI', 'KeyK', 'KeyM', 'KeyG', 'KeyJ', 'Space', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(event.code)) {
+    if (['KeyE', 'KeyQ', 'KeyB', 'KeyN', 'KeyV', 'KeyC', 'KeyU', 'KeyI', 'KeyK', 'KeyM', 'KeyG', 'Space', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(event.code)) {
       event.stopImmediatePropagation(); event.preventDefault();
       if (event.repeat) return;
       if (event.code === 'KeyN') dropNuke();
@@ -5729,7 +5729,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   }
   if (!jetState.tipShown && elapsed > 8) {
     jetState.tipShown = true;
-    pushFeed('NEW: PRESS [J] TO WARP TO THE REDROCK AIR BASE (OR FLY THE BOEING AT LAX)', 'border-l-sky-400');
+    if (!hooks.inArena?.()) pushFeed('PRESS [T] FOR QUICK TRANSPORT', 'border-l-sky-400');
   }
 
   if (jetPassenger) {
@@ -6077,4 +6077,4 @@ export function disposeAircraft() {
   initialized = false;
 }
 
-export const aircraftAPI = Object.freeze({ initAircraft, updateAircraft, boardJet, leaveJet, endJetFlight, warpToAirBunker, dropNuke, fireMissile, damageJet, isJetFlying, isNearJet, getJetState, getAircraftInteractionHint, drawAircraftMapOverlay, setAircraftScreen, applyJetLookDelta, disposeAircraft });
+export const aircraftAPI = Object.freeze({ initAircraft, updateAircraft, boardJet, leaveJet, endJetFlight, dropNuke, fireMissile, damageJet, isJetFlying, isNearJet, getJetState, getAircraftInteractionHint, drawAircraftMapOverlay, setAircraftScreen, applyJetLookDelta, disposeAircraft });

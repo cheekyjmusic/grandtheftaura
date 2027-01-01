@@ -1,3 +1,4 @@
+import { montHeight, montDistance } from './montTerrain.js';
 import { upperHeight, upperInside } from './upperCity.js';
 import { northRange } from './northRange.js';
 import { metro, metroHeight } from './losAuraPlan.js';
@@ -629,6 +630,10 @@ function channelHeight(h, x, z, river) {
 }
 
 export function planHeight(x, z) {
+  if (x < -1060 && x > -3262 && z > -2012 && z < 462) return montHeight(x,z,originalHeight);
+  return originalHeight(x,z);
+}
+function originalHeight(x,z) {
   return upperHeight(x, z, northRange(x, z, basePlanHeight(x, z), fbm, baseLandSDF));
 }
 function basePlanHeight(x, z) {
@@ -849,7 +854,7 @@ export function regionWeights(x, z, h = Infinity) {
   const north = (worldZ > 750 && x < 1150 ? 1 : 0) * (1 - jp);
   const south = 1 - jp - north;
   const desert = basinWeight(x,z), alpine = frostWeight(x,z);
-  const mountains = (1-desert)*(1-alpine)*south * mountainWeight(x, z, climateX - x);
+  const mountains = (1-sstep(-90,0,montDistance(x,worldZ)))*(1-desert)*(1-alpine)*south * mountainWeight(x, z, climateX - x);
   const jungle = (1-desert)*south * sstep(555, 1040, climateX) * (1 - mountains);
   const hills = south * sstep(-170, -260, x-HILLS_DX) * (1 - mountains);
   const river = localChannel(x, z);
@@ -888,6 +893,7 @@ export function planZone(x, z) {
 }
 
 export function planBiome(x, z) {
+  if (montDistance(x,z) >= 0) return 'city';
   if (x < 1150 && z > 350 && landSDF(x,z) <= 0) return 'sea';
   if (x >= 1700 && z >= 0) {
     if (landSDF(x, z) <= 0) return 'sea';
@@ -914,5 +920,5 @@ export function planBiome(x, z) {
 export default { HILLS_DX, jungleCover, I88, roadC, roadH, mountainRoad, mountainSites, sunnyvaleCrossings, AIRFIELD, REDROCK, FROST, VOLCANO, villages, hamlets, pass, farmRoad, channels, frostCreekX, auraRiverX, fullMapTransform, regionWeights, addZone, planZone, ZONES, SEA, EXTENT, planHeight, landSDF, planBiome, setLegacy, PADS, DESERT, JUNGLE, DESERT_TOWNS, FUJI, JP_DX, JUNGLE_DX, jungleRiverX, riverBedY };
 
 export function landSDF(x, z) {
-  return Math.max(baseLandSDF(x, z), upperInside(x, z));
+  return Math.max(baseLandSDF(x, z), upperInside(x, z), montDistance(x,z)+65);
 }

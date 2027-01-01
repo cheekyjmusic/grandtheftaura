@@ -2623,7 +2623,7 @@ export function buildTerrainPlane(row) {
 // Optional baked Float32 heights. Studio edits, material weights, colliders
 // and runtime sampling still run through the original live pipeline.
 let tileData=null, tileIndex=null;
-export const terrainReady=fetch(new URL('../assets/terrain.bin?v=sunnyvale-strand',import.meta.url))
+export const terrainReady=fetch(new URL('../assets/terrain.bin?v=mont-aura',import.meta.url))
   .then(r=>{if(!r.ok) throw Error(r.status);return r.arrayBuffer();})
   .then(buf=>{
     const size=new DataView(buf).getUint32(0,true);

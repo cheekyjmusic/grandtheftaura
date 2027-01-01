@@ -113,6 +113,7 @@ export const gameState = {
   kingpinRecovery: 0,
   inventoryOpen: false,
   mapOpen: false,
+  quickTransportOpen: false,
   settingsOpen: false,
   thirdPerson: false,
   isAiming: false,

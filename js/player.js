@@ -791,7 +791,7 @@ function swimSprintHeld() {
   return Boolean(keys['ShiftLeft'] || keys['ShiftRight']);
 }
 
-function clearSwimPosture() {
+export function clearSwimPosture() {
   swimState.active = swimState.jet = false;
   gameState.boardReady = false;
   swimState.submerged = false;
@@ -2480,6 +2480,7 @@ export function triggerCinematicRespawn(manual = false) {
   clearLegBreak();
   clearSwimPosture();
   if (gameState.inventoryOpen) hooks.closeInventoryModal();
+  if (gameState.quickTransportOpen) hooks.closeQuickTransport();
   if (gameState.mapOpen) hooks.closeMapModal();
   if (gameState.settingsOpen) hooks.closeSettingsModal();
   hooks.hideWeaponWheel?.();
@@ -2769,7 +2770,7 @@ export function updateZoneAndPrompts(force = false) {
       : wb && wb.isOcean ? 'OPEN WATER' : 'RIVER SWIM';
   }
   gameState.zoneName = zone;
-  const blocked = gameState.kingpinDialogueActive || meteorDrop.active || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen ||
+  const blocked = gameState.quickTransportOpen || gameState.kingpinDialogueActive || meteorDrop.active || gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen ||
     gameState.settingsOpen || climb.on || player.mantle.active;
   for (const pin of pins) pin.target = null;
   let action = '', actionKey = 'F', talk = '', street = '', utility = '', utilityKey = 'U';

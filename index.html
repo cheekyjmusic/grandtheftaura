@@ -1182,6 +1182,7 @@
     <link rel="stylesheet" href="styles/tailwind.css" />
     <link rel="stylesheet" href="styles/nightshift.css">
 <link rel="stylesheet" href="./styles/online.css">
+    <link rel="stylesheet" href="styles/quickTransport.css">
 </head>
 <body class="menu-active">
     <div id="menu-fade" style="position:fixed;inset:0;z-index:1;background:#000;opacity:0;pointer-events:none"></div>
@@ -1248,7 +1249,7 @@
         <div class="fixed top-4 right-4 flex flex-col items-end gap-2">
             <div id="minimap-box" title="Click or press [M] for Full City Map" class="relative w-[178px] h-[178px] glass-panel-glossy p-1.5 rounded-full cursor-pointer pointer-events-auto">
                 <div class="glass-panel-glossy w-full h-full rounded-full p-1.5">
-                    <canvas id="minimap-canvas" width="164" height="164" class="w-full h-full rounded-full block"></canvas>
+                    <canvas id="minimap-canvas" width="328" height="328" class="w-full h-full rounded-full block"></canvas>
                 </div>
                 <div id="minimap-north" class="absolute w-5 h-5 -ml-2.5 -mt-2.5 rounded-full bg-rose-600 text-white font-display text-[10px] flex items-center justify-center border border-white/80 shadow pointer-events-none" style="left: 89px; top: 9px;">
                     N
@@ -1669,6 +1670,22 @@
             </section>
         </section>
     </div>
+
+    <dialog id="quick-transport" aria-labelledby="transport-title">
+        <header>
+            <h2 id="transport-title">Quick Transport</h2>
+            <button type="button" aria-label="Close Quick Transport" class="transport-close">×</button>
+        </header>
+        <div class="transport-layout">
+            <div class="transport-grid" role="group" aria-label="Landmarks"></div>
+            <section>
+                <canvas width="768" height="432"></canvas>
+                <h3></h3>
+                <button type="button" class="transport-go">Quick Transport <strong>$50</strong></button>
+                <p role="status"></p>
+            </section>
+        </div>
+    </dialog>
 
     <div id="map-modal" class="fixed inset-0 z-40 items-center justify-center bg-black/80 p-4">
         <div class="glass-panel-glossy-amber w-full max-w-xl p-5 flex flex-col items-center">

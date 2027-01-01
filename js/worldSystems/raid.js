@@ -74,6 +74,9 @@ const tasks={
   laundry:[33,-33,'Laundry gate switch'],
   breakout:[0,68,'Leave through the south gate']
 };
+export function inPrisonMission(){
+  return Object.hasOwn(tasks,g.kingpinStage);
+}
 hooks.raidObjective=()=>{
   const task=tasks[g.kingpinStage];
   if(task) return {point:true,row:{at:[X+task[0],Z+task[1]]},label:task[2]};

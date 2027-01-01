@@ -1,5 +1,6 @@
 // The upper city: a raised northern headland with sheer sea cliffs and one road up.
 export const UPPER = { x: -850, z: -2350, rx: 650, rz: 270, y: 40 };
+export const CATHEDRAL = { x: -970, z: -2572, y: 38 };
 const RAMP = { ax: -1480, az: -1640, bx: -1340, bz: -2110, y0: 3 };
 export const RAMP_PTS = Array.from({ length: 13 }, (_, i) =>
   [RAMP.ax + (RAMP.bx - RAMP.ax) * i / 12, RAMP.az + (RAMP.bz - RAMP.az) * i / 12]);
@@ -25,6 +26,12 @@ export function upperHeight(x, z, h) {
   if (off < 30) {
     const grade = RAMP.y0 + (UPPER.y - RAMP.y0) * k;
     h += (grade - h) * Math.min(1, (30 - off) / 18);
+  }
+  // Level the nave and entrance steps, blending back into the cliff top.
+  const pad = Math.max(Math.abs(x - CATHEDRAL.x) - 25, Math.abs(z - CATHEDRAL.z) - 35);
+  if (pad < 12) {
+    const t = Math.max(0, pad / 12);
+    h += (CATHEDRAL.y - h) * (1 - t * t * (3 - 2 * t));
   }
   return h;
 }

@@ -2,6 +2,7 @@ import { updatePawn } from './pawn.js';
 import { mechanicFrame, prepareMechanic } from './mechanic.js';
 import { prepareAmbulanceFleet, prewarmAmbulance, updateAmbulance } from './ambulanceRespawn.js';
 import { STARTER_HOME, planHeight, basinWeight } from './worldPlan.js';
+import { CATHEDRAL } from './upperCity.js';
 import { loadRedrockModels } from './redrockModels.js';
 import { seedDesert } from './redrock.js';
 import { prepareHideout } from './worldSystems/kingpin.js';
@@ -32,6 +33,7 @@ import { buildSewerRats, prewarmWildlife, prepareNearbyRigs } from './npcs.js';
 import { projectActionPrompts, syncEquippedMeshes, applyLevelParams, starterSpawn, tpRig, fpRoot } from './player.js';
 import { updateMissionNavigation } from './worldSystems/kingpin.js';
 import { installStreet, updateStreet } from './afterHours.js';
+import { initQuickTransport, renderQuickTransportPreviews } from './quickTransport.js';
 import { initInput } from './input.js';
 import { initUI, updateHUD, renderMapCanvas } from './ui.js';
 import { matchFrame } from './onlineMatch.js';
@@ -847,7 +849,7 @@ let orbitStart = 0;
 // Start-menu tour: [x, z, look height, orbit radius, camera height].
 // The first stop (null) is the original home-district view.
 const MENU_SHOTS = [null,
-  [-550, 210, 16, 105, 48],   // St. Aura Cathedral
+  [CATHEDRAL.x, CATHEDRAL.z, 16, 105, 48],   // St. Aura Cathedral
   [2340, 640, 18, 120, 58],   // Tokyo Tower
   [248, 1465, 10, 135, 62],   // Los Aura Airport
   [984, -70, 8, 100, 46],     // Jungle temple
@@ -1689,6 +1691,7 @@ async function boot() {
   if (!GPU) await prepareMechanic(renderer,vehicles);
   try { await prepareFirstView(); }
   catch (err) { console.warn('[boot] Falling back to on-demand preparation', err); }
+  initQuickTransport();
   // Do not hand a backlog of loading work to the first interactive frame.
   if (GPU) await renderer.backend.device.queue.onSubmittedWorkDone();
   onGraphicsTier(prepareCoastTier);
@@ -1732,6 +1735,7 @@ async function boot() {
   await updateLoadingProgress(100, 'Ready');
   window.dispatchEvent(new Event('game-ready'));
   requestAnimationFrame(animate);
+  void renderQuickTransportPreviews();
 }
 
 boot().catch((err) => {

@@ -119,6 +119,7 @@ import { TOWER_BUILDERS, buildSkyscraper, buildSkyscraperBase, embellishTower,
 import { ESTATE_BUILDERS, resetEstates } from './worldObjects/estates.js';
 import { AIRPORT_BUILDERS, resetAirport } from './worldObjects/airport.js';
 import { creekStation, indexRoadNetwork, ROAD_BUILDERS, defineHeightRef, resetRoads, disposeRoads, loopNearest } from './worldRoads.js';
+import { buildStreetSigns } from './streetSigns.js';
 import { neon, wallWithWindow } from './worldObjects/shell.js';
 
 import {
@@ -297,6 +298,9 @@ async function placeRowsAsync(rows, parent) {
 // row to world.js needs no runtime change; adding a STEP needs one line here.
 // =============================================================================
 const PLACEMENT_STEP = {
+  'up/': 'terrain:mountains',
+  'wh/': 'district:aura_hills+estates',
+  'mont/': 'district:aura_hills+estates',
   'mt/': 'terrain:mountains',
   'rr/hideout': 'placement:hideout',
   'rr/tank': 'placement:hideout',
@@ -331,6 +335,9 @@ const PLACEMENT_STEP = {
 };
 
 const ROAD_STEP = {
+  'rd/mont_': 'district:aura_hills+estates',
+  'rd/up_': 'terrain:mountains',
+  'rd/wh_': 'district:aura_hills+estates',
   'rd/sv_grid': 'roads:city+desert',
   'rd/desert_': 'roads:city+desert',
   'rd/eg_': 'roads:city+desert',
@@ -735,6 +742,7 @@ export function buildWorld(data = levelData, { register = true, afterStatic = nu
   for (const step of BOOT) runStep(step, ctx);
 
   // ---- finalise ----------------------------------------------------------
+  buildStreetSigns();
   const flushed = flushWorld(worldRoot);
   installMechanic(worldRoot);
   indexWindows(worldRoot, vehicles);
@@ -820,6 +828,7 @@ export async function buildWorldAsync(data = levelData, { register = true, onPro
   // ---- finalise ----------------------------------------------------------
   await yieldFrame();
   const finalizeSlice = makeSlicer(7);
+  buildStreetSigns();
   const flushed = await flushWorldAsync(worldRoot);
   installMechanic(worldRoot);
   await finalizeSlice();

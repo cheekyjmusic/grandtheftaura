@@ -1,3 +1,4 @@
+import { toggleQuickTransport } from './quickTransport.js';
 import { templeKey } from './worldSystems/sunTemple.js';
 import { outsideHabitat } from "./moonBase.js";
 import { useInterceptor } from './worldSystems/interceptor.js';
@@ -31,7 +32,7 @@ export function applyLookDelta(dx, dy) {
 }
 function focusGame() {
   if (!canvas || document.pointerLockElement === canvas || gameState.screen !== 'playing' ||
-      gameState.inventoryOpen || gameState.settingsOpen || gameState.mapOpen || gameState.weaponWheelOpen) return;
+      gameState.quickTransportOpen || gameState.inventoryOpen || gameState.settingsOpen || gameState.mapOpen || gameState.weaponWheelOpen) return;
   canvas.tabIndex = -1;
   canvas.focus({preventScroll:true});
   try { canvas.requestPointerLock?.()?.catch?.(()=>{}); } catch {}
@@ -62,7 +63,7 @@ window.addEventListener('click', e => {
 
 canvas.addEventListener('mousedown', (e) => {
   if (gameState.screen !== 'playing' || gameState.introActive || gameState.templeActive || gameState.kingpinDialogueActive) return;
-  if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
+  if (gameState.quickTransportOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
   sfx.unlock();
 
   if (swimState.jet) return;
@@ -98,7 +99,7 @@ canvas.addEventListener('mousedown', (e) => {
 window.addEventListener('mousemove', (e) => {
   if (gameState.weaponWheelOpen) return hooks.aimWeaponWheel(e);
   if (gameState.screen !== 'playing' || gameState.introActive || gameState.templeActive || gameState.kingpinDialogueActive) return;
-  if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
+  if (gameState.quickTransportOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
 
   if (document.pointerLockElement === canvas) {
     applyLookDelta(e.movementX || 0, e.movementY || 0);
@@ -117,11 +118,17 @@ window.addEventListener('mouseup', (e) => {
 
 window.addEventListener('wheel', (e) => {
   if (gameState.screen !== 'playing' || gameState.introActive || gameState.templeActive || gameState.kingpinDialogueActive) return;
-  if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || gameState.inCar || meteorDrop.active) return;
+  if (gameState.quickTransportOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || gameState.inCar || meteorDrop.active) return;
   hooks.cycleRightWeapon(e.deltaY > 0 ? 1 : -1);
 }, { passive: true });
 
 window.addEventListener('keydown', (e) => {
+  if (gameState.quickTransportOpen) return;
+  if (e.code === 'KeyT' && gameState.screen === 'playing' && !pawnIsOpen()) {
+    e.preventDefault();
+    if (!e.repeat) toggleQuickTransport();
+    return;
+  }
   if (gameState.weaponWheelOpen) {
     e.preventDefault();
     if (e.repeat) return;
@@ -236,7 +243,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
+  if (gameState.quickTransportOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
 
   if (code === 'KeyP' && !e.repeat) { pawnPickup(); return; }
   if(code==='KeyX' && !e.repeat){tryStep();return;}

@@ -94,7 +94,7 @@ function* paint(groundCanvas, lightCanvas, ground, lights) {
   let relief = null;
   const satellite = new Image();
   satellite.onload = () => { relief = satellite; };
-  satellite.src = 'assets/relief.png?v=los-aura-hills';
+  satellite.src = 'assets/relief.png?v=mont-aura';
 
   // 3. Streets and buildings, drawn in world metres.
   const toWorld = c => {

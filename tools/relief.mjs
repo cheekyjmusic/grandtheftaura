@@ -4,7 +4,7 @@ import {writeFileSync} from 'node:fs';
 import {state,world,ground} from './terrain-check.mjs';
 import PLAN,{marsh,EXTENT as e,sstep,vnoise,GHOST_TOWN} from '../js/worldPlan.js';
 
-const w=1536,h=Math.round(w*(e.maxZ-e.minZ)/(e.maxX-e.minX)),dx=(e.maxX-e.minX)/w,dz=(e.maxZ-e.minZ)/h;
+const w=3072,h=Math.round(w*(e.maxZ-e.minZ)/(e.maxX-e.minX)),dx=(e.maxX-e.minX)/w,dz=(e.maxZ-e.minZ)/h;
 const pixels=Buffer.alloc(w*h*4), heights=new Float32Array(w*h);
 const X=i=>e.minX+(i+.5)*dx, Z=j=>e.minZ+(j+.5)*dz;
 const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
@@ -56,7 +56,7 @@ function footprint(x,z,width,depth,yaw,color,round=false){
 function line(points,c,width=6){
   for(let i=1;i<points.length;i++){
     const [x,z]=points[i-1], [u,v]=points[i];
-    const n=Math.ceil(Math.hypot(u-x,v-z)/3);
+    const n=Math.ceil(Math.hypot(u-x,v-z)/dx);
     for(let j=0;j<n;j++)rect(x+(u-x)*j/n,z+(v-z)*j/n,width,width,c);
   }
 }
@@ -93,7 +93,7 @@ for(const r of world.PLACEMENTS){
     }
     continue;
   }
-  if(!r.prefab.startsWith('bld_') && !['la_home','la_apartments','palm_house','college_hall','tower','estate_house','kominka','machiya','house_walkin','runway','tokyo_hangar','train_station','airstrip_terminal'].includes(r.prefab))continue;
+  if(!r.prefab.startsWith('bld_') && !['mont_house','mont_shell','cathedral','la_home','la_apartments','palm_house','college_hall','tower','estate_house','kominka','machiya','house_walkin','runway','tokyo_hangar','train_station','airstrip_terminal'].includes(r.prefab))continue;
   if(r.prefab==='estate_house'){
     rect(x,z,36,24,[185,129,101]);
     rect(x,z-17,16,6,[69,177,189]);
@@ -122,14 +122,19 @@ const {x,southEnd,northEnd}=state.I88;
 rect(x,(southEnd+northEnd)/2,18,northEnd-southEnd,street);
 rect(x,(southEnd+northEnd)/2,2*state.I88.halfW,northEnd-southEnd,road);
 
-// Unfiltered RGBA scanlines.
+// PNG Sub filter keeps the larger relief compact by storing the difference
+// from the previous pixel in each channel.
 const uint=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b;};
 function chunk(tag,data){
   const body=Buffer.concat([Buffer.from(tag),data]);
   return Buffer.concat([uint(data.length),body,uint(crc32(body))]);
 }
 const rows=Buffer.alloc(h*(4*w+1));
-for(let j=0;j<h;j++)pixels.copy(rows,j*(4*w+1)+1,j*4*w,(j+1)*4*w);
+for(let j=0;j<h;j++){
+  const start=j*4*w, out=start+j;
+  rows[out]=1;
+  for(let i=0;i<4*w;i++)rows[out+1+i]=pixels[start+i]-(i<4?0:pixels[start+i-4]);
+}
 writeFileSync('assets/relief.png',Buffer.concat([
   Buffer.from('89504e470d0a1a0a','hex'),
   chunk('IHDR',Buffer.concat([uint(w),uint(h),Buffer.from([8,6,0,0,0])])),

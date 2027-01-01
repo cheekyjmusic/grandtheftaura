@@ -13,6 +13,7 @@ const stubs={
   'itemModels.js':"import {Mesh,BoxGeometry} from 'three'; export const itemModel=()=>new Mesh(new BoxGeometry(.08,.23,.08))",
   'items.js':"import {sfx} from './audio.js';import {gameState,player,hooks} from './state.js';import {Group} from 'three';import {detonatePlacedProps} from './propPlacement.js';export const buildDynamiteMesh=()=>new Group();"+
     "import {blastWindows} from './glass.js';import {breachWalls} from './breach.js';const chargeEffects=()=>{},shakeGround=()=>{};"+
+    items.slice(items.indexOf('function chargeBlast('),items.indexOf('let rocketSequence'))+
     items.slice(items.indexOf('export const LEFT_ITEMS'),items.indexOf('  surfboard: {'))+"};"+
     items.slice(items.indexOf('let treatment = null'),items.indexOf('export function dropLeftSlot'))+
     "import {querySolidBoxes} from './worldkit.js'; export const spawnParticles=()=>{};"+
@@ -561,3 +562,29 @@ useLeftHandItem();
 assert(launched && !car.root.children.length);
 console.log('Factory resistance and moving car charges passed');
 console.log('Sunnyvale shoreline, strand gates, isolated batch damage and tower collapse passed');
+
+// Verify each imported footprint actually compiles through the game's prefab
+// registry. Include the yard props so missing tree assets/colliders fail too.
+{
+  const {montBuildings}=await import('../js/montData.js');
+  const rows=PLACEMENTS.filter(r=>r.id.startsWith('mont/'));
+  const homes=rows.filter(r=>r.prefab==='mont_house');
+  const shells=rows.filter(r=>r.prefab==='mont_shell');
+  const site=rows.find(r=>r.prefab==='garmar_plaza');
+  assert(site && shells.some(r=>r.plaza));
+  const signage=getPrefab(site.prefab).build({...site,xf:{y:site.y}}).parts.filter(p=>p.geometry);
+  assert(new Set(signage.map(p=>p.geometry)).size===5);
+  for(const p of signage) assert(p.geometry.attributes.position.array.every(Number.isFinite));
+  assert.equal(new Set(homes.map(r=>r.variant)).size,5);
+  assert.equal(homes.length+shells.length,montBuildings.length);
+  assert.equal(homes.length,montBuildings.filter(([t])=>['house','residential','apartments'].includes(t)).length);
+  assert(rows.some(r=>r.prefab==='prop_tree'));
+  assert(rows.some(r=>r.prefab==='prop_palm'));
+  for (const row of rows) {
+    const rec=place(row);
+    assert(rec?.instances && rec.boxes.length,row.id);
+    assert.equal(rec.xf.ry,row.ry??0,row.id);
+    if (row.prefab==='mont_house') assert(rec.boxes.some(b=>b.tag==='building_floor'),row.id);
+  }
+  console.log("Mont' Aura placement and collisions passed for",homes.length,"homes and",shells.length,"shells");
+}

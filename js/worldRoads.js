@@ -1,10 +1,12 @@
 import { resetStops } from './junctions.js';
+import { addStreet, clearStreets } from './streetMap.js';
 import { simplifyRoadGrid } from './terrainLod.js';
 import { addMaterialEffect } from './gpu.js';
 import { drains, pavement as roadSurface } from './gpuWorld/surfaces.js';
 import { plankMaterial } from './worldObjects/planks.js';
 import { addStopSigns, pavementWear } from './roadDetails.js';
 import { buildCityStreets } from './cityStreets.js';
+import { montWalks } from './montWalks.js';
 import { clearWalks } from './cityStreetPlan.js';
 import { coverRect, coverRoad, indexRoad, resetRoadIndex, roadAt } from './groundCover.js';
 import { loadTexture, syncBrightnessBump } from './assets.js';
@@ -512,6 +514,7 @@ export function creekStation(pts) {
 // Build before any district or terrain clutter, including roads drawn later.
 export function indexRoadNetwork(rows, placements = []) {
   resetRoadIndex();
+  clearStreets();
   const loop = rows.find(r => r.prefab === 'road_loop');
   lastLoop = loop ? { pts: loopPoints(loop) } : null;
   const extra = placements.filter(r => r.prefab === 'road_run' || r.prefab === 'runway');
@@ -521,7 +524,7 @@ export function indexRoadNetwork(rows, placements = []) {
       case 'road_grid':
         for (const axis of [row.ns,row.ew]) {
           if (!axis) continue;
-          for (const c of axis.at) {
+          for (const [i, c] of axis.at.entries()) {
             let start = axis.c-axis.d/2;
             const gaps = (axis.gaps || []).filter(g=>g.x===c).sort((a,b)=>a.from-b.from);
             for (const gap of [...gaps,{from:axis.c+axis.d/2}]) {
@@ -529,6 +532,8 @@ export function indexRoadNetwork(rows, placements = []) {
               if (length>0) {
                 if (axis===row.ns) rect(c,mid,axis.w,length);
                 else rect(mid,c,length,axis.w);
+                const points = axis === row.ns ? [[c,start],[c,gap.from]] : [[start,c],[gap.from,c]];
+                addStreet(axis.names?.[i] ?? row.name, points, axis.w, row);
               }
               start = gap.to;
             }
@@ -538,6 +543,7 @@ export function indexRoadNetwork(rows, placements = []) {
       case 'road_loop':
       case 'road_ribbon': {
         const pts = row===loop ? lastLoop.pts : ribbonPoints(row, true);
+        addStreet(row.streetName ?? row.name, pts.map(p => [p.x,p.z]), 2*row.halfW, row);
         for (let i=1;i<pts.length;i++) {
           const a=pts[i-1], b=pts[i], dx=b.x-a.x, dz=b.z-a.z;
           rect((a.x+b.x)/2,(a.z+b.z)/2,2*row.halfW,Math.hypot(dx,dz)+.5,Math.atan2(dx,dz));
@@ -547,22 +553,32 @@ export function indexRoadNetwork(rows, placements = []) {
       }
       case 'freeway_i88':
         rect(I88.x,(I88.southEnd+I88.northEnd)/2,2*I88.halfW,I88.northEnd-I88.southEnd);
+        addStreet(row.name, [[I88.x,I88.southEnd],[I88.x,I88.northEnd]], 2*I88.halfW, row);
         break;
       case 'ramp_driveable': {
         const [a,b,c,d] = row.bounds;
         rect((a+b)/2,(c+d)/2,b-a,d-c);
+        addStreet(row.name, [[(a+b)/2,c],[(a+b)/2,d]], b-a, row);
         break;
       }
       case 'bridge_river': {
         const frost = row.at[1] === 'loopCross';
         const z = frost ? creekStation(lastLoop.pts).z : row.at[1];
-        rect(frost ? frostCreekX(z) : riverX(z),z,row.span+(row.approachRamps?6.4:0),row.deckW);
+        const x = frost ? frostCreekX(z) : riverX(z);
+        const span = row.span+(row.approachRamps?6.4:0);
+        rect(x,z,span,row.deckW);
+        addStreet(row.name, [[x-span/2,z],[x+span/2,z]], row.deckW, row);
         break;
       }
       case 'runway':
       case 'road_run':
       case 'bridge_deck':
         rect(row.at[0],row.at[1],row.w,row.d);
+        if (row.prefab !== 'runway') {
+          const [x,z] = row.at;
+          const points = row.d > row.w ? [[x,z-row.d/2],[x,z+row.d/2]] : [[x-row.w/2,z],[x+row.w/2,z]];
+          addStreet(row.name, points, Math.min(row.w,row.d), row);
+        }
         if (row.bulb) rect(row.at[0],row.at[1]+row.d/2-1,2*row.bulb.r,2*row.bulb.r);
     }
   }
@@ -646,6 +662,27 @@ export function buildRoadRibbon(row) {
   const cols = mountain ? Array.from({length: 21}, (_, i) => i / 10 - 1)
     : drape ? [-1,-.75,-.5,-.25,0,.25,.5,.75,1] : undefined;
   ribbonMesh(g, pts, halfW, dy, mat, row.name || 'Scenic road', { uvScale: row.uvScale ?? 8, drape, cols });
+  if (row.garmarCrossing) {
+    const c=Math.cos(.25),s=Math.sin(.25);
+    for(const side of [-1,1]) for(const across of [true,false]) {
+      for(const offset of [8.9,11.35]) {
+        const line=Array.from({length:13},(_,i)=>{
+          const u=across ? side*offset : i*1.45-8.7;
+          const v=across ? i*1.45-8.7 : side*offset;
+          return new THREE.Vector3(-2837.5+c*u-s*v,0,111+s*u+c*v);
+        });
+        ribbonMesh(g,line,.105,dy+.015,whiteLineMat(),'Crosswalk',{drape:true});
+      }
+    }
+  }
+  if (row.walkWidth) {
+    const material=cached('mont-walk',()=>{
+      const m=makeMat(0xffffff,{texType:'concrete',roughness:.91});
+      m.vertexColors=true;
+      return m;
+    });
+    montWalks(g,row,pts,worldGround,material);
+  }
   if (row.path === 'mountain') mountainRails(row, pts, boxes);
   if (mountain) {
     for (const side of [-1, 1]) {
@@ -1328,6 +1365,7 @@ export const ROAD_BUILDERS = {
 
 export function resetRoads() {
   resetRoadIndex();
+  clearStreets();
   resetStops();
   clearWalks();
   lastLoop = null;
