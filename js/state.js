@@ -93,6 +93,7 @@ export const ITEM_SLOTS = 8;
 export const QUICK_SLOTS = 4;
 export const WEAPON_SLOTS = 4;
 
+export const TIGER_SPRINT_SPEED = 32;
 export const gameState = {
   screen: 'start',
   introActive: false,
@@ -101,6 +102,9 @@ export const gameState = {
   factoryBlackout: false,
   kingpinPlanted: 0,
   kingpinCharges: [],
+  templeActive: false,
+  tigerForm: false,
+  gorillaForm: false,
   kingpinDialogueActive: false,
   kingpinDoorOpened: false,
   kingpinEntrancePending: false,
@@ -123,7 +127,7 @@ export const gameState = {
   grenadeAmmo: 0,
   weaponAmmo: {},
   dynamiteCount: 0,
-  rightWeapons: ['fists', 'bat'],
+  rightWeapons: ['fists', 'bat', 'rpg'],
   activeRightWeapon: 'fists',
   leftHotbar: [
     { id: 'medkit', count: 1 },

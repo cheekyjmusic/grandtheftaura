@@ -62,7 +62,9 @@ function prepare() {
   return true;
 }
 
+let vehicle;
 function surfaceHit(site) {
+  vehicle=null;
   camera.updateMatrixWorld();
   if (gameState.thirdPerson) {
     const cp = Math.cos(player.pitch);
@@ -103,6 +105,18 @@ function surfaceHit(site) {
     normal.set(face === 0 ? -1 : face === 1 ? 1 : 0,
       face === 2 ? -1 : face === 3 ? 1 : 0, face === 4 ? -1 : face === 5 ? 1 : 0);
   }
+  shellRay.ray.copy(ray);
+  shellRay.far=Math.min(distance,range);
+  const carHit=hooks.vehicleSurface?.(shellRay);
+  if(carHit) {
+    vehicle=carHit.vehicle;
+    const {hit}=carHit;
+    distance=hit.distance;
+    position.copy(hit.point);
+    normal.copy(hit.normal??hit.face.normal).applyNormalMatrix(
+      new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
+    if(normal.dot(direction)>0) normal.negate();
+  }
   // Height fields include ramps and terrain. Find the first crossing, then refine it.
   function height(x, z) {
     let h = terrainH(x, z);
@@ -125,6 +139,7 @@ function surfaceHit(site) {
         if (clearance(mid) > 0) lo = mid; else hi = mid;
       }
       if (hi < distance) {
+        vehicle=null;
         ray.at(hi, position);
         const { x, z } = position, e = .03;
         normal.set(height(x-e,z)-height(x+e,z), 2*e, height(x,z-e)-height(x,z+e)).normalize();
@@ -150,7 +165,7 @@ export function updatePropPlacement() {
   if (preview.parent !== worldRoot) worldRoot.add(preview);
   const site = hooks.missionPlacement?.();
   const hit = surfaceHit(site);
-  missionSurface = hit && site?.contains(position);
+  missionSurface = hit && !vehicle && site?.contains(position);
   if (!hit || (missionSurface && !site.accepts(position))) {
     preview.visible = false;
     return;
@@ -185,7 +200,8 @@ export function placeProp() {
   updatePropPlacement();
   if (!valid) return false;
   const mesh = createPlacedStick(position, pose);
-  if (!missionSurface || !hooks.plantMissionItem?.(mesh)) placed.push(mesh);
+  if(vehicle) vehicle.root.attach(mesh);
+  if (!missionSurface || !hooks.plantMissionItem?.(mesh)) placed.push({mesh,vehicle});
   gameState.dynamiteCount--;
   if (!gameState.dynamiteCount) {
     gameState.rightWeapons = gameState.rightWeapons.filter(id => id !== 'dynamite');
@@ -199,13 +215,13 @@ export function placeProp() {
 
 export function detonatePlacedProps(explode) {
   if (!placed.length) return false;
-  for (const mesh of placed) explode(mesh.position);
+  for (const {mesh,vehicle} of placed) explode(mesh.getWorldPosition(new THREE.Vector3()),vehicle);
   clearPlacedProps();
   return true;
 }
 
 export function clearPlacedProps() {
   if (preview) preview.visible = false;
-  for (const mesh of placed) worldRoot.remove(mesh);
+  for (const {mesh} of placed) mesh.removeFromParent();
   placed.length = 0;
 }

@@ -880,6 +880,36 @@ function landStrike(n,t){
     pushFeed(n.name+' MUGGED YOU  /  -$'+stolen,'border-l-rose-500');
   }
 }
+hooks.npcBlast=(p,radius=10)=>{
+  for(const n of npcs) {
+    if(!n.spawned || !n.mesh) continue;
+    const x=n.x-p.x,z=n.z-p.z;
+    const force=1-Math.hypot(x,n.y+.9-p.y,z)/radius;
+    if(force<=0 || force<(n.flight?.force??0)) continue;
+    const angle=Math.atan2(x,z);
+    n.flight={force,vx:16*force*Math.sin(angle),vz:16*force*Math.cos(angle),vy:13*force};
+    removeRapierEntity(n);
+  }
+};
+
+function stepNpcFlight(n,i,dt) {
+  const f=n.flight;
+  const x=n.x+f.vx*dt,z=n.z+f.vz*dt;
+  if(npcMoveBlocked(n,x,z,i)) f.vx=f.vz=0;
+  else { n.x=x; n.z=z; }
+  n.y+=(f.vy-12*dt)*dt;
+  f.vy-=24*dt;
+  const floor=n.sewer ? SFY+.02 : snapNpcGround(n);
+  if(n.y<=floor && f.vy<=0) {
+    n.y=floor;
+    n.flight=null;
+    n.stunTimer=.65;
+  }
+  n.mesh.position.set(n.x,n.y,n.z);
+  n.mesh.rotation.x=n.flight ? -Math.min(1.4,(n.y-floor)*.65) : 0;
+  if(n.sleepZGroup) n.sleepZGroup.position.set(n.x,n.y+.67,n.z);
+}
+
 const activeRoster = [];
 let lastSecurityWarning=-Infinity;
 export function updateNPCs(dt, elapsed) {
@@ -946,6 +976,7 @@ export function updateNPCs(dt, elapsed) {
     }
     if (!npc.spawned || !npc.mesh) continue;
 
+    if(npc.flight) { stepNpcFlight(npc,i,dt); continue; }
     if (updateNpcLod(npc, canSwitchLod)) canSwitchLod = false;
 
     // Ambient chatter: vendors, beggars, clerks call out to a player who walks past.
@@ -2055,6 +2086,7 @@ export function updateNPCs(dt, elapsed) {
 }
 
 function despawnNpc(npc) {
+  npc.flight=null;
   npc.commit=null;
   removeRapierEntity(npc);
   if (npc.mesh) {

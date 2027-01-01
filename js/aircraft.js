@@ -97,7 +97,7 @@ const JET_WARP_DURATION = 0.48;
 const GEAR = 1.6, STALL = 32, ROTATE = 28;
 let MAX_SPEED = JET_MAX_SPEED_NORMAL, AFTERBURNER_SPEED = JET_AB_SPEED_NORMAL;
 const BOEING_GEAR = 2.6;
-const LAX_AIRPORT = { x: 336, z: 465 + LOS_AURA_DZ, yaw: 0, minX: 180, maxX: 468, minZ: 435 + LOS_AURA_DZ, maxZ: 695 + LOS_AURA_DZ };
+const LAX_AIRPORT = { x: 490, z: 465 + LOS_AURA_DZ, yaw: 0, minX: 180, maxX: 504, minZ: 415 + LOS_AURA_DZ, maxZ: 715 + LOS_AURA_DZ };
 const AIRSPACE_MARGIN = 80;
 const AIRSPACE = Object.freeze({
   minX: PLAN.EXTENT.minX + AIRSPACE_MARGIN,
@@ -492,9 +492,104 @@ let nukeShakeLife = 0;
 let nukeShakeActive = false;
 
 const missiles = [];
+let missileSeq = 0;
+const remoteMissiles = new Map();
+
+// The pilot sends steering corrections with player state. Remote visuals never
+// perform a second hit test or steer a missile using the viewer's controls.
+hooks.missileRows = () => missiles.map(m => [m.seq,...m.pos.toArray(),...m.dir.toArray(),m.speed]);
+hooks.syncMissiles = (id, rows) => {
+  if (!initialized || !Array.isArray(rows)) return;
+  const active = new Set();
+  for (const row of rows.slice(0, MAX_MISSILES)) {
+    if (!Array.isArray(row) || row.length !== 8 || !row.every(Number.isFinite)) continue;
+    const [seq,x,y,z,dx,dy,dz,speed] = row;
+    const key = id + ':' + seq;
+    active.add(key);
+    let m = remoteMissiles.get(key);
+    if (!m) {
+      m = { id, mesh:makeMissileMesh(), velocity:new THREE.Vector3() };
+      remoteMissiles.set(key,m);
+      scene.add(m.mesh);
+    }
+    m.age = 0;
+    m.mesh.position.set(x,y,z);
+    m.velocity.set(dx,dy,dz).normalize();
+    m.mesh.quaternion.setFromUnitVectors(Z_FORWARD,m.velocity);
+    m.velocity.multiplyScalar(speed);
+  }
+  for (const [key,m] of remoteMissiles) {
+    if (m.id === id && !active.has(key)) {
+      m.mesh.removeFromParent();
+      remoteMissiles.delete(key);
+    }
+  }
+};
+hooks.remoteMissileImpact = ({by,seq,x,y,z}) => {
+  if (![seq,x,y,z].every(Number.isFinite)) return;
+  const key = by + ':' + seq;
+  remoteMissiles.get(key)?.mesh.removeFromParent();
+  remoteMissiles.delete(key);
+  detonateMissile(new THREE.Vector3(x,y,z));
+};
+
+function missileImpact(m, pos) {
+  hooks.mpWorldEvent({t:'missile_impact',seq:m.seq,x:pos.x,y:pos.y,z:pos.z});
+  detonateMissile(pos);
+}
+
 const MAX_MISSILES = 24;
 let missileCooldown = 0;
 let missileSide = 1;
+let guided = null, missilePress = null;
+const HOLD_MS = 350;
+const course = new THREE.Vector3(), seeker = new THREE.Vector3();
+
+function steerMissile(m, dt) {
+  const axis = (a,b) => Number(!!keysJet[a]) - Number(!!keysJet[b]);
+  const turn = axis('KeyD','KeyA') + axis('ArrowRight','ArrowLeft') + jetState.sx * 2;
+  const climb = axis('KeyW','KeyS') + axis('ArrowUp','ArrowDown') + jetState.sy * 2;
+  const yaw = Math.atan2(m.dir.x,m.dir.z) - clamp(turn,-1,1)*dt*2.4;
+  const pitch = clamp(Math.asin(m.dir.y) + clamp(climb,-1,1)*dt*2,-1.53,1.53);
+  m.dir.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
+  m.lock = null;
+  if (Math.abs(turn)+Math.abs(climb) < 0.08) {
+    let best = 0.982;
+    for (const list of [AO.cars, AO.cops]) {
+      for (const t of list) {
+        if (t.hp <= 0 || t.spawned === false) continue;
+        seeker.set(t.x,(t.y ?? groundHeight(t.x,t.z))+1.1,t.z).sub(m.pos);
+        if (seeker.lengthSq() > 550 ** 2) continue;
+        const score = seeker.normalize().dot(m.dir);
+        if (score > best) {
+          best = score;
+          m.lock = t;
+          course.copy(seeker);
+        }
+      }
+    }
+    if (m.lock) m.dir.lerp(course,1-Math.exp(-24*dt)).normalize();
+  }
+  m.mesh.quaternion.setFromUnitVectors(Z_FORWARD,m.dir);
+}
+
+function autopilot() {
+  const j = jetState;
+  j.rollRate = j.pitchRate = j.yawRate = j.sink = 0;
+  j.throttle = 64 / j.specs.maxSpeed;
+  j.speed = clamp(j.speed,48,72);
+  course.copy(Z_FORWARD).applyQuaternion(j.q);
+  course.y = 0;
+  course.normalize();
+  let clearance = 0;
+  for (let d = 0; d <= 144; d += 12) {
+    const h = groundHeight(j.pos.x + course.x*d, j.pos.z + course.z*d);
+    clearance = Math.max(clearance,h + 50 - j.pos.y);
+  }
+  const obstacle = rayHit(j.pos,course,150);
+  const climb = obstacle < 150 ? 1.12 : clamp(clearance/55,0,0.72);
+  j.q.setFromEuler(_e0.set(-climb,Math.atan2(course.x,course.z),0,'YXZ'));
+}
 let sharedMissileBodyGeo = null;
 let sharedMissileConeGeo = null;
 let sharedMissileExhaustGeo = null;
@@ -609,6 +704,7 @@ const beaconMeshes = [];
 const isUiBlocked = () => !!(gameState.weaponWheelOpen || gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen);
 
 function clearJetKeys() {
+  missilePress = null;
   for (const k in keysJet) keysJet[k] = false;
 }
 
@@ -619,7 +715,7 @@ function onAirstrip(x,z) {
 
 function isWaterSurface(x, z) {
   if (onAirstrip(x,z)) return false;
-  if (x >= 180 && x <= 468 && z >= LAX_AIRPORT.minZ && z <= LAX_AIRPORT.maxZ) return false;
+  if (x >= LAX_AIRPORT.minX && x <= LAX_AIRPORT.maxX && z >= LAX_AIRPORT.minZ && z <= LAX_AIRPORT.maxZ) return false;
   if (z > 208 && z < 380 && x >= -260 && x <= 500) return true;
   const th = terrainH(x, z);
   return Number.isFinite(th) && th <= 0.05;
@@ -628,7 +724,7 @@ function isWaterSurface(x, z) {
 function groundHeight(x, z, refY = null) {
   if(Math.abs(x-PAD.x)<12.5 && Math.abs(z-PAD.z)<12.5)return .22;
   if (onAirstrip(x,z)) return AIRFIELD.y+.2;
-  if (x >= 180 && x <= 468 && z >= LAX_AIRPORT.minZ && z <= LAX_AIRPORT.maxZ) return 0.24;
+  if (x >= LAX_AIRPORT.minX && x <= LAX_AIRPORT.maxX && z >= LAX_AIRPORT.minZ && z <= LAX_AIRPORT.maxZ) return 0.24;
 
   const th = terrainH(x, z);
   const baseGround = Number.isFinite(th) ? Math.max(0.1, th) : 0.1;
@@ -3159,12 +3255,7 @@ function updateAircraftFlame(ac, throttle, afterburner, active, elapsed) {
 }
 
 function findClearLaxRunwaySpot() {
-  const candidates = [
-    [336, 465 + LOS_AURA_DZ], [336, 500 + LOS_AURA_DZ], [336, 540 + LOS_AURA_DZ],
-    [336, 580 + LOS_AURA_DZ], [336, 620 + LOS_AURA_DZ], [336, 650 + LOS_AURA_DZ],
-    [394, 465 + LOS_AURA_DZ], [394, 500 + LOS_AURA_DZ], [394, 540 + LOS_AURA_DZ],
-    [394, 580 + LOS_AURA_DZ], [394, 620 + LOS_AURA_DZ], [394, 650 + LOS_AURA_DZ]
-  ];
+  const candidates = [465, 500, 540, 580, 620, 650].map(z => [LAX_AIRPORT.x, z + LOS_AURA_DZ]);
   const halfExtent = 14;
   for (const [cx, cz] of candidates) {
     let blocked = false;
@@ -3296,12 +3387,38 @@ function clearParachute() {
   if (chute) chute.visible = false;
 }
 
+// The strike jet has a dedicated passenger and interpolation protocol.
+function fleetRow(ac) {
+  const flying = jetState.flying && ac === activeAircraft;
+  const state = flying ? jetState : ac;
+  return [ac.id,...state.pos.toArray(),...state.q.toArray(),+!!state.ground,state.dead || 0,+flying];
+}
+hooks.pilotedPlane = () => jetState.flying && activeAircraft && activeAircraft.id !== 'jet'
+  ? fleetRow(activeAircraft) : null;
+hooks.fleetRows = () => aircraftFleet.slice(1).map(ac => {
+  const row = fleetRow(ac);
+  if (ac.remoteUntil > performance.now()) row[10] = 1;
+  return row;
+});
+hooks.syncPlane = row => {
+  if (!Array.isArray(row) || row.length !== 11 || !row.slice(1).every(Number.isFinite)) return;
+  const ac = aircraftFleet.find(a => a.id === row[0]);
+  if (!ac || ac.id === 'jet' || (jetState.flying && activeAircraft === ac)) return;
+  ac.pos.fromArray(row,1);
+  ac.q.fromArray(row,4).normalize();
+  ac.ground = !!row[8];
+  ac.dead = row[9];
+  ac.remoteUntil = row[10] ? performance.now()+500 : 0;
+  if (row[10]) ac.bailout = null;
+};
+
 function findNearestBoardableAircraft() {
+  if (hooks.inArena?.()) return null;
   if (jetState.flying || jetPassenger || gameState.inCar || meteorDrop.active) return null;
   let best = null;
   let bestDist = Infinity;
   for (const ac of aircraftFleet) {
-    if (ac.dead > 0 || ac.bailout) continue;
+    if (ac.dead > 0 || ac.bailout || (hooks.mpActive() && ac.remoteUntil > performance.now())) continue;
     const dist = Math.hypot(player.x - ac.pos.x, player.z - ac.pos.z);
     if (dist < ac.specs.boardRadius && Math.abs(player.y - (ac.pos.y - ac.specs.gearHeight)) < 4.5 && dist < bestDist) {
       best = ac;
@@ -3319,6 +3436,7 @@ export function isJetFlying() { return jetState.flying; }
 export function isNearJet() { return nearJet(); }
 export function getJetState() { return jetState; }
 export function warpToAirBunker() {
+  if (hooks.inArena?.()) return false;
   if (gameState.inCar || meteorDrop.active || jetState.flying) return false;
   clearParachute();
   hangarSpawn(); pushFeed('WARPED TO THE REDROCK AIR BASE — FACE THE HANGAR AND GO IN', 'border-l-sky-400'); return true;
@@ -3384,6 +3502,7 @@ function engineAudio(on) {
 }
 
 export function boardJet() {
+  if (hooks.inArena?.()) return false;
   const targetAc = findNearestBoardableAircraft();
   if (!targetAc) return false;
   if (targetAc.id === 'jet' && hooks.mpJetLocked()) {
@@ -3459,6 +3578,7 @@ function followPassengerJet(flight) {
 
 export function endJetFlight() {
   saveActiveToRecord();
+  guided = null;
   jetState.flying = false;
   stopEngineAudio();
   clearJetKeys();
@@ -3955,6 +4075,7 @@ function boom(position, scale, particleCount = 8, life = 1.3) {
     [0xf97316, 0xfacc15, 0xef4444, 0x4b5563].forEach(c => spawnParticles(position.x, position.y, position.z, c, particleCount, 16));
   }
   sfx.explosion(position);
+  hooks.npcBlast?.(position);
 }
 
 function triggerWorldShake(power, duration) {
@@ -4221,6 +4342,10 @@ function makeMissileMesh() {
 function detonateMissile(pos) {
   const radius = 22;
   try { boom(pos, 1.35, 5); } catch (_) {}
+  blastWindows(pos,radius);
+  hooks.structureBlast?.(pos,'missile',radius);
+  hooks.vehicleBlast?.(pos,null,radius);
+  hooks.npcBlast?.(pos,radius);
   if (fxFlashLight && nukeFlashOpacity <= 0.08) {
     if (!fxFlashLight.userData) fxFlashLight.userData = {};
     if (fxFlashLight.userData.origColor === undefined) {
@@ -4240,6 +4365,7 @@ function detonateMissile(pos) {
     }, 180);
   }
   triggerWorldShake(0.32, 0.45);
+  if (hooks.mpIsGuest()) return;
   if (Array.isArray(npcs)) {
     for (const n of npcs.slice()) {
       if (!n || n.spawned === false || !Number.isFinite(n.x) || !Number.isFinite(n.z)) continue;
@@ -4272,7 +4398,8 @@ function detonateMissile(pos) {
   }
 }
 
-export function fireMissile() {
+export function fireMissile(controlled = false) {
+  if (guided) return false;
   if (!jetState.flying) return false;
   if (!jetState.specs.hasWeapons) {
     pushFeed('COMMERCIAL AIRLINER IS NOT EQUIPPED WITH WEAPONS', 'border-l-amber-400');
@@ -4290,19 +4417,33 @@ export function fireMissile() {
   _vMissileOffset.set(missileSide * (jet.userData.fighter ? 3.46 : 6.25), -0.15, jet.userData.fighter ? 0.4 : 2.8).applyQuaternion(jetState.q).add(jetState.pos);
   const pos = _vMissileOffset.clone();
   const dir = Z_FORWARD.clone().applyQuaternion(jetState.q).normalize();
-  const speed = Math.max(280, jetState.speed + 240);
+  const speed = controlled ? 145 : Math.max(280, jetState.speed + 240);
 
   const mesh = makeMissileMesh();
   mesh.position.copy(pos);
   mesh.quaternion.setFromUnitVectors(Z_FORWARD, dir);
   scene.add(mesh);
 
-  missiles.push({ mesh, pos, dir, speed, life: 0, maxLife: 3.0, smokeTimer: 0 });
+  const missile = { mesh, pos, dir, speed, life: 0, maxLife: controlled ? 9 : 3, smokeTimer: 0 };
+  missile.seq = ++missileSeq;
+  missiles.push(missile);
+  if (controlled) {
+    guided = missile;
+    jetState.sx = jetState.sy = 0;
+    pushFeed('MISSILE CAM • MOUSE / WASD TO STEER • RELEASE CONTROLS TO LOCK', 'border-l-sky-400');
+  }
   sfx.playAt('nitro', pos, 0.57, 1.34);
   return true;
 }
 
 function updateMissiles(dt) {
+  for (const [key,m] of remoteMissiles) {
+    m.age += dt;
+    if (m.age > 1 || !hooks.mpActive()) {
+      m.mesh.removeFromParent();
+      remoteMissiles.delete(key);
+    } else if (m.age < .2) m.mesh.position.addScaledVector(m.velocity,dt);
+  }
   for (let i = missiles.length - 1; i >= 0; i--) {
     const m = missiles[i];
     m.life += dt;
@@ -4311,6 +4452,7 @@ function updateMissiles(dt) {
       missiles.splice(i, 1);
       continue;
     }
+    if (m === guided) steerMissile(m, dt);
     const stepDist = m.speed * dt;
     if (stepDist > 0) {
       const hit = weaponHit(m.pos,m.dir,stepDist);
@@ -4319,7 +4461,7 @@ function updateMissiles(dt) {
         const impactPos = _vMissileImpact.clone();
         scene.remove(m.mesh);
         missiles.splice(i, 1);
-        detonateMissile(impactPos);
+        missileImpact(m, impactPos);
         continue;
       }
       _vMissileMove.copy(m.dir).multiplyScalar(stepDist);
@@ -4337,7 +4479,7 @@ function updateMissiles(dt) {
       const endPos = m.pos.clone();
       scene.remove(m.mesh);
       missiles.splice(i, 1);
-      detonateMissile(endPos);
+      missileImpact(m, endPos);
     }
   }
 }
@@ -4704,6 +4846,7 @@ function clearTransientEntities() {
   for (let i = missiles.length - 1; i >= 0; i--) {
     scene.remove(missiles[i].mesh);
   }
+  guided = missilePress = null;
   missiles.length = 0;
   missileCooldown = 0;
   hideNukeEffects();
@@ -4739,6 +4882,9 @@ function updateBombs(dt) {
         bombs.splice(i, 1);
         try {
           blastWindows(impactPos,NUKE_RADIUS);
+          hooks.structureBlast?.(impactPos,'nuke',NUKE_RADIUS);
+          hooks.vehicleBlast?.(impactPos, null, NUKE_RADIUS);
+          hooks.npcBlast?.(impactPos,NUKE_RADIUS);
           blastTrees(impactPos,NUKE_RADIUS,worldBoxes,removeSolidBox);
           Physics.markWorldSolidsDirty();
           if (authority) {
@@ -4950,11 +5096,11 @@ function jetUpdate(dt) {
   _vForward.copy(Z_FORWARD).applyQuaternion(jetState.q);
   _vLeft.copy(X_LEFT).applyQuaternion(jetState.q);
   _vUp.copy(Y_UP).applyQuaternion(jetState.q);
-  const key = c => keysJet[c] ? 1 : 0;
+  const key = c => !guided && keysJet[c] ? 1 : 0;
 
   const keyPitch = (key('ArrowUp') - key('ArrowDown'));
-  const rawPitch = clamp(keyPitch + jetState.sy, -1, 1);
-  const rawRoll = clamp(key('KeyD') - key('KeyA') + jetState.sx, -1, 1);
+  const rawPitch = guided ? 0 : clamp(keyPitch + jetState.sy, -1, 1);
+  const rawRoll = guided ? 0 : clamp(key('KeyD') - key('KeyA') + jetState.sx, -1, 1);
   const rawYaw = key('KeyE') - key('KeyQ') + (key('ArrowRight') - key('ArrowLeft')) * 0.45;
 
   const ease = 1 - Math.exp(-dt * 9.5);
@@ -4967,7 +5113,7 @@ function jetUpdate(dt) {
 
   const throttleTarget = key('KeyW') - key('KeyS');
   jetState.throttle = clamp(jetState.throttle + (throttleTarget > 0 ? 0.55 : throttleTarget < 0 ? -0.55 : 0) * dt, 0, 1);
-  jetState.afterburner = (keysJet.ShiftLeft || keysJet.ShiftRight) && jetState.throttle > 0.65;
+  jetState.afterburner = !guided && (keysJet.ShiftLeft || keysJet.ShiftRight) && jetState.throttle > 0.65;
 
   const isJetHoverCapable = jetState.type === 'jet' && goldJetActive;
   const target = jetState.throttle * sp.maxSpeed + (jetState.afterburner ? sp.afterburnerSpeed - sp.maxSpeed : 0);
@@ -5141,7 +5287,7 @@ function jetUpdate(dt) {
   jetState.nukeCooldown = Math.max(0, jetState.nukeCooldown - dt);
   missileCooldown = Math.max(0, missileCooldown - dt);
   jetState.muzzle = Math.max(0, jetState.muzzle - dt);
-  if ((keysJet.M0 || keysJet.Space) && !isUiBlocked()) fireCannon(dt);
+  if (!guided && (keysJet.M0 || keysJet.Space) && !isUiBlocked()) fireCannon(dt);
 
   if (typeof jetState !== 'undefined' && jetState.type === 'jet' && !jetState.dead) {
     const _jCaps = getJetSpeedCaps();
@@ -5196,6 +5342,12 @@ function jetCamera(dt) {
     jetState.cameraMode ? _vCamPos.z + _vCamFwd.z * 50 : jetState.pos.z + _vCamFwd.z * 35
   );
   camera.lookAt(_vLookTarget);
+  if (guided) {
+    camera.up.copy(Y_UP);
+    camera.position.copy(guided.pos).addScaledVector(guided.dir,-6);
+    camera.position.y += 1.35;
+    camera.lookAt(_vLookTarget.copy(guided.pos).addScaledVector(guided.dir,32));
+  }
   const fovRef = jetState.type === 'jet' ? 315 : 210;
   jetState.sonicKick = Math.max(0, (jetState.sonicKick || 0) - dt * 2.5);
   const targetFov = Math.min(114, 70 + Math.min(1.16, jetState.speed / fovRef) * 27
@@ -5209,9 +5361,11 @@ function jetCamera(dt) {
 
 function jetHUD(elapsed) {
   if (hudEls.warn) {
-    const wText = jetState.warning || '';
+    const wText = guided ? (guided.lock ? 'TARGET LOCKED' : 'GUIDED • AUTOPILOT') :
+      missilePress !== null && performance.now() - missilePress >= HOLD_MS && !jetState.ground && jetState.type === 'jet'
+        ? 'RELEASE M TO GUIDE' : jetState.warning || '';
     if (hudCache.warn !== wText) { hudEls.warn.textContent = wText; hudCache.warn = wText; }
-    const wOp = wText && Math.sin(elapsed * 14) > -0.3 ? 1 : 0;
+    const wOp = wText && (guided || missilePress !== null || Math.sin(elapsed * 14) > -0.3) ? 1 : 0;
     if (hudCache.warnOp !== wOp) { hudEls.warn.style.opacity = wOp; hudCache.warnOp = wOp; }
   }
 
@@ -5427,11 +5581,19 @@ export function initAircraft() {
       event.stopImmediatePropagation(); event.preventDefault();
       if (event.repeat) return;
       if (event.code === 'KeyN') dropNuke();
-      else if (event.code === 'KeyM') fireMissile();
+      else if (event.code === 'KeyM' && !guided) missilePress = performance.now();
       else if (event.code === 'KeyV') jetState.cameraMode ^= 1;
     }
   }, true);
-  bindWindowEvent('keyup', event => { keysJet[event.code] = false; }, true);
+  bindWindowEvent('keyup', event => {
+    keysJet[event.code] = false;
+    if (event.code !== 'KeyM' || missilePress === null) return;
+    const held = performance.now() - missilePress;
+    missilePress = null;
+    if (jetState.flying && gameState.screen === 'playing' && !isUiBlocked() && !moonBusy()) {
+      fireMissile(held >= HOLD_MS && jetState.type === 'jet' && !jetState.ground);
+    }
+  }, true);
   bindWindowEvent('blur', () => { clearJetKeys(); });
   bindWindowEvent('mousedown', event => {
     if (jetPassenger && gameState.screen === 'playing' && !isUiBlocked()) {
@@ -5515,6 +5677,11 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
 
   updateBombs(dt);
   updateMissiles(dt);
+  if (guided && !missiles.includes(guided)) {
+    guided = null;
+    jetState.sx = jetState.sy = 0;
+    jetState.cameraQ.copy(jetState.q);
+  }
   if(updateTreeDamage(dt)) invalidateShadows();
   updateNukeEffects(dt);
   updateGoldFlash(dt);
@@ -5602,6 +5769,7 @@ export function updateAircraft(dt, elapsed, { stepPlayer = true } = {}) {
   }
 
   if (isUiBlocked()) clearJetKeys();
+  if (guided && !lunar) autopilot();
   if (!lunar) jetUpdate(dt);
 
   if (!jetState.flying) {
@@ -5795,6 +5963,8 @@ function disposeObjectTree(root) {
 }
 
 export function disposeAircraft() {
+  for (const m of remoteMissiles.values()) m.mesh.removeFromParent();
+  remoteMissiles.clear();
   if (jetState.flying) endJetFlight();
   stopEngineAudio();
   clearTransientEntities();

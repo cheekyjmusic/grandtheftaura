@@ -597,3 +597,57 @@ html, body, #game-canvas {
     65% { opacity: .9; }
     100% { transform: translate(var(--drift), 105vh) scale(.7, 2); opacity: 0; }
 }
+
+/* The rollers travel with the expanding edges of the temple parchment. */
+.temple-scroll {
+  position:relative;
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:center;
+  gap:.55em;
+  width:min(82vw,34em);
+  box-sizing:border-box;
+  padding:1em 1.5em 1.1em;
+  color:#38200e;
+  font:700 clamp(14px,min(2vw,3vh),24px)/1.2 Georgia,serif;
+  text-shadow:0 1px #fff2bf;
+  background:radial-gradient(ellipse,#fff1bfaa,transparent 70%),
+    repeating-linear-gradient(8deg,#67380b0a 0 1px,transparent 1px 4px),
+    linear-gradient(90deg,#965220,#ebc580 8%,#f4d797 45%,#eac17b 92%,#965220);
+  box-shadow:inset 0 0 1em #7a3b12aa,0 .5em 1em #0008;
+  outline:3px double #854418;
+  outline-offset:-.42em;
+  animation:temple-unroll .62s cubic-bezier(.18,.75,.25,1) both;
+}
+.temple-scroll::before,.temple-scroll::after {
+  content:"";
+  position:absolute;
+  top:-9%;bottom:-9%;width:1.32em;
+  border-radius:.32em;
+  background:linear-gradient(90deg,#43250aac,transparent 33%,#fff8bd66 45%,transparent 57%,#482608aa),
+    linear-gradient(#47230e 4%,#d69a38 4% 8%,#12534a 8% 12%,#e8ae59 12% 88%,#12534a 88% 92%,#d69a38 92% 96%,#47230e 96%);
+  box-shadow:0 .12em .22em #301807a6;
+}
+.temple-scroll::before {left:-.55em}
+.temple-scroll::after {right:-.55em}
+.temple-question {width:100%;font-size:1.18em}
+.temple-question::before,.temple-question::after {content:"◆";color:#945022;margin:0 .55em;font-size:.65em;vertical-align:middle}
+.temple-scroll button {
+  pointer-events:auto;
+  cursor:pointer;
+  font:inherit;
+  font-size:.9em;
+  padding:.52em .85em;
+  min-width:7em;
+  border:3px double #a9722e;
+  background:#164840;
+  color:#fff0be;
+  box-shadow:0 2px 3px #46200466;
+}
+.temple-scroll button:is(:focus-visible,:hover) {background:#782f1a;outline:2px solid #fff1bf}
+.temple-scroll > * {animation:temple-ink .26s .36s both}
+@keyframes temple-unroll {from {transform:scaleX(.055)} to {transform:scaleX(1)}}
+@keyframes temple-ink {from {opacity:0} to {opacity:1}}
+@media (prefers-reduced-motion:reduce) {
+  .temple-scroll,.temple-scroll > * {animation:none}
+}

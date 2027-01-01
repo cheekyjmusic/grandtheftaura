@@ -4,7 +4,7 @@ const models = new Map();
 if (typeof window !== 'undefined') {
   const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
   const loader = new GLTFLoader();
-  const ids = 'bat crowbar pipe machete ak47 switchback relay pistol smg shotgun hotdog_shooter surfboard detonator medkit soda burger apple cereal flashlight gas_can cash bear_meat bear_hide deer_meat deer_hide dynamite'.split(' ');
+  const ids = 'rpg bat crowbar pipe machete ak47 switchback relay pistol smg shotgun hotdog_shooter surfboard detonator medkit soda burger apple cereal flashlight gas_can cash bear_meat bear_hide deer_meat deer_hide dynamite'.split(' ');
   await Promise.all(ids.map(async id => {
     try {
       // Pixor dynamite (CC0) https://pixor.art/library/weapons/dynamite/

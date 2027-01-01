@@ -1181,6 +1181,7 @@
          runtime CDN build did (it appended its stylesheet after everything else). -->
     <link rel="stylesheet" href="styles/tailwind.css" />
     <link rel="stylesheet" href="styles/nightshift.css">
+<link rel="stylesheet" href="./styles/online.css">
 </head>
 <body class="menu-active">
     <div id="menu-fade" style="position:fixed;inset:0;z-index:1;background:#000;opacity:0;pointer-events:none"></div>
@@ -1431,35 +1432,52 @@
                 <div id="world-list" class="flex flex-col gap-2"></div>
                 <button id="btn-world-import" class="menu-btn py-3 font-display">IMPORT SAVE</button>
             </div>
-            <div id="start-mp-panel" class="menu-settings-inline" style="display: none;">
-                <div class="menu-settings-head"><div class="menu-settings-title">ONLINE</div><button id="btn-start-mp-close" class="menu-settings-back">&lsaquo; BACK</button></div>
-                <div id="mp-username-step" class="menu-setting-row flex flex-col gap-3 p-4">
-                    <label for="mp-username-input" class="text-[10px] font-tactical uppercase text-slate-400"> USERNAME</label>
-                    <input id="mp-username-input" type="text" maxlength="16" placeholder="ENTER USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
-                    <div class="flex gap-2">
-                        <button id="btn-mp-host" class="menu-btn-primary flex-1 py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">HOST</button>
-                        <button id="btn-mp-join" class="menu-btn flex-1 py-2.5 px-4 font-tactical text-sm font-bold uppercase text-sky-300 cursor-pointer">JOIN</button>
+            <section id="start-mp-panel" style="display:none" aria-label="Online lobby">
+              <header>
+                <button id="btn-start-mp-close" aria-label="Back to main menu">&#8592; &nbsp; Back</button>
+                <h1>Grand Theft Aura <em>/</em> Online</h1>
+                <div class="net-scan"><span id="net-state">Searching</span><i></i></div>
+              </header>
+              <div class="net-layout">
+                <main>
+                  <div id="mp-username-step">
+                    <nav><button id="net-browse" aria-pressed="true">Servers</button><button id="net-create" aria-pressed="false">Create lobby</button></nav>
+                    <div id="net-browser">
+                      <div class="net-title"><h2>Open servers</h2><b id="net-count">00</b></div>
+                      <div class="net-row net-label"><span>Host</span><span>Mode</span><span>District</span><span>Players</span></div>
+                      <div id="net-list"></div>
+                      <button id="btn-mp-join">Join by host name &nbsp; &#8599;</button>
                     </div>
-                </div>
-                <div id="mp-join-step" class="hidden menu-setting-row flex flex-col gap-3 p-4">
-                    <label for="mp-host-username-input" class="text-[10px] font-tactical uppercase text-slate-400">HOST USERNAME</label>
-                    <input id="mp-host-username-input" type="text" maxlength="16" placeholder="ENTER HOST USERNAME" class="menu-btn px-3 py-2 text-center font-display text-lg uppercase tracking-[0.2em] text-white outline-none" autocomplete="off" />
-                    <button id="btn-mp-connect" class="menu-btn-primary py-2.5 px-4 font-tactical text-sm font-bold uppercase cursor-pointer">CONNECT</button>
-                    <button id="btn-mp-back-to-hostjoin" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-slate-400 hover:text-white cursor-pointer">BACK</button>
-                </div>
-                <div id="mp-lobby-connected" class="hidden menu-setting-row flex flex-col gap-3 flex-1 p-4">
-                    <div class="flex items-center justify-between border-b border-white/15 pb-2">
-                        <div class="text-[10px] font-tactical uppercase text-slate-400">HOST</div>
-                        <div id="mp-lobby-host-name" class="font-display text-lg tracking-[0.2em] text-sky-200">----</div>
+                    <div id="net-creator" hidden>
+                      <h2>Choose a mode</h2>
+                      <div id="net-modes"></div>
+                      <label id="net-area-field" hidden>Combat district <select id="net-area"></select></label>
+                      <button class="net-primary" id="btn-mp-host">Create public lobby &nbsp; &#8594;</button>
                     </div>
-                    <div class="text-[10px] font-tactical uppercase text-slate-400">CONNECTED PLAYERS</div>
-                    <div id="mp-lobby-players" class="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1 scrollbar-hide"></div>
-                    <div class="h-px bg-white/10 my-1"></div>
-                    <button id="btn-mp-lobby-play" class="menu-btn-primary py-3 px-4 font-tactical text-sm font-bold uppercase cursor-pointer w-full">PLAY</button>
-                    <button id="btn-mp-leave-lobby" class="menu-btn py-2 px-4 font-tactical text-xs font-bold uppercase text-rose-400 hover:text-white cursor-pointer w-full">LEAVE LOBBY</button>
-                </div>
-                <div id="mp-lobby-status" class="text-[10px] font-tactical uppercase text-center h-5 min-h-5"></div>
-            </div>
+                  </div>
+                  <div id="mp-join-step" class="hidden">
+                    <h2>Direct join</h2>
+                    <label>Host name <input id="mp-host-username-input" maxlength="16" autocomplete="off" placeholder="Enter host name"></label>
+                    <button id="btn-mp-connect" class="net-primary">Connect &nbsp; &#8594;</button>
+                    <button id="btn-mp-back-to-hostjoin">Cancel</button>
+                  </div>
+                  <div id="mp-lobby-connected" class="hidden">
+                    <div class="net-label">Hosted by <b id="mp-lobby-host-name"></b></div>
+                    <h2 id="net-session"></h2>
+                    <div class="net-label">Player roster</div>
+                    <div id="mp-lobby-players"></div>
+                    <button id="btn-mp-lobby-play" class="net-primary">Start match</button>
+                    <button id="btn-mp-leave-lobby">Leave lobby</button>
+                  </div>
+                  <div id="mp-lobby-status" role="status"></div>
+                </main>
+                <aside>
+                  <label class="net-name">Player <input id="mp-username-input" maxlength="16" placeholder="Your name" autocomplete="off"></label>
+                  <div id="net-stage"><div></div><canvas id="net-avatar" aria-label="Character preview. Drag to rotate"></canvas><small>Drag to rotate</small></div>
+                  <div id="net-style"></div>
+                </aside>
+              </div>
+            </section>
 
             <!-- Loading bar overlay on the right panel -->
             <div id="start-menu-loading" class="pointer-events-none">

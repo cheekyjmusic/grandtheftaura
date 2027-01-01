@@ -64,6 +64,7 @@ export function playBlast(dt,actor,posePlayer,walkPose){
   if(t>=0 && pending){
     effects=startEffects(x,y,z,r,blast.half);
     sfx.explosion(effects.group.position);
+    hooks.npcBlast?.(effects.group.position,r+8);
     blastWindows(effects.group.position,r+8);
     pending();
     pending=null;

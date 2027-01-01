@@ -1,3 +1,4 @@
+import { templeKey } from './worldSystems/sunTemple.js';
 import { outsideHabitat } from "./moonBase.js";
 import { useInterceptor } from './worldSystems/interceptor.js';
 import { pawnPickup, tryTalkPawn, pawnIsOpen, closePawn, isCarryingPawnItem } from './pawn.js';
@@ -60,7 +61,7 @@ window.addEventListener('click', e => {
 }, true);
 
 canvas.addEventListener('mousedown', (e) => {
-  if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
+  if (gameState.screen !== 'playing' || gameState.introActive || gameState.templeActive || gameState.kingpinDialogueActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
   sfx.unlock();
 
@@ -96,7 +97,7 @@ canvas.addEventListener('mousedown', (e) => {
 
 window.addEventListener('mousemove', (e) => {
   if (gameState.weaponWheelOpen) return hooks.aimWeaponWheel(e);
-  if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
+  if (gameState.screen !== 'playing' || gameState.introActive || gameState.templeActive || gameState.kingpinDialogueActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen) return;
 
   if (document.pointerLockElement === canvas) {
@@ -115,7 +116,7 @@ window.addEventListener('mouseup', (e) => {
 });
 
 window.addEventListener('wheel', (e) => {
-  if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
+  if (gameState.screen !== 'playing' || gameState.introActive || gameState.templeActive || gameState.kingpinDialogueActive) return;
   if (gameState.inventoryOpen || gameState.mapOpen || gameState.settingsOpen || gameState.inCar || meteorDrop.active) return;
   hooks.cycleRightWeapon(e.deltaY > 0 ? 1 : -1);
 }, { passive: true });
@@ -130,6 +131,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Space' && gameState.introActive && !e.repeat) setWakeupSkipHeld(true);
+  if (gameState.templeActive) {
+    e.preventDefault();
+    if (!e.repeat) templeKey(e.code);
+    return;
+  }
   if (gameState.kingpinDialogueActive) {
     e.preventDefault();
     if (!e.repeat || e.code.startsWith('Arrow')) kingpinKey(e.code);
@@ -166,7 +172,7 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
-  if (gameState.screen !== 'playing' || gameState.introActive || gameState.kingpinDialogueActive) return;
+  if (gameState.screen !== 'playing' || gameState.introActive || gameState.templeActive || gameState.kingpinDialogueActive) return;
   sfx.unlock();
 
   if (swimState.jet && code !== 'KeyV' && code !== 'KeyM') {
@@ -258,8 +264,8 @@ window.addEventListener('keydown', (e) => {
   } else if (code === 'Space') {
     if (gameState.inCar || player.mantle.active || meteorDrop.active) return;
     if(e.repeat || player.stepTime>0 || climb.on || player.ragdoll) return;
-    if(tryVault()) return;
-    const mTarget = findMantleTarget();
+    if(!gameState.tigerForm && !gameState.gorillaForm && tryVault()) return;
+    const mTarget = !gameState.tigerForm && !gameState.gorillaForm && findMantleTarget();
     if (mTarget) {
       player.mantle.vault=false; player.mantle.duration=.45;
       player.mantle.active = true;
@@ -278,7 +284,7 @@ window.addEventListener('keydown', (e) => {
     } else if ((player.grounded || player.coyote > 0) && gameState.stamina >= 5) {
       player.jumpBuffer=0;
       if(player.crouching || player.slideTimer>0){player.crouchJumped=true;player.slideTimer=0;}
-      player.vy = outsideHabitat(player.x, player.z) ? 2.35 : levelData.params.player.jumpForce;
+      player.vy = outsideHabitat(player.x, player.z) ? 2.35 : gameState.tigerForm ? 19 : gameState.gorillaForm ? 15.5 : levelData.params.player.jumpForce;
       player.coyote = 0;
       player.grounded = false;
       player.peakAirY = player.y;

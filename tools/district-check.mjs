@@ -27,6 +27,7 @@ const stubs={
 };
 registerHooks({
   resolve(id,ctx,next){
+    if(id==='@dimforge/rapier3d-compat') return {shortCircuit:true,url:new URL('../vendor/rapier.js',import.meta.url).href};
     if(id.startsWith('three/addons/')) return {shortCircuit:true,url:new URL('../vendor/'+id.slice(13),import.meta.url).href};
     return id==='three'?{shortCircuit:true,url:new URL('../vendor/three.module.js',import.meta.url).href}:next(id,ctx);
   },
@@ -432,6 +433,7 @@ assert(allPlacements().get(pyramid.id).object.visible && allPlacements().get(hou
 console.log('Dina objectives, supplies, charge counts and restoration passed');
 
 // Exercise the same batched homes, gates and tower adapter as the live world.
+await (await import('@dimforge/rapier3d-compat')).default.init();
 const damage=await import('../js/worldSystems/buildingDamage.js');
 const {flushWorld}=await import('../js/worldkit.js');
 const {registerLegacyBuilders}=await import('../js/worldObjects/index.js');
@@ -452,7 +454,16 @@ registerLegacyBuilders({tower:buildTower});
 const testTower=place({...PLACEMENTS.find(r=>r.id==='sv/tw_06'),id:'test/tower',at:[-1800,200],baseY:.2});
 assert(testTower?.data?.tower);
 const [home,neighbor]=strand.map(r=>allPlacements().get(r.id));
+const missileTower=place({...testTower.row,id:'test/missile',at:[-2150,200]});
+const bombFactory=place({id:'test/nuke',prefab:'bld_warehouse',at:[-2300,200],y:.2,w:30,d:20,h:9});
+const factory=place({id:'test/factory',prefab:'bld_warehouse',at:[-1600,200],y:.2,w:30,d:20,h:9});
 flushWorld(worldRoot);
+const wall=factory.boxes[0];
+const charge={x:(wall.minX+wall.maxX)/2,y:wall.minY+.1,z:(wall.minZ+wall.maxZ)/2};
+for(let i=1;i<=3;i++){
+  hooks.structureBlast(charge);
+  assert.equal(!!factory.destroyed,i===3);
+}
 const shared=home.damageMeshes.find(m=>m.structureOwners.includes(neighbor));
 assert(shared,'test must exercise shared housing batches');
 const houseBoxes=[...home.boxes];
@@ -481,11 +492,72 @@ const sk=testTower.data.tower;
 const impact={x:sk.minX,y:sk.baseY+10,z:sk.z};
 hooks.structureBlast(impact);
 assert(!testTower.destroyed,'upper facade cannot trigger collapse');
+hooks.sampleTerrainCached=()=>sk.baseY;
 playBlast(sk.minX-1.5,sk.baseY,sk.z);
 assert(sk.destroyed && !sk.boxes.length && sk.group.visible);
+let crushed=false, fatal=0;
+hooks.crushCars=touches=>{
+  assert(!touches({x:sk.maxX+8,y:sk.baseY,z:sk.z},1,2,2));
+  crushed ||= touches({x:sk.minX-10,y:sk.baseY,z:sk.z},1,2,2);
+};
+hooks.crushPlayer=()=>fatal++;
+Object.assign(player,{x:sk.minX-10,y:sk.baseY,z:sk.z});
 damage.update(.85);
-assert(sk.group.position.y<sk.baseY && sk.group.scale.y===1 && Math.abs(sk.group.rotation.z)>.001);
+assert(!crushed && !fatal);
+assert(sk.group.position.y>sk.baseY && sk.group.scale.y===1 && Math.abs(sk.group.rotation.z)>.001);
+assert(Math.abs(sk.group.position.y-sk.w/2*Math.sin(sk.group.rotation.z)-sk.baseY)<.001);
 damage.update(10);
+assert(crushed && fatal===1);
 assert(!sk.group.visible);
 damage.reset();
+delete hooks.crushCars;
+const mt=missileTower.data.tower;
+const barrierX=mt.maxX+10;
+addSolidBox(barrierX,barrierX+4,0,mt.h+100,mt.z-200,mt.z+200,'test_wall',false);
+hooks.structureBlast({x:mt.minX,y:mt.baseY+mt.h*.7,z:mt.z},'missile',22);
+assert(missileTower.destroyed && !bombFactory.destroyed);
+const sections=worldRoot.children.find(m=>m.isInstancedMesh && m.position.x===mt.x && m.count>12 && !m.visible);
+assert(sections);
+damage.update(1.4);
+assert(sections.visible && !mt.group.visible,'wall causes early fracture');
+const {Mesh,BoxGeometry,Matrix4}=await import('three');
+const transform=new Matrix4();
+for(let frame=0;frame<90;frame++){
+  damage.update(.1);
+  for(let k=0;k<sections.count;k++) {
+    sections.getMatrixAt(k,transform);
+    assert(transform.elements[12]+mt.x<barrierX+4,'fragment crossed solid wall');
+  }
+}
+hooks.structureBlast({x:-2200,y:1,z:200},'nuke',280);
+damage.update(.1);
+assert(!bombFactory.destroyed,'shockwave travels outward');
+damage.update(.7);
+assert(bombFactory.destroyed,'nuclear shock bypasses factory resistance');
+damage.reset();
+console.log('Aerial strike, obstacle deflection and nuclear shockwave passed');
+const car={root:new Mesh(new BoxGeometry(2,2,4))};
+car.root.position.set(-1700,1.2,200);
+worldRoot.add(car.root);
+hooks.vehicleSurface=ray=>{
+  car.root.updateMatrixWorld();
+  return {vehicle:car,hit:ray.intersectObject(car.root)[0]};
+};
+let launched=false;
+hooks.vehicleBlast=(p,target)=>{
+  assert.equal(target,car);
+  assert(Math.abs(p.z-210)<.01);
+  launched=true;
+};
+addDynamite(1);
+Object.assign(player,{x:-1703,y:.2,z:200});
+gameState.activeRightWeapon='dynamite';
+camera.position.set(player.x,1.2,200);
+camera.lookAt(car.root.position);
+assert(placeProp());
+assert.equal(car.root.children.length,1);
+car.root.position.z+=10;
+useLeftHandItem();
+assert(launched && !car.root.children.length);
+console.log('Factory resistance and moving car charges passed');
 console.log('Sunnyvale shoreline, strand gates, isolated batch damage and tower collapse passed');

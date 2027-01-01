@@ -1306,7 +1306,7 @@ export function makeTerrainBlendMaterial({ roughness = 1, metalness = 0 } = {}) 
         // It takes over as the real blades thin out, so meadows never vanish.
         float turfCover = max(bG, smoothstep(0.07, 0.63, wNormSplat.x)) * smoothstep(-0.08, 0.3, vGroundPosW.y);
         float meadowFade = turfCover * smoothstep(36.0, 130.0, camDist);
-        float turf = mix(vec3(0.052, 0.108, 0.022), vec3(0.102, 0.146, 0.034), smoothstep(0.25, 0.75, macroN));
+        vec3 turf = mix(vec3(0.052, 0.108, 0.022), vec3(0.102, 0.146, 0.034), smoothstep(0.25, 0.75, macroN));
         // Painted clumps keep far hills grassy. Each octave fades before it can shimmer.
         float px = max(length(dx), length(dy));
         float tuft = (vnoise(vGroundPosW.xz * 0.9) - 0.5) * (1.0 - smoothstep(0.4, 1.4, px));

@@ -34,6 +34,7 @@ import { updateMissionNavigation } from './worldSystems/kingpin.js';
 import { installStreet, updateStreet } from './afterHours.js';
 import { initInput } from './input.js';
 import { initUI, updateHUD, renderMapCanvas } from './ui.js';
+import { matchFrame } from './onlineMatch.js';
 import { initMultiplayer, multiplayer, sendMultiplayerState, updateRemotePlayers, updateRemoteWorld } from './multiplayer.js';
 import { warmMuzzleRig, traceSolid } from './items.js';
 import { updatePropPlacement } from './propPlacement.js';
@@ -543,7 +544,19 @@ function buildGradedOutputPass() {
         hdr = mix(hdr, vec3(0.015, 0.02, 0.045), altMix);
       }
       if (uWind.x > 0.0) {
-        hdr += vec3(0.72, 0.86, 1.0) * (uWind.x * windStreaks(vUv - 0.5));
+        vec2 radial = vUv - 0.5;
+        float radius = length(radial);
+        float rim = smoothstep(0.23, 0.62, radius) * uWind.x;
+        float phase = radius * 36.0 - uWind.y * 5.0;
+        float ripple = sin(phase + 2.0 * sin(radial.y * 17.0 + uWind.y))
+                     * cos(radial.x * 26.0 - uWind.y);
+        vec2 bend = radial * rim * (0.047 + 0.026 * ripple);
+        vec3 air = texture2D(tDiffuse, vUv - bend).rgb;
+        air += texture2D(tDiffuse, vUv - bend * 0.45).rgb;
+        hdr = mix(hdr, clamp(air * 0.5, 0.0, 4.0), rim * 0.78);
+        float vapor = smoothstep(0.1, 1.0, ripple);
+        hdr += vec3(0.48, 0.79, 1.0) * (rim * vapor * 0.24
+             + 0.27 * uWind.x * windStreaks(radial));
       }
       gl_FragColor = vec4(hdr, 1.0);`);
   fs = fs.replace(b, `gl_FragColor.rgb = gradeFilmic(gl_FragColor.rgb);
@@ -1362,6 +1375,7 @@ function animate(now) {
       }
     }
     updateRemotePlayers(dt);
+    matchFrame(dt);
     sendMultiplayerState(performance.now());
     flushMaterials(scene,refreshMaterials);
   }
@@ -1469,6 +1483,8 @@ function animate(now) {
   sunLight.intensity *= 1-.81*bio.canopy;
   hemiLight.intensity *= 1-.57*bio.canopy;
   if(gameState.factoryBlackout){sunLight.intensity=0;hemiLight.intensity=.035;}
+  // Applied only during this render. The finally block restores the weather lighting.
+  if(gameState.tigerForm) hemiLight.intensity+=2.8*timeUniforms.uNightFactor.value;
   const timedFrame = beginGpuSample(now);
   try {
   beginWorldView(worldRoot, camera, shadows ? sunLight : null);

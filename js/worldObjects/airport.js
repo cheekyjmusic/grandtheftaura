@@ -1040,21 +1040,24 @@ export function buildAirportTerminal(row) {
       PS(-6.0, 6.0, 0, 8.2, s * 14.0 - 0.25, s * 14.0 + 0.25, 'gate_pod_wall', false);
     }
     P(0.4, 8.2, 13.5, 6.0, 4.1, -7.25, curtain, { order: 3 });
-    P(0.4, 8.2, 9.5,  6.0, 4.1,  9.25, curtain, { order: 3 });
-    P(0.4, 3.2, 5.0,  6.0, 6.6,  2.0,  curtain, { order: 3 });
+    P(0.4, 8.2, 8.3,  6.0, 4.1,  9.85, curtain, { order: 3 });
+    P(0.4, 3.2, 6.2,  6.0, 6.6,  2.6,  curtain, { order: 3 });
     PS(5.8, 6.2, 0, 8.2, -14.0, -0.5, 'gate_pod_glass', false);
-    PS(5.8, 6.2, 0, 8.2,  4.5, 14.0, 'gate_pod_glass', false);
+    PS(5.8, 6.2, 0, 8.2,  5.7, 14.0, 'gate_pod_glass', false);
 
     P(12.8, 0.5, 29.0, 0, 8.45, 0, shellMat, { cast: true });
     P(3.0, 0.12, 22.0, 0, 8.12, 0, glowMat);
     PS(-6.4, 6.4, 8.2, 8.7, -14.5, 14.5, 'gate_pod_roof', true);
 
-    const gateInfo = {
-      1: ['AURA AIR • AU 214', 'AURA HILLS', 'BOARDING  •  14:40', '#4ade80'],
-      2: ['PACIFIC SKY • PS 308', 'PALM BAY', 'FINAL CALL  •  14:35', '#facc15'],
-      3: ['OPEN STAND', 'STANDBY', 'NEXT FLIGHT  •  16:10', '#38bdf8'],
-      4: ['SUNWEST • SW 519', 'REDROCK', 'ON TIME  •  15:05', '#facc15']
-    }[gt.n] || ['AURA AIR', 'DESTINATION', 'ON TIME', '#facc15'];
+    const gateInfo = [
+      ['AU 214', 'AURA HILLS', '14:40'],
+      ['PS 308', 'PALM BAY', '14:45'],
+      ['AX 406', 'SOLANA', '14:50'],
+      ['SW 519', 'REDROCK', '14:55']
+    ][gt.n - 1];
+    Object.assign(board.rows[gt.n - 1], {
+      code: gateInfo[0], dest: gateInfo[1], time: gateInfo[2]
+    });
     P(2.2, 1.15, 1.2, 2.8, 0.575, -6.0, deskMat);
     P(2.4, 0.1, 1.4, 2.8, 1.2, -6.0, topMat);
     PS(1.7, 3.9, 0, 1.25, -6.6, -5.4, 'gate_desk', true);
@@ -1066,11 +1069,15 @@ export function buildAirportTerminal(row) {
       c.fillText(`GATE ${gt.n}   •   ${gateInfo[0]}`, 18, 46);
       c.fillStyle = '#f8fafc'; c.font = 'bold 44px Oswald, Arial, sans-serif';
       c.fillText(gateInfo[1], 18, 130);
-      c.fillStyle = gateInfo[3]; c.font = 'bold 28px Oswald, Arial, sans-serif';
+      c.fillStyle = '#38bdf8'; c.font = 'bold 28px Oswald, Arial, sans-serif';
       c.fillText(gateInfo[2], 18, 188);
     });
     const gBoardMat = signTexMat(gBoardTex, 0.85);
     P(3.8, 1.65, 0.22, 2.8, 3.65, -6.0, [aluDark, aluDark, aluDark, aluDark, gBoardMat, gBoardMat]);
+    // Floor guidance from the gate desk to the raised boarding corridor.
+    P(0.13, 0.018, 5.0, 0.15, 0.11, -11, paintYellow);
+    P(0.13, 0.018, 5.0, 1.45, 0.11, -11, paintYellow);
+    P(0.18, 0.12, 6.0, 0.8, 5.7, -5.8, glowMat);
     // Boarding-pass scanner pedestal & Group 1-5 lane stanchions
     P(0.45, 1.05, 0.45, 4.45, 0.525, -4.6, aluDark);
     P(0.32, 0.08, 0.32, 4.45, 1.09, -4.6, beaconGreen);
@@ -1101,21 +1108,25 @@ export function buildAirportTerminal(row) {
     P(0.16, 1.1, 7.0, -3.1, DECK + 0.55, 1.5, ribMat);
 
     // Telescoping Passenger Boarding Bridge with structural ribs, wheel bogie & docking cab
-    const rotX = POD_X + 6.0, bz = gt.z + 2.0;
-    const rot = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 3.3, 16), shellMat);
-    rot.position.set(rotX, DECK + 1.65, bz); rot.castShadow = true; g.add(rot);
-    const BL = 10.5, bridgeMidX = rotX + BL / 2;
+    const rotX = POD_X + 6.0, bz = gt.z + 3.7;
+    const rot = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.28, 16), shellMat);
+    rot.position.set(rotX, DECK + 2.8, bz); rot.castShadow = true; g.add(rot);
+    const BL = 16.5, bridgeMidX = rotX + BL / 2;
     IB(g, BL, 0.24, 3.6, bridgeMidX, DECK - 0.12, bz, topMat, { recv: true });
     S(rotX, rotX + BL, DECK - 0.24, DECK, bz - 1.8, bz + 1.8, 'bridge_deck', true);
     IB(g, BL + 0.4, 0.22, 4.0, bridgeMidX, DECK + 2.75, bz, shellMat, { cast: true });
     IB(g, BL, 0.22, 3.8, bridgeMidX, DECK - 0.34, bz, aluDark);
     for (const s of [-1, 1]) {
-      IB(g, BL, 2.6, 0.14, bridgeMidX, DECK + 1.35, bz + s * 1.85, curtain, { order: 3 });
-      for (let rx = rotX + 2.2; rx < rotX + BL; rx += 2.2) {
+      const sideLength = s < 0 ? BL - 1.8 : BL;
+      IB(g, sideLength, 2.6, 0.14, rotX + sideLength / 2, DECK + 1.35, bz + s * 1.85, curtain, { order: 3 });
+      for (let rx = rotX + 2.2; rx < rotX + sideLength; rx += 2.2) {
         IB(g, 0.14, 2.8, 0.18, rx, DECK + 1.35, bz + s * 1.90, ribMat);
       }
-      S(rotX, rotX + BL, DECK, DECK + 2.6, bz + s * 1.85 - 0.09, bz + s * 1.85 + 0.09, 'bridge_glass', false);
+      S(rotX, rotX + sideLength, DECK, DECK + 2.6, bz + s * 1.85 - 0.09, bz + s * 1.85 + 0.09, 'bridge_glass', false);
     }
+    IB(g, 0.16, 2.6, 3.8, rotX + BL, DECK + 1.35, bz, curtain);
+    S(148.42, 148.58, DECK, DECK + 2.6, bz - 1.9, bz + 1.9, 'bridge_glass', false);
+    IB(g, BL, 0.05, 0.22, bridgeMidX, DECK + 2.6, bz, glowMat);
     // Dual hydraulic lift columns + steel bogie wheel truck
     const legX = rotX + BL - 2.6;
     for (const s of [-1.2, 1.2]) {
@@ -1127,18 +1138,6 @@ export function buildAirportTerminal(row) {
       g.add(wheel);
     }
     IB(g, 1.0, 0.42, 3.2, legX, 0.65, bz, safetyYellow);
-    // Exterior boarding cab extension & corrugated rubber bellows (docked at Gates 1, 2, 4)
-    if (gt.n !== 3) {
-      IB(g, 6.8, 2.85, 2.2, 145.9, DECK + 1.35, gt.z + 3.1, shellMat, { cast: true });
-      IB(g, 6.8, 0.32, 2.4, 145.9, DECK + 2.86, gt.z + 3.1, brandMat);
-      IB(g, 2.1, 2.45, 0.55, 148.4, DECK + 1.22, gt.z + 2.12, rubberMat);
-    } else {
-      IB(g, 0.6, 2.9, 3.8, rotX + BL - 0.2, DECK + 1.35, bz, deskMat);
-      const parkBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), beaconAmber);
-      parkBeacon.position.set(rotX + BL - 0.2, DECK + 3.05, bz);
-      g.add(parkBeacon);
-    }
-
     enterableZones.push({
       minX: TX + POD_X - 5.5, maxX: TX + POD_X + 5.5, minZ: TZ + gt.z - 13.5, maxZ: TZ + gt.z + 13.5,
       name: `LAX GATE ${gt.n} HOLD-ROOM`
@@ -1199,7 +1198,8 @@ export function buildAirportTerminal(row) {
     IB(g, 0.36, 1.05, 4.4, 186.6, 0.68, 0.0, [tMat, tMat, aluDark, aluDark, aluDark, aluDark]);
   }
 
-  // 3 Parked narrowbody commercial airliners (Gates 1, 2 & 4; Gate 3 kept open)
+  board.draw();
+  const fleet = [];
   {
     const wingShape = new THREE.Shape();
     wingShape.moveTo(0, 0);
@@ -1243,7 +1243,7 @@ export function buildAirportTerminal(row) {
 
     const buildAirliner = (az, primaryMat, accentMat) => {
       const jet = new THREE.Group();
-      jet.position.set(0, 0, az);
+
       const fy = 3.22, fr = 1.92;
       // Cylindrical fuselage (x = 147.2 .. 171.6)
       const body = new THREE.Mesh(new THREE.CylinderGeometry(fr, fr, 24.4, 24), planeWhite);
@@ -1274,11 +1274,13 @@ export function buildAirportTerminal(row) {
       jet.add(tail);
       // Cheatline livery stripe & window rows along both sides
       for (const s of [-1, 1]) {
-        IB(g, 24.0, 0.34, 0.10, 159.4, fy - 0.18, az + s * (fr - 0.02), accentMat);
+        makeBox(jet, 24.0, 0.34, 0.10, 159.4, fy - 0.18, s * (fr - 0.02), accentMat);
         for (let wx = 149.8; wx <= 169.4; wx += 1.05) {
-          IB(g, 0.32, 0.42, 0.08, wx, fy + 0.38, az + s * (fr - 0.04), glassDark);
+          makeBox(jet, 0.32, 0.42, 0.08, wx, fy + 0.38, s * (fr - 0.04), glassDark);
         }
       }
+      makeBox(jet, 1.26, 2.12, 0.12, 147.7, 3.27, 1.91, ribMat);
+      makeBox(jet, 1.03, 1.94, 0.14, 147.7, 3.27, 1.94, glassDark);
       // Swept main wings + winglets + navigation lights
       const wL = new THREE.Mesh(wingGeo, planeWhite);
       wL.rotation.x = Math.PI / 2;
@@ -1291,13 +1293,13 @@ export function buildAirportTerminal(row) {
       wR.castShadow = wR.receiveShadow = true;
       jet.add(wR);
       for (const s of [-1, 1]) {
-        IB(g, 2.2, 1.55, 0.16, 165.0, fy + 0.05, az + s * 16.5, primaryMat);
+        makeBox(jet, 2.2, 1.55, 0.16, 165.0, fy + 0.05, s * 16.5, primaryMat);
         const nav = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), s < 0 ? beaconRed : beaconGreen);
-        nav.position.set(164.0, fy - 0.45, az + s * 16.55);
+        nav.position.set(164.0, fy - 0.45, s * 16.55);
         jet.add(nav);
         // Pylon-mounted turbofan engine
         const ex = 156.8, ez = s * 5.2, ey = fy - 1.48;
-        IB(g, 2.2, 0.72, 0.32, ex + 0.4, ey + 0.78, az + ez, ribMat);
+        makeBox(jet, 2.2, 0.72, 0.32, ex + 0.4, ey + 0.78, ez, ribMat);
         const cowl = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.80, 3.6, 18), primaryMat);
         cowl.rotation.z = Math.PI / 2;
         cowl.position.set(ex, ey, ez);
@@ -1317,7 +1319,7 @@ export function buildAirportTerminal(row) {
       fin.position.set(171.2, fy + 1.0, -0.14);
       fin.castShadow = true;
       jet.add(fin);
-      IB(g, 1.1, 4.6, 0.32, 175.6, fy + 3.6, az, accentMat);
+      makeBox(jet, 1.1, 4.6, 0.32, 175.6, fy + 3.6, 0, accentMat);
       const stL = new THREE.Mesh(stabGeo, planeWhite);
       stL.rotation.x = Math.PI / 2;
       stL.position.set(172.6, fy + 0.42, 0);
@@ -1342,12 +1344,15 @@ export function buildAirportTerminal(row) {
           jet.add(tyre);
         }
       }
-      g.add(jet);
-      S(144.0, 177.0, 0.8, fy + fr, az - 1.9, az + 1.9, 'parked_airliner', false);
+      const plane = bakeAirliner(jet);
+      plane.position.set(159.4, 0, az);
+      g.add(plane);
+      fleet.push({ plane, z: az });
     };
-    buildAirliner(-90.0, liveryBlue, liveryGold);
-    buildAirliner(-30.0, liveryNavy, cyanGlow);
-    buildAirliner( 90.0, liveryCrimson, liveryAmber);
+    buildAirliner(gates[0].z, liveryBlue, liveryGold);
+    buildAirliner(gates[1].z, liveryNavy, cyanGlow);
+    buildAirliner(gates[2].z, liveryGold, liveryBlue);
+    buildAirliner(gates[3].z, liveryCrimson, liveryAmber);
   }
 
   // Ground Support Equipment (GSE): pushback tugs, baggage trains, belt loaders, fuel tanker, catering & GPU
@@ -1359,12 +1364,12 @@ export function buildAirportTerminal(row) {
     bcn.position.set(tx - 0.5, 1.88, tz); g.add(bcn);
     S(tx - 1.6, tx + 1.6, 0, 1.8, tz - 0.9, tz + 0.9, 'gse_tug', false);
   };
-  addPushbackTug(142.8, -90.0);
-  addPushbackTug(142.8, -30.0);
-  addPushbackTug(152.0,  34.5); // staged on open Gate 3
+  addPushbackTug(142.8, -98.0);
+  addPushbackTug(142.8, -38.0);
+  addPushbackTug(142.8,  38.5); // staged on Gate 3
 
   // Baggage tractor + 3 loaded luggage carts at Gates 1 & 4
-  for (const [bx, bz] of [[168.0, -83.2], [168.0, 96.8]]) {
+  for (const [bx, bz] of [[168.0, -70.2], [168.0, 109.8]]) {
     IB(g, 2.4, 1.15, 1.35, bx, 0.75, bz, planeWhite, { cast: true });
     for (let c = 1; c <= 3; c++) {
       const cx = bx + c * 2.8;
@@ -1374,13 +1379,13 @@ export function buildAirportTerminal(row) {
     }
   }
   // Belt loaders angled up to aft cargo doors (Gates 1 & 4)
-  for (const [lx, lz] of [[165.0, -86.4], [165.0, 93.6]]) {
+  for (const [lx, lz] of [[165.0, -111.4], [165.0, 111.6]]) {
     IB(g, 1.4, 0.95, 3.6, lx, 0.65, lz, safetyYellow, { cast: true });
     IB(g, 0.95, 0.22, 4.4, lx, 1.55, lz - (lz < 0 ? 0.5 : -0.5), beltMat, { rx: lz < 0 ? -0.35 : 0.35 });
   }
   // Jet-A fuel tanker truck at Gate 2
   {
-    const fx = 156.5, fz = -21.0;
+    const fx = 156.5, fz = -9.0;
     IB(g, 2.3, 2.1, 2.2, fx - 3.6, 1.25, fz, planeWhite, { cast: true });
     const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 6.2, 16), ribMat);
     tank.rotation.z = Math.PI / 2;
@@ -1399,7 +1404,7 @@ export function buildAirportTerminal(row) {
     IB(g, 0.35, 2.0, 1.8, cx + 1.2, 1.1, cz, safetyYellow);
     S(cx - 3.5, cx + 3.5, 0, 4.0, cz - 1.2, cz + 1.2, 'gse_catering', false);
   }
-  // Ground Power Unit (GPU) trailer at open Gate 3
+  // Ground Power Unit (GPU) trailer at Gate 3
   IB(g, 2.4, 1.25, 1.4, 149.0, 0.82, 24.5, safetyYellow, { cast: true });
   IB(g, 2.45, 0.14, 1.45, 149.0, 1.50, 24.5, aluDark);
 
@@ -1869,7 +1874,7 @@ export function buildAirportTerminal(row) {
   mapShapes.push({ x: TX + 156.0, z: TZ, w: 72.0, d: 300.0, color: '#475569', border: '#94a3b8', enterable: false });
 
   return {
-    object: g, boxes, interior: inn, board, carousel,
+    object: g, boxes, interior: inn, board, carousel, fleet,
     anchors: {
       landside:  [TX + T1_W_X - 3, Y, TZ],
       security:  [TX + 88.0, Y, TZ],
@@ -1891,3 +1896,23 @@ export function resetAirport() {
 
 export const AIRPORT_BUILDERS = { terminal_lax: buildAirportTerminal };
 export default AIRPORT_BUILDERS;
+import { mergeGeometries } from '../../vendor/utils/BufferGeometryUtils.js';
+
+// Keep a single moving mesh per flight, including windows and livery.
+function bakeAirliner(jet) {
+  const parts = jet.children.map(mesh => {
+    mesh.updateMatrix();
+    const source = mesh.geometry;
+    const part = source.index ? source.toNonIndexed() : source.clone();
+    part.applyMatrix4(mesh.matrix);
+    part.translate(-159.4, 0, 0);
+    const colors = new Float32Array(part.attributes.position.count * 3);
+    for (let i = 0; i < colors.length; i += 3) mesh.material.color.toArray(colors, i);
+    part.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return part;
+  });
+  const plane = new THREE.Mesh(mergeGeometries(parts),
+    own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48 })));
+  plane.userData.dynamic = true;
+  return plane;
+}

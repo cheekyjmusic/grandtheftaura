@@ -4,7 +4,7 @@ import * as THREE from 'three';
 export const jetTrench = { value: new THREE.Vector4(0, 0, 0, 1) }; // x, z, heading
 export const jetTrenchPower = { value: 0 };
 
-const MAX = 900;
+const MAX = 2400;
 const p = new Float32Array(MAX * 3), v = new Float32Array(MAX * 3);
 const age = new Float32Array(MAX).fill(9), size = new Float32Array(MAX);
 let mesh = null, next = 0, live = 0, carry = 0;
@@ -41,8 +41,11 @@ function emit(x, y, z, vx, vy, vz, s) {
 }
 
 export function skimJet(dt, pos, q, speed, sea, parent, burst) {
-  const near = THREE.MathUtils.clamp(1 - (pos.y - sea - 1.5) / 9, 0, 1);
-  const power = near * THREE.MathUtils.clamp((speed - 15) / 70, 0, 1);
+  const fast = THREE.MathUtils.smoothstep(speed, 65, 360);
+  const shock = THREE.MathUtils.smoothstep(speed, 300, 355);
+  const reach = 12 + 26 * fast + 48 * shock;
+  const near = THREE.MathUtils.clamp(1 - (pos.y - sea - 1.5) / reach, 0, 1);
+  const power = Math.sqrt(near) * (1 + 1.4 * fast + shock) * THREE.MathUtils.clamp((speed - 15) / 70, 0, 1);
   if (power <= 0.02) return;
   if (!mesh) build(parent);
   f.set(0, 0, 1).applyQuaternion(q);
@@ -51,14 +54,14 @@ export function skimJet(dt, pos, q, speed, sea, parent, burst) {
   jetTrench.value.set(pos.x, pos.z, hx, hz);
   jetTrenchPower.value = Math.max(jetTrenchPower.value, power);
   burst(pos.x - hx * 6, pos.z - hz * 6, 2 + 2 * power, power, 2.5 * power);
-  carry += dt * 420 * power;
+  carry += dt * (380 + 90 * fast) * Math.sqrt(power);
   const drag = Math.min(speed * 0.18, 30);
   for (; carry >= 1; carry--) {
-    const side = Math.random() < 0.5 ? -1 : 1, back = 5 + Math.random() * 9;
-    const out = side * (3 + Math.random() * 7) * power;
+    const side = Math.random() < 0.5 ? -1 : 1, back = 3 + Math.random() * (9 + dt * speed) - 12 * shock;
+    const out = side * (6 + Math.random() * 10) * power;
     emit(pos.x - hx * back + hz * side * 1.6, sea + 0.2, pos.z - hz * back - hx * side * 1.6,
-      hz * out + hx * drag * Math.random(), (5 + Math.random() * 11) * power, -hx * out + hz * drag * Math.random(),
-      0.8 + Math.random() * 1.8);
+      hz * out + hx * drag * Math.random(), (12 + Math.random() * 23) * power, -hx * out + hz * drag * Math.random(),
+      (1 + Math.random() * 2) * (1 + power * 0.58));
   }
   // Wingtips slice their own sheets of water when they dip in.
   for (const side of [-1, 1]) {
@@ -88,6 +91,7 @@ export function updateJetWake(dt, camera) {
     dummy.position.set(p[j], p[j + 1], p[j + 2]);
     dummy.quaternion.copy(camera.quaternion);
     dummy.scale.setScalar(dead ? 0 : size[i] * (0.5 + age[i] * 1.6) * Math.min(1, (2.2 - age[i]) * 1.5));
+    dummy.scale.y *= 1 + Math.min(2.5, Math.abs(v[j + 1]) * 0.03);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
     any = true;

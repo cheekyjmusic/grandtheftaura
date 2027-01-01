@@ -1,3 +1,4 @@
+import { TIGER_SPRINT_SPEED } from './state.js';
 import { jetTrench, jetTrenchPower, updateJetWake } from './water/jetWake.js';
 // ./water.js
 import * as THREE from 'three';
@@ -1419,7 +1420,7 @@ function updatePlayerSwimming(dt, elapsed) {
   const divingByLook = moveForward > 0.05 && pitch < -0.08;
   const steering3D = isUnderSurface || divingByLook || (moveForward < -0.05 && pitch > 0.08);
 
-  const baseSpeed = riding ? (sprinting ? 17 : 12) : (sprinting ? 10.2 : 6.4);
+  const baseSpeed = riding ? (sprinting ? 17 : 12) : gameState.tigerForm ? (sprinting ? TIGER_SPRINT_SPEED : 10) : (sprinting ? 10.2 : 6.4);
 
   const horizPitchScale = !riding && steering3D ? Math.max(0.28, cosPitch) : 1.0;
   const currentGain = wb.isOcean ? 1 : 2.25;

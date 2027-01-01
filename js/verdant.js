@@ -118,12 +118,13 @@ export const tigers=[];
 const pool=[], recovery=new Map();
 let model, loading, nextSearch=0;
 export function prepareTiger() {
-  return loading ??= new GLTFLoader().loadAsync(new URL('../assets/models/tiger.glb',import.meta.url).href)
+  return loading ??= new GLTFLoader().loadAsync(new URL('../assets/models/tiger.glb?gallop=1',import.meta.url).href)
     .then(asset=>{model=asset;return asset;})
     .catch(error=>{loading=null;console.warn('Tiger asset unavailable',error);});
 }
 
-function tigerRig() {
+export function tigerRig() {
+  if (!model) return null;
   if (pool.length) return pool.pop();
   const mesh=model.scene.clone();
   const body=mesh.getObjectByName('Bengal');
@@ -142,7 +143,7 @@ function tigerRig() {
   return {mesh,mixer,actions,body};
 }
 
-function play(a,name) {
+export function playTiger(a,name) {
   const action=a.actions[name];
   if (a.action===action) return;
   a.action?.fadeOut(.105);
@@ -223,7 +224,7 @@ export function updateTigers(dt,time,trace) {
       continue;
     }
     a.stun-=dt; a.cool-=dt; a.alert-=dt;
-    const canHunt=inside && !gameState.inCar && !meteorDrop.active && gameState.hp>0 &&
+    const canHunt=inside && !gameState.tigerForm && !gameState.inCar && !meteorDrop.active && gameState.hp>0 &&
       Math.hypot(player.x-a.homeX,player.z-a.homeZ)<109 && Math.abs(player.y-y)<13;
     if (canHunt && d<(player.crouching ? 31 : 61)) a.alert=6;
     const hunting=canHunt && a.alert>0;
@@ -277,7 +278,7 @@ export function updateTigers(dt,time,trace) {
     const slope=terrainH(a.x+.6*Math.sin(a.yaw),a.z+.6*Math.cos(a.yaw))-a.y+lift;
     a.mesh.rotation.set(-Math.atan(slope/.6)*.72,a.yaw,0,'YXZ');
     a.body.castShadow=d<32;
-    play(a,clip);
+    playTiger(a,clip);
     a.mixer.update(dt);
   }
 }

@@ -1,3 +1,6 @@
+import { TIGER_SPRINT_SPEED } from './state.js';
+import { swingFrame, renderGorilla } from './gorilla.js';
+import { templeFrame, renderTiger, resetTemple } from './worldSystems/sunTemple.js';
 import { applyGroundShake } from './blastEffects.js';
 import { interceptorPrompt } from './worldSystems/interceptor.js';
 import { pawnPickupPrompt, pawnTalkPrompt, isCarryingPawnItem } from './pawn.js';
@@ -21,7 +24,7 @@ import { applyModelPreset, loadTexture } from './assets.js';
 import { placeProp } from './propPlacement.js';
 import { sfx } from './audio.js';
 import { poseTreatment, resetTreatmentPose } from './medkitPose.js';
-import { stepTreatment, nearbyStock, nearbyFridge, LEFT_ITEMS, RIGHT_WEAPONS, collectPickup, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, detonateBarrel, fireBallisticWiener, freeGeo, spawnParticles, spawnWorldPickup, updateBurstEffects, tryCollectStoreStock, updateProjectileWieners } from './items.js';
+import { stepTreatment, nearbyStock, nearbyFridge, LEFT_ITEMS, RIGHT_WEAPONS, collectPickup, buildLeftItemMesh, buildRightWeaponMesh, destroyCrate, destroyBarrel, detonateBarrel, fireBallisticWiener, fireRocket, freeGeo, spawnParticles, spawnWorldPickup, updateBurstEffects, tryCollectStoreStock, updateProjectileWieners } from './items.js';
 import { GEAR_CAPS_MPH, collidesWithVehicle, exitCurrentCar, getNearestVehicle, stepVehicleDriving, suspFrame, meleeVehicleBoxes, damageVehicle, vehicles } from './vehicles.js';
 import { forceChunkUpdateAt } from './physics.js';
 import { knockOverLamppost, updateBiomeAtmosphere, updateBuildingLods, updateSkyscraperInteriors } from './world.js';
@@ -30,7 +33,7 @@ import { clearWantedLevel, copFrame, hurtCop, damageNpc, damageWildlife, bears, 
 import { advanceJet, ski, jetPrompt, getWaterBedAt, getWaterBodyAt, getWaterHeightAt, isSwimming, sampleOceanWave, swimState } from './water.js';
 import { onMoon, wearingSuit, boundEVA, outsideHabitat, lunarFloor } from './moonBase.js';
 import { fitSuit } from './lunarSuit.js';
-import { buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
+import { disposeCharacterRig, buildCharacterRig, buildPlayerRigMesh, createFirstPersonArm, makeClothMat, makeSkinMat } from './characterModels.js';
 
 const _craterGeo = new THREE.CircleGeometry(3.4, 24);
 const _craterMat = new THREE.MeshBasicMaterial({ color: 0x1c1917 });
@@ -363,9 +366,30 @@ function syncFpVisibility(nextScreen = gameState.screen) {
   }
 }
 
-export const playerRig = buildPlayerRigMesh(initialPlayerParams);
-export const { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = playerRig;
+export let playerRig = buildPlayerRigMesh(initialPlayerParams);
+export let { tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = playerRig;
 worldRoot.add(tpRig);
+
+let onlineRig = false;
+export function dressPlayer(style) {
+  if (!style && !onlineRig) return;
+  const cfg = style || initialPlayerParams;
+  const next = buildPlayerRigMesh(cfg);
+  const old = tpRig;
+  next.tpRig.position.copy(old.position);
+  next.tpRig.rotation.copy(old.rotation);
+  next.tpRig.visible = old.visible;
+  playerRig = next;
+  ({ tpRig, tpHip, tpTorso, tpHead, tpHair, tpArmL, tpArmR, tpElbowL, tpElbowR, tpLegL, tpLegR, tpKneeL, tpKneeR } = next);
+  old.removeFromParent();
+  worldRoot.add(tpRig);
+  fpKickLeg.children[0].material.color.set(cfg.pantsColor ?? cfg.accentColor);
+  skinMat.color.set(cfg.skinColor);
+  sleeveMat.color.set(cfg.bodyColor);
+  onlineRig = !!style;
+  syncEquippedMeshes();
+  disposeCharacterRig(old);
+}
 
 let heldThird=null;
 let heldLeftThird=null;
@@ -528,6 +552,13 @@ hooks.blastKnockback = p => {
   Object.assign(player,{ragdoll:true,grounded:false,pvx:_ragRoll.vx,pvz:_ragRoll.vz,vy:_ragRoll.vy});
 };
 
+hooks.resetArenaMotion=()=>{
+  resetRagdollRoll();
+  player.slideTimer=player.attackTimer=player.stepTime=0;
+  climb.on=false;
+  legBreak.active=false;
+  swimState.active=false;
+};
 function resetRagdollRoll() {
   _ragRoll.active = false;
   _ragRoll.onSlope = false;
@@ -1841,7 +1872,8 @@ export function triggerRightHandAttack() {
   player.hitApplied = false;
   meleeImpact = null;
   if (w.isRanged) {
-    if (w.id === 'hotdog_shooter') fireBallisticWiener();
+    if (w.id === 'rpg') fireRocket();
+    else if (w.id === 'hotdog_shooter') fireBallisticWiener();
     player.hitApplied = true;
   } else {
     sfx.swing();
@@ -1858,7 +1890,7 @@ const meleeSampleCache = new WeakMap();
 function meleeTargetBoxes() {
   const targets = meleeVehicleBoxes(player.x, player.z);
   const kingpinTarget = hooks.kingpinTarget?.();
-  for (const target of [...npcs.filter(n => n.spawned && !n.asleep), ...AO.cops, ...(kingpinTarget ? [kingpinTarget] : [])]) {
+  for (const target of [...npcs.filter(n => n.spawned && !n.asleep), ...AO.cops, ...(hooks.arenaTargets?.() || []), ...(kingpinTarget ? [kingpinTarget] : [])]) {
     if (Math.hypot(target.x-player.x, target.z-player.z) > 4) continue;
     const y = target.y ?? target.mesh?.position.y ?? player.y;
     targets.push({
@@ -1904,7 +1936,7 @@ export function evaluateMeleeHit(hit) {
   }
   player.hitApplied = true;
   const charge = (w.id === 'bat' || w.id === 'machete') ? player._batChargePower || 0 : w.id === 'fists' ? player._punchChargePower || 0 : 0;
-  const damage = w.id === 'switchback' && player.follow ? 44 :
+  const damage = gameState.gorillaForm && w.id==='fists' ? Math.round(w.damage*(2.5+charge*3)) : w.id === 'switchback' && player.follow ? 44 :
     Math.round(w.damage * (1 + charge * (w.id === 'fists' ? 1.25 : 1.35)));
   const box = hit.box;
   const guest = hooks.mpIsGuest();
@@ -1932,12 +1964,14 @@ export function evaluateMeleeHit(hit) {
     return;
   }
   if (box.vehicle) {
+    if (gameState.gorillaForm && w.id==='fists') hooks.vehicleBlast(player,box.vehicle,0);
     damageVehicle(box.vehicle, damage, hit.point);
     sfx.hit();
     return;
   }
   if (box.target) {
-    if (box.target.kingpin) hooks.damageKingpin?.(damage, w.id === 'fists');
+    if (box.target.kind==='infected') hooks.mpWorldEvent({t:'arena_melee',enemy:box.target.id,amount:damage});
+    else if (box.target.kingpin) hooks.damageKingpin?.(damage, w.id === 'fists');
     else if (AO.cops.includes(box.target)) hurtCop(box.target, damage);
     else damageNpc(box.target, damage, player.yaw + Math.PI);
     sfx.hit();
@@ -2091,6 +2125,16 @@ function updateMeleeContact(dt) {
   lastMeleeOrigin.copy(origin);
   const active = player.attackTimer > 0;
   const targets = meleeTargetBoxes();
+  if (gameState.gorillaForm && weapon.id==='fists') {
+    // Sweep through the forward reach of the gorilla, independent of the hidden human rig.
+    const progress=1-player.attackTimer/Math.max(.01,player.attackDuration);
+    if (active && !player.hitApplied && progress>=.3 && progress<=.85) {
+      origin.y+=1.24;
+      const end=origin.clone().add(new THREE.Vector3(-Math.sin(player.bodyYaw)*1.48,.03,-Math.cos(player.bodyYaw)*1.48));
+      evaluateMeleeHit(traceMelee(origin,end,.28,targets));
+    }
+    return;
+  }
   const left = weapon.id === 'fists' && player.punchCombo === 1;
   if (gameState.thirdPerson) {
     const hand = left ? playerRig.tpHandL : playerRig.tpHandR;
@@ -2110,8 +2154,20 @@ function updateMeleeContact(dt) {
   if (!active) meleeImpact = null;
 }
 
+hooks.crushPlayer=()=>{
+  if(cinematicRespawnActive || gameState.introActive || gameState.hp<=0) return;
+  gameState.damageCooldown=0;
+  applyPlayerDamage(gameState.hp,'Building collapse');
+  player.y=terrainH(player.x,player.z);
+  player.vy=player.pvx=player.pvz=0;
+  player.grounded=true;
+  camera.position.set(player.x,player.y+.18,player.z);
+  const eyes=getEl('wake-eyes');
+  if(eyes) eyes.style.display='block';
+};
+
 export function applyPlayerDamage(amount, sourceLabel) {
-  if (cinematicRespawnActive || gameState.introActive) return;
+  if (gameState.templeActive || cinematicRespawnActive || gameState.introActive) return;
   if (gameState.damageCooldown > 0) return;
   gameState.damageCooldown = 0.45;
   gameState.hp = Math.max(0, gameState.hp - amount);
@@ -2393,8 +2449,10 @@ function showWasted(visible) {
 }
 
 export function triggerCinematicRespawn(manual = false) {
+  if (hooks.arenaRespawn?.()) return;
   if (cinematicRespawnActive) return;
   setWakeupSkipHeld(false);
+  resetTemple();
   cinematicRespawnActive = true;
   cinematicRespawnTimer = 0;
   heartAttackIntro = manual;
@@ -3254,6 +3312,11 @@ export function stepSimulation(dt, elapsed) {
   resetTreatmentPose();
   // The rider and chase camera must use the same simulation tick as the hull.
   if (swimState.jet) advanceJet(dt, elapsed);
+  if (!cinematicRespawnActive && !gameState.introActive && !meteorDrop.active &&
+      templeFrame(dt, playerRig, heldThird, heldLeftThird)) {
+    fpRoot.visible = false;
+    return;
+  }
   if (updateKingpin(dt, playerRig)) {
     wasKingpinCutscene=true;
     updateBurstEffects(dt);
@@ -3865,10 +3928,12 @@ export function stepSimulation(dt, elapsed) {
           }
         }
       }
+    } else if (gameState.gorillaForm && swingFrame(dt)) {
+      player._airTime=0;
     } else {
       if (player.grounded) player._airTime = 0;
       else player._airTime = (player._airTime || 0) + dt;
-      player.ragdoll = !player.grounded && !legBreak.active
+      player.ragdoll = !gameState.tigerForm && !gameState.gorillaForm && !player.grounded && !legBreak.active
         && player.vy < -6.5 && (player.peakAirY - player.y) > 4.5;
       const locked = legBreak.active || player.ragdoll;
       const eva = outsideHabitat(player.x, player.z);
@@ -3881,7 +3946,7 @@ export function stepSimulation(dt, elapsed) {
         player.crouchJumped = false;
       }
       if(!locked && player.jumpBuffer>0 && (player.grounded||player.coyote>0) && gameState.stamina>=5) {
-        player.jumpBuffer=0;player.vy=eva ? 2.35 : levelData.params.player.jumpForce;player.grounded=false;
+        player.jumpBuffer=0;player.vy=eva ? 2.35 : gameState.tigerForm ? 19 : gameState.gorillaForm ? 15.5 : levelData.params.player.jumpForce;player.grounded=false;
         player.coyote=0;gameState.stamina-=5;player.peakAirY=player.y;
       } else if (crouchInput && !player.crouchJumped) {
         player.crouching = true;
@@ -3914,7 +3979,7 @@ export function stepSimulation(dt, elapsed) {
       const boost = gameState.speedBoostTimer > 0 ? 1.25 : 1.0;
       const pp_ = levelData?.params?.player || { moveSpeed: 4.7, sprintMultiplier: 1.5 };
       const msScale = pp_.moveSpeed / 4.7;
-      const speed = locked ? 0 : (player.crouching ? 2.6 * msScale : gameState.isAiming ? 3.2 * msScale : wantsSprint ? pp_.moveSpeed * pp_.sprintMultiplier : pp_.moveSpeed) * boost * wadeFactor;
+      const speed = locked ? 0 : (player.crouching ? 2.6 * msScale : gameState.isAiming ? 3.2 * msScale : wantsSprint ? (gameState.tigerForm ? TIGER_SPRINT_SPEED : pp_.moveSpeed * pp_.sprintMultiplier) : pp_.moveSpeed) * boost * wadeFactor * (gameState.gorillaForm ? 1.85 : 1);
       const sinYaw = Math.sin(player.yaw);
       const cosYaw = Math.cos(player.yaw);
       const fwdX = -sinYaw;
@@ -4055,11 +4120,16 @@ export function stepSimulation(dt, elapsed) {
       if (inWaterColumn && bedHere < supportY) {
         supportY = bedHere;
       }
+      // Follow continuous downhill ground even when a sprint covers more than one step.
+      if (gameState.tigerForm && wasGrounded && player.vy<=0 && player.y>supportY &&
+          player.y-supportY<=.18+Math.hypot(vx,vz)*dt*1.45 &&
+          Math.abs(supportY-terrainH(player.x,player.z))<.12 &&
+          Math.abs(previousY-terrainH(player.strideX,player.strideZ))<.35) player.y=supportY;
       if (player.y <= supportY && player.vy <= 0) {
         const fallDist = player.peakAirY - supportY;
         const impactSpeed = -player.vy;
         const tn = (!player.grounded && !inWaterColumn) ? sampleTerrainNormal(player.x, player.z, supportY) : null;
-        const steepImpact = tn && tn.isTerrain && (
+        const steepImpact = !gameState.tigerForm && !gameState.gorillaForm && tn && tn.isTerrain && (
           (tn.slope >= RAG_SLOPE_START && (player.ragdoll || (impactSpeed >= 9.5 && fallDist >= 2.6) || fallDist >= 3.6)) ||
           (tn.slope >= RAG_SLOPE_CLIFF && (impactSpeed >= 6.2 || fallDist >= 1.6))
         );
@@ -4103,7 +4173,7 @@ export function stepSimulation(dt, elapsed) {
           }
         } else {
           if (!player.grounded) {
-            if (fallDist > 3.6 && !inWaterColumn && realFall && (!eva || impactSpeed > 6)) {
+            if (!gameState.tigerForm && !gameState.gorillaForm && fallDist > 3.6 && !inWaterColumn && realFall && (!eva || impactSpeed > 6)) {
               const fallDmg = Math.min(65, (fallDist - 3.6) * 8.5);
               const survived = gameState.hp > fallDmg;
               applyPlayerDamage(fallDmg, 'FALL IMPACT');
@@ -4855,7 +4925,7 @@ export function stepSimulation(dt, elapsed) {
       const shakeX = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
       const shakeY = meteorDrop.cameraShake > 0 ? (Math.random() - 0.5) * meteorDrop.cameraShake * 0.45 : 0;
       const fpAnchorY = Math.min(player.y + player.eyeHeight, player.y + 1.0);
-      const targetEyeY = player.y + player.eyeHeight + bobY + swimBob - player.landingDip + shakeY;
+      const targetEyeY = player.y + (gameState.tigerForm && !swimState.active ? 1.03 : gameState.gorillaForm && !swimState.active ? 1.91 : player.eyeHeight) + bobY + swimBob - player.landingDip + shakeY;
       const safeFp = resolveCameraPosition(
         player.x, fpAnchorY, player.z,
         player.x + shakeX, targetEyeY, player.z,
@@ -4910,6 +4980,8 @@ export function stepSimulation(dt, elapsed) {
     poseTreatment(treatmentTime, fpRoot, fpLeft, fpRight, gameState.thirdPerson ? playerRig : null, heldThird, heldLeftThird);
   }
   enforceCameraClearance();
+  if (gameState.gorillaForm) renderGorilla(dt, tpRig, fpRoot, _punch, [fpLeft,fpRight], swimState.active);
+  if (gameState.tigerForm) renderTiger(dt, tpRig, fpRoot, swimState, [fpLeft,fpRight], _punch.windup);
   if (swimState.jet && ski.model && !gameState.thirdPerson) {
     fpRoot.position.set(0, 0, 0);
     fpRoot.rotation.set(0, 0, 0);
@@ -5168,4 +5240,4 @@ export function applyLevelParams(data = levelData) {
   });
 }
 
-Object.assign(hooks, { syncEquippedMeshes, applyPlayerDamage, triggerMeteorLanding, triggerCinematicRespawn, syncFpVisibility, triggerDoorKick });
+Object.assign(hooks, { resetTemple, syncEquippedMeshes, applyPlayerDamage, triggerMeteorLanding, triggerCinematicRespawn, syncFpVisibility, triggerDoorKick });

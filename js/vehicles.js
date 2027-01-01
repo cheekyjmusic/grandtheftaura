@@ -660,6 +660,7 @@ export function explodeVehicle(v) {
   spawnParticles(v.x, v.y + 1.3, v.z, 0xfacc15, 18, 9.5);
   spawnParticles(v.x, v.y + 1.6, v.z, 0x1e293b, 22, 7.0);
 
+  hooks.npcBlast?.({x:v.x,y:v.y+1,z:v.z});
   sfx.explosion({ x: v.x, y: v.y + 1, z: v.z });
 
   const charredMats = new Set();
@@ -790,10 +791,10 @@ export function popVehicleTire(v, index, contact = null) {
   return true;
 }
 
-function hitVehicleWithProjectile(x0, y0, z0, x1, y1, z1, damage, maxT = 1) {
+function hitVehicleWithProjectile(x0, y0, z0, x1, y1, z1, damage, maxT = 1, probe = false) {
   let closest = null;
   for (const v of vehicles) {
-    if (!v || v.destroyed || v === vehicles[gameState.activeCarIndex] && gameState.inCar) continue;
+    if (!v || v.destroyed || !probe && v === vehicles[gameState.activeCarIndex] && gameState.inCar) continue;
     const root = v.root;
     if (!root) continue;
     const margin = Math.max(bodyHalfWidth(v),bodyHalfLength(v)) * 1.5 + 1;
@@ -818,6 +819,7 @@ function hitVehicleWithProjectile(x0, y0, z0, x1, y1, z1, damage, maxT = 1) {
       -bodyHalfLength(v) - 0.18, bodyHalfLength(v) + 0.18);
     if (t !== null && t <= maxT && (!closest || t < closest.t)) closest = { v, t, wheel: -1 };
   }
+  if (probe) return closest;
   if (!closest) return false;
   const x = x0 + (x1 - x0) * closest.t;
   const y = y0 + (y1 - y0) * closest.t;
@@ -1077,7 +1079,7 @@ const _eaAnchor = new THREE.Vector3(), _eaSeatW = new THREE.Vector3(), _eaFloorW
   _eaEnd = new THREE.Vector3(), _eaExit = new THREE.Vector3(), _eaMid = new THREE.Vector3(),
   _eaUp = new THREE.Vector3(0, 1, 0), _eaMat = new THREE.Matrix4(), _eaQuat = new THREE.Quaternion();
 
-function seatLocalPos(v, seatIndex, out = _seatTmp) {
+export function seatLocalPos(v, seatIndex, out = _seatTmp) {
   if (v?.model === 'ambulance') return out.set(seatIndex ? .46 : -.46, 1.64, 1.58);
   if (v.isBus) {
     const a = BUS_SEAT_ANCHORS[Math.max(0, Math.min(BUS_SEAT_ANCHORS.length - 1, seatIndex))];
@@ -1111,11 +1113,12 @@ function seatSideSign(seatIndex, v = null) {
 
 function nearestEntrySeat(v) {
   if (v.model === 'ambulance' && !v.occupants.length) return 0;
-  if (v.isPolice && v.driver) return 0;
+  if (v.isPolice && v.driver && !v.occupants.length) return 0;
   const local = v.root.worldToLocal(new THREE.Vector3(player.x, player.y, player.z));
   let best = -1;
   let distance = Infinity;
   for (let seat = 0; seat < seatCapacity(v); seat++) {
+    if (v.occupants.some(o => o.seat === seat)) continue;
     const anchor = seatLocalPos(v, seat);
     const dx = local.x - anchor.x;
     const dz = local.z - anchor.z;
@@ -1288,9 +1291,89 @@ function createVehicleRecord(cfg, parts, spawnY) {
   return carObj;
 }
 
+hooks.vehicleSurface=raycaster=>{
+  let best=null;
+  for(const v of vehicles) {
+    if(v.despawned || v.destroyed || !v.root.visible ||
+        raycaster.ray.origin.distanceToSquared(v.root.position)>144) continue;
+    v.root.updateWorldMatrix(true,true);
+    const hit=raycaster.intersectObject(v.root,true).find(hit=>{
+      if(!hit.face || hit.object.isInstancedMesh) return false;
+      for(let o=hit.object;o;o=o.parent) if(!o.visible) return false;
+      return true;
+    });
+    if(hit && (!best || hit.distance<best.hit.distance)) best={vehicle:v,hit};
+  }
+  return best;
+};
+
+hooks.rocketTarget = uid => uid == null ? undefined : vehicles.find(v => v.uid === uid);
+hooks.vehicleBlast=(p,target,radius=9)=>{
+  for(const v of vehicles) {
+    if(v.despawned || v.destroyed || v.isBicycle) continue;
+    const x=v.x-p.x,z=v.z-p.z;
+    const strength=v===target ? 1 : 1-Math.hypot(x,z,v.y+1-p.y)/radius;
+    if(strength<=0) continue;
+    const handle=ensureVehicleBody(v);
+    if(!handle) continue;
+    v.isTraffic=false;
+    handle.setKinematic(false);
+    handle.streamColliders=v._physOwned=true;
+    handle.sentX=undefined;
+    const body=handle.body;
+    const angle=Math.atan2(x,z), speed=15*strength;
+    body.setLinvel({x:speed*Math.sin(angle),y:19*strength,z:speed*Math.cos(angle)},true);
+    body.setAngvel({x:0,y:3*strength,z:0},true);
+    v.blastTime=0;
+  }
+};
+
+// Parked cars normally send poses to Rapier. Read them back until touchdown.
+function updateBlastFlight(v,dt) {
+  const body=v._phys?.body;
+  if(!body) { v.blastTime=null; return; }
+  const pos=body.translation(), vel=body.linvel();
+  v.x=pos.x;
+  v.z=pos.z;
+  const floor=terrainH(v.x,v.z);
+  v.y=Math.max(floor,pos.y-computeVehicleHalfExtents(v).y);
+  v.yaw=quatToYaw(body.rotation());
+  v.root.position.set(v.x,v.y,v.z);
+  v.root.rotation.set(0,v.yaw,0);
+  v.blastTime+=dt;
+  if(v.blastTime>.15 && (v.y<=floor+.04 && vel.y<=0 || Math.abs(vel.y)<.4 && v.blastTime>1.1)) {
+    v.blastTime=null;
+    v.speed=v.velX=v.velZ=v.yawVel=v.vy=0;
+    body.setLinvel({x:0,y:0,z:0},true);
+    body.setAngvel({x:0,y:0,z:0},true);
+  }
+}
+
+hooks.crushCars=touches=>{
+  let occupied=false;
+  for(const v of vehicles) {
+    if(v.despawned || v.crushed) continue;
+    const half=computeVehicleHalfExtents(v);
+    const c=Math.abs(Math.cos(v.yaw)),s=Math.abs(Math.sin(v.yaw));
+    if(!touches(v,half.x*c+half.z*s,half.z*c+half.x*s,2*half.y)) continue;
+    if(gameState.inCar && vehicles[gameState.activeCarIndex]===v) occupied=true;
+    if(v.isTraffic || v.trafficRoute) v.wreckLifetime=20;
+    v.crushed=v.destroyed=true;
+    v.isTraffic=v.onFire=false;
+    v.hp=v.speed=v.velX=v.velZ=v.vy=v.yawVel=0;
+    v.blastTime=null;
+    if(v.fireGroup) v.fireGroup.visible=false;
+    v.root.scale.y*=.17;
+    v.y=terrainH(v.x,v.z);
+    v.root.position.y=v.y;
+    destroyVehicleBody(v);
+  }
+  return occupied;
+};
+
 const vehicleColliders = new WeakSet();
 function ensureVehicleBody(v) {
-  if (v.despawned) return null;
+  if (v.despawned || v.crushed) return null;
   if (v._phys) return v._phys;
   if (!isPhysicsReady()) return null;
 
@@ -1498,6 +1581,7 @@ export function resetVehicles() {
     if (v.root && v.root.parent) v.root.parent.remove(v.root);
   }
   vehicles.length = 0;
+  vehicleUid = 0;
   carCollisionCooldowns.clear();
   releaseVehicleLevels();
   updateHeadlightBeams(null);
@@ -1785,6 +1869,7 @@ export function fillGasCanFromPump() {
 }
 
 export function getNearestVehicle(maxDist = 5.2) {
+  if (hooks.inArena?.()) return null;
   let best = null;
   let bestDist = maxDist;
   vehicles.forEach((v, idx) => {
@@ -1845,6 +1930,7 @@ function occupySeat(v, idx, seat) {
 }
 
 export function enterVehicle(idx, requestedSeat = null) {
+  if (hooks.inArena?.()) return false;
   if (hooks.isCarryingPawnItem?.()) { pushFeed('STORE OR SET DOWN THE TELEVISION FIRST', 'border-l-amber-400'); return false; }
   const v = vehicles[idx];
   if (!v || v.entryAnim || gameState.inCar) return;
@@ -1859,7 +1945,7 @@ export function enterVehicle(idx, requestedSeat = null) {
     return;
   }
   const seat = Number.isInteger(requestedSeat) ? requestedSeat : nearestEntrySeat(v);
-  if (seat !== nearestEntrySeat(v)) return;
+  if (requestedSeat !== null && !Number.isInteger(requestedSeat)) return;
   if (seat < 0 || seat >= seatCapacity(v) || v.occupants.some(occupant => occupant.seat === seat)) {
     pushFeed(`${v.name} IS FULL`, 'border-l-rose-500');
     sfx.uiClick();
@@ -2233,7 +2319,7 @@ function resolveVehicleCollisions(dt) {
   carCollisionSupportYs.length = numCars;
   for (let i = 0; i < numCars; i++) {
     const v = vehicles[i];
-    carCollisionLayouts[i] = v && !v.despawned && !(v.isTraffic && v._routeOnly) ? footprintLayout(v) : null;
+    carCollisionLayouts[i] = v && !v.despawned && !v.crushed && v.blastTime==null && !(v.isTraffic && v._routeOnly) ? footprintLayout(v) : null;
     if (v) carCollisionSupportYs[i] = v.y - bodySupportOffset(v) * 0.5;
   }
 
@@ -3453,6 +3539,14 @@ export function suspFrame(dt, t) {
 
     updateVehicleLod(v, gameState.inCar && gameState.activeCarIndex === vi);
 
+    if(v.crushed) continue;
+    if(v.blastTime!=null) {
+      if(!gameState.inCar || vehicles[gameState.activeCarIndex]!==v) {
+        updateBlastFlight(v,dt);
+        continue;
+      }
+      v.blastTime=null;
+    }
     stepVehicleFire(v, dt, t);
     updateLooseVehicleParts(v, dt);
 

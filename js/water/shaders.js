@@ -260,11 +260,12 @@ void main() {
     vec2 rel = baseXZ - uJetTrench.xy;
     float behind = -dot(rel, uJetTrench.zw);
     float lat = dot(rel, vec2(uJetTrench.w, -uJetTrench.z));
-    float along = smoothstep(-5.0, 2.0, behind) * (1.0 - smoothstep(25.0, 75.0, behind));
-    float wide = 2.5 + max(behind, 0.0) * 0.16;
+    float wakeScale = 1.0 + uJetPower * 0.72;
+    float along = smoothstep(-8.0, 0.0, behind / wakeScale) * (1.0 - smoothstep(25.0, 50.0, behind / wakeScale));
+    float wide = 2.5 * wakeScale + max(behind, 0.0) * 0.16;
     float furrow = exp(-(lat * lat) / (wide * wide));
-    float ridge = exp(-(abs(lat) - wide * 1.7) * (abs(lat) - wide * 1.7) / 2.56);
-    disp.y += (ridge * 1.5 - furrow * 1.7) * along * uJetPower * smoothstep(0.5, 3.0, depth);
+    float ridge = exp(-(abs(lat) - wide * 1.7) * (abs(lat) - wide * 1.7) / (3.2 * wakeScale * wakeScale));
+    disp.y += (ridge * (2.5 + uJetPower) - furrow * 2.1) * along * uJetPower * smoothstep(0.5, 3.0, depth);
   }
   vec3 worldPos = baseWorld.xyz + disp;
   vec4 clipPos = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);

@@ -1,10 +1,11 @@
+import { fly, passengerPool } from './airportFlights.js';
 // =============================================================================
 // worldSystems/airport.js — ESCALATORS, BAGGAGE CAROUSEL, BEACONS & BOARD
 // Reads handles published by worldObjects/airport.js.
 // (Vehicles & NPCs are handled by traffic.js, vehicles.js, and npcs.js.)
 // =============================================================================
 import * as THREE from 'three';
-import { player } from '../state.js';
+import { player, hooks } from '../state.js';
 import { worldRoot } from '../engine.js';
 import { dist2, getPlacement } from '../worldkit.js';
 
@@ -13,6 +14,10 @@ let carousel = null;
 let fxGroup = null;
 let tick = 0;
 let simTime = 0;
+hooks.flightTime = () => simTime;
+hooks.syncFlightTime = time => {
+  if (Number.isFinite(time) && hooks.mpIsGuest()) simTime = time;
+};
 
 let cfg = {
   boardRefresh: 2.4,
@@ -42,7 +47,7 @@ const ESCALATOR_DEFS = [
   { x: 12.0, z0:  63.5, z1:  73.8, y0: 0.10, y1: 6.20 }
 ];
 
-const DESTINATIONS = ['SUNNYVALE', 'AURA HILLS', 'REDROCK', 'FROSTPINE', 'PALM BAY', 'WESTPORT', 'SOLANA'];
+let fleet = [], passengers = null;
 
 function buildAirportSystems(parent) {
   fxGroup = new THREE.Group();
@@ -181,6 +186,8 @@ export function install({ spec = {} } = {}) {
 
   const parent = rec?.object || worldRoot;
   buildAirportSystems(parent);
+  fleet = rec?.data?.fleet || [];
+  if (fleet.length) passengers = passengerPool(fxGroup);
   if (!rec?.object && fxGroup) {
     fxGroup.position.set(centre[0], baseY, centre[1]);
   }
@@ -208,32 +215,27 @@ export function update(dt) {
     }
   }
 
+  for (let i = 0; i < fleet.length; i++) {
+    const { plane, z } = fleet[i];
+    const t = (simTime + 172 - i * 40) % 160;
+    board.rows[i].status = fly(plane, z, t);
+    if (t < 38 && dist2(player.x, player.z, centre[0] + 137, centre[1] + z) < 105 ** 2) {
+      passengers.board(z, t, i);
+    }
+  }
+  passengers?.flush();
   if (!board || d2 > cfg.boardRange ** 2) return;
   tick += dt;
-  if (tick < cfg.boardRefresh) return;
-  tick = 0;
-
-  const rows = board.rows;
-  if (!rows?.length) return;
-  const r = rows[Math.floor(Math.random() * rows.length)];
-  if (r.status === 'ON TIME') {
-    r.status = 'BOARDING';
-  } else if (r.status === 'BOARDING') {
-    r.status = 'FINAL CALL';
-  } else if (r.status === 'FINAL CALL') {
-    r.status = 'DEPARTED';
-  } else if (r.status === 'DEPARTED') {
-    r.code = `AU ${100 + Math.floor(Math.random() * 800)}`;
-    r.dest = DESTINATIONS[Math.floor(Math.random() * DESTINATIONS.length)];
-    r.status = 'ON TIME';
-  } else {
-    const st = board.statuses || ['ON TIME', 'BOARDING', 'DELAYED'];
-    r.status = st[Math.floor(Math.random() * st.length)];
+  if (tick >= cfg.boardRefresh) {
+    tick = 0;
+    board.draw();
   }
-  board.draw();
 }
 
 export function reset() {
+  passengers?.dispose();
+  passengers = null;
+  fleet = [];
   if (fxGroup && fxGroup.parent) {
     fxGroup.parent.remove(fxGroup);
   }

@@ -19,6 +19,11 @@ import { sfx } from './audio.js';
 import { detonatePlacedProps } from './propPlacement.js';
 
 export const RIGHT_WEAPONS = {
+  rpg: {
+    id: 'rpg', name: 'RPG', isRanged: true, cooldown: 1.3, reach: 240, damage: 0,
+    desc: 'Fire an explosive rocket with [LMB]. Toggle zoom with [RMB].',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="m2 18 3 4 2-3 9-9 3-1 3-7-7 3-1 3-9 9zM9 18l3 3 2-2-3-3z"/></svg>'
+  },
   dynamite: {
     id: 'dynamite', name: 'Dynamite', isRanged: false,
     desc: 'Place with [LMB]. Press [U] with the detonator equipped.',
@@ -1450,6 +1455,7 @@ export function strikeWindow(reach, bat=false) {
 
 export function detonateBarrel(b) {
   sfx.explosion({ x: b.x, y: b.y + 0.6, z: b.z });
+  hooks.npcBlast?.({ x: b.x, y: b.y + 0.6, z: b.z });
   spawnParticles(b.x, b.y + 0.6, b.z, 0xf97316, 18, 9.0);
   spawnParticles(b.x, b.y + 0.6, b.z, 0xfacc15, 10, 7.0);
   destroyBarrel(b);
@@ -1582,6 +1588,72 @@ function stepWeaponSystems(dt) {
   }
   stepBrass(dt);
   updateAkHud();
+}
+
+function chargeBlast(position, vehicle, shooter) {
+  hooks.arenaBlast?.(position,shooter);
+  hooks.vehicleBlast?.(position,vehicle);
+  hooks.npcBlast?.(position);
+  hooks.bankBlast?.(position);
+  hooks.tigerBlast?.(position);
+  blastWindows(position,9);
+  hooks.structureBlast?.(position);
+  breachWalls(position);
+  chargeEffects(position);
+}
+
+let rocketSequence = 0;
+export function fireRocket() {
+  const dir = camera.getWorldDirection(new THREE.Vector3());
+  const origin = new THREE.Vector3(player.x, player.y + 1.48, player.z);
+  const event = { t: 'rocket', by: hooks.mpLocalId(), seq: ++rocketSequence,
+    x: origin.x, y: origin.y, z: origin.z, vx: dir.x*80, vy: dir.y*80, vz: dir.z*80 };
+  spawnRocket(event);
+  hooks.mpWorldEvent(event);
+}
+
+hooks.projectileRows = () => projectileWieners.map(({kind,x,y,z,vx,vy,vz,by,seq,life,weaponId,damage}) =>
+  ({kind,x,y,z,vx,vy,vz,by,seq,life,weaponId,damage}));
+hooks.restoreProjectiles = rows => {
+  if (!Array.isArray(rows)) return;
+  while (projectileWieners.length) removeProjectile(projectileWieners.length-1);
+  for (const w of rows) {
+    if (!(w.life > 0)) continue;
+    if (w.kind === 'rocket') spawnRocket(w);
+    else spawnNetWiener(w.x,w.y,w.z,w.vx,w.vy,w.vz,w.by,w.kind,w.life,w.weaponId,w.damage,w.life);
+    projectileWieners.at(-1).life = w.life;
+  }
+};
+
+export function spawnRocket(event) {
+  const {x,y,z,vx,vy,vz,by,seq} = event;
+  const mesh = new THREE.Group();
+  part(mesh,cylGeo(.065,.05,.42,8),weaponMat('rocket',0x58643b),0,0,0,Math.PI/2);
+  part(mesh,cylGeo(0,.065,.2,8),weaponMat('rocketTip',0x292e27),0,0,.31,Math.PI/2);
+  part(mesh,cylGeo(.045,0,.35,8),basicMat('rocketFlame',0xffaa32),0,0,-.38,Math.PI/2);
+  mesh.position.set(x,y,z);
+  mesh.lookAt(x+vx,y+vy,z+vz);
+  worldRoot.add(mesh);
+  sfx.playAt('shot', mesh.position, .9, .58);
+  projectileWieners.push({kind:'rocket',mesh,x,y,z,vx,vy,vz,by,seq,life:3});
+}
+
+function removeProjectile(index) {
+  const w = projectileWieners[index];
+  worldRoot.remove(w.mesh);
+  freeGeo(w.mesh);
+  projectileWieners.splice(index,1);
+}
+
+export function rocketImpact(event) {
+  const {x,y,z,shooter,seq,car} = event;
+  const index = projectileWieners.findIndex(w => w.kind === 'rocket' && w.by === shooter && w.seq === seq);
+  if (index >= 0) removeProjectile(index);
+  const point = new THREE.Vector3(x,y,z);
+  chargeBlast(point, hooks.rocketTarget?.(car),shooter);
+  shakeGround(Math.hypot(x-player.x,y-player.y-.8,z-player.z));
+  sfx.explosion(point);
+  hooks.blastKnockback?.(point);
 }
 
 export function fireBallisticWiener() {
@@ -1742,11 +1814,12 @@ export function updateProjectileWieners(dt) {
   for (let i = projectileWieners.length - 1; i >= 0; i--) {
     const w = projectileWieners[i];
     const x0 = w.x, y0 = w.y, z0 = w.z;
-    const bullet = w.kind === 'bullet';
+    const rocket = w.kind === 'rocket';
+    const bullet = rocket || w.kind === 'bullet';
     const damage = Number.isFinite(w.damage) ? w.damage : akDamage;
     const weaponName = RIGHT_WEAPONS[w.weaponId]?.name || 'AK-47';
     const pulse=w.weaponId==='relay';
-    const gravity = pulse?0:bullet ? 9.2 : 15.8;
+    const gravity = rocket || pulse ? 0 : bullet ? 9.2 : 15.8;
     w.life -= dt;
     w.vy -= gravity * dt;
     w.x += w.vx * dt;
@@ -1755,6 +1828,11 @@ export function updateProjectileWieners(dt) {
     w.mesh.position.set(w.x, w.y, w.z);
     w.mesh.lookAt(w.x + w.vx, w.y + w.vy, w.z + w.vz);
 
+    if (rocket && !authority) {
+      // Guests only animate. The host sends the exact impact point.
+      if (w.life < -1) removeProjectile(i);
+      continue;
+    }
     let impacted = false;
     let {nearestBox, nearestT} = traceSolid(x0,y0,z0,w.x,w.y,w.z);
     const floor = y0 < -1 ? sewerFloor : terrainH;
@@ -1768,7 +1846,9 @@ export function updateProjectileWieners(dt) {
     const dxs=w.x-x0, dzs=w.z-z0, span=dxs*dxs+dzs*dzs;
     let first=null, firstT=nearestT;
     const kingpinTarget = hooks.kingpinTarget?.();
-    const projectileTargets = kingpinTarget ? [...npcs, kingpinTarget] : npcs;
+    const infected = hooks.arenaTargets?.();
+    const projectileTargets = infected?.length || kingpinTarget
+      ? [...npcs,...(infected || []),...(kingpinTarget?[kingpinTarget]:[])] : npcs;
     for (let n = 0; n < projectileTargets.length; n++) {
       const npc = projectileTargets[n];
       if (!npc.spawned || npc.asleep) continue;
@@ -1796,13 +1876,51 @@ export function updateProjectileWieners(dt) {
         if (t !== null && t < firstT) { first = prop; firstT = t; }
       }
     }
+    // Use the same swept segment for all players, including the host when
+    // receiving a guest round. A wall closer than the target blocks the hit.
+    if (authority && hooks.inArena?.() && bullet && !rocket) {
+      const targets = hooks.mpTargets();
+      if (w.by !== hooks.mpLocalId()) targets.push({...player,id:hooks.mpLocalId()});
+      for (const p of targets) {
+        if (p.id === w.by || p.inCar) continue;
+        const t = segmentBoxFraction(x0,y0,z0,w.x,w.y,w.z,{
+          minX:p.x-.4,maxX:p.x+.4,minY:p.y,maxY:p.y+(p.height||1.85),
+          minZ:p.z-.4,maxZ:p.z+.4
+        });
+        if (t!==null && t<firstT) { firstT=t; first={kind:'opponent',id:p.id}; }
+      }
+    }
+    if (rocket) {
+      const targets = hooks.mpTargets();
+      if (w.by !== hooks.mpLocalId() && !gameState.inCar) targets.push(player);
+      for (const target of targets) {
+        if (target.inCar || target.id === w.by) continue;
+        const t = segmentBoxFraction(x0,y0,z0,w.x,w.y,w.z,{
+          minX:target.x-.4,maxX:target.x+.4,minY:target.y,maxY:target.y+(target.height || 1.85),
+          minZ:target.z-.4,maxZ:target.z+.4
+        });
+        if (t !== null && t < firstT) firstT = t;
+      }
+      const hit = hooks.hitVehicleWithProjectile?.(x0,y0,z0,w.x,w.y,w.z,0,Math.min(1,firstT),true);
+      const t = hit?.t ?? firstT;
+      if (Number.isFinite(t) || w.life <= 0) {
+        const f = Math.min(1,t);
+        const event = { t:'rocket_impact', shooter:w.by, seq:w.seq, car:hit?.v.uid,
+          x:x0+dxs*f, y:y0+(w.y-y0)*f, z:z0+dzs*f };
+        rocketImpact(event);
+        hooks.mpWorldEvent(event);
+      }
+      continue;
+    }
     if (first?.explosive) {
       hooks.explodeLairProp(first);
       impacted = true;
     } else if(first){
       const npc=first;
       w.x=x0+dxs*firstT; w.z=z0+dzs*firstT; w.y=y0+(w.y-y0)*firstT;
-      if (npc.kind==='tiger') hooks.damageWildlife(npc,bullet ? damage : RIGHT_WEAPONS.hotdog_shooter.damage,Math.atan2(w.vx,w.vz));
+      if (npc.kind==='opponent') hooks.mpHitPlayer(npc.id,damage,weaponName,w.by);
+      else if (npc.kind==='infected') hooks.hitInfected(npc,bullet ? damage : 48);
+      else if (npc.kind==='tiger') hooks.damageWildlife(npc,bullet ? damage : RIGHT_WEAPONS.hotdog_shooter.damage,Math.atan2(w.vx,w.vz));
       else if (npc.kingpin) hooks.damageKingpin?.(bullet ? damage : 48);
       else if (authority) {
         const wasAwake = !npc.asleep;
@@ -1922,7 +2040,7 @@ export function updateProjectileWieners(dt) {
       }
     }
 
-    if (!impacted && authority) {
+    if (!impacted && authority && !hooks.inArena?.()) {
       for (const t of hooks.mpTargets()) {
         if (t.inCar || t.id===w.by || nearestT<=1) continue;
         const dx = w.x - t.x, dz = w.z - t.z;
@@ -2027,15 +2145,10 @@ function consumeLeftItem(slotIndex) {
     if (slotIndex !== gameState.activeLeftSlot || gameState.inventoryOpen) return;
     const trigger = () => {
       let nearest = null, distance = Infinity;
-      function explode(position) {
+      function explode(position,vehicle) {
         const d = Math.hypot(position.x-player.x,position.y-player.y-.8,position.z-player.z);
         if (d < distance) { nearest = position; distance = d; }
-        hooks.bankBlast?.(position);
-        hooks.tigerBlast?.(position);
-        blastWindows(position,9);
-        hooks.structureBlast?.(position);
-        breachWalls(position);
-        chargeEffects(position);
+        chargeBlast(position,vehicle);
       }
       const placed = detonatePlacedProps(explode);
       const mission = hooks.detonateMission?.(explode);

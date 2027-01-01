@@ -319,8 +319,8 @@ const L_ROADS = [
   { id: 'rd/nuclear_access', prefab: 'road_run', at: [91, 738], w: 102, d: 16, top: 0.26, thick: 0.08, tag: 'nuclear_access', map: ['#334155', '#facc15'],
     dash: { from: 91, to: 193, step: 8, y: 0.27 } },
 
-  { id: 'lax/rwy_1', prefab: 'runway', at: [336, 565], w: 22, d: 240, y: 0.29 },
-  { id: 'lax/rwy_2', prefab: 'runway', at: [394, 565], w: 22, d: 240, y: 0.29 }
+  { id: 'lax/rwy_1', prefab: 'runway', at: [490, 565], w: 26, d: 288, y: 0.29 },
+  { id: 'lax/rwy_2', prefab: 'runway', at: [454, 565], w: 26, d: 288, y: 0.29 }
 ];
 
 const L_DISTRICTS = [
@@ -672,35 +672,19 @@ const L_PLACEMENTS = [
   { id: 'la/pawn_car_1', prefab: 'vehicle', at: [7.45, 594.8], y: .35, ry: PI, name: 'Parked sedan', body: 0x606b75, coupe: false },
   { id: 'la/pawn_car_2', prefab: 'vehicle', at: [19.45, 594.8], y: .35, ry: PI, name: 'Parked coupe', body: 0x743b36, coupe: true },
 
-  { id: 'lax/tarmac', prefab: 'slab', at: [324, 565], w: 288, d: 260, y: 0.25, h: 0.08,
+  { id: 'lax/tarmac', prefab: 'slab', at: [342, 565], w: 324, d: 300, y: 0.25, h: 0.08,
     surface: 'concrete', color: 0x64748b, repeat: [24, 24], roughness: 0.88,
     solid: true, tag: 'lax_tarmac', reserve: false },
   { id: 'lax/gateway_sign', prefab: 'prop_sign', at: [186, 555.5], y: 6.2,
     text: 'LAX • LOS AURA INTL AIRPORT', bg: '#0f172a', fg: '#38bdf8', w: 13.0, h: 1.5 },
   { id: 'lax/theme', prefab: 'theme_building', at: [196, 424], baseY: 0.24 },
   { id: 'lax/terminal', prefab: 'terminal_lax', at: [248, 565],
-    halfW: 22, halfL: 103, baseY: 0.30, wallH: 14.0, rise: 6.4, mezz: 7.60, cullR: 135,
-    doors: [500, 565, 630], gates: [{ z: 502, n: 1 }, { z: 622, n: 2 }],
-    checkin: [492, 524, 606, 638], security: [551, 565, 579],
+    halfW: 120, halfL: 132, baseY: 0.30, wallH: 16, rise: 7.6, cullR: 190,
+    doors: [483, 565, 647], gates: [475, 535, 595, 655].map((z, i) => ({ z, n: i + 1 })),
+    checkin: [469, 501, 533, 597, 629, 661], security: [541, 553, 565, 577, 589],
     flights: {
       dests: ['SUNNYVALE', 'AURA HILLS', 'REDROCK', 'FROSTPINE', 'VERDANT', 'SANTA AURA', 'WESTSIDE', 'HARBOR CITY'],
-      statuses: ['ON TIME', 'BOARDING', 'DELAYED', 'GATE OPEN', 'FINAL CALL'], boardRows: 7 } },
-  { id: 'lax/atc', prefab: 'atc_tower', at: [296, 440], h: 34.0, baseY: 0.24 },
-  { id: 'lax/jet_1', prefab: 'prop_jet', at: [302, 502], ry: -PI / 2, stripe: 0xdc2626 },
-  { id: 'lax/jet_2', prefab: 'prop_jet', at: [302, 622], ry: -PI / 2, stripe: 0x0284c7 },
-  { id: 'lax/hangar_1', prefab: 'hangar', at: [442, 500], w: 26, d: 28, h: 11, baseY: 0.29, name: 'HANGAR 1 • MAINTENANCE' },
-  { id: 'lax/hangar_2', prefab: 'hangar', at: [442, 630], w: 26, d: 28, h: 11, baseY: 0.29, name: 'HANGAR 2 • CARGO' },
-  { id: 'lax/cart_1', prefab: 'prop_service', kind: 'cart', at: [294, 480], color: 0x2563eb },
-  { id: 'lax/cart_2', prefab: 'prop_service', kind: 'cart', at: [294, 486], color: 0x2563eb },
-  { id: 'lax/cart_3', prefab: 'prop_service', kind: 'cart', at: [296, 640], color: 0x16a34a },
-  { id: 'lax/cart_4', prefab: 'prop_service', kind: 'cart', at: [296, 646], color: 0x16a34a },
-  { id: 'lax/tug', prefab: 'prop_service', kind: 'tug', at: [288, 560] },
-  { id: 'lax/mast_1', prefab: 'prop_service', kind: 'mast', at: [318, 470], h: 22 },
-  { id: 'lax/mast_2', prefab: 'prop_service', kind: 'mast', at: [318, 565], h: 22 },
-  { id: 'lax/mast_3', prefab: 'prop_service', kind: 'mast', at: [318, 660], h: 22 },
-  { id: 'lax/cones_1', prefab: 'prop_service', kind: 'cones', at: [302, 502] },
-  { id: 'lax/cones_2', prefab: 'prop_service', kind: 'cones', at: [302, 622] },
-
+      statuses: ['ON TIME', 'BOARDING', 'DELAYED', 'GATE OPEN', 'FINAL CALL'], boardRows: 4 } },
   { id: 'nf/reactor', prefab: 'nuclear_facility', at: [50, 780],
     w: 120, d: 100, h: 55, baseY: 0.26, cullR: 180,
     name: 'AURA COUNTY NUCLEAR GENERATING STATION',

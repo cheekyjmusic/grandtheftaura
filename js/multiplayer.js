@@ -4,13 +4,29 @@ import { terrainH, AO, aura, gameState, hooks, keys, lampPosts, manholeOpen, npc
 import { camera, scene, worldRoot } from './engine.js';
 import { levelData } from './levelData.js';
 import { sfx } from './audio.js';
-import { applyRemoteCarSeatEvent, seatCapacity, vehicles, enterVehicle } from './vehicles.js';
-import { buildPlayerRigMesh, syncEquippedMeshes } from './player.js';
+import { applyRemoteCarSeatEvent, explodeVehicle, igniteVehicle, seatLocalPos, seatCapacity, vehicles, enterVehicle } from './vehicles.js';
+import { buildPlayerRigMesh, dressPlayer, syncEquippedMeshes } from './player.js';
 import { buildNpcMeshRaw, buildSleepZzzGroup, buildCopMesh, buildCopCarMesh, lootFor, damageNpcBase, hurtCop, killRat, clearWantedLevel, rats, tracer } from './npcs.js';
-import { addLeftItemToBag, collectPickup, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
+import { addLeftItemToBag, collectPickup, buildRightWeaponMesh, destroyCrate, destroyBarrel, freeGeo, getNetSeq, removePickupByNetId, setNetSeq, rocketImpact, spawnRocket, spawnNetWiener, spawnParticles, spawnWorldPickup } from './items.js';
 import { knockOverLamppostBase, restoreLamppostVisuals } from './world.js';
-import { setCharacterLOD } from './characterModels.js';
+import { disposeCharacterRig, setCharacterLOD } from './characterModels.js';
 import { setDoorOpenRemote } from './doors.js';
+
+import { initLobby } from './onlineLobby.js';
+import { styleCode, outfit } from './onlineStyle.js';
+import { settings, startMatch, endMatch, configure, matchSnapshot, receiveSnapshot, matchEvent } from './onlineMatch.js';
+
+let lobby, loadingUntil=0;
+function launch() {
+  if (settings.live || !isActive()) return;
+  // Slow clients may compile their first gameplay shaders synchronously.
+  loadingUntil=performance.now()+30000;
+  lobby.hide(isHost());
+  showLobbyPanel(false);
+  dressPlayer(outfit(lobby.wardrobe.code));
+  startMatch(multiplayer);
+  lobby.refresh();
+}
 
 const _jqa = new THREE.Quaternion(), _jqc = new THREE.Quaternion();      
 const _rayOrigin = new THREE.Vector3();
@@ -138,7 +154,7 @@ function diffWsRow(map, id, scratch) {
 
 // Cops/cars/pcars/jet are identical for every guest, so build them once a tick.
 function buildWorldStreamShared() {
-  _wsCars = vehicles.map((v, i) => [i, r2(v.x), r2(v.y), r2(v.z), r3(v.yaw), r2(v.speed), r3(v.steerAngle || 0), v.gearIndex, Math.round(v.rpm || 0), v.isTraffic ? 1 : 0]);
+  _wsCars = vehicles.map((v, i) => [i, r2(v.x), r2(v.y), r2(v.z), r3(v.yaw), r2(v.speed), r3(v.steerAngle || 0), v.gearIndex, Math.round(v.rpm || 0), v.isTraffic ? 1 : 0, v.destroyed ? 1 : 0, v.onFire ? 1 : 0, Math.round(v.hp)]);
   _wsCops = AO.cops.map(c => [c.netId, r2(c.x), r2(c.z), r2(c.mesh.position.y), Math.round(c.hp)]);
   _wsPcars = AO.cars.map(c => [c.netId, r2(c.x), r2(c.z), r2(c.mesh.position.y), r3(c.yaw), r2(c.sp)]);
   _wsJet = multiplayer.remoteJet || hooks.mpJetDigest();
@@ -196,6 +212,9 @@ function buildWorldStreamFor(id) {
   return {
     type: 'wstream', v: multiplayer.worldVersion,
     npcs: npcRows,
+    match: matchSnapshot(),
+    planes: hooks.fleetRows?.(),
+    flightTime: hooks.flightTime?.(),
     cars: _wsCars,
     cops: _wsCops,
     pcars: _wsPcars,
@@ -329,15 +348,25 @@ function clearRemoteRender() {
 
 export function mpResetConnectionState() {
   const localId = multiplayer.localId;
+  if (settings.live) {
+    lobby.hide();
+    endMatch();
+    dressPlayer(null);
+    if (gameState.screen !== 'start') hooks.setScreen?.('start');
+  }
+  loadingUntil=0;
   stopHeartbeatLoop();
   clearConnectTimer();
   hooks.mpJetLeavePassenger?.();
   multiplayer.remoteJet = null;
   multiplayer.remoteJetBuf = null;
-  try { multiplayer.peer?.destroy(); } catch (_) {}
+  // Peer.destroy() emits 'disconnected' synchronously. Detach the session
+  // first so setupHostPeer cannot reconnect the room we are closing.
+  const previous = multiplayer.peer;
   multiplayer.peer = null;
   multiplayer.mode = 'single';
   multiplayer.hostConnection = null;
+  try { previous?.destroy(); } catch (_) {}
   multiplayer.connections.clear();
   multiplayer.carOwners.clear();
   multiplayer.playerCount = 1;
@@ -368,6 +397,7 @@ export function mpResetConnectionState() {
   for (const remote of multiplayer.remotePlayers.values()) disposeRemoteVisuals(remote);
   multiplayer.remotePlayers.clear();
   clearRemoteRender();
+  showLobbyStep('username');
   worldStreamState.clear();
   hitCooldown.clear();
   hooks.mpJetApplyRemote?.(null);
@@ -480,6 +510,9 @@ function currentState() {
     vault:!!(player.mantle.active&&player.mantle.vault),
     attacking: (player.attackTimer || 0) > 0,
     inCar,
+    style: lobby?.wardrobe.code,
+    plane: hooks.pilotedPlane?.(),
+    missiles: hooks.missileRows?.(),
     inAircraft,
     carIdx: inAircraft ? -2 : gameState.activeCarIndex ?? -1,
     carSeat: inAircraft ? (localJet.passenger ? Math.max(1, multiplayer.playerOrder.indexOf(multiplayer.localId)) : 0) : gameState.inCar && gameState.activeCarIndex >= 0 ? (vehicles[gameState.activeCarIndex]?.localSeat ?? 0) : -1,
@@ -621,7 +654,7 @@ function disposeRemoteVisuals(remote) {
   }
   if (remote.rig) {
     scene.remove(remote.rig);
-    freeGeo(remote.rig);
+    disposeCharacterRig(remote.rig);
     remote.rig = null;
   }
   if (remote.tag) {
@@ -632,14 +665,17 @@ function disposeRemoteVisuals(remote) {
   }
 }
 
-function ensureRemoteRig(id) {
+function ensureRemoteRig(id, code) {
   let remote = multiplayer.remotePlayers.get(id);
   if (!remote) {
     remote = { x: 0, y: 0.18, z: 0, yaw: 0, snapshots: [], carSnapshots: [], hiddenCarIdx: -1 };
     multiplayer.remotePlayers.set(id, remote);
   }
+  const look=styleCode(code ?? remote.style);
+  if (remote.rig && remote.look !== look) disposeRemoteVisuals(remote);
   if (!remote.rig) {
-    const built = buildPlayerRigMesh({ bodyColor: remote.bodyColor || '#64748b', accentColor: remote.accentColor || '#1e293b' });
+    remote.look=look;
+    const built = buildPlayerRigMesh(outfit(look));
     built.tpRig.visible = true;
     scene.add(built.tpRig);
     remote.rig = built.tpRig;
@@ -719,7 +755,7 @@ function feedRemoteState(id, s) {
   if (!s || id === multiplayer.localId) return;
   const hadRemote = multiplayer.remotePlayers.has(id);
   const prevName = multiplayer.remotePlayers.get(id)?.name;
-  const remote = ensureRemoteRig(id);
+  const remote = ensureRemoteRig(id,s.style);
   const now = performance.now();
   remote.lastHeard = now;
   if (!remote.snapshots) remote.snapshots = [];
@@ -765,6 +801,8 @@ function feedRemoteState(id, s) {
     remote.carSnapshots.length = 0;
   }
 
+  if (s.plane) hooks.syncPlane?.(s.plane);
+  hooks.syncMissiles?.(id,s.missiles);
   Object.assign(remote, s);
 
   if (s.name) {
@@ -840,7 +878,10 @@ export function updateRemotePlayers(dt) {
         remote.proxyCarKey = carKey;
       }
 
-      const cPose = sampleSnapshotStream(remote.carSnapshots, renderT);
+      const driver = sharedVehicle && remote.carSeat === 0 &&
+        multiplayer.carOwners.get(remote.carIdx) === id;
+      // Passengers follow the driver's vehicle, never their own delayed echo.
+      const cPose = sharedVehicle && !driver ? sharedVehicle : sampleSnapshotStream(remote.carSnapshots, renderT);
       const cx = cPose ? cPose.x : (car.x ?? x);
       const cy = cPose ? cPose.y : (car.y ?? y);
       const cz = cPose ? cPose.z : (car.z ?? z);
@@ -867,7 +908,7 @@ export function updateRemotePlayers(dt) {
         if (vehicles[remote.hiddenCarIdx]?.root) vehicles[remote.hiddenCarIdx].root.visible = true;
         remote.hiddenCarIdx = -1;
       }
-      if (sharedVehicle) {
+      if (driver) {
         const v = sharedVehicle;
         v.x = cx; v.y = cy; v.z = cz; v.yaw = cyaw;
         if (v.root) {
@@ -888,7 +929,12 @@ export function updateRemotePlayers(dt) {
       const seatZ = cz - seatLocalX * sinY + seatLocalZ * cosY;
 
       rig.visible = isActive();
-      rig.position.set(seatX, seatY, seatZ);
+      if (sharedVehicle) {
+        seatLocalPos(sharedVehicle,seat,rig.position);
+        // seatLocalPos is the eye anchor. The seated rig starts below its hips.
+        rig.position.y -= .96;
+        sharedVehicle.root.localToWorld(rig.position);
+      } else rig.position.set(seatX, seatY, seatZ);
       rig.rotation.y = cyaw;
 
       if (remote.tag) {
@@ -1052,6 +1098,7 @@ function buildDigest() {
   const dynamicPickups = worldPickups.filter(p => !digestBaseline.pickups.includes(p.netId))
     .map(p => ({ netId: p.netId, type: p.type, id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z) }));
   return {
+    lobby: {...settings},
     v: multiplayer.worldVersion, seq: getNetSeq(),
     heat: r2(AO.heat), lead: r2(hooks.mpFestivalLead()), jobs:hooks.packJobs?.(),
     npcsFull: npcs.map(npcFullRow),
@@ -1061,6 +1108,7 @@ function buildDigest() {
     gate: !!aura.estates?.gate.open,
     banks: aura.estates?.bankState(),
     safes: (aura.estates?.houses || []).map(h => !!h.taken),
+    projectiles: hooks.projectileRows?.(),
     traffic: vehicles.map(v => !!v.isTraffic),
     owners: Array.from(multiplayer.carOwners.entries()),
     order: multiplayer.playerOrder.slice(), hostId: multiplayer.hostId,
@@ -1071,7 +1119,7 @@ function buildDigest() {
     players: Array.from(multiplayer.remotePlayers.entries()).map(([id, r]) => [id, {
       x: r.x, y: r.y, z: r.z, vx: r.vx || 0, vy: r.vy || 0, vz: r.vz || 0,
       yaw: r.yaw, pitch: r.pitch, crouching: r.crouching, inCar: r.inCar,
-      carIdx: r.carIdx, car: r.car || null, weapon: r.weapon, hp: r.hp, moving: r.moving,
+      style: r.style, carIdx: r.carIdx, carSeat: r.carSeat, car: r.car || null, weapon: r.weapon, hp: r.hp, moving: r.moving,
       bodyColor: r.bodyColor, accentColor: r.accentColor, name: r.name,
     }]),
   };
@@ -1107,6 +1155,7 @@ function applyDigest(d, { fullReset = false } = {}) {
   AO.heat = d.heat || 0;
   hooks.mpSetFestivalLead(d.lead);hooks.receiveJobs?.(d.jobs);
   if (fullReset) {
+    hooks.restoreProjectiles?.(d.projectiles);
     (d.npcsFull || []).forEach(applyNpcFull);
     npcBuf.clear();
   } else {
@@ -1179,6 +1228,9 @@ function sampleBuf(b, renderT) {
   };
 }
 function applyWorldStream(s) {
+  receiveSnapshot(s.match);
+  for (const row of s.planes || []) hooks.syncPlane?.(row);
+  hooks.syncFlightTime?.(s.flightTime);
   AO.heat = s.heat || 0;
   hooks.mpSetFestivalLead(s.lead);hooks.receiveJobs?.(s.jobs);
   if (s.v !== lastStreamVersion && performance.now() - multiplayer.lastDigestReq > 1500) {
@@ -1200,13 +1252,16 @@ function applyWorldStream(s) {
     n.walkCycle = walk; n.punchTimer = punch; n.punchSide = side;
   }
   for (const row of s.cars || []) {
-    const [i, x, y, z, yaw, speed, steer, gear, rpm, traffic] = row;
+    const [i, x, y, z, yaw, speed, steer, gear, rpm, traffic, wreck, burning, hp] = row;
     const v = vehicles[i];
     if (!v) continue;
     v.isTraffic = !!traffic;
+    if (wreck && !v.destroyed) explodeVehicle(v);
+    if (burning && !v.onFire && !v.destroyed) igniteVehicle(v);
+    if (Number.isFinite(hp)) v.hp = hp;
 
     const owner = multiplayer.carOwners.get(i);
-    if ((gameState.inCar && gameState.activeCarIndex === i) || owner === multiplayer.localId) continue;
+    if (owner === multiplayer.localId) continue;
 
     pushBuf(carBuf, i, { x, y, z, yaw });
     v.speed = speed; v.steerAngle = steer; v.gearIndex = gear; v.rpm = rpm;
@@ -1373,14 +1428,10 @@ export function updateRemoteWorld(dt, elapsed) {
   if (!isGuest()) return;
   const renderT = performance.now() - INTERP_DELAY;
   for (const [i, b] of carBuf) {
-    if (gameState.inCar && gameState.activeCarIndex === i) continue;
-    if (multiplayer.carOwners.get(i) === multiplayer.localId) continue;
-    if (multiplayer.carOwners.has(i)) continue;
-    let drivenByRemote = false;
-    for (const r of multiplayer.remotePlayers.values()) {
-      if (r.inCar && r.carIdx === i) { drivenByRemote = true; break; }
-    }
-    if (drivenByRemote) continue;
+    const owner = multiplayer.carOwners.get(i);
+    if (owner === multiplayer.localId) continue;
+    const driver = multiplayer.remotePlayers.get(owner);
+    if (driver?.inCar && driver.carSeat === 0 && driver.carIdx === i) continue;
     const v = vehicles[i];
     if (!v) continue;
     const p = sampleBuf(b, renderT);
@@ -1418,8 +1469,18 @@ export function updateMultiplayer(dt, elapsed = performance.now() * 0.001) {
 }
 
 function applyWorldEvent(ev) {
+  if (ev.t?.startsWith('arena_')) return matchEvent(ev);
   const me = multiplayer.localId;
   switch (ev.t) {
+    case 'missile_impact':
+      if (ev.by !== me) hooks.remoteMissileImpact?.(ev);
+      break;
+    case 'rocket':
+      if (ev.by !== me) spawnRocket(ev);
+      break;
+    case 'rocket_impact':
+      if (isGuest()) rocketImpact(ev);
+      break;
     case 'wiener':
       if (ev.by !== me) spawnNetWiener(ev.x, ev.y, ev.z, ev.vx, ev.vy, ev.vz, ev.by, ev.kind || 'wiener', ev.fuse, ev.weaponId, ev.damage, ev.life);
       break;
@@ -1483,6 +1544,7 @@ function applyWorldEvent(ev) {
       if (rec) {
         destroyBarrel(rec);
         sfx.explosion({ x: ev.x, y: ev.y + 0.6, z: ev.z });
+        hooks.npcBlast?.({ x: ev.x, y: ev.y + 0.6, z: ev.z });
         spawnParticles(ev.x, ev.y + 0.6, ev.z, 0xf97316, 18, 8.5);
         if (Math.hypot(player.x - ev.x, player.z - ev.z) < 4.2) hooks.applyPlayerDamage(24, 'EXPLOSIVE BARREL');
       }
@@ -1610,6 +1672,15 @@ function mpWorldEvent(ev) {
 }
 function hostReceiveEvent(id, ev) {
   ev.by = id;
+  if (ev.t === 'rocket_impact' || ev.t === 'arena_reward' || ev.t === 'arena_restart') return;
+  if (ev.t === 'arena_melee' || ev.t === 'arena_death') return matchEvent(ev);
+  if (ev.t === 'rocket') {
+    const shooter = multiplayer.remotePlayers.get(id);
+    if (!shooter || !Number.isSafeInteger(ev.seq) ||
+        ![ev.x,ev.y,ev.z,ev.vx,ev.vy,ev.vz].every(Number.isFinite) ||
+        Math.abs(Math.hypot(ev.vx,ev.vy,ev.vz)-80) > .1 ||
+        Math.hypot(ev.x-shooter.x,ev.y-shooter.y,ev.z-shooter.z) > 12) return;
+  }
   switch (ev.t) {
     case 'npc_hit': {
       const n = npcs[ev.id];
@@ -1730,7 +1801,7 @@ function hostReceiveEvent(id, ev) {
     }
     default:
       applyWorldEvent(ev);
-      if (['wiener', 'nuke', 'jet_board', 'jet_exit', 'jet_crash', 'car_impact'].includes(ev.t)) {
+      if (['missile_impact', 'rocket', 'wiener', 'nuke', 'jet_board', 'jet_exit', 'jet_crash', 'car_impact'].includes(ev.t)) {
         broadcast({ type: 'wevt', ev });
       } else {
         multiplayer.worldVersion++;
@@ -1893,16 +1964,18 @@ export function broadcastChatMessage(text) {
   else sendHost(pkt);
 }
 
-function mpHitPlayer(id, amount, source) {
+function mpHitPlayer(id, amount, source, attacker=multiplayer.localId) {
+  if (settings.live && settings.mode==='zombies' && source!=='INFECTED') return;
   if (!isActive() || !id) return;
   const now = performance.now();
   if (now - (hitCooldown.get(id) || 0) < 450) return;
   hitCooldown.set(id, now);
   if (id === multiplayer.localId) {
+    hooks.arenaAttacker?.(attacker);
     hooks.applyPlayerDamage(amount, source);
     return;
   }
-  const pkt = { type: 'hit', targetId: id, damage: amount, amount, attackerName: source, source };
+  const pkt = { type: 'hit', attacker, targetId: id, damage: amount, amount, attackerName: source, source };
   if (isHost()) multiplayer.connections.get(id)?.send(pkt);
   else sendHost(pkt);
 }
@@ -2036,7 +2109,7 @@ function mpJetRenderRemote() {
 }
 
 function checkPeerTimeouts(now) {
-  if (!isActive() || multiplayer.migrating) return;
+  if (!isActive() || multiplayer.migrating || now<loadingUntil) return;
   if (isHost()) {
     for (const [id, remote] of multiplayer.remotePlayers) {
       if (remote.lastHeard && now - remote.lastHeard > PEER_STALE_MS) {
@@ -2128,8 +2201,10 @@ export function mpStartHost(requestedUsername = '') {
     }
   }, CONNECT_TIMEOUT_MS);
 
+  let registered = false;
   setupHostPeer(peer, () => {
     if (multiplayer.peer !== peer) return;
+    registered = true;
     clearConnectTimer();
     startHeartbeatLoop();
     syncLobbyRoomCodeUI();
@@ -2139,6 +2214,13 @@ export function mpStartHost(requestedUsername = '') {
     pushFeed(`HOST ${multiplayer.hostUsername} IS ONLINE — FRIENDS CAN JOIN BY USERNAME.`, 'border-l-amber-400');
   });
   peer.on('error', err => {
+    if (multiplayer.peer !== peer) return;
+    // Signaling may drop while the WebRTC data channels are still healthy.
+    // setupHostPeer reconnects on 'disconnected'.
+    if (registered && err.type === 'network' && !peer.destroyed) {
+      setConnectionStatus('RECONNECTING TO SIGNALING SERVER...');
+      return;
+    }
     clearConnectTimer();
     const message = err.type === 'unavailable-id'
       ? `USERNAME ${multiplayer.hostUsername} IS ALREADY HOSTING`
@@ -2211,7 +2293,7 @@ function hostData(id, data) {
         for (const pid of data.order) if (!multiplayer.playerOrder.includes(pid)) multiplayer.playerOrder.push(pid);
       }
       if (!multiplayer.playerOrder.includes(multiplayer.localId)) multiplayer.playerOrder.unshift(multiplayer.localId);
-      if (data.carIdx >= 0 && !multiplayer.carOwners.has(data.carIdx)) multiplayer.carOwners.set(data.carIdx, id);
+      if (data.s?.carSeat === 0 && data.carIdx >= 0 && !multiplayer.carOwners.has(data.carIdx)) multiplayer.carOwners.set(data.carIdx, id);
       if (data.s) feedRemoteState(id, data.s);
       else if (data.name) setRemotePlayerName(id, data.name);
       multiplayer.playerCount = 1 + multiplayer.connections.size;
@@ -2255,14 +2337,16 @@ function hostData(id, data) {
       break;
     case 'hit':
     case 'hit_req': {
+      if (settings.live && settings.mode==='zombies') return;
       const targetId = String(data.targetId);
       const dmg = Number(data.damage ?? data.amount ?? data.a) || 0;
       const attackerName = String(data.attackerName || data.source || id);
       if (targetId === multiplayer.localId) {
+        hooks.arenaAttacker?.(id);
         hooks.applyPlayerDamage(dmg, attackerName);
       } else if (multiplayer.connections.has(targetId)) {
         multiplayer.connections.get(targetId)?.send({
-          type: 'hit',
+          type: 'hit', attacker:id,
           targetId,
           damage: dmg,
           amount: dmg,
@@ -2385,7 +2469,8 @@ export function mpStartGuest(hostUsername) {
     connectToHost(peer, 0, deadline);
   });
   peer.on('error', err => {
-    if (multiplayer.migrating) return;
+    if (multiplayer.peer !== peer || multiplayer.migrating) return;
+    if (err.type === 'network' && multiplayer.hostConnection?.open) return;
     const msg = err.type === 'peer-unavailable'
       ? `HOST ${hostName} NOT FOUND — CHECK THE USERNAME`
       : `COULD NOT JOIN HOST: ${err.type || 'CONNECTION'}`;
@@ -2476,7 +2561,11 @@ function connectToHost(peer, attempt, deadline = performance.now() + CONNECT_TIM
 function guestData(data) {
   if (!data || typeof data !== 'object') return;
   switch (data.type) {
+    case 'launch':
+      if (!settings.live && multiplayer.hasWelcomed && configure(data.config)) launch();
+      break;
     case 'welcome':
+      if (!settings.live) configure(data.digest?.lobby);
       multiplayer.localId = data.playerId || multiplayer.localId;
       multiplayer.hasWelcomed = true;
       multiplayer.hostId = data.hostId || '1';
@@ -2492,6 +2581,7 @@ function guestData(data) {
       }
       if (data.hostName) setRemotePlayerName(multiplayer.hostId, data.hostName);
       if (data.hostState) feedRemoteState(multiplayer.hostId, data.hostState);
+      if (!settings.live && data.digest?.lobby?.live) launch();
       applyDigest(data.digest, { fullReset: true });
       syncLobbyRoomCodeUI();
       pushFeed('SYNCED WITH HOST — SAME CITY, SAME TIME', 'border-l-emerald-400');
@@ -2538,6 +2628,7 @@ function guestData(data) {
     case 'hit': {
       const dmg = Number(data.damage ?? data.amount) || 0;
       const attacker = String(data.attackerName || data.source || 'REMOTE PLAYER');
+      hooks.arenaAttacker?.(data.attacker);
       if (dmg > 0) hooks.applyPlayerDamage(dmg, attacker);
       break;
     }
@@ -2603,13 +2694,12 @@ function handleHostDisconnected(reason = 'Host disconnected') {
 
 function mpShutdown() {
   if (!isActive()) return;
-  if (isHost()) {
-    broadcast({ type: 'host_bye' });
-    setTimeout(() => mpResetConnectionState(), 120);
-  } else {
-    sendHost({ type: 'bye' });
-    setTimeout(() => mpResetConnectionState(), 80);
-  }
+  const leaving = multiplayer.peer;
+  if (isHost()) broadcast({ type:'host_bye' });
+  else sendHost({type:'bye'});
+  setTimeout(() => {
+    if (multiplayer.peer === leaving) mpResetConnectionState();
+  },120);
 }
 
 export function sendMultiplayerState(now) {
@@ -2628,7 +2718,7 @@ export function sendMultiplayerState(now) {
       multiplayer.lastPlayerSend = now;
       sendHost({ type: 'pstate', s: currentState() });
     }
-    if (gameState.inCar && now - multiplayer.lastVehicleSend >= CAR_MS) {
+    if (gameState.inCar && !gameState.isPassenger && now - multiplayer.lastVehicleSend >= CAR_MS) {
       multiplayer.lastVehicleSend = now;
       const v = vehicles[gameState.activeCarIndex];
       if (v) sendHost({ type: 'car_xform', idx: gameState.activeCarIndex,
@@ -2654,6 +2744,7 @@ function mpDrawMap(ctx, X, Y) {
 }
 
 export function updateLobbyPlayersUI() {
+  lobby?.refresh();
   const container = document.getElementById('mp-lobby-players');
   if (!container) return;
   container.innerHTML = '';
@@ -2762,7 +2853,7 @@ export function joinRoom(hostUsername) {
 }
 
 export function initMultiplayer() {
-  // Start-menu Multiplayer Lobby panel wiring
+  lobby = initLobby(multiplayer, joinRoom, mpShutdown);
   const openPanelBtn = document.getElementById('btn-open-mp-panel');
   const hostLobbyBtn = document.getElementById('btn-mp-host');
   const joinLobbyBtn = document.getElementById('btn-mp-join');
@@ -2783,6 +2874,7 @@ export function initMultiplayer() {
   }
 
   openPanelBtn?.addEventListener('click', () => {
+    lobby.open();
     if (isActive()) {
       showLobbyStep('connected');
       syncLobbyRoomCodeUI();
@@ -2830,15 +2922,16 @@ export function initMultiplayer() {
   });
 
   playBtn?.addEventListener('click', () => {
-    showLobbyPanel(false);
-    hooks.startOnlineGame?.();
+    if (!isHost() || !multiplayer.peer?.open || settings.live) return;
+    broadcast({type:'launch',config:{...settings}});
+    launch();
   });
 
   leaveBtn?.addEventListener('click', () => {
     mpShutdown();
     document.getElementById('mp-join-box')?.classList.add('hidden');
     showLobbyStep('username');
-    showLobbyPanel(false);
+    setConnectionStatus('');
   });
 
   usernameInput?.addEventListener('keydown', (e) => {
@@ -2849,7 +2942,7 @@ export function initMultiplayer() {
     if (e.key === 'Enter') connectBtn?.click();
   });
 
-  window.addEventListener('beforeunload', () => mpShutdown());
+  window.addEventListener('beforeunload', () => { lobby.hide(); mpShutdown(); });
   updateHud();
   updateLobbyPlayersUI();
 }

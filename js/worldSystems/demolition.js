@@ -9,7 +9,7 @@ import { EASTGATE_DRAINS } from '../worldPlan.js';
 import { sfx } from '../audio.js';
 import { clearPlacedProps, createPlacedStick } from '../propPlacement.js';
 
-const stages = ['intro','house','report','pyramid','briefing','intercept','search','delivery','delivered'];
+const stages = ['intro','house','report','pyramid','briefing','intercept','search','delivery','delivered','prison','laundry','breakout','escaped','surfaced','free'];
 const packSize = 5;
 const pyramid = () => getPlacement('rr/hideout')?.row;
 const stageTarget = () => g.kingpinStage==='house' ? kingpinMissionHouse :
@@ -69,6 +69,8 @@ hooks.missionPrompt=()=>{
 };
 
 export function objective() {
+  const raid=hooks.raidObjective?.();
+  if(raid) return raid;
   if(g.kingpinStage==='report' && player.y<-4 && Math.abs(player.x-EASTGATE_DRAINS[0][0])<3){
     return {point:true,row:{at:EASTGATE_DRAINS[1]},label:'Sewer exit'};
   }

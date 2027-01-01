@@ -17,7 +17,7 @@ import { RPM_LIMIT } from './vehicleDynamics.js';
 import { exitCurrentCar, vehicles, saveBicycleState, restoreBicycleState } from './vehicles.js';
 import { rememberVehicleSpawns, saveVehicles, restoreVehicles } from './vehicleSaves.js';
 import { CLAN_DEFS, activeClanAlertText } from './npcs.js';
-import { fpRight, fpLeft, syncEquippedMeshes, triggerCinematicRespawn, triggerMeteorLanding, starterSpawn, startWakeup } from './player.js';
+import { fpRight, fpLeft, syncEquippedMeshes, triggerCinematicRespawn, starterSpawn, startWakeup } from './player.js';
 
 export let hudClock = 0;
 const _elCache = new Map();
@@ -2005,7 +2005,7 @@ function nextWorldName() {
   return `world${number}`;
 }
 function persistWorld() {
-  if (!activeWorld || hooks.mpActive() || gameState.introActive || gameState.kingpinDialogueActive || meteorDrop.active || gameState.screen === 'start') return;
+  if (!activeWorld || hooks.mpActive() || gameState.introActive || gameState.templeActive || gameState.kingpinDialogueActive || meteorDrop.active || gameState.screen === 'start') return;
   try {
     const worlds = readWorlds();
     const world = worlds.find(entry => entry.id === activeWorld.id);
@@ -2105,6 +2105,7 @@ function loadWorld(data) {
   const st = data.state;
   restorePawnState(st.pawn);
   gameState.kingpinJobReceived = Boolean(st.kingpinJobReceived);
+  hooks.resetTemple?.();
   gameState.kingpinDialogueActive = false;
   gameState.kingpinDoorOpened = Boolean(st.kingpinDoorOpened || st.kingpinJobReceived);
   gameState.kingpinEntrancePending = false;
@@ -2142,6 +2143,7 @@ function loadWorld(data) {
     : [];
   gameState.rightWeapons = validRightWeapons.length ? validRightWeapons : ['fists', 'bat'];
   gameState.activeRightWeapon=gameState.rightWeapons.includes(st.activeRightWeapon)?st.activeRightWeapon:gameState.rightWeapons[0];
+  if (!gameState.rightWeapons.includes('rpg')) gameState.rightWeapons.push('rpg');
   gameState.dynamiteCount = 0;
   const savedSticks = Math.floor(Number(st.dynamiteCount));
   if (Number.isSafeInteger(savedSticks) && savedSticks > 0) addDynamite(savedSticks);
@@ -2351,12 +2353,14 @@ export function initUI() {
     getEl('new-world-error').textContent = '';
     getEl('world-name').focus();
   };
-  hooks.startOnlineGame = () => {
+  hooks.startOnlineGame = ({story,position}) => {
     activeWorld = null;
     showStartPanel(null);
-    setScreen('playing');
-    triggerMeteorLanding();
-
+    const data = structuredClone(initialSave);
+    data.player = story ? starterSpawn() : position;
+    data.state.settings = {...gameState.settings};
+    loadWorld(data);
+    if (story) startWakeup();
   };
   getEl('btn-new-back').onclick = () => showStartPanel(null);
   getEl('new-world-form').onsubmit = event => {

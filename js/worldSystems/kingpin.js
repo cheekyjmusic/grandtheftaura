@@ -1,3 +1,4 @@
+import {filmRaid,clearRaid,yard,resetYard,sealedTunnel} from './raid.js';
 import { beginBlast, playBlast, clearBlast } from './blast.js';
 import { cargoPrompt, useCargo, restoreCargo, updateCargo } from './cargo.js';
 import { giveDetonator, talkBusiness, restoreMission, objective } from './demolition.js';
@@ -51,7 +52,7 @@ function aimBone(bone, child, target) {
   bone.quaternion.setFromUnitVectors(child.position.clone().normalize(),dir);
   bone.updateMatrixWorld(true);
 }
-function reach(actor, side, target) {
+export function reach(actor, side, target) {
   const arm=actor['arm'+side], elbow=actor['elbow'+side], hand=actor['hand'+side];
   actor.tpRig.updateWorldMatrix(true,true);
   const shoulder=arm.getWorldPosition(vec(0,0,0));
@@ -202,6 +203,7 @@ hooks.explodeLairProp = prop => {
   prop.spent = true;
   const { x,y,z } = prop.center;
   sfx.explosion(prop.center);
+  hooks.npcBlast?.(prop.center);
   spawnParticles(x,y,z,0xf97316,36,10);
   spawnParticles(x,y,z,0xffdd55,18,7);
   spawnParticles(x,y,z,0x494343,14,3,'smallSmoke');
@@ -345,7 +347,7 @@ function outsideLair(){const [x,z]=kingpinFactory.at;return player.z>=z+kingpinF
 export function kingpinTalkPrompt(pin){
   const action=cargoPrompt(pin);
   if(action) return action;
-  if(!nearby() || gameState.kingpinDialogueActive || gameState.kingpinHostile || !entranceFinished) return '';
+  if(!kingpin?.visible || !nearby() || gameState.kingpinDialogueActive || gameState.kingpinHostile || !entranceFinished) return '';
   pin?.at(bossPosition,1.95);
   return 'TALK TO DINA METO';
 }
@@ -353,6 +355,8 @@ hooks.restoreKingpin=save=>{
   clearBlast();
   finishSequence();
   restoreMission(save);
+  resetYard();
+  clearRaid();
   gameState.kingpinHP = save.kingpinHP ?? 180;
   gameState.kingpinRecovery = save.kingpinRecovery ?? 0;
   for (const prop of explosives) { prop.spent=false; prop.mesh.visible=true; }
@@ -373,9 +377,17 @@ export function advanceKingpinDialogue(){if(!gameState.kingpinDialogueActive||en
 function roomInBag(){return gameState.leftHotbar.some(slot=>!slot||slot.id==='detonator');}
 function lockControls(){gameState.kingpinDialogueActive=true;gameState.dialogueTimer=0;hooks.releaseControls?.();gameState.isAiming=false;player.pvx=player.pvz=player.vy=0;dialogue('','');cinematic(true);}
 function beginConversation(){lockControls();player.x=bossPosition.x;player.z=bossPosition.z+1.75;player.y=bossPosition.y+.08;player.yaw=0;player.pitch=0;shot=atBoss(-2.1,1.55,1.45);look=atBoss(0,1.3,1.45);time=lineIndex=0;showLine();}
+let raidMode='';
+function startRaid(){
+  raidMode='packing';
+  gameState.kingpinRecovery=0;
+  startSequence('raid');
+}
 export function tryTalkToKingpin(){
   if(useCargo()) return true;
+  if(!kingpin?.visible) return false;
   if(gameState.kingpinHostile||!nearby()||gameState.inventoryOpen||gameState.mapOpen||gameState.settingsOpen)return false;
+  if(gameState.kingpinStage==='delivery'){startRaid();return true;}
   if(gameState.kingpinJobReceived){
     if(!gameState.leftHotbar.some(slot=>slot?.id==='detonator')){
       if(!giveDetonator()) pushFeed('MAKE ROOM FOR THE DETONATOR','border-l-amber-400');
@@ -389,10 +401,6 @@ export function tryTalkToKingpin(){
     switch(gameState.kingpinStage){
       case 'report': startSequence('message',talkBusiness()); break;
       case 'briefing': startSequence('factory'); break;
-      case 'delivery':
-        gameState.kingpinStage='delivered';
-        startSequence('message','That’s the missing shipment. The factory’s back in business.');
-        break;
       case 'delivered': startSequence('message','We’re all stocked up. Good work.'); break;
       default: openBusiness();
     }
@@ -438,6 +446,7 @@ function updateHostile(dt){
 hooks.kingpinTarget=()=>{if(!gameState.kingpinHP||!kingpin?.visible||!hideout.visible||gameState.kingpinDialogueActive)return null;const p=kingpin.position;return {kingpin:true,name:'Dina Meto',spawned:true,asleep:false,x:p.x,y:p.y,z:p.z};};
 
 export function updateKingpin(dt,actor){
+  yard(dt);
   updateCargo(dt);
   if(sequence==='blast'){
     if(playBlast(dt,actor,posePlayer,walkPose)) return true;
@@ -446,6 +455,16 @@ export function updateKingpin(dt,actor){
   }
   if(!kingpinFactory)return false;const [x,z]=kingpinFactory.at,close=Math.hypot(player.x-x,player.z-z)<65;
   if(!hideout&&close)buildHideout();if(!hideout)return false;if(!hideout.parent)worldRoot.add(hideout);hideout.visible=close;stack.visible=!gameState.kingpinJobReceived;
+  if(!sequence && ['prison','laundry','breakout','escaped','surfaced','free'].includes(gameState.kingpinStage)){
+    if(close && ['escaped','surfaced'].includes(gameState.kingpinStage)) sealedTunnel(hideout,bossPosition);
+    kingpin.visible=false;
+    stack.visible=false;
+    for(const prop of supplies) prop.visible=false;
+    return false;
+  }
+  if(!sequence && gameState.kingpinStage==='delivery' && !gameState.kingpinHostile && gameState.kingpinHP &&
+     !gameState.inCar && !meteorDrop.active && !outsideLair() && Math.abs(player.y-bossPosition.y)<1.6 &&
+     Math.abs(player.x-bossPosition.x)<1.75 && player.z<bossPosition.z+6) startRaid();
   rifle.visible=!gameState.rightWeapons.includes('ak47');
   for(const prop of supplies) prop.visible=!['briefing','intercept','search','delivery'].includes(gameState.kingpinStage);
   for (const prop of explosives) if (prop.spent) prop.mesh.visible=false;
@@ -467,6 +486,15 @@ export function updateKingpin(dt,actor){
     poseStanding(1);
     if(cigarette) cigarette.visible=false;
     if(ember) ember.visible=false;
+    if(sequence==='raid'){
+      hideout.visible=true;
+      if(raidMode==='packing' && time>=11.5){raidMode='timeout';time=0;}
+      if(filmRaid(raidMode,time,dt,actor,rig,bossPosition,walkPose,reach,caption)){
+        kingpin.visible=false;
+        finishSequence();
+      }
+      return true;
+    }
     if(sequence==='rifle'){
       const pan=smooth(time,0,1.35);
       camera.position.copy(shot).lerp(atBoss(rifleTable.x,1.58,rifleTable.z+1.05),pan);
@@ -614,6 +642,7 @@ function startSequence(name,text=''){
 }
 function finishSequence(){
   if(!sequence) return;
+  if(sequence==='raid') clearRaid();
   sequence='';
   gameState.kingpinDialogueActive=false;
   if(gameState.factoryBlackout){
@@ -668,6 +697,13 @@ function refreshBusiness(message=''){
   menu.querySelector('[role="status"]').textContent=message || '← → Sets   ·   ↑ ↓ Choose   ·   Enter Select';
 }
 export function kingpinKey(code){
+  if(sequence==='raid'){
+    if(raidMode==='packing' && time>=3.5 && /^(Digit|Numpad)[12]$/.test(code)){
+      raidMode=code.endsWith('1')?'escape':'surrender';
+      time=0;
+    }
+    return;
+  }
   if(!sequence){if(code==='Space') advanceKingpinDialogue();return;}
   if(sequence==='shop'){
     if(['Escape','KeyE','Tab'].includes(code)){finishSequence();return;}

@@ -64,7 +64,7 @@ function char(t){
 }
 
 const tags=new Set(['tree','pine_tree','jungle_tree','cherry_trunk','maple_trunk','gingko_trunk','zelkova_trunk']);
-function treeForBox(b){
+export function treeForBox(b){
   if(tags.has(b.tag)) return trees.get(key((b.minX+b.maxX)/2,(b.minZ+b.maxZ)/2));
 }
 
