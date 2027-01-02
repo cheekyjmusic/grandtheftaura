@@ -62,6 +62,53 @@ export function terrainIndex(position, sx, sz) {
   return new Attr(indices,1);
 }
 
+// At long range collapse smooth patches, retaining every boundary sample.
+// Adjacent cells agree on edge subdivisions even where one is steep.
+export function horizonIndex(p, sx, sz) {
+  if ((sx | sz) & 3) return null;
+  const stride = sx + 1, cols = sx / 4, indices = [];
+  const detailed = new Uint8Array(cols * sz / 4);
+  for (let z = 0; z < sz; z += 4) for (let x = 0; x < sx; x += 4) {
+    const a = z * stride + x, b = a + 4 * stride, d = a + 4, c = b + 4;
+    const h = p.getY(a), dz = (p.getY(b)-h)/4, dx = (p.getY(d)-h)/4;
+    // Measure error against the actual two triangles, including their diagonal.
+    const bend = (p.getY(c)-h)/4 - dz - dx;
+    check: for (let j = 0; j <= 4; j++) for (let i = 0; i <= 4; i++) {
+      const expected = h + dx*i + dz*j + bend*Math.max(0, i+j-4);
+      if (Math.abs(expected-p.getY(a+j*stride+i)) > .65) {
+        detailed[(z*cols+x)/4] = 1;
+        break check;
+      }
+    }
+  }
+  function edge(a, step, m, split) {
+    if (!split) indices.push(a, a + step*4, m);
+    else for (let i = 0; i < 4; i++, a += step) indices.push(a, a+step, m);
+  }
+  for (let z = 0; z < sz; z += 4) for (let x = 0; x < sx; x += 4) {
+    const k = (z*cols+x)/4, a = z*stride+x, b = a+4*stride, d = a+4, c = b+4;
+    if (detailed[k]) {
+      for (let j=0; j<4; j++) for (let i=0; i<4; i++) {
+        const v = a+j*stride+i;
+        indices.push(v,v+stride,v+1,v+stride,v+stride+1,v+1);
+      }
+      continue;
+    }
+    const left = !x || detailed[k-1], right = x+4===sx || detailed[k+1];
+    const top = !z || detailed[k-cols], bottom = z+4===sz || detailed[k+cols];
+    if (!(left || right || top || bottom)) indices.push(a,b,d,b,c,d);
+    else {
+      const m = (b+d)/2;
+      edge(a,stride,m,left);
+      edge(b,1,m,bottom);
+      edge(c,-stride,m,right);
+      edge(d,-1,m,top);
+    }
+  }
+  const Attr = p.count > 65535 ? THREE.Uint32BufferAttribute : THREE.Uint16BufferAttribute;
+  return new Attr(indices,1);
+}
+
 // Only swap the draw index during the color pass. Physics, shadow maps,
 // Studio picks and sculpted grids keep the original triangles.
 const eye = new THREE.Vector3();
@@ -69,7 +116,8 @@ function selectIndex(renderer,scene,camera,geometry) {
   if (!camera.isPerspectiveCamera || geometry.attributes.position.version !== this._terrainVersion) return;
   eye.setFromMatrixPosition(camera.matrixWorld);
   this.worldToLocal(eye);
-  if (geometry.boundingBox.distanceToPoint(eye) > 185) geometry.index = this._terrainFar;
+  const distance = geometry.boundingBox.distanceToPoint(eye);
+  if (distance > 185) geometry.index = distance > 440 ? this._terrainHorizon : this._terrainFar;
 }
 function restoreIndex(renderer,scene,camera,geometry) {
   geometry.index = this._terrainFull;
@@ -81,6 +129,8 @@ export function prepareTerrainLod(mesh, sx, sz) {
   g.computeBoundingBox();
   mesh._terrainVersion = g.attributes.position.version;
   mesh._terrainFar = far;
+  const horizon = horizonIndex(g.attributes.position, sx, sz);
+  mesh._terrainHorizon = horizon && horizon.count < far.count ? horizon : far;
   mesh._terrainFull = g.index;
   mesh.onBeforeRender = selectIndex;
   mesh.onAfterRender = restoreIndex;

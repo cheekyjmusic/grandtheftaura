@@ -774,7 +774,23 @@ export function flushInstances(parent, geometry, material, transforms, opts = {}
   im.receiveShadow = opts.receiveShadow !== undefined ? !!opts.receiveShadow : !!opts.recv;
   if (opts.name) im.userData.studioName = opts.name;
   if (!geometry.boundingSphere) geometry.computeBoundingSphere();
-  if (!opts.batchBounds && im.computeBoundingSphere) im.computeBoundingSphere();
+  if (!opts.batchBounds && im.computeBoundingSphere) {
+    im.computeBoundingSphere();
+    // A facade's overall radius is a poor estimate of individual trim size.
+    // Record the largest member while the source transforms are still hot.
+    if (geometry === UNIT_BOX && !material.transparent && !material.displacementMap) {
+      im.computeBoundingBox();
+      const e = im.instanceMatrix.array;
+      let maxSq = 0;
+      for (let i=0; i<e.length; i+=16) {
+        let sizeSq = 0;
+        for (let j=i; j<i+12; j+=4) sizeSq += e[j]**2 + e[j+1]**2 + e[j+2]**2;
+        maxSq = Math.max(maxSq, sizeSq);
+      }
+      im._trimRadiusSq = maxSq * .25;
+      im._trimVersion = im.instanceMatrix.version;
+    }
+  }
   parent.add(im);
   registerMirrorSurface(im);
   return im;

@@ -62,7 +62,7 @@ material.userData.shared=material.userData.authoredPBR=true;
 
 export function vehicleLevels(root,id,colors) {
   if (!shapes.has(id)) {
-    const spacing = id.startsWith('traffic/') ? [.108, .24] : [.073, .185];
+    const spacing = id.startsWith('traffic/') ? [.13, .34] : [.09, .25];
     shapes.set(id, spacing.map(step => simplifyVehicle(root, step)));
   }
   const key=id+'/'+colors.paint+'/'+colors.accent;

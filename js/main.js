@@ -47,6 +47,7 @@ import { getJetState, initAircraft, updateAircraft, isAircraftFlying, supersonic
 import { updateOrbitalView } from './orbitalView.js';
 import { updateMoonBase } from './moonBase.js';
 import { beginWorldView, endWorldView, installDetailCull, updateDetailCull, watchMaterials, flushMaterials, setCullMaxDist, trimBoxDraws } from './perfCull.js';
+import { batchVisibleInstances } from './visibleInstances.js';
 import { filterViewDraws, initOcclusion } from './occlusion.js';
 import { airUniforms, filmicGrade, rainMist, getRenderDistance, setRenderDistance, updateRenderDistanceUniform } from './renderDistance.js';
 import { nextFrame, yieldToMain, makeSlicer } from './yield.js';
@@ -1565,6 +1566,7 @@ function filterMainView(target, view, draws) {
   if (target === scene && view === camera && gameState.screen === 'playing') {
     filterViewDraws(view, draws);
     trimBoxDraws(draws.opaque);
+    batchVisibleInstances(draws.opaque, view);
   }
 }
 
@@ -1583,6 +1585,9 @@ async function updateLoadingProgress(percent, status) {
     await yieldToMain();
   }
 }
+
+// Image decoding runs off the main thread, so use more of the cores there are.
+const DECODES = Math.max(3, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
 
 async function boot() {
   void initOcclusion();
@@ -1626,7 +1631,7 @@ async function boot() {
     onProgress: (done, total, step, frac) => updateLoadingProgress(30 + Math.round((frac ?? (done / Math.max(total, 1))) * 32), `Building world (${step})`)
   });
   await updateLoadingProgress(62, 'Finalizing physics');
-  const texturesReady = stepProgressiveTextures(3);
+  const texturesReady = stepProgressiveTextures(DECODES);
   await physicsReady;
   if (physicsInitFailed) {
     const reason = physicsInitError?.message || String(physicsInitError);
@@ -1648,7 +1653,7 @@ async function boot() {
   await updateLoadingProgress(83, 'Warming up game systems');
   await updateLoadingProgress(84, 'Preparing game systems');
   await texturesReady;
-  const moreTextures = stepProgressiveTextures(3);
+  const moreTextures = stepProgressiveTextures(DECODES);
   syncEquippedMeshes();
   installStreet();
   initUI();
@@ -1665,7 +1670,7 @@ async function boot() {
   initWeather();
   window.setWeather = setWeather;
   await moreTextures;
-  const lastTextures = stepProgressiveTextures(3);
+  const lastTextures = stepProgressiveTextures(DECODES);
   await updateLoadingProgress(90, 'Baking sky reflections');
   updateTimeCycle(0, 0);
   updateSunPosition(null);
@@ -1676,7 +1681,7 @@ async function boot() {
   // Finish queued image decodes and CPU bump-map generation before gameplay.
   // Yield between batches so the loader can still paint.
   while (hasTextureUpgrades()) {
-    await stepProgressiveTextures(3);
+    await stepProgressiveTextures(DECODES);
     await yieldToMain();
   }
   await applySurfacePBRDetailAsync(scene, { allowMaps: true, onProgress: (done, total) => updateLoadingProgress(91 + Math.round((done / Math.max(total, 1)) * 4), 'Tuning surface materials') });

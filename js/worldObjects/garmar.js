@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { definePrefabs } from '../worldkit.js';
 import { coverRect } from '../groundCover.js';
 import { montHeight } from '../montTerrain.js';
+import { treeParts } from './trees.js';
+import { GLASS } from './cityKit.js';
 import lettering from '../garmarSigns.js';
 
 // Metres along Whittier (east) and Concourse (south), relative to the
@@ -24,7 +26,7 @@ definePrefabs({garmar_plaza:{kind:'building',oriented:true,validate:false,
   params:['at','y','ry'], build({xf}) {
     const parts=[],solids=[];
     const ground=(u,v)=>montHeight(...world(u,v))-xf.y;
-    const charcoal=0x343638, cream=0xead9bd, glass=0x344956, white=0xf6f1e4;
+    const charcoal=0x343638, cream=0xead9bd, glass=GLASS, white=0xf6f1e4;
     const part=(m,x,y,z,w,h,d,g='box',r=[0,0,0])=>
       parts.push({m,p:[x-16,y,z-17],s:[w,h,d],g,r,cast:h>.2,recv:true});
     function solid(x,z,w,d,b,t,tag='building') {
@@ -79,10 +81,17 @@ definePrefabs({garmar_plaza:{kind:'building',oriented:true,validate:false,
     sign('pizza',28.7,4.08,48.57,0xff6713);
     // Wingstop is absent from the source layer. The drive aisles bound its pad.
     const tan=0xbf9b75;
-    part(tan,-30,3.14,32,30,6.68,24);
+    // Recess the shop interior behind the front and return glazing.
+    part(tan,-30,4.98,32,30,3,24);
+    part(tan,-30,.08,32,30,.58,24);
+    part(tan,-33,1.93,35,24,3.1,18);
+    part(tan,-44.92,1.93,32,.16,3.1,24);
+    part(tan,-30,1.93,43.92,30,3.1,.16);
+    part(tan,-15.08,1.93,42.3,.16,3.1,3.4);
     solid(-30,32,30,24,-.2,6.48);
     part(cream,-30,6.48,32,30.4,.21,24.4);
-    part(0xc3a37d,-20,3.95,23.7,10.4,8.25,9.6);
+    part(0xc3a37d,-20,5.78,23.7,10.4,4.59,9.6);
+    part(tan,-20,1.93,24.2,10.4,3.1,8.5);
     solid(-20,23.7,10.4,9.6,-.2,8.08);
     part(cream,-20,8.08,23.7,10.7,.22,9.9);
     for(let i=0;i<7;i++) {
@@ -117,9 +126,9 @@ definePrefabs({garmar_plaza:{kind:'building',oriented:true,validate:false,
       for(let i=0;i<w;i+=1.3)part(0x567631,u-w/2+i+.6,.93,v,1.77,.65,1.64,'sphere');
     }
     for(const [x,z] of [[-30,17],[-42,17],[-13.85,34],[39,15],[54,15],[99,15],[118,15]]) {
-      part(0x78604a,x,2.26,z,.52,4.8,.52,'cyl');
+      for(const p of treeParts(Number(x>0),1.16,1.15,null)) parts.push({...p,p:[x-16,ground(x,z),z-17]});
       solid(x,z,.5,.5,-.22,4.5);
-      for(let i=0;i<7;i++) part(i%2?0x405d2b:0x496930,x+2*Math.sin(i),5.36+.52*Math.cos(3*i),z+1.85*Math.cos(i),5.2,4,5,'sphere');
+
     }
     for(const side of [-1,1]) {
       const x=side*12.35,z=side*13.18,base=ground(x,z);

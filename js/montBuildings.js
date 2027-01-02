@@ -28,7 +28,7 @@ function fit(points) {
 
 function streetIndex(roads) {
   const cells=new Map(), key=(x,z)=>Math.floor(x/64)*65536+Math.floor(z/64);
-  for (const {pts:samples,halfW=5} of roads) {
+  for (const {pts:samples,halfW=5,name} of roads) {
     if (!samples) continue;
     // Terrain draping adds many interpolated samples. Straight runs have
     // exactly the same plan-view clearance as their two original endpoints.
@@ -41,7 +41,7 @@ function streetIndex(roads) {
       const [x,z]=pts[i-1], [u,v]=pts[i], dx=u-x, dz=v-z;
       const length2=dx*dx+dz*dz;
       if (!length2) continue;
-      const edge={x,z,dx,dz,length2,halfW,at:[x+dx/2,z+dz/2],ry:Math.atan2(-dz,dx),w:Math.sqrt(length2),d:halfW*2};
+      const edge={name,x,z,dx,dz,length2,halfW,at:[x+dx/2,z+dz/2],ry:Math.atan2(-dz,dx),w:Math.sqrt(length2),d:halfW*2};
       for (let a=Math.floor((Math.min(x,u)-64)/64); a<=Math.floor((Math.max(x,u)+64)/64); a++)
         for (let b=Math.floor((Math.min(z,v)-64)/64); b<=Math.floor((Math.max(z,v)+64)/64); b++) {
           const k=a*65536+b;
@@ -51,14 +51,15 @@ function streetIndex(roads) {
     }
   }
   const nearby=(x,z)=>cells.get(key(x,z)) || [];
-  const nearest=(x,z)=>{
-    let distance=Infinity, angle=0;
+  const nearest=(x,z,only)=>{
+    let distance=Infinity, angle=0,name;
     for (const e of nearby(x,z)) {
+      if(only && e.name!==only)continue;
       const t=Math.max(0,Math.min(1,((x-e.x)*e.dx+(z-e.z)*e.dz)/e.length2));
       const dx=e.x+t*e.dx-x, dz=e.z+t*e.dz-z, gap=Math.hypot(dx,dz)-e.halfW;
-      if (gap<distance) { distance=gap; angle=Math.atan2(dx,dz); }
+      if (gap<distance) { distance=gap; name=e.name; angle=Math.atan2(dx,dz); }
     }
-    return {distance,angle};
+    return {distance,angle,name};
   };
   return {nearest,nearby};
 }
@@ -132,7 +133,14 @@ export function montPlacements(roads,H) {
   for (const [i,[type,name,height,points]] of montBuildings.entries()) {
     const box=boxes[i];
     if (!box || Math.min(box.w,box.d)<.05) continue;
-    const [x,z]=box.at, street=nearest(x,z);
+    const [x,z]=box.at;
+    let street=nearest(x,z);
+    // Several deep lots have centroids nearer the rear lane than the front curb.
+    if(residential.has(type) && x>-3020 && x<-2700 && Math.abs(z-51-(x+2700)*.255)<30) {
+      const front=nearest(x,z,'West Repetto Avenue');
+      const depth=Math.abs(Math.cos(front.angle-box.ry))>.707?box.d:box.w;
+      if(depth>18 && front.distance-depth/2<12)street=front;
+    }
     const turn=Math.round((street.angle-box.ry)/(Math.PI/2));
     box.ry+=turn*Math.PI/2;
     if (turn%2) [box.w,box.d]=[box.d,box.w];
@@ -141,9 +149,9 @@ export function montPlacements(roads,H) {
     for (const u of [-w/2,0,w/2]) for (const v of [-d/2,0,d/2]) ground.push(H(x+c*u+s*v,z-s*u+c*v));
     const y=Math.max(...ground,H(x,z))+.04;
     const row={id:'mont/b'+i,...box,name,type,y,foundation:y-Math.min(...ground)+.2,validate:false};
+    const doorX=x+c*w*.2+s*d/2, doorZ=z-s*w*.2+c*d/2;
     if (residential.has(type)) {
       const seed=(i*2654435761>>>0);
-      const doorX=x+c*w*.2+s*d/2, doorZ=z-s*w*.2+c*d/2;
       const setback=Math.max(.4,Math.min(6,nearest(doorX,doorZ).distance-.8));
       Object.assign(row,{prefab:'mont_house',wall:HOUSE_PALETTE.walls[seed%HOUSE_PALETTE.walls.length],
         roof:HOUSE_PALETTE.roofs[(seed>>>8)%HOUSE_PALETTE.roofs.length],
@@ -155,6 +163,19 @@ export function montPlacements(roads,H) {
       Object.assign(row,{prefab:'mont_shell',h:height,plaza:i===82,
         outline:points.map(([u,v])=>[c*(u-x)-s*(v-z),s*(u-x)+c*(v-z)])});
     }
+    if(row.prefab==='mont_house' && street.name==='West Repetto Avenue' && street.distance-d/2<16) {
+      row.repetto=true;
+      row.setback=Math.max(.5,Math.min(13,nearest(doorX,doorZ,street.name).distance-3));
+      row.drop=y-H(doorX+s*row.setback,doorZ+c*row.setback)-.23;
+      if(height>=7) Object.assign(row,{variant:'flat',floors:2});
+    }
+    // Anchor the pedestrian arch, not the building centre, to the street pin.
+    if(i===1706) {
+      const ry=Math.PI-Math.atan2(53.64,209.93);
+      const at=[-2899-10.5*Math.sin(ry),9-10.5*Math.cos(ry)];
+      Object.assign(row,{at,ry,repetto:true,variant:'courtyard',name:'2423 W Repetto Ave',
+        w:17.6,d:22,h:7.15,floors:2});
+    }
     rows.push(row);
   }
 
@@ -163,7 +184,7 @@ export function montPlacements(roads,H) {
   const buildings=rows.map(({at:[x,z],w,d,ry})=>({x,z,w,d,c:Math.cos(ry),s:Math.sin(ry)}));
   const trees=[];
   for (const row of rows) {
-    if (row.prefab!=='mont_house') continue;
+    if (row.prefab!=='mont_house' || row.variant==='courtyard') continue;
     const [x,z]=row.at, c=Math.cos(row.ry), s=Math.sin(row.ry);
     for (const side of [1,-1]) {
       const u=-row.w*.32, v=side*(row.d/2+3.8);
@@ -174,6 +195,48 @@ export function montPlacements(roads,H) {
       trees.push({id:row.id+'/yard',prefab:trees.length%5?'prop_tree':'prop_palm',
         at:[tx,tz],y:H(tx,tz),s:.8+.15*Math.sin(x),variant:'oak',validate:false});
       break;
+    }
+  }
+  const court=rows.find(r=>r.variant==='courtyard');
+  // Fixed landmarks on the near verge, independent of the street sampling phase.
+  for(const [id,u] of [['shade',7.2],['pole',-2.3]]) {
+    const c=Math.cos(court.ry),s=Math.sin(court.ry);
+    const at=[court.at[0]+u*c+13.55*s,court.at[1]-u*s+13.55*c];
+    trees.push({id:court.id+'/'+id,at,y:H(...at)+.23,validate:false,
+      ...(id==='shade'?{prefab:'prop_tree',variant:'oak',s:2.05}:{prefab:'prop_lamppost'})});
+  }
+  const entrances=rows.filter(r=>r.repetto).map(r=>{
+    const courtEntry=r.variant==='courtyard',u=courtEntry?0:r.w*.2,v=courtEntry?13.6:r.d/2+r.setback+2.2;
+    return [r.at[0]+u*Math.cos(r.ry)+v*Math.sin(r.ry),r.at[1]-u*Math.sin(r.ry)+v*Math.cos(r.ry)];
+  });
+  // Sample the grass verge by distance, keeping cross streets and corners clear.
+  for(const road of roads.filter(r=>r.name==='West Repetto Avenue')) {
+    road.entrances=entrances;
+    for(const side of [-1,1]) {
+      let next=side===1?12:18,run=0,n=0;
+      for(let i=1;i<road.pts.length;i++) {
+        const [x,z]=road.pts[i-1],[u,v]=road.pts[i],dx=u-x,dz=v-z,len=Math.hypot(dx,dz);
+        if(run+len>=next && len) {
+          const t=(next-run)/len,r=side*(road.halfW+.85)/len;
+          const at=[x+t*dx-r*dz,z+t*dz+r*dx];
+          const lamp=n++%4===1;
+          next+=11;
+          const along=(at[0]-court.at[0])*Math.cos(court.ry)-(at[1]-court.at[1])*Math.sin(court.ry);
+          if(along>-7 && along<12 && Math.hypot(at[0]-court.at[0],at[1]-court.at[1])<19)continue;
+          if(entrances.some(([a,b])=>Math.hypot(a-at[0],b-at[1])<1.65)) {
+            at[0]+=2.8*dx/len;
+            at[1]+=2.8*dz/len;
+          }
+          if(nearest(...at).distance<.7 || nearby(...at).some(e=>{
+            if(e.name===road.name)return false;
+            const a=at[0]-e.x,b=at[1]-e.z,k=Math.max(0,Math.min(1,(a*e.dx+b*e.dz)/e.length2));
+            return Math.hypot(a-k*e.dx,b-k*e.dz)<e.halfW+2;
+          }))continue;
+          trees.push({id:'mont/'+road.id+'/'+side+'/'+n,at,y:H(...at)+.23,validate:false,
+            ...(lamp?{prefab:'prop_lamppost'}:{prefab:'prop_tree',variant:'oak',s:1.08+.12*Math.sin(u)})});
+        }
+        run+=len;
+      }
     }
   }
   // Pylon pivot in the Whittier/Concourse street grid.

@@ -50,6 +50,10 @@ export function installDetailCull(renderer) {
     // QuadMesh objects at the origin. Their vertices are in clip space.
     // World-distance culling would drop the entire frame outside the city.
     if (object.isQuadMesh) return true;
+    // The native PCF shadow pass otherwise queues and sorts receivers
+    // before rejecting them at draw time.
+    if (state.inShadow && renderer?.isWebGPURenderer && !object.castShadow &&
+        renderer.shadowMap.type !== THREE.VSMShadowMap) return false;
     if (object._batchBox && state.enabled && !state.suspended) {
       bounds.copy(object._batchBox);
       if (!object.matrixWorld.equals(identity)) bounds.applyMatrix4(object.matrixWorld);
@@ -76,6 +80,16 @@ export function installDetailCull(renderer) {
         if (object._memberRadius ** 2 * object.matrixWorld.getMaxScaleOnAxis() ** 2 < threshold * (d2 + dy*dy)) return false;
       }
       return true;
+    }
+    if (object._trimVersion !== undefined && state.enabled && !state.suspended &&
+        !object.userData.noDetailCull && object.instanceMatrix.version === object._trimVersion) {
+      bounds.copy(object.boundingBox).applyMatrix4(object.matrixWorld);
+      if (!this.intersectsBox(bounds)) return false;
+      const dx = Math.max(bounds.min.x-state.cx, 0, state.cx-bounds.max.x);
+      const dy = Math.max(bounds.min.y-state.cy, 0, state.cy-bounds.max.y);
+      const dz = Math.max(bounds.min.z-state.cz, 0, state.cz-bounds.max.z);
+      const threshold = state.inShadow ? state.kShadowSq : state.kMainSq;
+      if (object._trimRadiusSq * object.matrixWorld.getMaxScaleOnAxis()**2 < threshold*(dx*dx+dy*dy+dz*dz)) return false;
     }
     // Three's aggregate sphere already includes all instance translations.
     // Cull whole prop batches only when even the nearest edge is out of range.
@@ -252,6 +266,15 @@ function cullInteriors(building, camera, shadow) {
   }
 }
 
+// World batches already store world-space bounds. The common path needs
+// neither a matrix compose nor a box copy. Keep moved editor chunks live.
+function atOrigin(o) {
+  const p = o.position, q = o.quaternion, s = o.scale;
+  return p.x === 0 && p.y === 0 && p.z === 0 &&
+    q.x === 0 && q.y === 0 && q.z === 0 && q.w === 1 &&
+    s.x === 1 && s.y === 1 && s.z === 1;
+}
+
 export function beginWorldView(root, camera, shadowLight) {
   camera.updateWorldMatrix(true, false);
   view.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), camera.coordinateSystem);
@@ -271,27 +294,34 @@ export function beginWorldView(root, camera, shadowLight) {
     if (!child.visible) continue;
     const batch = child._batchCache;
     if (batch && !batch.uncullable) {
-      child.updateMatrix();
-      bounds.copy(batch.bounds);
-      if (!child.matrix.equals(identity)) bounds.applyMatrix4(child.matrix);
-      if (!rootIdentity) bounds.applyMatrix4(root.matrixWorld);
-      if (!view.intersectsBox(bounds) && !shadow?.intersectsBox(bounds)) continue;
-      if (trees && batch.treeRangeSq && child.matrix.equals(identity) && !shadow?.intersectsBox(bounds)) {
-        const dx = Math.max(bounds.min.x - state.cx, 0, state.cx - bounds.max.x);
-        const dz = Math.max(bounds.min.z - state.cz, 0, state.cz - bounds.max.z);
-        const d2 = dx*dx + dz*dz;
-        if (d2 > state.maxDistSq) continue;
-        const dy = Math.max(bounds.min.y - state.cy, 0, state.cy - bounds.max.y);
-        const distanceSq = d2 + dy*dy;
-        if (distanceSq >= NEAR_LOD_SQ) {
-          trees.append(child, view, distanceSq > batch.treeRangeSq);
-          continue;
-        }
+      const original = rootIdentity && (child.matrixAutoUpdate ? atOrigin(child) : child.matrix.equals(identity));
+      let box = batch.bounds;
+      if (!original) {
+        if (child.matrixAutoUpdate) child.updateMatrix();
+        box = bounds.copy(box).applyMatrix4(child.matrix);
+        if (!rootIdentity) box.applyMatrix4(root.matrixWorld);
       }
+      if (trees && batch.treeRangeSq && original) {
+        const dx = Math.max(box.min.x - state.cx, 0, state.cx - box.max.x);
+        const dz = Math.max(box.min.z - state.cz, 0, state.cz - box.max.z);
+        const d2 = dx*dx + dz*dz;
+        if (!shadow?.intersectsBox(box)) {
+          if (d2 > state.maxDistSq || !view.intersectsBox(box)) continue;
+          const dy = Math.max(box.min.y - state.cy, 0, state.cy - box.max.y);
+          const distanceSq = d2 + dy*dy;
+          if (distanceSq >= NEAR_LOD_SQ) {
+            trees.append(child, view, distanceSq > batch.treeRangeSq);
+            continue;
+          }
+        }
+      } else if (!view.intersectsBox(box) && !shadow?.intersectsBox(box)) continue;
     } else if (child._viewBounds) {
-      child.updateWorldMatrix(false, false);
+      // Most builder roots are stationary. Reuse the boot bounds for
+      // identity transforms and defer their matrix update to visible draws.
+      const fixed = rootIdentity && child.matrixAutoUpdate && atOrigin(child) && child._viewMatrix.equals(identity);
+      if (!fixed) child.updateWorldMatrix(false, false);
       // If Studio moved the object, let Three handle it normally.
-      if (child.matrixWorld.equals(child._viewMatrix)) {
+      if (fixed || child.matrixWorld.equals(child._viewMatrix)) {
         const box = child._viewBounds;
         const dx = Math.max(box.min.x - state.cx, 0, state.cx - box.max.x);
         const dz = Math.max(box.min.z - state.cz, 0, state.cz - box.max.z);
@@ -306,7 +336,7 @@ export function beginWorldView(root, camera, shadowLight) {
       if (!view.intersectsSphere(vehicle) && !shadow?.intersectsSphere(vehicle)) continue;
     }
     if (child._rooms && camera.isPerspectiveCamera) {
-      if (!child._viewBounds) child.updateWorldMatrix(false, false);
+      child.updateWorldMatrix(false, false);
       cullInteriors(child, camera, shadow);
     }
     drawRoots.push(child);

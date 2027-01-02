@@ -20,7 +20,7 @@ export function montStreets(hills) {
   const rows=[];
   function street(name,pts,halfW,marked,dy,walkWidth=1.7) {
     rows.push({id:'rd/mont_'+rows.length,prefab:'road_ribbon',at:[0,0],
-      pts:subdivide(pts),name,halfW,dy,walkWidth,uvScale:8,surface:'asphalt',color:0x393e43,
+      pts:subdivide(pts),name,halfW,dy,walkWidth:name==='West Repetto Avenue'?3.15:walkWidth,uvScale:8,surface:'asphalt',color:0x393e43,
       ...(marked ? {center:0xfacc15} : {})});
   }
   for(const [kind,name,lanes,points,osmId] of montRoads) {

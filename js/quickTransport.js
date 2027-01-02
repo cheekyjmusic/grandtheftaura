@@ -182,17 +182,52 @@ function captureLandmark(landmark, shot) {
   }
 }
 
+// Each preview streams in a distant area and renders it, which can stall a frame.
+// So they only run while the game is smooth, and back off after an expensive one.
+// With the menu open they run right away, since the player is waiting for them.
+const START_DELAY = 4000, CALM_FRAMES = 45;
+const nextFrameTime = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+async function waitForHeadroom(notBefore) {
+  const recent = [];
+  let calm = 0, menuFrames = 0, last = await nextFrameTime();
+  for (;;) {
+    const now = await nextFrameTime();
+    const dt = now - last;
+    last = now;
+    // Let the dialog paint before doing any work.
+    if (gameState.quickTransportOpen) {
+      if (++menuFrames >= 3) return;
+      continue;
+    }
+    menuFrames = 0;
+    recent.push(dt);
+    if (recent.length > 60) recent.shift();
+    const typical = [...recent].sort((a, b) => a - b)[recent.length >> 1];
+    // "Laggy" is relative to this machine's usual frame time, within 22-40 ms.
+    const limit = Math.min(40, Math.max(22, typical * 1.3));
+    calm = dt <= limit && now >= notBefore ? calm + 1 : 0;
+    if (calm >= CALM_FRAMES) return;
+  }
+}
+
 export async function renderQuickTransportPreviews() {
   const shot = new THREE.PerspectiveCamera(62, preview.width / preview.height, .14, 520);
   shot.coordinateSystem = camera.coordinateSystem;
   shot.updateProjectionMatrix();
-  for (const landmark of landmarks) {
-    await new Promise(resolve => {
-      if (window.requestIdleCallback) window.requestIdleCallback(resolve, { timeout: 1000 });
-      else setTimeout(resolve, 100);
-    });
+  const pending = [...landmarks];
+  let notBefore = performance.now() + START_DELAY;
+  while (pending.length) {
+    await waitForHeadroom(notBefore);
+    const wanted = gameState.quickTransportOpen ? pending.indexOf(selected) : -1;
+    const [landmark] = pending.splice(Math.max(0, wanted), 1);
     try {
-      await captureLandmark(landmark, shot);
+      const before = await nextFrameTime();
+      const done = captureLandmark(landmark, shot);
+      // The frame that follows shows how much this capture cost.
+      const cost = (await nextFrameTime()) - before;
+      notBefore = performance.now() + Math.min(8000, Math.max(500, cost * 15));
+      await done;
       if (selected === landmark) updatePreview();
     } catch (error) {
       console.warn('[Quick Transport] Preview failed for ' + landmark.name, error);

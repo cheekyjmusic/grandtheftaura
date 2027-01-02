@@ -99,10 +99,11 @@ export function updateSunPosition(targetPos) {
   const now = performance.now();
   // Recenter after real displacement, not every time a player oscillates
   // across a grid boundary. Spare frame time can refresh moving casters.
-  const moved = shadowCenter.distanceToSquared(sunAnchor) > SHADOW_CELL ** 2;
+  const overloaded = renderScale.dyn < .8 && renderScale.gpuMs > 20;
+  const moved = shadowCenter.distanceToSquared(sunAnchor) > (overloaded ? 15 : SHADOW_CELL) ** 2;
   // Keep the full shadow resolution. Under load amortize the caster pass
   // across frames, refreshing immediately after camera jumps.
-  const interval = gameState.screen !== 'playing' ? 1200 : renderScale.dyn < .8 ? 75
+  const interval = gameState.screen !== 'playing' ? 1200 : overloaded ? 180 : renderScale.dyn < .8 ? 75
     // With GPU headroom, redraw every frame so moving shadows never step.
     : renderScale.dyn === 1 && renderScale.gpuMs < 9 ? 0 : 32;
   if (moved || now - lastShadowTime >= interval) invalidateShadows();

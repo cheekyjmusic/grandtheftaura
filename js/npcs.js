@@ -3,6 +3,7 @@ import { storeLayout } from './storeLayout.js';
 import { frontierModel } from './redrockModels.js';
 import { kingpinFactory } from './worldGenCities.js';
 import { jogHeading, poseNpcGuard } from './npcMotion.js';
+import { makeMontResidents } from './montLife.js';
 import { hamlets, villages, LOS_AURA_DZ } from './worldPlan.js';
 import * as THREE from 'three';
 import * as Physics from './physics.js';
@@ -429,13 +430,14 @@ for (const [x,z,yaw] of [[793,-1198,0],[809,-1198,0],[685,-1271,1.57],
   NPC_ROSTER.push({name:'REDROCK SENTRY '+x,role:'sentry',aggro:'fighter',x,z,yaw,height:1.87,
     shirt:0x968662,pants:0x6a6142,line:'"Airfield security. Keep your weapon holstered."'});
 }
+NPC_ROSTER.push(...makeMontResidents());
 
 function makeNpcRecord(def, idx) {
   const clan = def.clanId ? CLAN_DEFS[def.clanId] : null;
   const x = def.x, z = def.z, hp = npcHpFor(def, clan);
   return {
     id: idx, name: def.name, role: def.role, aggro: clan ? 'clan' : (def.aggro || 'passive'),
-    jogRoute: def.jogRoute || null, jogWaypoint: def.jogWaypoint || 0, combatReadyTimer: 0, wasInCombat: false,
+    jogRoute: def.jogRoute || null, jogWaypoint: def.jogWaypoint || 0, jogSpeed: def.jogSpeed || 3.8, combatReadyTimer: 0, wasInCombat: false,
     clanId: def.clanId || null, homeX: x, homeZ: z, homeYaw: def.yaw || 0, x, z,
     y: def.y ?? (def.sewer ? SFY + 0.02 : 0.18), yaw: def.yaw || 0,
     shirt: clan ? clan.shirt : def.shirt, pants: clan ? clan.pants : def.pants,
@@ -1455,7 +1457,7 @@ export function updateNPCs(dt, elapsed) {
       npc.jogAvoidTimer = Math.max(0, (npc.jogAvoidTimer || 0) - dt);
       npc.yaw = npc.jogAvoidTimer > 0 ? npc.jogAvoidYaw : jogHeading(npc);
       moveYaw = npc.yaw;
-      moveSpeed = 3.8;
+      moveSpeed = npc.jogSpeed;
     } else if (npc.pauseTimer > 0) {
       npc.pauseTimer -= dt;
       moveSpeed = 0;

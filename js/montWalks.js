@@ -39,7 +39,13 @@ export function montWalks(parent,row,pts,H,material) {
       const a=side===1?i:i+1,b=side===1?i+1:i;
       const red=Math.hypot(pts[i].x+2837.5,pts[i].z-111)<38;
       const curb=red?0xae4234:0xb5ad9b;
-      for(const [r,t,col] of [[-.04,.15,curb],[.15,width,i%2?0xd9cdb6:0xd4c9b4]])
+      const paving=i%2?0xd9cdb6:0xd4c9b4;
+      const [mx,,mz]=point(i,.85),[nx,,nz]=point(i+1,.85);
+      const apron=row.entrances?.some(([x,z])=>Math.hypot(x-(mx+nx)/2,z-(mz+nz)/2)<1.45);
+      const bands=row.name==='West Repetto Avenue'
+        ? [[-.04,.15,curb],[.15,1.62,(apron || open[i-1]===false || open[i+1]===false)?paving:0x969254],[1.62,width,paving]]
+        : [[-.04,.15,curb],[.15,width,paving]];
+      for(const [r,t,col] of bands)
         quad(point(a,r),point(b,r),point(b,t),point(a,t),col);
       quad(point(a,-.04,-.3),point(b,-.04,-.3),point(b,-.04),point(a,-.04),curb);
       quad(point(a,width),point(b,width),point(b,width,-.35),point(a,width,-.35),0xa19a89);

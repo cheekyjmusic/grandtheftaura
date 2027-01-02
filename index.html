@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Grand Theft Aura</title>
+    <script src="./js/loader.js"></script>
     <style>@font-face{font-family:"Chakra Petch";font-weight:600;font-display:swap;src:url("./vendor/chakra-petch600.woff2") format("woff2")}
 @font-face{font-family:"Chakra Petch";font-weight:700;font-display:swap;src:url("./vendor/chakra-petch700.woff2") format("woff2")}
 @font-face{font-family:"Archivo Narrow";font-weight:600;font-display:swap;src:url("./vendor/archivo-narrow600.woff2") format("woff2")}
@@ -30,7 +31,179 @@
     <link rel="modulepreload" href="./vendor/rapier.js" crossorigin />
     <link rel="modulepreload" href="./js/main.js" />
     <link rel="modulepreload" href="./js/worldTerrain.js" />
-    <link rel="preload" href="./assets/terrain.bin?v=marsh" as="fetch" crossorigin />
+    <link rel="modulepreload" href="./js/pawn.js" />
+    <link rel="modulepreload" href="./js/mechanic.js" />
+    <link rel="modulepreload" href="./js/ambulanceRespawn.js" />
+    <link rel="modulepreload" href="./js/worldPlan.js" />
+    <link rel="modulepreload" href="./js/upperCity.js" />
+    <link rel="modulepreload" href="./js/redrockModels.js" />
+    <link rel="modulepreload" href="./js/redrock.js" />
+    <link rel="modulepreload" href="./js/worldSystems/kingpin.js" />
+    <link rel="modulepreload" href="./js/renderDistance.js" />
+    <link rel="modulepreload" href="./js/worldkit.js" />
+    <link rel="modulepreload" href="./js/sessionStats.js" />
+    <link rel="modulepreload" href="./js/state.js" />
+    <link rel="modulepreload" href="./js/vehicles.js" />
+    <link rel="modulepreload" href="./js/worldStream.js" />
+    <link rel="modulepreload" href="./js/engine.js" />
+    <link rel="modulepreload" href="./js/gpu.js" />
+    <link rel="modulepreload" href="./js/levelData.js" />
+    <link rel="modulepreload" href="./js/assets.js" />
+    <link rel="modulepreload" href="./js/doors.js" />
+    <link rel="modulepreload" href="./js/audio.js" />
+    <link rel="modulepreload" href="./js/world.js" />
+    <link rel="modulepreload" href="./js/grass.js" />
+    <link rel="modulepreload" href="./js/npcs.js" />
+    <link rel="modulepreload" href="./js/player.js" />
+    <link rel="modulepreload" href="./js/afterHours.js" />
+    <link rel="modulepreload" href="./js/quickTransport.js" />
+    <link rel="modulepreload" href="./js/input.js" />
+    <link rel="modulepreload" href="./js/ui.js" />
+    <link rel="modulepreload" href="./js/onlineMatch.js" />
+    <link rel="modulepreload" href="./js/multiplayer.js" />
+    <link rel="modulepreload" href="./js/items.js" />
+    <link rel="modulepreload" href="./js/propPlacement.js" />
+    <link rel="modulepreload" href="./js/bathroomMirrors.js" />
+    <link rel="modulepreload" href="./js/worldObjects/foliage.js" />
+    <link rel="modulepreload" href="./js/traffic.js" />
+    <link rel="modulepreload" href="./js/montLife.js" />
+    <link rel="modulepreload" href="./js/aircraft.js" />
+    <link rel="modulepreload" href="./js/orbitalView.js" />
+    <link rel="modulepreload" href="./js/moonBase.js" />
+    <link rel="modulepreload" href="./js/perfCull.js" />
+    <link rel="modulepreload" href="./js/occlusion.js" />
+    <link rel="modulepreload" href="./js/yield.js" />
+    <link rel="modulepreload" href="./js/worldObjects/shell.js" />
+    <link rel="modulepreload" href="./js/worldSystems/atmosphere.js" />
+    <link rel="modulepreload" href="./js/weather.js" />
+    <link rel="modulepreload" href="./js/timeCycle.js" />
+    <link rel="modulepreload" href="./js/carPaint.js" />
+    <link rel="modulepreload" href="./js/physics.js" />
+    <link rel="modulepreload" href="./js/water.js" />
+    <link rel="modulepreload" href="./js/houseLayout.js" />
+    <link rel="modulepreload" href="./js/interiorModels.js" />
+    <link rel="modulepreload" href="./js/mechanicShop.js" />
+    <link rel="modulepreload" href="./js/bikeRider.js" />
+    <link rel="modulepreload" href="./js/mechanicParts.js" />
+    <link rel="modulepreload" href="./js/mechanicControls.js" />
+    <link rel="modulepreload" href="./js/vehicleDamage.js" />
+    <link rel="modulepreload" href="./js/ambulanceRig.js" />
+    <link rel="modulepreload" href="./js/characterModels.js" />
+    <link rel="modulepreload" href="./js/montTerrain.js" />
+    <link rel="modulepreload" href="./js/northRange.js" />
+    <link rel="modulepreload" href="./js/losAuraPlan.js" />
+    <link rel="modulepreload" href="./js/groundCover.js" />
+    <link rel="modulepreload" href="./js/worldGenCities.js" />
+    <link rel="modulepreload" href="./js/worldSystems/raid.js" />
+    <link rel="modulepreload" href="./js/worldSystems/blast.js" />
+    <link rel="modulepreload" href="./js/worldSystems/cargo.js" />
+    <link rel="modulepreload" href="./js/worldSystems/demolition.js" />
+    <link rel="modulepreload" href="./js/kingpinProps.js" />
+    <link rel="modulepreload" href="./js/terrainLod.js" />
+    <link rel="modulepreload" href="./js/gpuWorld/terrain.js" />
+    <link rel="modulepreload" href="./js/gpuWorld/surfaces.js" />
+    <link rel="modulepreload" href="./js/rock.js" />
+    <link rel="modulepreload" href="./js/water/gpu.js" />
+    <link rel="modulepreload" href="./js/worldObjects/planks.js" />
+    <link rel="modulepreload" href="./js/trimGeometry.js" />
+    <link rel="modulepreload" href="./js/worldObjects/treeBatches.js" />
+    <link rel="modulepreload" href="./js/cityStreetPlan.js" />
+    <link rel="modulepreload" href="./js/worldSystems/interceptor.js" />
+    <link rel="modulepreload" href="./js/vehicleImpacts.js" />
+    <link rel="modulepreload" href="./js/glass.js" />
+    <link rel="modulepreload" href="./js/vehicleLod.js" />
+    <link rel="modulepreload" href="./js/vehicleDynamics.js" />
+    <link rel="modulepreload" href="./js/carHands.js" />
+    <link rel="modulepreload" href="./js/particles.js" />
+    <link rel="modulepreload" href="./js/vehicleAssets.js" />
+    <link rel="modulepreload" href="./js/gpuLighting.js" />
+    <link rel="modulepreload" href="./js/gpuFog.js" />
+    <link rel="modulepreload" href="./js/gpuAtmosphere.js" />
+    <link rel="modulepreload" href="./js/wallDetail.js" />
+    <link rel="modulepreload" href="./js/surfaceDetail.js" />
+    <link rel="modulepreload" href="./js/engineSynth.js" />
+    <link rel="modulepreload" href="./js/spatialAudio.js" />
+    <link rel="modulepreload" href="./js/vehicleAudio.js" />
+    <link rel="modulepreload" href="./js/worldRuntime.js" />
+    <link rel="modulepreload" href="./js/worldData.js" />
+    <link rel="modulepreload" href="./js/gpuWorld/vegetation.js" />
+    <link rel="modulepreload" href="./js/worldObjects/keepouts.js" />
+    <link rel="modulepreload" href="./js/verdant.js" />
+    <link rel="modulepreload" href="./js/storeLayout.js" />
+    <link rel="modulepreload" href="./js/npcMotion.js" />
+    <link rel="modulepreload" href="./js/npcLife.js" />
+    <link rel="modulepreload" href="./js/worldObjects/interiors.js" />
+    <link rel="modulepreload" href="./js/gorilla.js" />
+    <link rel="modulepreload" href="./js/worldSystems/sunTemple.js" />
+    <link rel="modulepreload" href="./js/blastEffects.js" />
+    <link rel="modulepreload" href="./js/meleeCollision.js" />
+    <link rel="modulepreload" href="./js/medkitPose.js" />
+    <link rel="modulepreload" href="./js/lunarSuit.js" />
+    <link rel="modulepreload" href="./js/renderCapture.js" />
+    <link rel="modulepreload" href="./js/prefs.js" />
+    <link rel="modulepreload" href="./js/streetMap.js" />
+    <link rel="modulepreload" href="./js/vehicleSaves.js" />
+    <link rel="modulepreload" href="./js/onlineLobby.js" />
+    <link rel="modulepreload" href="./js/onlineStyle.js" />
+    <link rel="modulepreload" href="./js/itemModels.js" />
+    <link rel="modulepreload" href="./js/propModels.js" />
+    <link rel="modulepreload" href="./js/breach.js" />
+    <link rel="modulepreload" href="./js/worldObjects/trees.js" />
+    <link rel="modulepreload" href="./js/gpuWorld/glass.js" />
+    <link rel="modulepreload" href="./js/junctions.js" />
+    <link rel="modulepreload" href="./js/driverPull.js" />
+    <link rel="modulepreload" href="./js/water/jetWake.js" />
+    <link rel="modulepreload" href="./js/worldObjects/treeDamage.js" />
+    <link rel="modulepreload" href="./js/fighterRig.js" />
+    <link rel="modulepreload" href="./js/redrockSites.js" />
+    <link rel="modulepreload" href="./js/space.js" />
+    <link rel="modulepreload" href="./js/gpuClouds.js" />
+    <link rel="modulepreload" href="./js/orbitalMap.js" />
+    <link rel="modulepreload" href="./js/lunarSurface.js" />
+    <link rel="modulepreload" href="./js/lunarHabitat.js" />
+    <link rel="modulepreload" href="./js/gpuWeather.js" />
+    <link rel="modulepreload" href="./js/worldObjects/street.js" />
+    <link rel="modulepreload" href="./js/gpuWorld/wet.js" />
+    <link rel="modulepreload" href="./js/water/alligator.js" />
+    <link rel="modulepreload" href="./js/water/oceanGrid.js" />
+    <link rel="modulepreload" href="./js/water/spectrum.js" />
+    <link rel="modulepreload" href="./js/water/atlas.js" />
+    <link rel="modulepreload" href="./js/water/sunShafts.js" />
+    <link rel="modulepreload" href="./js/water/wetLens.js" />
+    <link rel="modulepreload" href="./js/water/jetSpray.js" />
+    <link rel="modulepreload" href="./js/water/wakeSim.js" />
+    <link rel="modulepreload" href="./js/water/swell.js" />
+    <link rel="modulepreload" href="./js/water/shaders.js" />
+    <link rel="modulepreload" href="./js/ambulanceInterior.js" />
+    <link rel="modulepreload" href="./js/gpuCharacters.js" />
+    <link rel="modulepreload" href="./js/characterLibrary.js" />
+    <link rel="modulepreload" href="./js/characterFaces.js" />
+    <link rel="modulepreload" href="./js/montElevation.js" />
+    <link rel="modulepreload" href="./js/worldObjects/cityKitData.js" />
+    <link rel="modulepreload" href="./js/gpuWorld/shared.js" />
+    <link rel="modulepreload" href="./js/towerReflections.js" />
+    <link rel="modulepreload" href="./js/glassShards.js" />
+    <link rel="modulepreload" href="./js/gpuParticles.js" />
+    <link rel="modulepreload" href="./js/gpuWorld/wall.js" />
+    <link rel="modulepreload" href="./js/worldGen.js" />
+    <link rel="modulepreload" href="./js/morphView.js" />
+    <link rel="modulepreload" href="./js/roomDirectory.js" />
+    <link rel="modulepreload" href="./js/worldObjects/treeGeometry.js" />
+    <link rel="modulepreload" href="./js/worldObjects/treeCrown.js" />
+    <link rel="modulepreload" href="./js/worldRoads.js" />
+    <link rel="modulepreload" href="./js/worldObjects/hydrant.js" />
+    <link rel="modulepreload" href="./js/water/atlasPixels.js" />
+    <link rel="modulepreload" href="./js/worldGenUpper.js" />
+    <link rel="modulepreload" href="./js/worldGenWestHills.js" />
+    <link rel="modulepreload" href="./js/montRoads.js" />
+    <link rel="modulepreload" href="./js/montBuildings.js" />
+    <link rel="modulepreload" href="./js/worldGenBiomes.js" />
+    <link rel="modulepreload" href="./js/streetNames.js" />
+    <link rel="modulepreload" href="./js/roadDetails.js" />
+    <link rel="modulepreload" href="./js/cityStreets.js" />
+    <link rel="modulepreload" href="./js/montWalks.js" />
+    <link rel="modulepreload" href="./js/montData.js" />
+    <link rel="preload" href="./assets/terrain.bin?v=mont-aura" as="fetch" crossorigin />
     <link rel="stylesheet" href="styles/hud.css" />
     <link rel="stylesheet" href="styles/mechanic.css" />
     <link rel="stylesheet" href="styles/glass.css" />
@@ -60,7 +233,7 @@
             }
 
         #loading-progress {
-            transition: width .25s ease;
+            transition: transform .25s ease;
         }
 
         /* ---- Shared menu shell: title left, translucent panel right ---- */
@@ -242,8 +415,13 @@
             border-radius: 999px;
             background: linear-gradient(90deg, rgba(120, 180, 255, 0.85), rgba(200, 230, 255, 0.95));
             box-shadow: 0 0 14px rgba(150, 200, 255, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.5);
-            transition: width .25s ease;
+            transition: transform .25s ease;
         }
+
+        .load-file-row { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: 11px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+        #loading-file { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+        .load-file-track { height: 3px; margin-top: 4px; overflow: hidden; border-radius: 999px; background: rgba(255,255,255,.14); }
+        #loading-file-fill { height: 100%; background: #f9a8d4; transform: translateX(-100%); }
 
         /* ---- "Reality emerge" reveal when the game finishes loading ---- */
         @keyframes realityEmerge {
@@ -1483,8 +1661,10 @@
             <!-- Loading bar overlay on the right panel -->
             <div id="start-menu-loading" class="pointer-events-none">
                 <div id="loading-status" class="font-tactical text-xs uppercase tracking-[.3em] text-sky-200 mb-2">Preparing game</div>
-                <div class="glass-load-track"><div id="loading-progress" class="glass-load-fill" style="width:0%"></div></div>
+                <div class="glass-load-track"><div id="loading-progress" class="glass-load-fill" style="transform:translateX(-100%)"></div></div>
                 <div id="loading-percent" class="mt-2 font-display text-sm text-slate-200">0%</div>
+                <div class="load-file-row"><span id="loading-file">Starting</span><span id="loading-file-percent">0%</span></div>
+                <div class="load-file-track"><div id="loading-file-fill"></div></div>
             </div>
         </div>
     </div>
@@ -1818,7 +1998,7 @@
             // Listen for loading progress updates from main.js
             window.addEventListener('loading-progress', function(e) {
                 const { percent, status } = e.detail;
-                if (loadingProgress) loadingProgress.style.width = percent + '%';
+                if (loadingProgress) loadingProgress.style.transform = 'translateX(' + (percent - 100) + '%)';
                 if (loadingPercent) loadingPercent.textContent = percent + '%';
                 if (loadingStatus) loadingStatus.textContent = status;
             });
@@ -1835,7 +2015,7 @@
             // Listen for game ready signal from main.js
             window.addEventListener('game-ready', function() {
                 clearTimeout(fallbackTimer);
-                if (loadingProgress) loadingProgress.style.width = '100%';
+                if (loadingProgress) loadingProgress.style.transform = 'none';
                 if (loadingPercent) loadingPercent.textContent = '100%';
                 revealMenu(false);
             });

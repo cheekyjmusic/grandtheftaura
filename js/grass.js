@@ -1214,7 +1214,7 @@ export function updateGrass(elapsed) {
   const viewX0 = camera ? camera.position.x : player.x, viewZ0 = camera ? camera.position.z : player.z;
   const viewY = camera?.position.y ?? player.y;
   const cell = streamKey(Math.floor(viewX0/CHUNK_SIZE), Math.floor(viewZ0/CHUNK_SIZE), Math.floor(viewY/CHUNK_SIZE));
-  if (_pending || cell !== streamedCell) streamedCell = streamGrass(2) ? cell : null;
+  if (_pending || cell !== streamedCell) streamedCell = streamGrass(viewY > 100 ? .7 : 2) ? cell : null;
   if (!eviction && now - (updateGrass._evictAt || 0) > 2000) {
     updateGrass._evictAt = now;
     eviction = chunkMap.entries();

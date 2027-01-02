@@ -5266,9 +5266,16 @@ function jetUpdate(dt) {
       }
     }
   }
-  for (const b of worldBoxes) {
+  // Cover every swept sample, including the hull padding, before testing
+  // individual nose, fuselage and wing segments against nearby solids.
+  const reach = span + sp.halfLength + movement.length();
+  const candidates = hooks.queryWorldBoxes
+    ? querySolidBoxes(px-reach, px+reach, pz-reach, pz+reach)
+    : worldBoxes;
+  for (const b of candidates) {
     if ((b.type && b.type !== 'solid') || b.solid === false || b.tag === 'ocean_wall' || b.tag === 'moonbase' || b.maxY - b.minY < 2.2) continue;
-    if (previous.x + span + sp.halfLength + movement.length() < b.minX || previous.x - span - sp.halfLength - movement.length() > b.maxX || previous.z + span + sp.halfLength + movement.length() < b.minZ || previous.z - span - sp.halfLength - movement.length() > b.maxZ) continue;
+    if (px+reach < b.minX || px-reach > b.maxX || pz+reach < b.minZ || pz-reach > b.maxZ ||
+        py+reach < b.minY || py-reach > b.maxY) continue;
     const noseHit = aircraftImpact(nose, previous, movement, b, 0.55);
     const hullHit = aircraftImpact(body, previous, movement, b, sp.id === 'jet' ? 1.15 : 1.7);
     const wingHits = wings.filter(wing => aircraftImpact(wing.points, previous, movement, b, 0.55));

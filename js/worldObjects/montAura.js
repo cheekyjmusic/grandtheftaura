@@ -1,8 +1,9 @@
 import './garmar.js';
+import { courtyard } from './repetto.js';
 import * as THREE from 'three';
 import { definePrefabs } from '../worldkit.js';
 import { coverRect } from '../groundCover.js';
-import { addBuildingShell } from './cityKit.js';
+import { addBuildingShell, GLASS } from './cityKit.js';
 import { sofa, bed } from './interiors.js';
 
 // Slice only the collision hull. The visible shell retains the survey outline,
@@ -37,20 +38,58 @@ definePrefabs({
     ...building,params:['at','y','ry','w','d','h','outline','foundation','plaza'],
     build({outline,h,foundation,xf,plaza}) {
       const shape=new THREE.Shape(outline.map(([x,z])=>new THREE.Vector2(x,-z)));
-      const geometry=new THREE.ExtrudeGeometry(shape,{depth:h+foundation,bevelEnabled:false});
-      geometry.rotateX(-Math.PI/2).translate(0,-foundation,0);
+      const geometry=new THREE.ShapeGeometry(shape);
+      geometry.rotateX(-Math.PI/2);
+      const wall=plaza?0xe1d5bf:0xa6a7a8;
+      const parts=[{geometry,m:wall,p:[0,h,0],cast:true,recv:true},
+        {geometry,m:0x736e65,p:[0,0,0],recv:true}];
+      // Keep non-enterable premises closed to physics. Build the facade along
+      // each survey edge with actual gaps for the transparent panes.
+      for(let i=0;i<outline.length;i++) {
+        const [x,z]=outline[i],[u,v]=outline[(i+1)%outline.length];
+        const length=Math.hypot(u-x,v-z);
+        if(length<.001)continue;
+        const angle=Math.atan2(z-v,u-x);
+        function strip(m,a,b,lo,hi,depth=.16) {
+          const k=(a+b)/(2*length);
+          parts.push({g:'box',m,p:[x+k*(u-x),(lo+hi)/2,z+k*(v-z)],
+            s:[b-a,hi-lo,depth],r:[0,angle,0],cast:m!==GLASS,recv:true});
+        }
+        if(length<3 || h<2.8 || plaza) {
+          strip(wall,0,length,-foundation,h);
+          continue;
+        }
+        const floors=Math.max(1,Math.floor(h/3.2)),bays=Math.ceil(length/5);
+        const span=length/bays,frame=0x41494c;
+        let bottom=-foundation;
+        for(let j=0;j<floors;j++) {
+          const lo=j*h/floors+.88,hi=lo+1.58;
+          strip(wall,0,length,bottom,lo);
+          for(let k=0;k<bays;k++) {
+            const a=(k+.2)*span,b=(k+.8)*span;
+            strip(wall,k*span,a,lo,hi);
+            strip(wall,b,(k+1)*span,lo,hi);
+            strip(GLASS,a,b,lo,hi,.03);
+            for(const pos of [a,(a+b)/2,b])strip(frame,pos-.035,pos+.035,lo,hi,.19);
+            for(const y of [lo,hi])strip(frame,a,b,y-.04,y+.04,.2);
+          }
+          bottom=hi;
+        }
+        strip(wall,0,length,bottom,h);
+      }
       const solids=shellSolids(outline,-foundation,h);
       const c=Math.cos(xf.ry),s=Math.sin(xf.ry);
       for (const {b:[l,r,,,a,b]} of solids) {
         const u=(l+r)/2,v=(a+b)/2;
         coverRect(xf.x+c*u+s*v,xf.z-s*u+c*v,r-l,b-a,xf.y,false,xf.ry);
       }
-      return {parts:[{geometry,m:plaza?0xe1d5bf:0xa6a7a8,cast:true,recv:true}],solids};
+      return {parts,solids};
     }
   },
   mont_house:{
-    ...building,params:['at','y','ry','w','d','h','wall','roof','variant','floors','foundation','setback','drop'],
+    ...building,params:['at','y','ry','w','d','h','wall','roof','variant','floors','foundation','setback','drop','repetto'],
     build(ctx) {
+      if(ctx.variant==='courtyard') return courtyard(ctx);
       const {xf,w,d,h,floors,variant,foundation,setback,drop}=ctx;
       const parts=[],solids=[],front=d/2,entry=w*.2;
       const flat=variant==='flat', mission=variant==='mission', hip=variant==='hip'||mission;
@@ -63,9 +102,23 @@ definePrefabs({
       coverRect(xf.x,xf.z,w+.25,d+.25,xf.y+.08,false,xf.ry);
       // Retain the city kit's hinged entrance and breakable picture window.
       const picture=Math.min(2.4,w*.35);
+      const windows={f:w>=5?[{x:-w*.25,y:1.55,w:picture,h:1.3}]:[],b:[],l:[],r:[]};
+      for(let floor=0;floor<floors;floor++) {
+        const y=1.5+floor*wallH/floors;
+        for(const sign of [-1,1]) {
+          if(w>2) {
+            const pane={x:sign*w*.24,y,w:picture,h:1.2};
+            windows.b.push(pane);
+            if(floor)windows.f.push(pane);
+          }
+          const count=ctx.repetto?Math.max(1,Math.floor(d/4)):1;
+          for(let j=0;j<count && d>1.5;j++)
+            windows[sign===1?'r':'l'].push({x:d*((j+.5)/count-.5),y,w:Math.min(d/count*.48,2.1),h:1.2});
+        }
+      }
       addBuildingShell(parts,solids,{w,d,h:wallH,wall,doorX:entry,doorW:1.55,
         frame:0x596265,doorColor:hip?0x556657:0x803f32,
-        windows:{f:w>=5?[{x:-w*.25,y:1.55,w:picture,h:1.3}]:[]}});
+        windows});
       add(0x998e80,[0,-foundation/2,0],[w+.22,foundation,d+.22]);
       solids.push({b:[-w/2,w/2,-foundation,0,-front,front],tag:'building_floor',climb:true});
       add(trim,[0,wallH-.085,0],[w+.62,.17,d+.62]);
@@ -134,15 +187,6 @@ definePrefabs({
       }
       if(flat) for(const side of [-1,1])
         add(trim,[0,h+.12,side*front],[w+.3,.35,.23]);
-      const glass=0x45606c;
-      for (let i=0;i<floors;i++) {
-        const y=1.5+i*wallH/floors;
-        for (const sign of [-1,1]) {
-          add(glass,[sign*(w/2+.13),y,0],[.055,1.2,Math.min(d*.48,2.1)]);
-          add(glass,[sign*w*.24,y,-front-.13],[picture,1.2,.055]);
-          if (i) add(glass,[sign*w*.24,y,front+.13],[picture,1.2,.055]);
-        }
-      }
       if (w>5 && d>5) {
         sofa(parts,solids,-w*.21,.07,.2,0,w);
         bed(parts,solids,w*.2,.07,-front+1.45,0,d);

@@ -316,7 +316,7 @@ export function updateOrbitalView(renderer, camera, { active, flying, target = n
   // Prepare while the player is still low, so the climb itself never hitches.
   if (active && (flying || altitude > 250)) {
     if (!shell) build();
-    if (stepOrbitalMap(map, altitude > FADE_START - 100 ? 6 : 2) && !compiled) {
+    if (stepOrbitalMap(map, altitude > FADE_START - 100 ? 6 : altitude > 250 ? 2 : .35) && !compiled) {
       compiled = true;
       renderer.initTexture?.(map.ground);
       renderer.initTexture?.(map.lights);

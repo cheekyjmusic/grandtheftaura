@@ -14,6 +14,7 @@ import { bodyHalfLength, bodyHalfWidth, buildSportsCar, buildVehicle, vehicles, 
 import { coupleTrailerToTruck } from './vehicleAssets.js';
 
 import { makeSlicer, yieldToMain as yieldFrame } from './yield.js';
+import { MONT_TRAFFIC } from './montLife.js';
 
 function buildTrafficCar(cfg) {
   return buildSportsCar({ ...cfg, model: cfg.isBus ? undefined : 'traffic', isCoupe: false });
@@ -627,6 +628,26 @@ function* extraRegionTraffic() {
   }
 }
 
+// Added after all other vehicles so their positions in the vehicle list don't change.
+function* montTraffic() {
+  const paint = [[0x2563eb, 0xe2e8f0], [0xb91c1c, 0xf8fafc], [0x334155, 0x38bdf8], [0xe2e8f0, 0x111827], [0x16a34a, 0xf8fafc]];
+  let n = 0;
+  for (const points of MONT_TRAFFIC) {
+    const routes = createTwoWayRoutes(points, 2.1);
+    for (const route of routes) route.graded = true;
+    for (let i = 0; i < 4; i++, n++) {
+      const route = routes[i % 2];
+      const progress = route.totalLength * (Math.floor(i / 2) + .25 + (i % 2) * .25) / 2;
+      const { x, z, yaw } = routePoint(route, progress);
+      const [bodyHex, accentHex] = paint[n % paint.length];
+      const vehicle = buildTrafficCar({ name: `MONT' AURA TRAFFIC ${n + 1}`, bodyHex, accentHex, x, z, yaw });
+      attachTrafficDriver(vehicle, route, progress, 10 + n % 3, 800 + n, n);
+      trafficCars.push(vehicle);
+      yield;
+    }
+  }
+}
+
 let initialized = false;
 
 export function buildCityTraffic() {
@@ -857,6 +878,7 @@ export function buildCityTraffic() {
   parkedSemi.isTraffic = false;
   parkedTrailer.isTraffic = false;
   trafficCars.push(parkedSemi, parkedTrailer);
+  for (const _ of montTraffic()) { /* synchronous build */ }
 
   return trafficCars;
 }
@@ -1105,6 +1127,7 @@ export async function buildCityTrafficAsync({ onProgress = null } = {}) {
   parkedSemi.isTraffic = false;
   parkedTrailer.isTraffic = false;
   trafficCars.push(parkedSemi, parkedTrailer);
+  for (const _ of montTraffic()) await slice();
 
   if (onProgress) await onProgress(5, 5);
   await yieldFrame();

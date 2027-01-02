@@ -22,10 +22,10 @@ for (const alongZ of [true,false]) {
   }
 }
 const camera = new T.PerspectiveCamera();
-for (const [sx,sz] of [[64,64],[64,128],[128,128]]) {
+for (const [sx,sz] of [[64,64],[64,128],[128,128],[128,64]]) {
   const g = new T.PlaneGeometry(300,300,sx,sz).rotateX(-Math.PI/2);
   const pos = g.attributes.position;
-  for(let i=0;i<pos.count;i++) if(i%31===0) pos.setY(i,4);
+  for(let i=0;i<pos.count;i++) if(i%(sz===64 && sx===128 ? 1201 : 31)===0) pos.setY(i,4);
   const mesh = new T.Mesh(g);
   const full = g.index;
   prepareTerrainLod(mesh,sx,sz);
@@ -41,6 +41,10 @@ for (const [sx,sz] of [[64,64],[64,128],[128,128]]) {
   assert.equal(draw(25),full);
   const far=draw(600);
   assert(far.count<full.count*.55);
+  if (sz===64 && sx===128) {
+    assert(far.count < draw(400).count * .5);
+    assert.equal(far,mesh._terrainHorizon);
+  }
   const edges=new Map();
   let area=0;
   for(let i=0;i<far.count;i+=3) {
